@@ -4,6 +4,17 @@
 - Fire Knight (chierit) — người chơi
 - Wind Hashashin (chierit) — máy
 
+## Ground Monk — asset đã sẵn sàng, chờ tích hợp (Issue #12)
+
+Lead/Hào đã chốt Ground Monk là nhân vật tiếp theo lúc 18:25 ngày 2026-12-19 (Issue #12). [Asset/Docs] đã tải bản FREE `Elementals_ground_monk_FREE_v1.3.1.zip` từ https://chierit.itch.io/elementals-ground-monk ngày 2026-12-19 (CC BY 4.0, credit "chierit"; không tải/dùng bản FULL/Elemental Mode trả phí), kiểm chứng bằng file thật và đưa 152 frame PNG vào `assets.tar.gz.b64` dưới `assets/ground_monk/<anim>/00.png...` (archive: 383 → 535 PNG; frame giữ nguyên byte so với bản FREE, chỉ đổi tên thư mục/file theo quy ước repo: `j_up`→`jump_up`, `j_down`→`jump_down`, `1_atk`→`attack1`, `2_atk`→`attack2`, `3_atk`→`attack3`, `sp_atk`→`special`, `air_atk`→`air_attack`, `take_hit`→`hurt`; giữ thêm `meditate`).
+
+Số đo file thật (2026-12-19):
+
+- Cả 152 frame cùng canvas **288x128**, khớp Fire Knight/Wind Hashashin. Số frame: idle 6, run 8, jump_up 3, jump_down 3, roll 6, attack1 6, attack2 12, attack3 23, special 25, air_attack 7, defend 13, hurt 6, death 18, meditate 16.
+- Bbox alpha idle Ground Monk: x 133–157, y 86–120 (cao 34–35px tuỳ frame, chân ở y=120). So sánh cùng cách đo: Fire Knight idle bbox y 83–126 (cao 44px), Wind Hashashin y 90–126 (cao 37px).
+- Lưu ý cho Dev-Gameplay khi tích hợp: thân idle Ground Monk thấp hơn Fire Knight (tỉ lệ 44/34,5 ≈ 1,28 nếu muốn cân preview như Wind) và chân cao hơn đáy canvas 6px so với Fire/Wind, nên cần offset riêng cho sprite/preview để chân chạm đất; [Asset/Docs] không sửa pixel gốc.
+- Chưa tích hợp vào màn hình chọn nhân vật/gameplay trong lát này; Dev-Gameplay làm bước tiếp theo, QA kiểm thử độc lập sau đó.
+
 ## Kiểm chứng license ứng viên
 
 [Asset/Docs] kiểm tra trực tiếp trang nguồn của từng ứng viên ngày **2026-12-19**. Mục này chỉ là đề xuất tài liệu: chưa tải asset vào repo và chưa thêm nhân vật khi Lead chưa chốt. Chỗ nào trang nguồn không ghi rõ thì ghi **chưa xác minh**, không suy đoán.
@@ -60,12 +71,12 @@ Cả hai có sprite/canvas nhỏ hơn hẳn chuẩn nhân vật Elementals đang
 - Tuy nhiên, phần văn bản trang nguồn đã đọc **không có mục license chuẩn** và **không liệt kê danh sách animation**, nên license chuẩn và bộ animation đầy đủ là **chưa xác minh**. Bình luận trên trang cho thấy asset thiếu jump; cũng có ý kiến trong bình luận về nguồn gốc thiết kế (reskin) — ý kiến này **chưa xác minh**, nhưng cần kiểm tra kỹ trước khi phát hành thương mại.
 - Không đề xuất làm nhân vật tiếp theo vì chưa đủ bằng chứng license/animation và rủi ro nguồn gốc thiết kế chưa rõ.
 
-## Đề xuất nhân vật tiếp theo: Ground Monk (chierit)
+## Đề xuất nhân vật tiếp theo: Ground Monk (chierit) — Lead đã chốt (Issue #12)
 
-[Asset/Docs] đề xuất **Ground Monk** là nhân vật tiếp theo nên thêm, chờ Lead chốt trước khi tải asset/tích hợp:
+[Asset/Docs] đề xuất **Ground Monk** là nhân vật tiếp theo nên thêm; Lead/Hào đã chốt ngày 2026-12-19 và asset FREE đã được kiểm chứng/đưa vào repo (xem mục Ground Monk ở trên). Căn cứ đề xuất ban đầu:
 
 1. **Đủ bộ animation FREE** đúng tiêu chí: idle/run/jump/roll/attack1-3/special/defend/hurt/death, cộng thêm air_atk và meditate.
-2. **Cùng series Elementals của chierit** với Fire Knight/Wind Hashashin nên cùng phong cách pixel chi tiết. Trang nguồn Ground Monk không ghi canvas/pixel height, nên tỉ lệ chính xác là **chưa xác minh bằng file thật**; khi Lead chốt, bước đầu tiên của lát tích hợp phải là đo canvas và bbox idle so với Fire Knight/Wind Hashashin trước khi cân bằng gameplay.
+2. **Cùng series Elementals của chierit** với Fire Knight/Wind Hashashin nên cùng phong cách pixel chi tiết. Trang nguồn Ground Monk không ghi canvas/pixel height; [Asset/Docs] đã đo bằng file thật ngày 2026-12-19: canvas 288x128 khớp Fire Knight/Wind Hashashin, bbox idle cao 34–35px, chân ở y=120 (chi tiết ở mục Ground Monk ở trên).
 3. **License rõ ràng nhất trong các ứng viên**: CC BY 4.0 ghi trực tiếp trên trang nguồn, dùng thương mại được, chỉ cần credit "chierit", không bán lại; chỉ dùng bản FREE, không dùng Elemental Mode trả phí.
 4. **Ít cơ chế phụ phải thêm nhất** trong nhóm đủ bộ: Metal Bladekeeper kéo theo projectile/trap, Leaf Ranger kéo theo projectile/beam tầm xa; Ground Monk là cận chiến, khớp khung điều khiển hiện tại. Crystal Mauler là lựa chọn dự phòng thứ hai (12 animation FREE đủ bộ, cùng series).
 
