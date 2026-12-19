@@ -319,6 +319,23 @@ func _start_match(index: int) -> void:
 	prev_keys[KEY_C] = Input.is_key_pressed(KEY_C)
 	_reset_match()
 
+# Trong bản export (Android/PCK), PNG gốc không nằm trong gói: thư mục chỉ
+# còn file remap "<tên>.png.import" trỏ tới .ctex đã import, nên lọc đúng
+# ".png" sẽ cho 0 frame và VFX trống. Chuẩn hoá cả hai dạng về tên .png
+# (load() tự remap) và khử trùng khi chạy từ source, nơi cả .png lẫn
+# .png.import cùng tồn tại. _load_frames() không dùng helper này: phần đó
+# đã load theo số thứ tự qua ResourceLoader từ PR #18.
+func _png_files_in(dir_path: String) -> Array[String]:
+	var files: Array[String] = []
+	var dir := DirAccess.open(dir_path)
+	if dir:
+		for f in dir.get_files():
+			var file_name := f.trim_suffix(".import")
+			if file_name.ends_with(".png") and not files.has(file_name):
+				files.append(file_name)
+	files.sort()
+	return files
+
 func _load_frames(char_id: String) -> SpriteFrames:
 	var frames := SpriteFrames.new()
 	frames.remove_animation("default")
@@ -754,13 +771,7 @@ func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> void:
 	frames.remove_animation("default")
 	frames.add_animation("play")
 	frames.set_animation_loop("play", false)
-	var dir := DirAccess.open("res://assets/vfx/" + effect)
-	var files: Array[String] = []
-	if dir:
-		for f in dir.get_files():
-			if f.ends_with(".png"):
-				files.append(f)
-	files.sort()
+	var files := _png_files_in("res://assets/vfx/" + effect)
 	for f in files:
 		frames.add_frame("play", load("res://assets/vfx/%s/%s" % [effect, f]))
 	if files.is_empty():
