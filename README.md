@@ -1,6 +1,6 @@
 # Elementals Fighting Prototype
 
-Bản chơi thử game đối kháng 2D bằng Godot 4.3: **Fire Knight** (người chơi) đấu **Wind Hashashin** (máy), hướng tới điện thoại và PC.
+Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight** hoặc **Wind Hashashin**, CPU điều khiển nhân vật còn lại, hướng tới điện thoại và PC.
 
 ## Chạy source
 
@@ -14,18 +14,27 @@ Sau đó mở `project.godot` bằng Godot 4.3+ và chạy scene chính. Godot s
 
 ## Điều khiển
 
+Màn hình chọn nhân vật (hiển thị khi mở game):
+
+- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight và Wind Hashashin
+- Enter hoặc J: xác nhận và vào trận (CPU là nhân vật còn lại)
+- Chuột/cảm ứng: chạm/click vào thẻ nhân vật để chọn và vào trận ngay
+
+Trong trận:
+
 - A/D hoặc ←/→: di chuyển
 - W / Space: nhảy
 - S / ↓: đỡ (giảm sát thương)
 - Shift: lăn (miễn nhiễm trong lúc lăn)
 - J / K / L: Attack 1 / 2 / 3
 - U: tuyệt chiêu (cần 50 nộ)
-- R: đấu lại
-- Điện thoại/web cảm ứng: nút trên màn hình
+- R: đấu lại (giữ nguyên nhân vật đã chọn)
+- Esc hoặc C: về màn hình chọn nhân vật
+- Điện thoại/web cảm ứng: nút trên màn hình (nút CHỌN NV để về màn hình chọn nhân vật)
 
 ## Tính năng MVP
 
-Sân rừng phẳng, 2 nhân vật, AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu.
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật còn lại), sân rừng phẳng, 2 nhân vật, AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu.
 
 ## Export
 

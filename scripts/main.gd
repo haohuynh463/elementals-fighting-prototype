@@ -6,13 +6,39 @@ const GRAVITY := 2100.0
 
 var touch := {}
 var touch_pressed := {}
+var prev_keys := {}
 var player: Dictionary
 var cpu: Dictionary
 var game_over := false
 var result_label: Label
 var timer_label: Label
+var player_name_label: Label
+var background_title: Label
+var cpu_name_label: Label
 var match_time := 99.0
 var bars := {}
+var mode := "select"
+var selected_index := 0
+var hud_nodes: Array = []
+var touch_layer: CanvasLayer
+var select_layer: CanvasLayer
+var select_cards: Array = []
+var select_previews: Array = []
+var select_markers: Array = []
+
+# Nhân vật người chơi chọn được; CPU luôn điều khiển nhân vật còn lại.
+var characters := [
+	{
+		"name": "Fire Knight", "id": "fire_knight",
+		"desc": "Hiệp sĩ lửa — kiếm nặng,\nđòn chắc và bùng nổ.",
+		"accent": Color(1.0, 0.45, 0.2), "preview_offset": Vector2(14, -64)
+	},
+	{
+		"name": "Wind Hashashin", "id": "wind_hashashin",
+		"desc": "Sát thủ gió — nhanh nhẹn,\nluồn lách, ra đòn chớp nhoáng.",
+		"accent": Color(0.35, 0.9, 0.8), "preview_offset": Vector2(-5, -64)
+	}
+]
 
 const ANIM_DURATIONS := {
 	"idle": 1.0, "run": 0.65, "jump_up": 0.35, "jump_down": 0.35,
@@ -29,12 +55,16 @@ const ATTACKS := {
 
 func _ready() -> void:
 	_build_background()
-	player = _make_fighter("Fire Knight", "fire_knight", Vector2(360, GROUND_Y), 1, true)
-	cpu = _make_fighter("Wind Hashashin", "wind_hashashin", Vector2(920, GROUND_Y), -1, false)
 	_build_hud()
 	_build_touch_controls()
-	_reset_match()
-	if "--screenshot" in OS.get_cmdline_user_args():
+	_build_select_screen()
+	_show_select()
+	var args := OS.get_cmdline_user_args()
+	# --screenshot: chụp màn hình chọn nhân vật.
+	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
+	if "--screenshot-fight" in args:
+		_start_match(1)
+	if "--screenshot" in args or "--screenshot-fight" in args:
 		await get_tree().create_timer(1.2).timeout
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(OS.get_user_data_dir() + "/screenshot.png")
@@ -63,8 +93,8 @@ func _build_background() -> void:
 	_add_poly([Vector2(0,GROUND_Y), Vector2(VIEW_W,GROUND_Y), Vector2(VIEW_W,GROUND_Y+10), Vector2(0,GROUND_Y+10)], Color(0.35,0.5,0.28))
 	for x in range(80, 1280, 160):
 		_add_poly([Vector2(x,GROUND_Y+42), Vector2(x+90,GROUND_Y+42), Vector2(x+70,GROUND_Y+58), Vector2(x+20,GROUND_Y+58)], Color(0.2,0.24,0.17))
-	var title := _make_label("ELEMENTALS", 30, Vector2(0, 18), Vector2(VIEW_W, 42), HORIZONTAL_ALIGNMENT_CENTER)
-	title.add_theme_color_override("font_color", Color(1,0.85,0.55))
+	background_title = _make_label("ELEMENTALS", 30, Vector2(0, 18), Vector2(VIEW_W, 42), HORIZONTAL_ALIGNMENT_CENTER)
+	background_title.add_theme_color_override("font_color", Color(1,0.85,0.55))
 
 func _add_poly(points: Array, color: Color) -> void:
 	var p := Polygon2D.new()
@@ -72,18 +102,152 @@ func _add_poly(points: Array, color: Color) -> void:
 	p.color = color
 	add_child(p)
 
-func _make_label(text: String, size: int, pos: Vector2, label_size: Vector2, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+func _make_label(text: String, size: int, pos: Vector2, label_size: Vector2, align := HORIZONTAL_ALIGNMENT_LEFT, parent: Node = null) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.position = pos
 	l.size = label_size
 	l.horizontal_alignment = align
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_shadow_color", Color(0,0,0,0.8))
 	l.add_theme_constant_override("shadow_offset_x", 2)
 	l.add_theme_constant_override("shadow_offset_y", 2)
-	add_child(l)
+	if parent != null:
+		parent.add_child(l)
+	else:
+		add_child(l)
 	return l
+
+func _card_style(accent: Color, selected: bool) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.22, 0.92) if selected else Color(0.04, 0.07, 0.11, 0.88)
+	style.border_color = accent if selected else Color(0.45, 0.5, 0.55)
+	var border := 6 if selected else 2
+	style.border_width_left = border
+	style.border_width_right = border
+	style.border_width_top = border
+	style.border_width_bottom = border
+	style.corner_radius_top_left = 18
+	style.corner_radius_top_right = 18
+	style.corner_radius_bottom_left = 18
+	style.corner_radius_bottom_right = 18
+	return style
+
+func _build_select_screen() -> void:
+	select_layer = CanvasLayer.new()
+	select_layer.layer = 5
+	add_child(select_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.04, 0.08, 0.55)
+	dim.size = Vector2(VIEW_W, 720)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	select_layer.add_child(dim)
+	var title := _make_label("CHỌN NHÂN VẬT", 54, Vector2(0, 42), Vector2(VIEW_W, 70), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+	title.add_theme_color_override("font_color", Color(1, 0.85, 0.55))
+	_make_label("Người chơi chọn 1 nhân vật — CPU điều khiển nhân vật còn lại", 22, Vector2(0, 116), Vector2(VIEW_W, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+	for i in range(characters.size()):
+		var idx := i
+		var c: Dictionary = characters[i]
+		var card_x := 160.0 + float(i) * 520.0
+		var card := Button.new()
+		card.position = Vector2(card_x, 160)
+		card.size = Vector2(440, 400)
+		card.focus_mode = Control.FOCUS_NONE
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		# Chạm/click vào thẻ là chọn nhân vật đó và vào trận ngay.
+		card.pressed.connect(func() -> void:
+			_start_match(idx)
+		)
+		card.mouse_entered.connect(func() -> void:
+			if mode == "select" and selected_index != idx:
+				selected_index = idx
+				_refresh_select()
+		)
+		select_layer.add_child(card)
+		select_cards.append(card)
+		var marker := _make_label("", 22, Vector2(card_x, 176), Vector2(440, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		select_markers.append(marker)
+		# Preview idle dùng chính asset/animation trong trận, không vẽ asset mới.
+		var preview := AnimatedSprite2D.new()
+		preview.sprite_frames = _load_frames(c.id)
+		preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		preview.offset = c.preview_offset
+		preview.position = Vector2(card_x + 220.0, 424)
+		preview.flip_h = i == 1
+		select_layer.add_child(preview)
+		select_previews.append(preview)
+		var name_label := _make_label(String(c.name).to_upper(), 34, Vector2(card_x, 434), Vector2(440, 44), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		name_label.add_theme_color_override("font_color", c.accent)
+		_make_label(c.desc, 20, Vector2(card_x + 20.0, 482), Vector2(400, 60), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+	_make_label("A/D hoặc ←/→: chọn  •  Enter/J: vào trận  •  Chuột/cảm ứng: chạm vào nhân vật", 22, Vector2(0, 592), Vector2(VIEW_W, 34), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+	_make_label("Trong trận: R đấu lại (giữ lựa chọn)  •  Esc/C hoặc nút CHỌN NV: về màn hình chọn nhân vật", 19, Vector2(0, 632), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+
+func _refresh_select() -> void:
+	for i in range(characters.size()):
+		var c: Dictionary = characters[i]
+		var selected := i == selected_index
+		var style := _card_style(c.accent, selected)
+		var card: Button = select_cards[i]
+		card.add_theme_stylebox_override("normal", style)
+		card.add_theme_stylebox_override("hover", style)
+		card.add_theme_stylebox_override("pressed", style)
+		card.add_theme_stylebox_override("focus", style)
+		var marker: Label = select_markers[i]
+		marker.text = "— NGƯỜI CHƠI —" if selected else "CPU"
+		marker.add_theme_color_override("font_color", c.accent if selected else Color(0.75, 0.8, 0.85))
+		var preview: AnimatedSprite2D = select_previews[i]
+		var sc := 4.25 if selected else 3.8
+		preview.scale = Vector2(sc, sc)
+		preview.modulate = Color.WHITE if selected else Color(0.72, 0.72, 0.78)
+		if preview.animation != "idle" or not preview.is_playing():
+			preview.play("idle")
+
+func _free_fighters() -> void:
+	for f in [player, cpu]:
+		if not f.is_empty() and is_instance_valid(f.root):
+			f.root.queue_free()
+	player = {}
+	cpu = {}
+
+func _show_select() -> void:
+	mode = "select"
+	_free_fighters()
+	for n in hud_nodes:
+		n.visible = false
+	touch_layer.visible = false
+	background_title.visible = false
+	select_layer.visible = true
+	touch.clear()
+	touch_pressed.clear()
+	_refresh_select()
+
+func _start_match(index: int) -> void:
+	selected_index = clampi(index, 0, characters.size() - 1)
+	var p: Dictionary = characters[selected_index]
+	var c: Dictionary = characters[1 - selected_index]
+	_free_fighters()
+	player = _make_fighter(p.name, p.id, Vector2(360, GROUND_Y), 1, true)
+	cpu = _make_fighter(c.name, c.id, Vector2(920, GROUND_Y), -1, false)
+	player_name_label.text = String(p.name).to_upper()
+	cpu_name_label.text = String(c.name).to_upper()
+	mode = "fight"
+	background_title.visible = true
+	select_layer.visible = false
+	for n in hud_nodes:
+		n.visible = true
+	touch_layer.visible = true
+	# Phím xác nhận (J) còn đang giữ không được kích hoạt đòn đánh đầu trận.
+	touch["key_jump"] = Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_SPACE)
+	touch["key_roll"] = Input.is_key_pressed(KEY_SHIFT)
+	touch["key_attack1"] = Input.is_key_pressed(KEY_J)
+	touch["key_attack2"] = Input.is_key_pressed(KEY_K)
+	touch["key_attack3"] = Input.is_key_pressed(KEY_L)
+	touch["key_special"] = Input.is_key_pressed(KEY_U)
+	prev_keys[KEY_R] = Input.is_key_pressed(KEY_R)
+	prev_keys[KEY_ESCAPE] = Input.is_key_pressed(KEY_ESCAPE)
+	prev_keys[KEY_C] = Input.is_key_pressed(KEY_C)
+	_reset_match()
 
 func _load_frames(char_id: String) -> SpriteFrames:
 	var frames := SpriteFrames.new()
@@ -133,17 +297,19 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 	}
 
 func _build_hud() -> void:
+	var hud_start := get_child_count()
 	bars["player_health"] = _make_bar(Vector2(55, 72), Color(0.95,0.25,0.18), false)
 	bars["cpu_health"] = _make_bar(Vector2(745, 72), Color(0.25,0.85,0.75), true)
 	bars["player_energy"] = _make_bar(Vector2(55, 112), Color(1,0.72,0.2), false, 14.0)
 	bars["cpu_energy"] = _make_bar(Vector2(745, 112), Color(0.45,0.75,1), true, 14.0)
 	
-	_make_label("FIRE KNIGHT", 24, Vector2(58, 40), Vector2(420, 34))
-	_make_label("WIND HASHASHIN", 24, Vector2(802, 40), Vector2(420, 34), HORIZONTAL_ALIGNMENT_RIGHT)
+	player_name_label = _make_label("FIRE KNIGHT", 24, Vector2(58, 40), Vector2(420, 34))
+	cpu_name_label = _make_label("WIND HASHASHIN", 24, Vector2(802, 40), Vector2(420, 34), HORIZONTAL_ALIGNMENT_RIGHT)
 	timer_label = _make_label("99", 42, Vector2(590, 48), Vector2(100, 55), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label = _make_label("", 64, Vector2(140, 255), Vector2(1000, 90), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
-	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J/K/L đánh 1/2/3 • U tuyệt chiêu • R đấu lại", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
+	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J/K/L đánh 1/2/3 • U tuyệt chiêu • R đấu lại • Esc/C chọn nhân vật", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
+	hud_nodes = get_children().slice(hud_start)
 
 func _make_bar(pos: Vector2, color: Color, reverse: bool, height := 24.0) -> ProgressBar:
 	var bg := TextureRect.new()
@@ -176,7 +342,8 @@ func _make_bar(pos: Vector2, color: Color, reverse: bool, height := 24.0) -> Pro
 	return bar
 
 func _build_touch_controls() -> void:
-	var layer := CanvasLayer.new()
+	touch_layer = CanvasLayer.new()
+	var layer := touch_layer
 	add_child(layer)
 	var defs := [
 		["left", "◀", Vector2(24, 548)], ["right", "▶", Vector2(118, 548)],
@@ -184,13 +351,14 @@ func _build_touch_controls() -> void:
 		["roll", "LĂN", Vector2(118, 622)],
 		["attack1", "ĐÁNH 1", Vector2(812, 548)], ["attack2", "ĐÁNH 2", Vector2(918, 548)],
 		["attack3", "ĐÁNH 3", Vector2(1024, 548)], ["special", "TUYỆT CHIÊU", Vector2(1090, 622)],
-		["restart", "ĐẤU LẠI", Vector2(812, 622)]
+		["restart", "ĐẤU LẠI", Vector2(812, 622)], ["select", "CHỌN NV", Vector2(581, 622)]
 	]
 	for d in defs:
 		var b := Button.new()
 		b.text = d[1]
 		b.position = d[2]
-		b.size = Vector2(150 if d[0] == "special" else 88, 58)
+		b.size = Vector2(150 if d[0] == "special" else 118 if d[0] == "select" else 88, 58)
+		b.focus_mode = Control.FOCUS_NONE
 		b.modulate = Color(1,1,1,0.78)
 		b.add_theme_font_size_override("font_size", 17)
 		var action: String = d[0]
@@ -207,6 +375,7 @@ func _reset_match() -> void:
 	game_over = false
 	match_time = 99.0
 	result_label.text = ""
+	result_label.add_theme_font_size_override("font_size", 64)
 	for f in [player, cpu]:
 		f.health = 100.0
 		f.energy = 35.0
@@ -223,8 +392,44 @@ func _reset_match() -> void:
 	_play(cpu, "idle")
 	_update_hud()
 
+func _key_just_pressed(keycode: int) -> bool:
+	var now := Input.is_key_pressed(keycode)
+	var was: bool = prev_keys.get(keycode, false)
+	prev_keys[keycode] = now
+	return now and not was
+
+func _process_select() -> void:
+	# Đọc hết các phím trước khi xét điều kiện để trạng thái edge không bị cũ.
+	var left := _key_just_pressed(KEY_A)
+	var arrow_left := _key_just_pressed(KEY_LEFT)
+	var right := _key_just_pressed(KEY_D)
+	var arrow_right := _key_just_pressed(KEY_RIGHT)
+	var enter := _key_just_pressed(KEY_ENTER)
+	var kp_enter := _key_just_pressed(KEY_KP_ENTER)
+	var confirm_j := _key_just_pressed(KEY_J)
+	var next_index := selected_index
+	if left or arrow_left:
+		next_index = maxi(0, selected_index - 1)
+	if right or arrow_right:
+		next_index = mini(characters.size() - 1, selected_index + 1)
+	if next_index != selected_index:
+		selected_index = next_index
+		_refresh_select()
+	if enter or kp_enter or confirm_j:
+		_start_match(selected_index)
+
 func _process(delta: float) -> void:
-	if Input.is_key_pressed(KEY_R) or touch_pressed.get("restart", false):
+	if mode == "select":
+		_process_select()
+		touch_pressed.clear()
+		return
+	var esc := _key_just_pressed(KEY_ESCAPE)
+	var c_key := _key_just_pressed(KEY_C)
+	if esc or c_key or touch_pressed.get("select", false):
+		_show_select()
+		touch_pressed.clear()
+		return
+	if _key_just_pressed(KEY_R) or touch_pressed.get("restart", false):
 		_reset_match()
 	if not game_over:
 		match_time = maxf(0.0, match_time - delta)
@@ -429,8 +634,8 @@ func _finish(winner: Dictionary) -> void:
 	if game_over:
 		return
 	game_over = true
-	result_label.text = winner.name.to_upper() + " THẮNG!\nNhấn R hoặc ĐẤU LẠI"
-	result_label.add_theme_font_size_override("font_size", 52)
+	result_label.text = winner.name.to_upper() + " THẮNG!\nR: đấu lại • Esc/C: chọn nhân vật"
+	result_label.add_theme_font_size_override("font_size", 48)
 
 func _set_state(f: Dictionary, state: String, duration: float) -> void:
 	f.state = state
@@ -455,6 +660,8 @@ func _update_animation_only(f: Dictionary, delta: float) -> void:
 	_sync_fighter(f)
 
 func _update_hud() -> void:
+	if player.is_empty() or cpu.is_empty():
+		return
 	bars.player_health.value = player.health
 	bars.cpu_health.value = cpu.health
 	bars.player_energy.value = player.energy
