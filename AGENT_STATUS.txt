@@ -1,8 +1,9 @@
-seq=1
-updated=2026-12-20T03:06+07
+seq=2
+updated=2026-12-20T03:07+07
 gameplay=ready#24
 presentation=ready#24
 platform=ready#24
 qa=ready#24,25
 content=ready#24
 lead=idle
+legend: g=gameplay p=presentation t=platform q=qa c=content l=lead; 0=idle; numbers=ready Issue numbers
