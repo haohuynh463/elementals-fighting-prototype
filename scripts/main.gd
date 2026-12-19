@@ -40,18 +40,45 @@ var characters := [
 	}
 ]
 
-const ANIM_DURATIONS := {
-	"idle": 1.0, "run": 0.65, "jump_up": 0.35, "jump_down": 0.35,
-	"roll": 0.45, "attack1": 0.55, "attack2": 0.8, "attack3": 1.05,
-	"special": 1.15, "air_attack": 0.55, "defend": 0.6, "hurt": 0.35, "death": 1.4
+# Bảng thông số riêng cho từng nhân vật (Issue #3). Giá trị khởi đầu của cả
+# hai nhân vật giữ nguyên baseline dùng chung trước đây; lát này chỉ tách
+# bảng để các lát cân bằng sau chỉnh từng nhân vật độc lập.
+const CHARACTER_STATS := {
+	"fire_knight": {
+		"anim_durations": {
+			"idle": 1.0, "run": 0.65, "jump_up": 0.35, "jump_down": 0.35,
+			"roll": 0.45, "attack1": 0.55, "attack2": 0.8, "attack3": 1.05,
+			"special": 1.15, "air_attack": 0.55, "defend": 0.6, "hurt": 0.35, "death": 1.4
+		},
+		"attacks": {
+			"attack1": {"damage": 7.0, "range": 150.0, "energy": 12.0, "hit_at": 0.45},
+			"attack2": {"damage": 11.0, "range": 175.0, "energy": 16.0, "hit_at": 0.5},
+			"attack3": {"damage": 16.0, "range": 205.0, "energy": 20.0, "hit_at": 0.55},
+			"air_attack": {"damage": 9.0, "range": 165.0, "energy": 12.0, "hit_at": 0.45},
+			"special": {"damage": 24.0, "range": 280.0, "energy": 0.0, "hit_at": 0.6}
+		}
+	},
+	"wind_hashashin": {
+		"anim_durations": {
+			"idle": 1.0, "run": 0.65, "jump_up": 0.35, "jump_down": 0.35,
+			"roll": 0.45, "attack1": 0.55, "attack2": 0.8, "attack3": 1.05,
+			"special": 1.15, "air_attack": 0.55, "defend": 0.6, "hurt": 0.35, "death": 1.4
+		},
+		"attacks": {
+			"attack1": {"damage": 7.0, "range": 150.0, "energy": 12.0, "hit_at": 0.45},
+			"attack2": {"damage": 11.0, "range": 175.0, "energy": 16.0, "hit_at": 0.5},
+			"attack3": {"damage": 16.0, "range": 205.0, "energy": 20.0, "hit_at": 0.55},
+			"air_attack": {"damage": 9.0, "range": 165.0, "energy": 12.0, "hit_at": 0.45},
+			"special": {"damage": 24.0, "range": 280.0, "energy": 0.0, "hit_at": 0.6}
+		}
+	}
 }
-const ATTACKS := {
-	"attack1": {"damage": 7.0, "range": 150.0, "energy": 12.0, "hit_at": 0.45},
-	"attack2": {"damage": 11.0, "range": 175.0, "energy": 16.0, "hit_at": 0.5},
-	"attack3": {"damage": 16.0, "range": 205.0, "energy": 20.0, "hit_at": 0.55},
-	"air_attack": {"damage": 9.0, "range": 165.0, "energy": 12.0, "hit_at": 0.45},
-	"special": {"damage": 24.0, "range": 280.0, "energy": 0.0, "hit_at": 0.6}
-}
+
+func _anim_durations(char_id: String) -> Dictionary:
+	return CHARACTER_STATS[char_id]["anim_durations"]
+
+func _attacks(char_id: String) -> Dictionary:
+	return CHARACTER_STATS[char_id]["attacks"]
 
 func _ready() -> void:
 	_build_background()
@@ -252,7 +279,8 @@ func _start_match(index: int) -> void:
 func _load_frames(char_id: String) -> SpriteFrames:
 	var frames := SpriteFrames.new()
 	frames.remove_animation("default")
-	for anim in ANIM_DURATIONS.keys():
+	var durations := _anim_durations(char_id)
+	for anim in durations.keys():
 		frames.add_animation(anim)
 		frames.set_animation_loop(anim, anim in ["idle", "run", "defend"])
 		var dir_path := "res://assets/%s/%s" % [char_id, anim]
@@ -266,7 +294,7 @@ func _load_frames(char_id: String) -> SpriteFrames:
 		for f in files:
 			frames.add_frame(anim, load(dir_path + "/" + f))
 		if files.size() > 0:
-			frames.set_animation_speed(anim, float(files.size()) / float(ANIM_DURATIONS[anim]))
+			frames.set_animation_speed(anim, float(files.size()) / float(durations[anim]))
 	return frames
 
 func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool) -> Dictionary:
@@ -508,14 +536,14 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 				want_attack = "attack2"
 			_start_attack(f, "air_attack" if not on_ground and want_attack != "special" else want_attack)
 		elif want_roll and on_ground:
-			_set_state(f, "roll", ANIM_DURATIONS.roll)
+			_set_state(f, "roll", _anim_durations(f.id).roll)
 			f.vel.x = float(f.facing) * 520.0
 		elif want_defend and on_ground:
 			_set_state(f, "defend", 0.18)
 			f.vel.x = 0.0
 		elif want_jump and on_ground:
 			f.vel.y = -880.0
-			_set_state(f, "jump_up", ANIM_DURATIONS.jump_up)
+			_set_state(f, "jump_up", _anim_durations(f.id).jump_up)
 		else:
 			if on_ground:
 				f.vel.x = float(move) * 330.0
@@ -525,8 +553,9 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 			else:
 				f.vel.x = move_toward(f.vel.x, float(move) * 300.0, 900.0 * delta)
 	# Attack movement and hit moment.
-	if f.state in ATTACKS:
-		var spec: Dictionary = ATTACKS[f.state]
+	var attacks := _attacks(f.id)
+	if f.state in attacks:
+		var spec: Dictionary = attacks[f.state]
 		if f.state == "special":
 			f.vel.x = float(f.facing) * 260.0
 		elif f.pos.y >= GROUND_Y - 0.5:
@@ -581,7 +610,7 @@ func _ai_decide(f: Dictionary, foe: Dictionary, delta: float) -> Dictionary:
 				out.roll = true
 		else:
 			f.ai_move = 0
-			if foe.state in ATTACKS and roll < 0.42:
+			if foe.state in _attacks(foe.id) and roll < 0.42:
 				out.defend = true
 			elif roll < 0.48:
 				out.attack = "attack1"
@@ -594,7 +623,7 @@ func _ai_decide(f: Dictionary, foe: Dictionary, delta: float) -> Dictionary:
 			else:
 				f.ai_move = -toward
 	out.move = f.ai_move
-	if dist <= 150.0 and foe.state in ATTACKS and randf() < 0.025:
+	if dist <= 150.0 and foe.state in _attacks(foe.id) and randf() < 0.025:
 		out.defend = true
 		out.attack = ""
 	return out
@@ -602,7 +631,7 @@ func _ai_decide(f: Dictionary, foe: Dictionary, delta: float) -> Dictionary:
 func _start_attack(f: Dictionary, attack: String) -> void:
 	if attack == "special":
 		f.energy = maxf(0.0, f.energy - 50.0)
-	_set_state(f, attack, ANIM_DURATIONS[attack])
+	_set_state(f, attack, _anim_durations(f.id)[attack])
 	f.hit_done = false
 
 func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> void:
@@ -625,10 +654,10 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	defender.vel.x = float(attacker.facing) * (180.0 if blocked else 330.0)
 	if defender.health <= 0.0:
 		defender.dead = true
-		_set_state(defender, "death", ANIM_DURATIONS.death)
+		_set_state(defender, "death", _anim_durations(defender.id).death)
 		_finish(attacker)
 	elif not blocked:
-		_set_state(defender, "hurt", ANIM_DURATIONS.hurt)
+		_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
 
 func _finish(winner: Dictionary) -> void:
 	if game_over:
