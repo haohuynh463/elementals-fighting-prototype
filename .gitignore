@@ -1,0 +1,29 @@
+# Godot generated files
+.godot/
+*.import
+
+# Builds and exports
+build/
+exports/
+*.apk
+*.aab
+*.exe
+*.x86_64
+*.pck
+*.zip
+
+# Secrets and local signing material
+.env
+.env.*
+*.keystore
+*.jks
+*.pem
+*.key
+credentials*
+*secret*
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
