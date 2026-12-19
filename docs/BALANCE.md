@@ -1,0 +1,83 @@
+# Cân bằng nhân vật và AI máy — baseline (Issue #3)
+
+Tài liệu này ghi lại baseline thông số đòn đánh hiện tại, lấy trực tiếp từ hai
+hằng số `ATTACKS` và `ANIM_DURATIONS` trong `scripts/main.gd` bằng tool
+`tools/balance_report.py`. Đây là số liệu tĩnh để đối chiếu khi chỉnh cân bằng
+sau này, chưa phải kết luận cân bằng cuối cùng.
+
+## Cách chạy
+
+Từ gốc repo:
+
+```sh
+python3 tools/balance_report.py
+```
+
+Tool chỉ dùng thư viện chuẩn của Python, parse hai hằng số bằng regex và đếm
+ngoặc (không `eval`/`exec` file GDScript) rồi in bảng Markdown ra stdout.
+Muốn chỉ định file nguồn khác:
+
+```sh
+python3 tools/balance_report.py --source scripts/main.gd
+```
+
+Sau khi sửa thông số trong `scripts/main.gd`, chạy lại tool và cập nhật phần
+bảng dưới đây bằng output mới; không sửa tay các con số trong bảng.
+
+## Baseline hiện tại
+
+Output thật của `python3 tools/balance_report.py` tại thời điểm lập tài liệu:
+
+<!-- balance_report:begin -->
+| Đòn | Sát thương | Tầm (px) | Năng lượng (`energy`) | Thời điểm chạm | Thời lượng (s) | DPS lý thuyết |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `attack1` | 7 | 150 | 12 | 0.248s (0.45 × thời lượng) | 0.55 | 12.73 |
+| `attack2` | 11 | 175 | 16 | 0.400s (0.5 × thời lượng) | 0.8 | 13.75 |
+| `attack3` | 16 | 205 | 20 | 0.578s (0.55 × thời lượng) | 1.05 | 15.24 |
+| `air_attack` | 9 | 165 | 12 | 0.248s (0.45 × thời lượng) | 0.55 | 16.36 |
+| `special` | 24 | 280 | 0 | 0.690s (0.6 × thời lượng) | 1.15 | 20.87 |
+
+- DPS lý thuyết = sát thương / thời lượng animation, giả định đòn nào cũng trúng và lặp lại ngay khi hết animation; chưa tính trượt, đỡ đòn, hồi chiêu hay khoảng nghỉ giữa các đòn.
+- Cột năng lượng là giá trị thô của trường `energy` trong `ATTACKS`; báo cáo này chưa tính chi phí kích hoạt, tốc độ hồi năng lượng hay năng lượng nhận khi bị đánh.
+- Nhận xét: hiện chỉ có một bảng `ATTACKS` và một bảng `ANIM_DURATIONS` dùng chung, không có bảng thông số riêng theo nhân vật trong hai hằng số này. Nghĩa là Fire Knight và Wind Hashashin đang dùng chung sát thương, tầm, năng lượng, thời điểm chạm và thời lượng cho từng đòn; khác biệt cân bằng giữa hai nhân vật (nếu có) chưa nằm ở các thông số này.
+<!-- balance_report:end -->
+
+Đọc nhanh baseline:
+
+- Đòn càng nặng càng chạm muộn và thời lượng càng dài (`attack1` chạm ở
+  0.248s, `special` ở 0.690s), đổi lại sát thương, tầm và DPS lý thuyết cao hơn.
+- `air_attack` có DPS lý thuyết cao thứ hai (16.36) dù sát thương chỉ 9, vì
+  thời lượng ngắn (0.55s) — cần để mắt khi playtest xem đòn trên không có bị
+  lạm dụng hay không.
+- `special` có DPS lý thuyết cao nhất (20.87) và tầm xa nhất (280px), nhưng
+  chạm muộn nhất; cột `energy` của nó bằng 0 trong `ATTACKS`, nên bảng này
+  một mình không nói được tần suất dùng `special` thực tế.
+
+## Giới hạn của baseline này
+
+- **Chưa đo AI máy:** chưa có số liệu về tần suất AI ra quyết định, cách AI
+  chọn đòn, tỉ lệ đòn trúng/trượt, hay sát thương AI gây/nhận theo thời gian.
+  Baseline này không kết luận AI mạnh hay yếu.
+- **Chưa playtest:** chưa có dữ liệu người chơi thật (tỉ lệ thắng, thời gian
+  hạ gục, đòn được dùng nhiều nhất, cảm giác điều khiển trên PC và cảm ứng).
+  DPS lý thuyết giả định trúng 100% nên luôn lạc quan hơn thực tế.
+- **Chưa tính các cơ chế ngoài hai hằng số:** đỡ đòn, trạng thái bị đánh,
+  lăn/nhảy né, chi phí kích hoạt và hồi năng lượng, máu tối đa và thời gian
+  trận. Muốn kết luận về vòng lặp năng lượng hay thời gian hạ gục phải đo
+  thêm các phần này.
+- **Hai nhân vật chưa khác nhau về thông số:** Fire Knight và Wind Hashashin
+  dùng chung một bảng `ATTACKS`/`ANIM_DURATIONS`, nên hiện chưa có cơ sở số
+  liệu để nói nhân vật nào mạnh hơn.
+
+## Bước tiếp theo
+
+1. QA chạy lại `python3 tools/balance_report.py` và đối chiếu output với bảng
+   baseline ở trên trên đúng commit được duyệt.
+2. Playtest có ghi chép: tỉ lệ thắng/thua, thời gian mỗi trận, tần suất dùng
+   từng đòn (đặc biệt `air_attack` và `special`), trên cả PC và cảm ứng.
+3. Đo AI máy bằng số liệu: số đòn AI tung ra theo phút, tỉ lệ trúng, sát
+   thương gây/nhận, thời gian phản ứng — trước khi chỉnh độ khó hay thông số.
+4. Nếu muốn hai nhân vật khác nhau về lối chơi, mở Issue riêng để tách bảng
+   thông số theo nhân vật; mỗi lần chỉ chỉnh một ít thông số, chạy lại tool
+   cập nhật baseline và playtest lại, tránh chỉnh nhiều thứ cùng lúc rồi không
+   biết thay đổi nào gây ra kết quả.
