@@ -116,6 +116,8 @@ func _ready() -> void:
 	_build_touch_controls()
 	_build_select_screen()
 	_show_select()
+	# Log marker cho CI/emulator: scene chính đã sẵn sàng (Issue #14).
+	print("[SYSTEM_READY]")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
