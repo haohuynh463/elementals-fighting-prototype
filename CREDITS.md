@@ -4,8 +4,33 @@
 - **Fire Knight** và **Wind Hashashin** — Elementals series by **chierit**
   - https://chierit.itch.io/elementals-fire-knight
   - https://chierit.itch.io/elementals-wind-hashashin
-  - License: CC BY 4.0. Dùng thương mại được, ghi credit "chierit". Không bán lại asset.
+  - License: CC BY 4.0. Được chỉnh sửa cho phù hợp game, dùng thương mại được, ghi credit "chierit" trong credits của game hoặc thêm link tới trang itch.io của tác giả. Không bán lại asset.
   - Chỉ dùng bản FREE; Elemental Mode trả phí không được dùng.
+  - [Asset/Docs] kiểm tra trực tiếp hai trang nguồn trên ngày 2026-12-19.
+
+## Ứng viên nhân vật (chưa tích hợp, chưa tải asset vào repo)
+
+Mục này ghi credit/license dự kiến để Lead quyết định; các asset dưới đây chưa được dùng trong game. Chi tiết kiểm chứng và đề xuất ở `ROSTER.md` (kiểm tra trực tiếp trang nguồn ngày 2026-12-19).
+
+- **Ground Monk, Water Priestess, Metal Bladekeeper, Crystal Mauler, Leaf Ranger** — Elementals series by **chierit** (bản FREE)
+  - https://chierit.itch.io/elementals-ground-monk
+  - https://chierit.itch.io/elementals-water-priestess
+  - https://chierit.itch.io/elementals-metal-bladekeeper
+  - https://chierit.itch.io/elementals-crystal-mauler
+  - https://chierit.itch.io/elementals-leaf-ranger
+  - License: CC BY 4.0. Được chỉnh sửa, dùng thương mại được, ghi credit "chierit" hoặc thêm link trang itch.io của tác giả. Không bán lại asset. Elemental Mode trả phí không được dùng.
+- **Lightning Ronin, Light Valkyrie, Shadow Stalker** — Elementals series by **chierit**
+  - https://chierit.itch.io/elementals-lightning-ronin
+  - https://chierit.itch.io/elementals-light-valkyrie
+  - https://chierit.itch.io/elementals-shadow-stalker
+  - Trang nguồn ghi điều khoản CC BY 4.0 như trên, nhưng bộ animation gốc có giá bán nên không dùng theo quy tắc không dùng asset trả phí của đội.
+- **Samurai** và **Knight** — by **Mattz Art** (tài khoản itch.io `xzany`)
+  - https://xzany.itch.io/samurai-2d-pixel-art
+  - https://xzany.itch.io/free-knight-2d-pixel-art
+  - Điều khoản trên trang nguồn: dùng được trong dự án cá nhân/thương mại, được chỉnh sửa, không bán lại/phân phối lại dưới dạng game asset, không biến thành NFT; credit không bắt buộc nhưng được trân trọng (đội sẽ ghi credit Mattz Art nếu dùng). Giá/trạng thái tải miễn phí chưa xác minh từ văn bản trang nguồn.
+- **NightBorne Warrior (Free)** — by **CreativeKind**
+  - https://creativekind.itch.io/nightborne-warrior
+  - Tác giả xác nhận trong bình luận trên trang nguồn: dùng được trong dự án free và thương mại, được chỉnh sửa. Trang nguồn đã đọc không có mục license chuẩn, nên license chuẩn chưa xác minh; ghi credit CreativeKind nếu dùng và kiểm tra kỹ nguồn gốc thiết kế trước khi phát hành thương mại.
 
 ## Nền rừng
 - **Legacy Fantasy – High Forest** by **Anokolisa**
