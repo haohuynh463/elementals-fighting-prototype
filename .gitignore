@@ -27,3 +27,8 @@ credentials*
 Thumbs.db
 .vscode/
 .idea/
+
+# Orchestrator local state
+orchestrator/state.db*
+orchestrator/handoffs/
+__pycache__/
