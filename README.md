@@ -1,10 +1,10 @@
 # Elementals Fighting Prototype
 
-Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight** hoặc **Wind Hashashin**, CPU điều khiển nhân vật còn lại, hướng tới điện thoại và PC.
+Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin** hoặc **Ground Monk**, CPU điều khiển nhân vật kế tiếp trong danh sách, hướng tới điện thoại và PC.
 
 ## Chạy source
 
-Repo lưu 383 file PNG trong `assets.tar.gz.b64` vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
+Repo lưu 535 file PNG trong `assets.tar.gz.b64` vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
 
 ```bash
 python3 tools/unpack_assets.py
@@ -16,8 +16,8 @@ Sau đó mở `project.godot` bằng Godot 4.3+ và chạy scene chính. Godot s
 
 Màn hình chọn nhân vật (hiển thị khi mở game):
 
-- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight và Wind Hashashin
-- Enter hoặc J: xác nhận và vào trận (CPU là nhân vật còn lại)
+- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight, Wind Hashashin và Ground Monk
+- Enter hoặc J: xác nhận và vào trận (CPU là nhân vật kế tiếp trong danh sách)
 - Chuột/cảm ứng: chạm/click vào thẻ nhân vật để chọn và vào trận ngay
 
 Trong trận:
@@ -34,7 +34,7 @@ Trong trận:
 
 ## Tính năng MVP
 
-Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật còn lại), sân rừng phẳng, 2 nhân vật, AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu.
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu.
 
 ## Export
 

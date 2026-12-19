@@ -26,13 +26,13 @@ var select_cards: Array = []
 var select_previews: Array = []
 var select_markers: Array = []
 
-# Nhân vật người chơi chọn được; CPU luôn điều khiển nhân vật còn lại.
+# Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
 	{
 		"name": "Fire Knight", "id": "fire_knight",
 		"desc": "Hiệp sĩ lửa — kiếm nặng,\nđòn chắc và bùng nổ.",
 		"accent": Color(1.0, 0.45, 0.2), "preview_offset": Vector2(14, -64),
-		"preview_scale": 1.0
+		"preview_scale": 1.0, "sprite_offset": Vector2(-10, -64)
 	},
 	{
 		"name": "Wind Hashashin", "id": "wind_hashashin",
@@ -41,13 +41,22 @@ var characters := [
 		# Thân idle của Wind cao ~37px so với ~44px của Fire trên cùng canvas
 		# 288x128, nên phóng preview theo tỉ lệ 44/37 ≈ 1.19 để cân nhau.
 		# Chân cả hai đều ở đáy canvas nên scale thêm vẫn giữ chân thẳng hàng.
-		"preview_scale": 1.19
+		"preview_scale": 1.19, "sprite_offset": Vector2(-10, -64)
+	},
+	{
+		"name": "Ground Monk", "id": "ground_monk",
+		"desc": "Tu sĩ đất — đòn nặng,\nvững chãi như núi đá.",
+		"accent": Color(0.6, 0.85, 0.35), "preview_offset": Vector2(-1, -58),
+		# Thân idle của Ground Monk cao ~34,5px và chân ở y=120 trên canvas
+		# 288x128 (ROSTER.md), thấp hơn Fire/Wind (chân y=126): phóng preview
+		# theo tỉ lệ 44/34,5 ≈ 1.28 và nâng offset y thêm 6px để chân chạm đất.
+		"preview_scale": 1.28, "sprite_offset": Vector2(-10, -58)
 	}
 ]
 
-# Bảng thông số riêng cho từng nhân vật (Issue #3). Giá trị khởi đầu của cả
-# hai nhân vật giữ nguyên baseline dùng chung trước đây; lát này chỉ tách
-# bảng để các lát cân bằng sau chỉnh từng nhân vật độc lập.
+# Bảng thông số riêng cho từng nhân vật (Issue #3). Giá trị khởi đầu của
+# các nhân vật giữ nguyên baseline dùng chung trước đây; các lát cân bằng
+# sau chỉnh từng nhân vật độc lập.
 const CHARACTER_STATS := {
 	"fire_knight": {
 		"anim_durations": {
@@ -64,6 +73,22 @@ const CHARACTER_STATS := {
 		}
 	},
 	"wind_hashashin": {
+		"anim_durations": {
+			"idle": 1.0, "run": 0.65, "jump_up": 0.35, "jump_down": 0.35,
+			"roll": 0.45, "attack1": 0.55, "attack2": 0.8, "attack3": 1.05,
+			"special": 1.15, "air_attack": 0.55, "defend": 0.6, "hurt": 0.35, "death": 1.4
+		},
+		"attacks": {
+			"attack1": {"damage": 7.0, "range": 150.0, "energy": 12.0, "hit_at": 0.45},
+			"attack2": {"damage": 11.0, "range": 175.0, "energy": 16.0, "hit_at": 0.5},
+			"attack3": {"damage": 16.0, "range": 205.0, "energy": 20.0, "hit_at": 0.55},
+			"air_attack": {"damage": 9.0, "range": 165.0, "energy": 12.0, "hit_at": 0.45},
+			"special": {"damage": 24.0, "range": 280.0, "energy": 0.0, "hit_at": 0.6}
+		}
+	},
+	# Ground Monk (Issue #12) khởi đầu bằng đúng baseline chung như hai nhân
+	# vật kia; chưa tinh chỉnh cân bằng riêng trong lát tích hợp này.
+	"ground_monk": {
 		"anim_durations": {
 			"idle": 1.0, "run": 0.65, "jump_up": 0.35, "jump_down": 0.35,
 			"roll": 0.45, "attack1": 0.55, "attack2": 0.8, "attack3": 1.05,
@@ -96,7 +121,9 @@ func _ready() -> void:
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
 	if "--screenshot-fight" in args:
 		_start_match(1)
-	if "--screenshot" in args or "--screenshot-fight" in args:
+	if "--screenshot-fight-monk" in args:
+		_start_match(2)
+	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args:
 		await get_tree().create_timer(1.2).timeout
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(OS.get_user_data_dir() + "/screenshot.png")
@@ -177,14 +204,14 @@ func _build_select_screen() -> void:
 	select_layer.add_child(dim)
 	var title := _make_label("CHỌN NHÂN VẬT", 54, Vector2(0, 42), Vector2(VIEW_W, 70), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.55))
-	_make_label("Người chơi chọn 1 nhân vật — CPU điều khiển nhân vật còn lại", 22, Vector2(0, 116), Vector2(VIEW_W, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+	_make_label("Người chơi chọn 1 nhân vật — CPU điều khiển nhân vật kế tiếp", 22, Vector2(0, 116), Vector2(VIEW_W, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	for i in range(characters.size()):
 		var idx := i
 		var c: Dictionary = characters[i]
-		var card_x := 160.0 + float(i) * 520.0
+		var card_x := 60.0 + float(i) * 400.0
 		var card := Button.new()
 		card.position = Vector2(card_x, 160)
-		card.size = Vector2(440, 400)
+		card.size = Vector2(360, 400)
 		card.focus_mode = Control.FOCUS_NONE
 		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		# Chạm/click vào thẻ là chọn nhân vật đó và vào trận ngay.
@@ -198,20 +225,20 @@ func _build_select_screen() -> void:
 		)
 		select_layer.add_child(card)
 		select_cards.append(card)
-		var marker := _make_label("", 22, Vector2(card_x, 176), Vector2(440, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		var marker := _make_label("", 22, Vector2(card_x, 176), Vector2(360, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 		select_markers.append(marker)
 		# Preview idle dùng chính asset/animation trong trận, không vẽ asset mới.
 		var preview := AnimatedSprite2D.new()
 		preview.sprite_frames = _load_frames(c.id)
 		preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		preview.offset = c.preview_offset
-		preview.position = Vector2(card_x + 220.0, 424)
-		preview.flip_h = i == 1
+		preview.position = Vector2(card_x + 180.0, 424)
+		preview.flip_h = i == characters.size() - 1
 		select_layer.add_child(preview)
 		select_previews.append(preview)
-		var name_label := _make_label(String(c.name).to_upper(), 34, Vector2(card_x, 434), Vector2(440, 44), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		var name_label := _make_label(String(c.name).to_upper(), 30, Vector2(card_x, 434), Vector2(360, 44), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 		name_label.add_theme_color_override("font_color", c.accent)
-		_make_label(c.desc, 20, Vector2(card_x + 20.0, 482), Vector2(400, 60), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		_make_label(c.desc, 19, Vector2(card_x + 10.0, 482), Vector2(340, 60), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	_make_label("A/D hoặc ←/→: chọn  •  Enter/J: vào trận  •  Chuột/cảm ứng: chạm vào nhân vật", 22, Vector2(0, 592), Vector2(VIEW_W, 34), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	_make_label("Trong trận: R đấu lại (giữ lựa chọn)  •  Esc/C hoặc nút CHỌN NV: về màn hình chọn nhân vật", 19, Vector2(0, 632), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 
@@ -226,7 +253,7 @@ func _refresh_select() -> void:
 		card.add_theme_stylebox_override("pressed", style)
 		card.add_theme_stylebox_override("focus", style)
 		var marker: Label = select_markers[i]
-		marker.text = "— NGƯỜI CHƠI —" if selected else "CPU"
+		marker.text = "— NGƯỜI CHƠI —" if selected else ("CPU" if i == _cpu_index(selected_index) else "")
 		marker.add_theme_color_override("font_color", c.accent if selected else Color(0.75, 0.8, 0.85))
 		var preview: AnimatedSprite2D = select_previews[i]
 		var sc := (4.25 if selected else 3.8) * float(c.preview_scale)
@@ -254,13 +281,18 @@ func _show_select() -> void:
 	touch_pressed.clear()
 	_refresh_select()
 
+func _cpu_index(index: int) -> int:
+	# Với 3 nhân vật không còn "nhân vật còn lại" duy nhất: CPU luôn là
+	# nhân vật kế tiếp trong danh sách (vòng tròn), người chơi đoán được cặp đấu.
+	return (index + 1) % characters.size()
+
 func _start_match(index: int) -> void:
 	selected_index = clampi(index, 0, characters.size() - 1)
 	var p: Dictionary = characters[selected_index]
-	var c: Dictionary = characters[1 - selected_index]
+	var c: Dictionary = characters[_cpu_index(selected_index)]
 	_free_fighters()
-	player = _make_fighter(p.name, p.id, Vector2(360, GROUND_Y), 1, true)
-	cpu = _make_fighter(c.name, c.id, Vector2(920, GROUND_Y), -1, false)
+	player = _make_fighter(p.name, p.id, Vector2(360, GROUND_Y), 1, true, p.sprite_offset)
+	cpu = _make_fighter(c.name, c.id, Vector2(920, GROUND_Y), -1, false, c.sprite_offset)
 	player_name_label.text = String(p.name).to_upper()
 	cpu_name_label.text = String(c.name).to_upper()
 	# Màu thanh máu theo accent của nhân vật từng phía, không cố định theo
@@ -306,7 +338,7 @@ func _load_frames(char_id: String) -> SpriteFrames:
 			frames.set_animation_speed(anim, float(files.size()) / float(durations[anim]))
 	return frames
 
-func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool) -> Dictionary:
+func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool, sprite_offset: Vector2) -> Dictionary:
 	var root := Node2D.new()
 	root.position = pos
 	add_child(root)
@@ -322,7 +354,7 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 	sprite.sprite_frames = _load_frames(char_id)
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sprite.scale = Vector2(4, 4)
-	sprite.offset = Vector2(-10, -64)
+	sprite.offset = sprite_offset
 	sprite.flip_h = facing < 0
 	root.add_child(sprite)
 	return {
@@ -663,7 +695,7 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	defender.energy = minf(100.0, defender.energy + damage * 0.7)
 	attacker.energy = minf(100.0, attacker.energy + float(spec.energy))
 	defender.flash = 0.16
-	_spawn_vfx("block" if blocked else ("special" if attacker.state == "special" else ("fire_hit" if attacker.id == "fire_knight" else "wind_hit")), defender.pos + Vector2(0, -105), attacker.facing)
+	_spawn_vfx("block" if blocked else ("special" if attacker.state == "special" else ("fire_hit" if attacker.id == "fire_knight" else ("wind_hit" if attacker.id == "wind_hashashin" else "impact"))), defender.pos + Vector2(0, -105), attacker.facing)
 	_spawn_vfx("impact", defender.pos + Vector2(0, -105), attacker.facing)
 	defender.vel.x = float(attacker.facing) * (180.0 if blocked else 330.0)
 	if defender.health <= 0.0:
