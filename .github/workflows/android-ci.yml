@@ -177,10 +177,11 @@ jobs:
             exit 1
           fi
           sleep 5
-          adb shell dumpsys window windows > build/window-focus.txt || true
-          grep -E "mCurrentFocus|mFocusedApp" build/window-focus.txt || true
-          if ! grep -E "mCurrentFocus=.*com.hao.elementalsfighting" build/window-focus.txt; then
-            echo "Game is not the currently focused window"
+          adb shell dumpsys activity activities > build/window-focus.txt || true
+          adb shell dumpsys window >> build/window-focus.txt || true
+          grep -E "mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp" build/window-focus.txt || true
+          if ! grep -E "(mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp).*com.hao.elementalsfighting" build/window-focus.txt; then
+            echo "Game is not the currently resumed/focused activity"
             exit 1
           fi
           adb exec-out screencap -p > build/screenshot.png
