@@ -1,9 +1,9 @@
-seq=2
-updated=2026-12-20T03:07+07
-gameplay=ready#24
-presentation=ready#24
-platform=ready#24
-qa=ready#24,25
-content=ready#24
+seq=3
+updated=2026-12-20T03:08+07
+gameplay=ready#24,26
+presentation=ready#24,26
+platform=ready#24,26
+qa=ready#24,25,26
+content=ready#24,26
 lead=idle
 legend: g=gameplay p=presentation t=platform q=qa c=content l=lead; 0=idle; numbers=ready Issue numbers
