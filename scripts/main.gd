@@ -31,12 +31,17 @@ var characters := [
 	{
 		"name": "Fire Knight", "id": "fire_knight",
 		"desc": "Hiệp sĩ lửa — kiếm nặng,\nđòn chắc và bùng nổ.",
-		"accent": Color(1.0, 0.45, 0.2), "preview_offset": Vector2(14, -64)
+		"accent": Color(1.0, 0.45, 0.2), "preview_offset": Vector2(14, -64),
+		"preview_scale": 1.0
 	},
 	{
 		"name": "Wind Hashashin", "id": "wind_hashashin",
 		"desc": "Sát thủ gió — nhanh nhẹn,\nluồn lách, ra đòn chớp nhoáng.",
-		"accent": Color(0.35, 0.9, 0.8), "preview_offset": Vector2(-5, -64)
+		"accent": Color(0.35, 0.9, 0.8), "preview_offset": Vector2(-5, -64),
+		# Thân idle của Wind cao ~37px so với ~44px của Fire trên cùng canvas
+		# 288x128, nên phóng preview theo tỉ lệ 44/37 ≈ 1.19 để cân nhau.
+		# Chân cả hai đều ở đáy canvas nên scale thêm vẫn giữ chân thẳng hàng.
+		"preview_scale": 1.19
 	}
 ]
 
@@ -224,7 +229,7 @@ func _refresh_select() -> void:
 		marker.text = "— NGƯỜI CHƠI —" if selected else "CPU"
 		marker.add_theme_color_override("font_color", c.accent if selected else Color(0.75, 0.8, 0.85))
 		var preview: AnimatedSprite2D = select_previews[i]
-		var sc := 4.25 if selected else 3.8
+		var sc := (4.25 if selected else 3.8) * float(c.preview_scale)
 		preview.scale = Vector2(sc, sc)
 		preview.modulate = Color.WHITE if selected else Color(0.72, 0.72, 0.78)
 		if preview.animation != "idle" or not preview.is_playing():
@@ -258,6 +263,10 @@ func _start_match(index: int) -> void:
 	cpu = _make_fighter(c.name, c.id, Vector2(920, GROUND_Y), -1, false)
 	player_name_label.text = String(p.name).to_upper()
 	cpu_name_label.text = String(c.name).to_upper()
+	# Màu thanh máu theo accent của nhân vật từng phía, không cố định theo
+	# bên trái/phải; thanh nộ giữ nguyên màu dựng trong _build_hud().
+	_set_bar_fill_colour(bars["player_health"], p.accent)
+	_set_bar_fill_colour(bars["cpu_health"], c.accent)
 	mode = "fight"
 	background_title.visible = true
 	select_layer.visible = false
@@ -338,6 +347,11 @@ func _build_hud() -> void:
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
 	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J/K/L đánh 1/2/3 • U tuyệt chiêu • R đấu lại • Esc/C chọn nhân vật", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
 	hud_nodes = get_children().slice(hud_start)
+
+func _set_bar_fill_colour(bar: ProgressBar, color: Color) -> void:
+	var style := bar.get_theme_stylebox("fill").duplicate() as StyleBoxFlat
+	style.bg_color = color
+	bar.add_theme_stylebox_override("fill", style)
 
 func _make_bar(pos: Vector2, color: Color, reverse: bool, height := 24.0) -> ProgressBar:
 	var bg := TextureRect.new()
