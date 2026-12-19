@@ -1,7 +1,7 @@
-seq=3
-updated=2026-12-20T03:08+07
+seq=4
+updated=2026-12-20T03:18+07
 gameplay=ready#24,26
-presentation=ready#24,26
+presentation=ready#26
 platform=ready#24,26
 qa=ready#24,25,26
 content=ready#24,26
