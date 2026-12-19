@@ -116,6 +116,8 @@ func _ready() -> void:
 	_build_touch_controls()
 	_build_select_screen()
 	_show_select()
+	# Log marker cho CI/emulator: scene chính đã sẵn sàng (Issue #14).
+	print("[SYSTEM_READY]")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -324,18 +326,23 @@ func _load_frames(char_id: String) -> SpriteFrames:
 	for anim in durations.keys():
 		frames.add_animation(anim)
 		frames.set_animation_loop(anim, anim in ["idle", "run", "defend"])
-		var dir_path := "res://assets/%s/%s" % [char_id, anim]
-		var dir := DirAccess.open(dir_path)
-		var files: Array[String] = []
-		if dir:
-			for f in dir.get_files():
-				if f.ends_with(".png"):
-					files.append(f)
-		files.sort()
-		for f in files:
-			frames.add_frame(anim, load(dir_path + "/" + f))
-		if files.size() > 0:
-			frames.set_animation_speed(anim, float(files.size()) / float(durations[anim]))
+		# Không liệt kê thư mục bằng DirAccess: trong bản export (APK/PCK)
+		# file .png nguồn không còn tồn tại, chỉ còn .png.import trỏ tới
+		# .ctex đã import, nên lọc ".png" cho ra 0 frame và preview/sprite
+		# trống trên Android dù chạy từ source vẫn hiện. Frame đặt tên
+		# liên tục 00.png, 01.png, ... nên load theo số thứ tự qua
+		# ResourceLoader (đi qua remap .import) cho tới frame đầu tiên thiếu.
+		var count := 0
+		while count < 128:
+			var path := "res://assets/%s/%s/%02d.png" % [char_id, anim, count]
+			if not ResourceLoader.exists(path):
+				break
+			frames.add_frame(anim, load(path))
+			count += 1
+		if count > 0:
+			frames.set_animation_speed(anim, float(count) / float(durations[anim]))
+	# Log cho CI/emulator đối chiếu preview đã load frame thật (Issue #14).
+	print("[FRAMES_LOADED] %s idle=%d" % [char_id, frames.get_frame_count("idle")])
 	return frames
 
 func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool, sprite_offset: Vector2) -> Dictionary:

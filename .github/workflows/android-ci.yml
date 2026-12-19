@@ -1,0 +1,280 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-build-and-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GODOT_VERSION: "4.3-stable"
+      PACKAGE_NAME: "com.hao.elementalsfighting"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          ls "$ANDROID_HOME"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          echo "sdkmanager=$SDKMANAGER"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "build-tools;34.0.0" "platforms;android-34" "emulator" "system-images;android-34;google_apis;x86_64"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Download Godot and export templates
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" "$HOME/.local/share/godot/export_templates/4.3.stable"
+          curl -L --fail -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
+          curl -L --fail -o "$RUNNER_TEMP/templates.tpz" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/templates"
+          cp -r "$RUNNER_TEMP/templates/templates/"* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" --version
+
+      - name: Configure Godot Android export
+        run: |
+          mkdir -p "$HOME/.android" "$HOME/.config/godot" build
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Export APKs (arm64-v8a and x86_64)
+        run: |
+          GODOT="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          python3 tools/unpack_assets.py
+          "$GODOT" --headless --path . --import
+          "$GODOT" --headless --path . --quit-after 10 | tee build/headless-run.log
+          grep -q "\[SYSTEM_READY\]" build/headless-run.log
+          "$GODOT" --headless --path . --export-debug "Android" build/ElementalsFighting-arm64-v8a.apk
+          "$GODOT" --headless --path . --export-debug "Android x86_64" build/ElementalsFighting-x86_64.apk
+          ls -lh build/*.apk
+          (cd build && sha256sum ElementalsFighting-arm64-v8a.apk ElementalsFighting-x86_64.apk | tee SHA256SUMS.txt)
+          echo "commit=${{ github.event.pull_request.head.sha || github.sha }}" | tee build/BUILD_INFO.txt
+          cat build/SHA256SUMS.txt >> build/BUILD_INFO.txt
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/ElementalsFighting-arm64-v8a.apk | tee build/apksigner-arm64.txt
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/ElementalsFighting-x86_64.apk | tee build/apksigner-x86_64.txt
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/ElementalsFighting-arm64-v8a.apk > build/badging-arm64.txt
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/ElementalsFighting-x86_64.apk > build/badging-x86_64.txt
+          grep -q "native-code: 'arm64-v8a'" build/badging-arm64.txt
+          grep -q "native-code: 'x86_64'" build/badging-x86_64.txt
+
+      - name: Prepare emulator test script
+        run: |
+          cat > build/ci-emulator-test.sh <<'EOS'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          adb wait-for-device
+          for i in $(seq 1 60); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
+              break
+            fi
+            sleep 2
+          done
+          # Suppress the first-run immersive-mode confirmation dialog
+          # ("Viewing full screen / Got it") so it cannot cover the game.
+          adb shell settings put secure immersive_mode_confirmations confirmed || true
+          adb shell settings put secure user_setup_complete 1 || true
+          # Already-immersive system UI, so entering the game's immersive
+          # mode is not a window transition during engine start.
+          adb shell settings put global policy_control immersive.full=* || true
+          adb shell wm dismiss-keyguard || true
+          # Install before changing launcher/rotation state, then let all
+          # of those transitions settle before the single launch below.
+          adb install -r build/ElementalsFighting-x86_64.apk
+          # Disable the Pixel Launcher: it intermittently ANRs under
+          # emulator load / rotation change and its ANR dialog covers
+          # the game screenshot. The game is launched directly via
+          # am start, so no home launcher is needed for this test.
+          adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
+          adb shell pm disable-user --user 0 com.android.launcher3 || true
+          # Let the launcher settle before launching the game, so a slow
+          # launcher does not raise an ANR dialog over the screenshot.
+          sleep 15
+          # Lock landscape before launch: the game is landscape, and an
+          # orientation-driven activity recreation during engine start
+          # can kill the Godot process before SYSTEM_READY (flaky race).
+          adb shell settings put system accelerometer_rotation 0 || true
+          adb shell settings put system user_rotation 1 || true
+          adb shell wm user-rotation lock 1 || true
+          # Wait until the display actually reports landscape rotation,
+          # then give the system a further settle window. Launching while
+          # the rotation/launcher transitions are still in flight is what
+          # recreated the Godot activity mid-startup on earlier runs.
+          for i in $(seq 1 30); do
+            if adb shell dumpsys display | grep -q "mCurrentOrientation=1"; then
+              break
+            fi
+            sleep 2
+          done
+          adb shell dumpsys display | grep -E "mCurrentOrientation|mCurrentRotation" || true
+          sleep 10
+          launch_and_wait() {
+            adb logcat -c
+            adb shell am start -n com.hao.elementalsfighting/com.godot.game.GodotApp
+            for i in $(seq 1 45); do
+              adb logcat -d > build/logcat.txt || true
+              if grep -q "\[SYSTEM_READY\]" build/logcat.txt; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          # Single launch, no retry: a first-launch crash must fail CI
+          # honestly instead of being masked by a second attempt
+          # (QA verdict on PR #18, Issue #14).
+          if ! launch_and_wait; then
+            echo "SYSTEM_READY marker not found in logcat on first launch"
+            tail -n 200 build/logcat.txt || true
+            exit 1
+          fi
+          # Dismiss any system dialog (immersive confirmation, ANR "Wait")
+          # and only screenshot once the UI dump shows no dialog text.
+          dismiss_dialogs() {
+            adb shell uiautomator dump /sdcard/ui-dump.xml > /dev/null 2>&1 || true
+            adb exec-out cat /sdcard/ui-dump.xml > build/ui-dump.xml 2>/dev/null || true
+            python3 - <<'PYEOF'
+          import re, subprocess, sys
+          try:
+              xml = open("build/ui-dump.xml", encoding="utf-8", errors="ignore").read()
+          except OSError:
+              sys.exit(0)
+          if len(xml) < 50:
+              sys.exit(0)
+          dialog = any(t in xml for t in ("Viewing full screen", "isn't responding", "is not responding"))
+          tapped = False
+          for label in ("Got it", "Close app", "Wait"):
+              m = re.search(r'text="' + re.escape(label) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+              if m:
+                  x1, y1, x2, y2 = map(int, m.groups())
+                  subprocess.run(["adb", "shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)], check=False)
+                  print(f"Dismissed system dialog via '{label}' button")
+                  tapped = True
+                  break
+          sys.exit(0 if (dialog or tapped) else 1)
+          PYEOF
+          }
+          clean=0
+          for attempt in $(seq 1 10); do
+            if dismiss_dialogs; then
+              echo "System dialog present (attempt $attempt); waiting for UI to settle"
+              sleep 5
+            else
+              clean=1
+              break
+            fi
+          done
+          if [ "$clean" != "1" ]; then
+            echo "System dialog still covering the game UI; screenshot evidence would be invalid"
+            cat build/ui-dump.xml || true
+            exit 1
+          fi
+          sleep 5
+          adb shell dumpsys activity activities > build/window-focus.txt || true
+          adb shell dumpsys window >> build/window-focus.txt || true
+          grep -E "mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp" build/window-focus.txt || true
+          if ! grep -E "(mResumedActivity|topResumedActivity|mCurrentFocus|mFocusedApp).*com.hao.elementalsfighting" build/window-focus.txt; then
+            echo "Game is not the currently resumed/focused activity"
+            exit 1
+          fi
+          adb exec-out screencap -p > build/screenshot.png
+          test -s build/screenshot.png
+          # Re-check after the screenshot: no dialog may have appeared.
+          if dismiss_dialogs; then
+            echo "System dialog appeared around screenshot time; evidence invalid"
+            exit 1
+          fi
+          adb logcat -d > build/logcat.txt || true
+          grep -q "\[SYSTEM_READY\]" build/logcat.txt
+          # Character previews must have loaded real idle frames in the
+          # exported APK (DirAccess/.png enumeration returned 0 frames
+          # in the PCK, leaving the select cards empty on Android).
+          for char_id in fire_knight wind_hashashin ground_monk; do
+            if ! grep -E "\[FRAMES_LOADED\] $char_id idle=[1-9][0-9]*" build/logcat.txt; then
+              echo "No idle frames loaded for $char_id in exported APK"
+              grep "FRAMES_LOADED" build/logcat.txt || true
+              exit 1
+            fi
+          done
+          if grep -E "FATAL EXCEPTION|Application Not Responding|ANR in |Process com.hao.elementalsfighting.*has died" build/logcat.txt; then
+            echo "Crash or ANR detected in logcat"
+            exit 1
+          fi
+          adb shell pidof com.hao.elementalsfighting
+          echo "Emulator test PASS: SYSTEM_READY found, clean screenshot captured, no crash/ANR in logcat"
+          EOS
+          chmod +x build/ci-emulator-test.sh
+
+      - name: Run x86_64 APK on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -cores 4 -memory 4096
+          force-avd-creation: true
+          disable-animations: true
+          script: bash build/ci-emulator-test.sh
+
+      - name: Upload APK and emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-and-emulator-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            build/ElementalsFighting-arm64-v8a.apk
+            build/ElementalsFighting-x86_64.apk
+            build/SHA256SUMS.txt
+            build/BUILD_INFO.txt
+            build/apksigner-arm64.txt
+            build/apksigner-x86_64.txt
+            build/badging-arm64.txt
+            build/badging-x86_64.txt
+            build/headless-run.log
+            build/logcat.txt
+            build/screenshot.png
+            build/ui-dump.xml
+            build/window-focus.txt
+          if-no-files-found: warn
+          retention-days: 14
