@@ -115,6 +115,12 @@ jobs:
           adb shell settings put secure immersive_mode_confirmations confirmed || true
           adb shell settings put secure user_setup_complete 1 || true
           adb shell wm dismiss-keyguard || true
+          # Disable the Pixel Launcher: it intermittently ANRs under
+          # emulator load / rotation change and its ANR dialog covers
+          # the game screenshot. The game is launched directly via
+          # am start, so no home launcher is needed for this test.
+          adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
+          adb shell pm disable-user --user 0 com.android.launcher3 || true
           # Let the launcher settle before launching the game, so a slow
           # launcher does not raise an ANR dialog over the screenshot.
           sleep 15
@@ -163,7 +169,7 @@ jobs:
               sys.exit(0)
           dialog = any(t in xml for t in ("Viewing full screen", "isn't responding", "is not responding"))
           tapped = False
-          for label in ("Got it", "Wait"):
+          for label in ("Got it", "Close app", "Wait"):
               m = re.search(r'text="' + re.escape(label) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
               if m:
                   x1, y1, x2, y2 = map(int, m.groups())
