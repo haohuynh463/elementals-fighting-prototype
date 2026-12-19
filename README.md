@@ -38,7 +38,62 @@ Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân
 
 ## Export
 
-Preset Web, Windows, Linux và Android nằm trong `export_presets.cfg`. Build không được commit vào repo. Android hiện còn lỗi cấu hình SDK/keystore trong môi trường build ban đầu; xem Issue liên quan.
+Preset Web, Windows, Linux và Android nằm trong `export_presets.cfg`. Build không được commit vào repo.
+
+### Export Android (debug APK)
+
+Đã kiểm chứng export thành công ngày 2026-12-19 với Godot 4.3.stable, OpenJDK (Temurin) 17, Android SDK Platform-Tools 37.0.4, Build-Tools 34.0.0, Platform android-34 và CMake 3.10.2.4988404. APK debug thu được khoảng 24 MB, package `com.hao.elementalsfighting`, versionName `0.1.0`, minSdk 21, targetSdk 34. Chưa kiểm thử trên thiết bị thật; việc cài và chơi thử trên điện thoại cần làm thủ công.
+
+Các bước lặp lại trên máy mới (Linux; Windows/macOS tương tự với đường dẫn tương ứng):
+
+1. Cài Godot 4.3 và export templates cùng phiên bản (Editor > Manage Export Templates, hoặc giải nén `Godot_v4.3-stable_export_templates.tpz` vào thư mục export templates của Godot).
+2. Cài OpenJDK 17 và đặt `JAVA_HOME` trỏ tới thư mục JDK.
+3. Cài Android SDK command-line tools, đặt `ANDROID_HOME` (và `ANDROID_SDK_ROOT`) trỏ tới thư mục SDK, rồi cài các gói:
+
+   ```bash
+   sdkmanager --sdk_root="$ANDROID_HOME" \
+     "platform-tools" \
+     "build-tools;34.0.0" \
+     "platforms;android-34" \
+     "cmdline-tools;latest" \
+     "cmake;3.10.2.4988404" \
+     "ndk;23.2.8568313"
+   ```
+
+   (NDK/CMake chỉ cần khi bật Gradle build; preset hiện tại dùng `gradle_build/use_gradle_build=false`.)
+4. Tạo debug keystore chỉ trên máy build, ngoài repo, ví dụ `~/.android/debug.keystore`:
+
+   ```bash
+   keytool -genkeypair -v \
+     -keystore ~/.android/debug.keystore \
+     -storepass android -alias androiddebugkey -keypass android \
+     -keyalg RSA -keysize 2048 -validity 10000 \
+     -dname "CN=Android Debug,O=Android,C=US"
+   ```
+
+   Không commit keystore, mật khẩu hay secret thật vào repo.
+5. Trong Godot, mở Editor Settings và đặt:
+   - `export/android/java_sdk_path`: thư mục JDK 17
+   - `export/android/android_sdk_path`: thư mục Android SDK
+   - `export/android/debug_keystore`: đường dẫn debug keystore ở bước 4, kèm user `androiddebugkey` và mật khẩu tương ứng
+6. Giải nén asset, import project rồi export bằng preset `Android`:
+
+   ```bash
+   python3 tools/unpack_assets.py
+   godot --headless --path . --import
+   mkdir -p ../build/android
+   godot --headless --path . --export-debug "Android" ../build/android/ElementalsFighting.apk
+   ```
+
+   Lưu ý: `project.godot` phải bật `textures/vram_compression/import_etc2_astc=true` trong mục `[rendering]`; thiếu dòng này Godot 4.3 sẽ báo lỗi cấu hình chung chung "Cannot export project with preset \"Android\" due to configuration errors" mà không nêu rõ nguyên nhân.
+7. Kiểm tra APK và cài lên thiết bị:
+
+   ```bash
+   "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../build/android/ElementalsFighting.apk
+   "$ANDROID_HOME/platform-tools/adb" install -r ../build/android/ElementalsFighting.apk
+   ```
+
+Không commit APK/AAB hay thư mục build vào repo.
 
 ## Asset và cộng tác
 
