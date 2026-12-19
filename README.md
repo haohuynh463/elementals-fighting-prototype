@@ -42,7 +42,7 @@ Preset Web, Windows, Linux và Android nằm trong `export_presets.cfg`. Build k
 
 ### Export Android (debug APK)
 
-Đã kiểm chứng export thành công ngày 2026-12-19 với Godot 4.3.stable, OpenJDK (Temurin) 17, Android SDK Platform-Tools 37.0.4, Build-Tools 34.0.0, Platform android-34 và CMake 3.10.2.4988404. APK debug thu được khoảng 24 MB, package `com.hao.elementalsfighting`, versionName `0.1.0`, minSdk 21, targetSdk 34. Chưa kiểm thử trên thiết bị thật; việc cài và chơi thử trên điện thoại cần làm thủ công.
+Đã kiểm chứng export thành công ngày 2026-12-19 với Godot 4.3.stable, OpenJDK (Temurin) 17, Android SDK Platform-Tools 37.0.4, Build-Tools 34.0.0, Platform android-34 và CMake 3.10.2.4988404. APK debug thu được khoảng 24 MB, package `com.hao.elementalsfighting`, versionName `0.1.0`, minSdk 21, targetSdk 34. Android CI emulator/GitHub Actions đã qua QA và merge qua PR #18; PR #20 sửa preview/VFX đã merge vào `main` (`788b9c1`). Issue #14 còn mở chờ QA kiểm chứng CI/artifact của `main` mới, chưa đóng. Hào không phải tester bắt buộc: cài/chơi thử trên thiết bị thật chỉ khi rảnh hoặc muốn, không phải yêu cầu bắt buộc.
 
 Các bước lặp lại trên máy mới (Linux; Windows/macOS tương tự với đường dẫn tương ứng):
 
@@ -86,7 +86,7 @@ Các bước lặp lại trên máy mới (Linux; Windows/macOS tương tự v�
    ```
 
    Lưu ý: `project.godot` phải bật `textures/vram_compression/import_etc2_astc=true` trong mục `[rendering]`; thiếu dòng này Godot 4.3 sẽ báo lỗi cấu hình chung chung "Cannot export project with preset \"Android\" due to configuration errors" mà không nêu rõ nguyên nhân.
-7. Kiểm tra APK và cài lên thiết bị:
+7. Kiểm tra APK; cài lên thiết bị thật là bước tùy chọn khi muốn chơi thử:
 
    ```bash
    "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../build/android/ElementalsFighting.apk

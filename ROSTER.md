@@ -1,10 +1,13 @@
 # Roster
 
 ## Bản chơi thử đầu (MVP)
-- Fire Knight (chierit) — người chơi
-- Wind Hashashin (chierit) — máy
+- Fire Knight (chierit) — chọn được
+- Wind Hashashin (chierit) — chọn được
+- Ground Monk (chierit) — chọn được
 
-## Ground Monk — asset đã sẵn sàng, chờ tích hợp (Issue #12)
+Người chơi chọn một trong ba nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
+
+## Ground Monk — đã tích hợp (Issue #12, PR #17)
 
 Lead/Hào đã chốt Ground Monk là nhân vật tiếp theo lúc 18:25 ngày 2026-12-19 (Issue #12). [Asset/Docs] đã tải bản FREE `Elementals_ground_monk_FREE_v1.3.1.zip` từ https://chierit.itch.io/elementals-ground-monk ngày 2026-12-19 (CC BY 4.0, credit "chierit"; không tải/dùng bản FULL/Elemental Mode trả phí), kiểm chứng bằng file thật và đưa 152 frame PNG vào `assets.tar.gz.b64` dưới `assets/ground_monk/<anim>/00.png...` (archive: 383 → 535 PNG; frame giữ nguyên byte so với bản FREE, chỉ đổi tên thư mục/file theo quy ước repo: `j_up`→`jump_up`, `j_down`→`jump_down`, `1_atk`→`attack1`, `2_atk`→`attack2`, `3_atk`→`attack3`, `sp_atk`→`special`, `air_atk`→`air_attack`, `take_hit`→`hurt`; giữ thêm `meditate`).
 
@@ -12,12 +15,12 @@ Số đo file thật (2026-12-19):
 
 - Cả 152 frame cùng canvas **288x128**, khớp Fire Knight/Wind Hashashin. Số frame: idle 6, run 8, jump_up 3, jump_down 3, roll 6, attack1 6, attack2 12, attack3 23, special 25, air_attack 7, defend 13, hurt 6, death 18, meditate 16.
 - Bbox alpha idle Ground Monk: x 133–157, y 86–120 (cao 34–35px tuỳ frame, chân ở y=120). So sánh cùng cách đo: Fire Knight idle bbox y 83–126 (cao 44px), Wind Hashashin y 90–126 (cao 37px).
-- Lưu ý cho Dev-Gameplay khi tích hợp: thân idle Ground Monk thấp hơn Fire Knight (tỉ lệ 44/34,5 ≈ 1,28 nếu muốn cân preview như Wind) và chân cao hơn đáy canvas 6px so với Fire/Wind, nên cần offset riêng cho sprite/preview để chân chạm đất; [Asset/Docs] không sửa pixel gốc.
-- Chưa tích hợp vào màn hình chọn nhân vật/gameplay trong lát này; Dev-Gameplay làm bước tiếp theo, QA kiểm thử độc lập sau đó.
+- Lưu ý tích hợp: thân idle Ground Monk thấp hơn Fire Knight (tỉ lệ 44/34,5 ≈ 1,28 nếu muốn cân preview như Wind) và chân cao hơn đáy canvas 6px so với Fire/Wind, nên sprite/preview cần offset riêng để chân chạm đất; [Asset/Docs] không sửa pixel gốc.
+- Ground Monk đã tích hợp vào màn hình chọn nhân vật/gameplay qua PR #17 và là nhân vật chọn được cùng Fire Knight/Wind Hashashin, khớp trạng thái ghi trong `README.md`.
 
 ## Kiểm chứng license ứng viên
 
-[Asset/Docs] kiểm tra trực tiếp trang nguồn của từng ứng viên ngày **2026-12-19**. Mục này chỉ là đề xuất tài liệu: chưa tải asset vào repo và chưa thêm nhân vật khi Lead chưa chốt. Chỗ nào trang nguồn không ghi rõ thì ghi **chưa xác minh**, không suy đoán.
+[Asset/Docs] kiểm tra trực tiếp trang nguồn của từng ứng viên ngày **2026-12-19**. Ground Monk đã được Lead chốt, tải bản FREE vào repo và tích hợp qua PR #17; các ứng viên còn lại trong mục này chưa tải asset vào repo và chưa thêm nhân vật khi Lead chưa chốt. Chỗ nào trang nguồn không ghi rõ thì ghi **chưa xác minh**, không suy đoán.
 
 Tiêu chí bộ animation yêu cầu: `idle/run/jump/roll/attack1-3/special/defend/hurt/death` (trang nguồn chierit dùng tên `1_atk/2_atk/3_atk/sp_atk/take_hit`).
 
@@ -73,7 +76,7 @@ Cả hai có sprite/canvas nhỏ hơn hẳn chuẩn nhân vật Elementals đang
 
 ## Đề xuất nhân vật tiếp theo: Ground Monk (chierit) — Lead đã chốt (Issue #12)
 
-[Asset/Docs] đề xuất **Ground Monk** là nhân vật tiếp theo nên thêm; Lead/Hào đã chốt ngày 2026-12-19 và asset FREE đã được kiểm chứng/đưa vào repo (xem mục Ground Monk ở trên). Căn cứ đề xuất ban đầu:
+[Asset/Docs] đề xuất **Ground Monk** là nhân vật tiếp theo nên thêm; Lead/Hào đã chốt ngày 2026-12-19, asset FREE đã được kiểm chứng/đưa vào repo và nhân vật đã tích hợp qua PR #17 (xem mục Ground Monk ở trên). Căn cứ đề xuất ban đầu:
 
 1. **Đủ bộ animation FREE** đúng tiêu chí: idle/run/jump/roll/attack1-3/special/defend/hurt/death, cộng thêm air_atk và meditate.
 2. **Cùng series Elementals của chierit** với Fire Knight/Wind Hashashin nên cùng phong cách pixel chi tiết. Trang nguồn Ground Monk không ghi canvas/pixel height; [Asset/Docs] đã đo bằng file thật ngày 2026-12-19: canvas 288x128 khớp Fire Knight/Wind Hashashin, bbox idle cao 34–35px, chân ở y=120 (chi tiết ở mục Ground Monk ở trên).
