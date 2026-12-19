@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main, "feat/issue-14-android-ci-emulator"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -103,6 +103,21 @@ jobs:
           cat > build/ci-emulator-test.sh <<'EOS'
           #!/usr/bin/env bash
           set -euo pipefail
+          adb wait-for-device
+          for i in $(seq 1 60); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
+              break
+            fi
+            sleep 2
+          done
+          # Suppress the first-run immersive-mode confirmation dialog
+          # ("Viewing full screen / Got it") so it cannot cover the game.
+          adb shell settings put secure immersive_mode_confirmations confirmed || true
+          adb shell settings put secure user_setup_complete 1 || true
+          adb shell wm dismiss-keyguard || true
+          # Let the launcher settle before launching the game, so a slow
+          # launcher does not raise an ANR dialog over the screenshot.
+          sleep 15
           adb install -r build/ElementalsFighting-x86_64.apk
           adb logcat -c
           adb shell am start -n com.hao.elementalsfighting/com.godot.game.GodotApp
@@ -115,23 +130,74 @@ jobs:
             fi
             sleep 2
           done
-          adb logcat -d > build/logcat.txt || true
           if [ "$found" != "1" ]; then
             echo "SYSTEM_READY marker not found in logcat"
             tail -n 200 build/logcat.txt || true
             exit 1
           fi
-          sleep 3
+          # Dismiss any system dialog (immersive confirmation, ANR "Wait")
+          # and only screenshot once the UI dump shows no dialog text.
+          dismiss_dialogs() {
+            adb shell uiautomator dump /sdcard/ui-dump.xml > /dev/null 2>&1 || true
+            adb exec-out cat /sdcard/ui-dump.xml > build/ui-dump.xml 2>/dev/null || true
+            python3 - <<'PYEOF'
+          import re, subprocess, sys
+          try:
+              xml = open("build/ui-dump.xml", encoding="utf-8", errors="ignore").read()
+          except OSError:
+              sys.exit(0)
+          if len(xml) < 50:
+              sys.exit(0)
+          dialog = any(t in xml for t in ("Viewing full screen", "isn't responding", "is not responding"))
+          tapped = False
+          for label in ("Got it", "Wait"):
+              m = re.search(r'text="' + re.escape(label) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+              if m:
+                  x1, y1, x2, y2 = map(int, m.groups())
+                  subprocess.run(["adb", "shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)], check=False)
+                  print(f"Dismissed system dialog via '{label}' button")
+                  tapped = True
+                  break
+          sys.exit(0 if (dialog or tapped) else 1)
+          PYEOF
+          }
+          clean=0
+          for attempt in $(seq 1 10); do
+            if dismiss_dialogs; then
+              echo "System dialog present (attempt $attempt); waiting for UI to settle"
+              sleep 5
+            else
+              clean=1
+              break
+            fi
+          done
+          if [ "$clean" != "1" ]; then
+            echo "System dialog still covering the game UI; screenshot evidence would be invalid"
+            cat build/ui-dump.xml || true
+            exit 1
+          fi
+          sleep 5
+          adb shell dumpsys window windows > build/window-focus.txt || true
+          grep -E "mCurrentFocus|mFocusedApp" build/window-focus.txt || true
+          if ! grep -E "mCurrentFocus=.*com.hao.elementalsfighting" build/window-focus.txt; then
+            echo "Game is not the currently focused window"
+            exit 1
+          fi
           adb exec-out screencap -p > build/screenshot.png
           test -s build/screenshot.png
+          # Re-check after the screenshot: no dialog may have appeared.
+          if dismiss_dialogs; then
+            echo "System dialog appeared around screenshot time; evidence invalid"
+            exit 1
+          fi
           adb logcat -d > build/logcat.txt || true
           grep -q "\[SYSTEM_READY\]" build/logcat.txt
-          if grep -E "FATAL EXCEPTION|ANR in com.hao.elementalsfighting|Process com.hao.elementalsfighting.*has died" build/logcat.txt; then
+          if grep -E "FATAL EXCEPTION|Application Not Responding|ANR in |Process com.hao.elementalsfighting.*has died" build/logcat.txt; then
             echo "Crash or ANR detected in logcat"
             exit 1
           fi
           adb shell pidof com.hao.elementalsfighting
-          echo "Emulator test PASS: SYSTEM_READY found, screenshot captured, no crash/ANR in logcat"
+          echo "Emulator test PASS: SYSTEM_READY found, clean screenshot captured, no crash/ANR in logcat"
           EOS
           chmod +x build/ci-emulator-test.sh
 
@@ -142,7 +208,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -cores 4 -memory 4096
+          force-avd-creation: true
           disable-animations: true
           script: bash build/ci-emulator-test.sh
 
@@ -163,5 +230,7 @@ jobs:
             build/headless-run.log
             build/logcat.txt
             build/screenshot.png
+            build/ui-dump.xml
+            build/window-focus.txt
           if-no-files-found: warn
           retention-days: 14
