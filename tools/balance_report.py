@@ -23,6 +23,7 @@ REQUIRED_FIELDS = ("damage", "range", "energy", "hit_at")
 CHARACTER_NAMES = {
     "fire_knight": "Fire Knight",
     "wind_hashashin": "Wind Hashashin",
+    "ground_monk": "Ground Monk",
 }
 NUMBER_RE = r"-?\d+(?:\.\d+)?"
 
@@ -175,16 +176,16 @@ def build_report(characters: dict[str, dict]) -> str:
     identical = all(stats == stats_values[0] for stats in stats_values[1:])
     if identical:
         comparison_note = (
-            "- Nhận xét: Fire Knight và Wind Hashashin đã có bảng `attacks` và "
+            "- Nhận xét: Các nhân vật đã có bảng `attacks` và "
             "`anim_durations` riêng trong `CHARACTER_STATS`, nhưng giá trị baseline "
-            "hiện tại của hai nhân vật vẫn giống hệt nhau. Khác biệt cân bằng giữa "
-            "hai nhân vật chưa nằm ở các thông số này."
+            "hiện tại của các nhân vật vẫn giống hệt nhau. Khác biệt cân bằng giữa "
+            "các nhân vật chưa nằm ở các thông số này."
         )
     else:
         comparison_note = (
-            "- Nhận xét: Fire Knight và Wind Hashashin có bảng `attacks` và "
+            "- Nhận xét: Các nhân vật có bảng `attacks` và "
             "`anim_durations` riêng trong `CHARACTER_STATS` và giá trị hiện tại "
-            "đã khác nhau; đối chiếu từng dòng của hai bảng để thấy chênh lệch."
+            "đã khác nhau; đối chiếu từng dòng của các bảng để thấy chênh lệch."
         )
     lines += [
         "",

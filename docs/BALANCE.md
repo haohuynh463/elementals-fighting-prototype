@@ -3,8 +3,8 @@
 Tài liệu này ghi lại baseline thông số đòn đánh hiện tại, lấy trực tiếp từ
 hằng số `CHARACTER_STATS` trong `scripts/main.gd` bằng tool
 `tools/balance_report.py`. Mỗi nhân vật có bảng `attacks` và `anim_durations`
-riêng; giá trị baseline của Fire Knight và Wind Hashashin hiện vẫn giống hệt
-nhau vì lát tách bảng chưa tinh chỉnh cân bằng. Đây là số liệu tĩnh để đối
+riêng; giá trị baseline của Fire Knight, Wind Hashashin và Ground Monk
+(Issue #12) hiện vẫn giống hệt nhau vì chưa tinh chỉnh cân bằng riêng. Đây là số liệu tĩnh để đối
 chiếu khi chỉnh cân bằng sau này, chưa phải kết luận cân bằng cuối cùng.
 
 ## Cách chạy
@@ -52,9 +52,19 @@ Output thật của `python3 tools/balance_report.py` tại thời điểm lập
 | `air_attack` | 9 | 165 | 12 | 0.248s (0.45 × thời lượng) | 0.55 | 16.36 |
 | `special` | 24 | 280 | 0 | 0.690s (0.6 × thời lượng) | 1.15 | 20.87 |
 
+### Ground Monk (`ground_monk`)
+
+| Đòn | Sát thương | Tầm (px) | Năng lượng (`energy`) | Thời điểm chạm | Thời lượng (s) | DPS lý thuyết |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `attack1` | 7 | 150 | 12 | 0.248s (0.45 × thời lượng) | 0.55 | 12.73 |
+| `attack2` | 11 | 175 | 16 | 0.400s (0.5 × thời lượng) | 0.8 | 13.75 |
+| `attack3` | 16 | 205 | 20 | 0.578s (0.55 × thời lượng) | 1.05 | 15.24 |
+| `air_attack` | 9 | 165 | 12 | 0.248s (0.45 × thời lượng) | 0.55 | 16.36 |
+| `special` | 24 | 280 | 0 | 0.690s (0.6 × thời lượng) | 1.15 | 20.87 |
+
 - DPS lý thuyết = sát thương / thời lượng animation, giả định đòn nào cũng trúng và lặp lại ngay khi hết animation; chưa tính trượt, đỡ đòn, hồi chiêu hay khoảng nghỉ giữa các đòn.
 - Cột năng lượng là giá trị thô của trường `energy` trong bảng `attacks` của từng nhân vật; báo cáo này chưa tính chi phí kích hoạt, tốc độ hồi năng lượng hay năng lượng nhận khi bị đánh.
-- Nhận xét: Fire Knight và Wind Hashashin đã có bảng `attacks` và `anim_durations` riêng trong `CHARACTER_STATS`, nhưng giá trị baseline hiện tại của hai nhân vật vẫn giống hệt nhau. Khác biệt cân bằng giữa hai nhân vật chưa nằm ở các thông số này.
+- Nhận xét: Các nhân vật đã có bảng `attacks` và `anim_durations` riêng trong `CHARACTER_STATS`, nhưng giá trị baseline hiện tại của các nhân vật vẫn giống hệt nhau. Khác biệt cân bằng giữa các nhân vật chưa nằm ở các thông số này.
 <!-- balance_report:end -->
 
 Đọc nhanh baseline:
@@ -80,10 +90,10 @@ Output thật của `python3 tools/balance_report.py` tại thời điểm lập
   lăn/nhảy né, chi phí kích hoạt và hồi năng lượng, máu tối đa và thời gian
   trận. Muốn kết luận về vòng lặp năng lượng hay thời gian hạ gục phải đo
   thêm các phần này.
-- **Hai nhân vật chưa khác nhau về thông số:** Fire Knight và Wind Hashashin
-  đã có bảng `attacks`/`anim_durations` riêng trong `CHARACTER_STATS`, nhưng
-  giá trị baseline hiện tại vẫn giống hệt nhau, nên chưa có cơ sở số liệu để
-  nói nhân vật nào mạnh hơn.
+- **Các nhân vật chưa khác nhau về thông số:** Fire Knight, Wind Hashashin và
+  Ground Monk đã có bảng `attacks`/`anim_durations` riêng trong
+  `CHARACTER_STATS`, nhưng giá trị baseline hiện tại vẫn giống hệt nhau, nên
+  chưa có cơ sở số liệu để nói nhân vật nào mạnh hơn.
 
 ## Bước tiếp theo
 
@@ -93,7 +103,7 @@ Output thật của `python3 tools/balance_report.py` tại thời điểm lập
    từng đòn (đặc biệt `air_attack` và `special`), trên cả PC và cảm ứng.
 3. Đo AI máy bằng số liệu: số đòn AI tung ra theo phút, tỉ lệ trúng, sát
    thương gây/nhận, thời gian phản ứng — trước khi chỉnh độ khó hay thông số.
-4. Nếu muốn hai nhân vật khác nhau về lối chơi, chỉnh bảng riêng của từng
+4. Nếu muốn các nhân vật khác nhau về lối chơi, chỉnh bảng riêng của từng
    nhân vật trong `CHARACTER_STATS`; mỗi lần chỉ chỉnh một ít thông số, chạy
    lại tool cập nhật baseline và playtest lại, tránh chỉnh nhiều thứ cùng lúc
    rồi không biết thay đổi nào gây ra kết quả.
