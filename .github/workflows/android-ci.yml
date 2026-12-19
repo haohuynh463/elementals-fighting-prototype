@@ -118,22 +118,35 @@ jobs:
           # Let the launcher settle before launching the game, so a slow
           # launcher does not raise an ANR dialog over the screenshot.
           sleep 15
+          # Lock landscape before launch: the game is landscape, and an
+          # orientation-driven activity recreation during engine start
+          # can kill the Godot process before SYSTEM_READY (flaky race).
+          adb shell settings put system accelerometer_rotation 0 || true
+          adb shell settings put system user_rotation 1 || true
+          sleep 3
           adb install -r build/ElementalsFighting-x86_64.apk
-          adb logcat -c
-          adb shell am start -n com.hao.elementalsfighting/com.godot.game.GodotApp
-          found=0
-          for i in $(seq 1 45); do
-            adb logcat -d > build/logcat.txt || true
-            if grep -q "\[SYSTEM_READY\]" build/logcat.txt; then
-              found=1
-              break
+          launch_and_wait() {
+            adb logcat -c
+            adb shell am start -n com.hao.elementalsfighting/com.godot.game.GodotApp
+            for i in $(seq 1 45); do
+              adb logcat -d > build/logcat.txt || true
+              if grep -q "\[SYSTEM_READY\]" build/logcat.txt; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          if ! launch_and_wait; then
+            echo "First launch did not reach SYSTEM_READY; retrying once"
+            cp build/logcat.txt build/logcat-attempt1.txt || true
+            adb shell am force-stop com.hao.elementalsfighting || true
+            sleep 3
+            if ! launch_and_wait; then
+              echo "SYSTEM_READY marker not found in logcat after retry"
+              tail -n 200 build/logcat.txt || true
+              exit 1
             fi
-            sleep 2
-          done
-          if [ "$found" != "1" ]; then
-            echo "SYSTEM_READY marker not found in logcat"
-            tail -n 200 build/logcat.txt || true
-            exit 1
           fi
           # Dismiss any system dialog (immersive confirmation, ANR "Wait")
           # and only screenshot once the UI dump shows no dialog text.
@@ -233,5 +246,6 @@ jobs:
             build/screenshot.png
             build/ui-dump.xml
             build/window-focus.txt
+            build/logcat-attempt1.txt
           if-no-files-found: warn
           retention-days: 14
