@@ -89,7 +89,7 @@ jobs:
           "$GODOT" --headless --path . --export-debug "Android x86_64" build/ElementalsFighting-x86_64.apk
           ls -lh build/*.apk
           (cd build && sha256sum ElementalsFighting-arm64-v8a.apk ElementalsFighting-x86_64.apk | tee SHA256SUMS.txt)
-          echo "commit=$GITHUB_SHA" | tee build/BUILD_INFO.txt
+          echo "commit=${{ github.event.pull_request.head.sha || github.sha }}" | tee build/BUILD_INFO.txt
           cat build/SHA256SUMS.txt >> build/BUILD_INFO.txt
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/ElementalsFighting-arm64-v8a.apk | tee build/apksigner-arm64.txt
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/ElementalsFighting-x86_64.apk | tee build/apksigner-x86_64.txt
@@ -114,7 +114,13 @@ jobs:
           # ("Viewing full screen / Got it") so it cannot cover the game.
           adb shell settings put secure immersive_mode_confirmations confirmed || true
           adb shell settings put secure user_setup_complete 1 || true
+          # Already-immersive system UI, so entering the game's immersive
+          # mode is not a window transition during engine start.
+          adb shell settings put global policy_control immersive.full=* || true
           adb shell wm dismiss-keyguard || true
+          # Install before changing launcher/rotation state, then let all
+          # of those transitions settle before the single launch below.
+          adb install -r build/ElementalsFighting-x86_64.apk
           # Disable the Pixel Launcher: it intermittently ANRs under
           # emulator load / rotation change and its ANR dialog covers
           # the game screenshot. The game is launched directly via
@@ -129,8 +135,19 @@ jobs:
           # can kill the Godot process before SYSTEM_READY (flaky race).
           adb shell settings put system accelerometer_rotation 0 || true
           adb shell settings put system user_rotation 1 || true
-          sleep 3
-          adb install -r build/ElementalsFighting-x86_64.apk
+          adb shell wm user-rotation lock 1 || true
+          # Wait until the display actually reports landscape rotation,
+          # then give the system a further settle window. Launching while
+          # the rotation/launcher transitions are still in flight is what
+          # recreated the Godot activity mid-startup on earlier runs.
+          for i in $(seq 1 30); do
+            if adb shell dumpsys display | grep -q "mCurrentOrientation=1"; then
+              break
+            fi
+            sleep 2
+          done
+          adb shell dumpsys display | grep -E "mCurrentOrientation|mCurrentRotation" || true
+          sleep 10
           launch_and_wait() {
             adb logcat -c
             adb shell am start -n com.hao.elementalsfighting/com.godot.game.GodotApp
@@ -143,16 +160,13 @@ jobs:
             done
             return 1
           }
+          # Single launch, no retry: a first-launch crash must fail CI
+          # honestly instead of being masked by a second attempt
+          # (QA verdict on PR #18, Issue #14).
           if ! launch_and_wait; then
-            echo "First launch did not reach SYSTEM_READY; retrying once"
-            cp build/logcat.txt build/logcat-attempt1.txt || true
-            adb shell am force-stop com.hao.elementalsfighting || true
-            sleep 3
-            if ! launch_and_wait; then
-              echo "SYSTEM_READY marker not found in logcat after retry"
-              tail -n 200 build/logcat.txt || true
-              exit 1
-            fi
+            echo "SYSTEM_READY marker not found in logcat on first launch"
+            tail -n 200 build/logcat.txt || true
+            exit 1
           fi
           # Dismiss any system dialog (immersive confirmation, ANR "Wait")
           # and only screenshot once the UI dump shows no dialog text.
@@ -212,6 +226,16 @@ jobs:
           fi
           adb logcat -d > build/logcat.txt || true
           grep -q "\[SYSTEM_READY\]" build/logcat.txt
+          # Character previews must have loaded real idle frames in the
+          # exported APK (DirAccess/.png enumeration returned 0 frames
+          # in the PCK, leaving the select cards empty on Android).
+          for char_id in fire_knight wind_hashashin ground_monk; do
+            if ! grep -E "\[FRAMES_LOADED\] $char_id idle=[1-9][0-9]*" build/logcat.txt; then
+              echo "No idle frames loaded for $char_id in exported APK"
+              grep "FRAMES_LOADED" build/logcat.txt || true
+              exit 1
+            fi
+          done
           if grep -E "FATAL EXCEPTION|Application Not Responding|ANR in |Process com.hao.elementalsfighting.*has died" build/logcat.txt; then
             echo "Crash or ANR detected in logcat"
             exit 1
@@ -237,7 +261,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-apk-and-emulator-evidence-${{ github.sha }}
+          name: android-apk-and-emulator-evidence-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             build/ElementalsFighting-arm64-v8a.apk
             build/ElementalsFighting-x86_64.apk
@@ -252,6 +276,5 @@ jobs:
             build/screenshot.png
             build/ui-dump.xml
             build/window-focus.txt
-            build/logcat-attempt1.txt
           if-no-files-found: warn
           retention-days: 14
