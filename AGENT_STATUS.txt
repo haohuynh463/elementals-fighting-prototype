@@ -1,6 +1,6 @@
-seq=21
-updated=2026-12-20T12:34+07
-gameplay=ready#31
+seq=22
+updated=2026-12-20T12:36+07
+gameplay=awaiting-qa#33
 presentation=0
 platform=ready#32
 qa=ready#33
