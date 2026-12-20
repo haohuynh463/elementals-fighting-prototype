@@ -1,4 +1,7 @@
 role=qa
-event=baseline
-issue=0
-updated=2026-12-20T13:42+07
+event=done
+issue=44
+event_id=trial-r2-qa-20261220-1648
+verdict=PASS
+comment=7884516008
+updated=2026-12-20T16:51:37+07:00
