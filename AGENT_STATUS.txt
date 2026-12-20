@@ -1,1 +1,9 @@
-agent-status s12 g=24,26 p=0 t=28 q=0 c=0 l=0
+seq=13
+updated=2026-12-20T11:02+07
+gameplay=ready#24,26
+presentation=0
+platform=0
+qa=0
+content=0
+lead=idle
+legend: g=gameplay p=presentation t=platform q=qa c=content l=lead; 0=idle-or-known-blocked; numbers=ready Issue numbers
