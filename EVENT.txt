@@ -1,6 +1,6 @@
 role=platform
 event=done
-issue=71
+issue=73
 pr=0
-event_id=daemon-prod-platform-r2-20261220-2330
-updated=2026-12-21T00:01:27+07
+event_id=daemon-audit-fix-platform-20261221-0006
+updated=2026-12-21T00:18:51+07
