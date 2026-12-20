@@ -4,6 +4,7 @@ const VIEW_W := 1280.0
 const GROUND_Y := 620.0
 const GRAVITY := 2100.0
 const HitFeedback := preload("res://scripts/presentation/hit_feedback.gd")
+const Hitstop := preload("res://scripts/combat/hitstop.gd")
 
 var touch := {}
 var touch_pressed := {}
@@ -28,6 +29,7 @@ var select_previews: Array = []
 var select_markers: Array = []
 var world_layer: Node2D
 var hit_feedback := HitFeedback.new()
+var hitstop := Hitstop.new()
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
@@ -126,6 +128,7 @@ func _ready() -> void:
 	_show_select()
 	# Log marker cho CI/emulator: scene chính đã sẵn sàng (Issue #14).
 	print("[SYSTEM_READY]")
+	print("[HITSTOP_SELFTEST] PASS" if hitstop.self_test() else "[HITSTOP_SELFTEST] FAIL")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -282,6 +285,8 @@ func _free_fighters() -> void:
 func _show_select() -> void:
 	mode = "select"
 	hit_feedback.reset()
+	hitstop.reset()
+	_set_world_frozen(false)
 	world_layer.position = Vector2.ZERO
 	_free_fighters()
 	for n in hud_nodes:
@@ -328,6 +333,7 @@ func _start_match(index: int) -> void:
 	prev_keys[KEY_ESCAPE] = Input.is_key_pressed(KEY_ESCAPE)
 	prev_keys[KEY_C] = Input.is_key_pressed(KEY_C)
 	prev_keys[KEY_F] = Input.is_key_pressed(KEY_F)
+	prev_keys[KEY_G] = Input.is_key_pressed(KEY_G)
 	_reset_match()
 
 # Trong bản export (Android/PCK), PNG gốc không nằm trong gói: thư mục chỉ
@@ -482,6 +488,8 @@ func _build_touch_controls() -> void:
 
 func _reset_match() -> void:
 	hit_feedback.reset()
+	hitstop.reset()
+	_set_world_frozen(false)
 	world_layer.position = Vector2.ZERO
 	game_over = false
 	match_time = 99.0
@@ -544,21 +552,33 @@ func _process(delta: float) -> void:
 		hit_feedback.toggle_shake()
 		if not hit_feedback.shake_enabled:
 			world_layer.position = Vector2.ZERO
+	if _key_just_pressed(KEY_G):
+		hitstop.toggle()
+		if not hitstop.enabled:
+			_set_world_frozen(false)
 	if _key_just_pressed(KEY_R) or touch_pressed.get("restart", false):
 		_reset_match()
+	# Hitstop (Issue #31): fighters/world pause briefly on a confirmed
+	# hit, while menus above, HUD, touch controls, camera shake, and
+	# the match timer keep running. Touch taps made during the freeze
+	# are kept until the first unfrozen frame consumes them.
+	var frozen := hitstop.advance(delta)
+	_set_world_frozen(frozen)
 	if not game_over:
 		match_time = maxf(0.0, match_time - delta)
 		if match_time <= 0.0:
 			_finish(player if player.health >= cpu.health else cpu)
-		_update_fighter(player, cpu, delta, true)
-		_update_fighter(cpu, player, delta, false)
-	else:
+		if not frozen:
+			_update_fighter(player, cpu, delta, true)
+			_update_fighter(cpu, player, delta, false)
+	elif not frozen:
 		_update_animation_only(player, delta)
 		_update_animation_only(cpu, delta)
 	world_layer.position = hit_feedback.update(delta)
 	timer_label.text = str(int(ceil(match_time)))
 	_update_hud()
-	touch_pressed.clear()
+	if not frozen:
+		touch_pressed.clear()
 
 func _held(action: String) -> bool:
 	if touch.get(action, false):
@@ -750,6 +770,9 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 			"attack2": shake_strength = 0.30
 			_: shake_strength = 0.25
 	hit_feedback.trigger_hit(shake_strength)
+	# Gameplay hitstop: only confirmed hits reach this point, so
+	# whiffs never freeze. Blocked hits use the shortest freeze.
+	hitstop.trigger_hit(attacker.state, blocked)
 	defender.vel.x = float(attacker.facing) * (180.0 if blocked else 330.0)
 	if defender.health <= 0.0:
 		defender.dead = true
@@ -757,6 +780,18 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 		_finish(attacker)
 	elif not blocked:
 		_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
+
+# Freeze/unfreeze fighter and VFX sprite animation during hitstop.
+# HUD and touch controls live outside world_layer and stay responsive.
+func _set_world_frozen(frozen: bool) -> void:
+	var speed := 0.0 if frozen else 1.0
+	for f in [player, cpu]:
+		if not f.is_empty() and is_instance_valid(f.sprite):
+			f.sprite.speed_scale = speed
+	if is_instance_valid(world_layer):
+		for child in world_layer.get_children():
+			if child is AnimatedSprite2D:
+				child.speed_scale = speed
 
 func _finish(winner: Dictionary) -> void:
 	if game_over:
