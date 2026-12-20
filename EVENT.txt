@@ -1,4 +1,4 @@
 role=platform
-event=test_done
-issue=38
-updated=2026-12-20T13:59:45+07
+event=done
+issue=39
+updated=2026-12-20T14:14:44+07
