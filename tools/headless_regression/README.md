@@ -39,7 +39,11 @@ Workflow Android hiện tại không bị sửa.
 Case hiện tại kiểm tra: project import sạch, main scene load headless với
 marker `[SYSTEM_READY]`, ba nhân vật Fire Knight / Wind Hashashin /
 Ground Monk có mặt trong roster với idle preview frames đã load
-(`[FRAMES_LOADED] <id> idle=<n>`, `n > 0`), và không có
+(`[FRAMES_LOADED] <id> idle=<n>`, `n > 0`), hai module self-test pass —
+hitstop (`[HITSTOP_SELFTEST] PASS`: trigger lengths theo attack weight,
+resume, off/intensity controls) và camera shake
+(`[CAMERA_SHAKE_SELFTEST] PASS`: trigger trauma/non-zero offset, decay về
+zero, toggle/intensity 0 off, clean reset) — và không có
 `SCRIPT ERROR` / parse error / failed resource load trong log chạy.
 
 ## Thêm case
