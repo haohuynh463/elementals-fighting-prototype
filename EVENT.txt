@@ -1,4 +1,5 @@
 role=presentation
-event=baseline
-issue=0
-updated=2026-12-20T13:42+07
+event=claim
+issue=40
+updated=2026-12-20T14:51:48+07:00
+event_id=issue40-claim-7882897063
