@@ -1,7 +1,7 @@
 role=qa
 event=done
-issue=50
-event_id=trial-r7-qa-20261220-1810
+issue=51
+event_id=trial-r8-qa-20261220-1817
 verdict=PASS
-comment=7885634203
-updated=2026-12-20T18:14:47+07:00
+comment=7885735936
+updated=2026-12-20T18:22:36+07:00
