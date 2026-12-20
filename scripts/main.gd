@@ -3,6 +3,7 @@ extends Node2D
 const VIEW_W := 1280.0
 const GROUND_Y := 620.0
 const GRAVITY := 2100.0
+const HitFeedback := preload("res://scripts/presentation/hit_feedback.gd")
 
 var touch := {}
 var touch_pressed := {}
@@ -25,6 +26,8 @@ var select_layer: CanvasLayer
 var select_cards: Array = []
 var select_previews: Array = []
 var select_markers: Array = []
+var world_layer: Node2D
+var hit_feedback := HitFeedback.new()
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
@@ -111,6 +114,11 @@ func _attacks(char_id: String) -> Dictionary:
 	return CHARACTER_STATS[char_id]["attacks"]
 
 func _ready() -> void:
+	# World presentation layer (background, fighters, VFX). Hit shake
+	# offsets only this layer, so HUD and touch buttons stay still.
+	world_layer = Node2D.new()
+	world_layer.name = "WorldLayer"
+	add_child(world_layer)
 	_build_background()
 	_build_hud()
 	_build_touch_controls()
@@ -139,7 +147,7 @@ func _build_background() -> void:
 	sky.stretch_mode = TextureRect.STRETCH_SCALE
 	sky.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sky.modulate = Color(0.55, 0.72, 0.78)
-	add_child(sky)
+	world_layer.add_child(sky)
 	var tree_tex: Texture2D = load("res://assets/background/pine_tree.png")
 	for i in range(9):
 		var tree := Sprite2D.new()
@@ -149,7 +157,7 @@ func _build_background() -> void:
 		tree.scale = Vector2(sc, sc)
 		tree.position = Vector2(45.0 + float(i) * 150.0, GROUND_Y - 200.0 * sc + 6.0)
 		tree.modulate = Color(0.32, 0.48, 0.42, 0.92) if i % 2 == 0 else Color(0.2, 0.36, 0.32, 0.95)
-		add_child(tree)
+		world_layer.add_child(tree)
 	_add_poly([Vector2(0,GROUND_Y), Vector2(VIEW_W,GROUND_Y), Vector2(VIEW_W,720), Vector2(0,720)], Color(0.13,0.16,0.12))
 	_add_poly([Vector2(0,GROUND_Y), Vector2(VIEW_W,GROUND_Y), Vector2(VIEW_W,GROUND_Y+10), Vector2(0,GROUND_Y+10)], Color(0.35,0.5,0.28))
 	for x in range(80, 1280, 160):
@@ -161,7 +169,7 @@ func _add_poly(points: Array, color: Color) -> void:
 	var p := Polygon2D.new()
 	p.polygon = PackedVector2Array(points)
 	p.color = color
-	add_child(p)
+	world_layer.add_child(p)
 
 func _make_label(text: String, size: int, pos: Vector2, label_size: Vector2, align := HORIZONTAL_ALIGNMENT_LEFT, parent: Node = null) -> Label:
 	var l := Label.new()
@@ -273,6 +281,8 @@ func _free_fighters() -> void:
 
 func _show_select() -> void:
 	mode = "select"
+	hit_feedback.reset()
+	world_layer.position = Vector2.ZERO
 	_free_fighters()
 	for n in hud_nodes:
 		n.visible = false
@@ -317,6 +327,7 @@ func _start_match(index: int) -> void:
 	prev_keys[KEY_R] = Input.is_key_pressed(KEY_R)
 	prev_keys[KEY_ESCAPE] = Input.is_key_pressed(KEY_ESCAPE)
 	prev_keys[KEY_C] = Input.is_key_pressed(KEY_C)
+	prev_keys[KEY_F] = Input.is_key_pressed(KEY_F)
 	_reset_match()
 
 # Trong bản export (Android/PCK), PNG gốc không nằm trong gói: thư mục chỉ
@@ -365,7 +376,7 @@ func _load_frames(char_id: String) -> SpriteFrames:
 func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool, sprite_offset: Vector2) -> Dictionary:
 	var root := Node2D.new()
 	root.position = pos
-	add_child(root)
+	world_layer.add_child(root)
 	var shadow := Polygon2D.new()
 	var pts := PackedVector2Array()
 	for i in range(28):
@@ -401,7 +412,7 @@ func _build_hud() -> void:
 	timer_label = _make_label("99", 42, Vector2(590, 48), Vector2(100, 55), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label = _make_label("", 64, Vector2(140, 255), Vector2(1000, 90), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
-	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J/K/L đánh 1/2/3 • U tuyệt chiêu • R đấu lại • Esc/C chọn nhân vật", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
+	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J/K/L đánh 1/2/3 • U tuyệt chiêu • F bật/tắt rung • R đấu lại • Esc/C chọn nhân vật", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
 	hud_nodes = get_children().slice(hud_start)
 
 func _set_bar_fill_colour(bar: ProgressBar, color: Color) -> void:
@@ -470,6 +481,8 @@ func _build_touch_controls() -> void:
 		layer.add_child(b)
 
 func _reset_match() -> void:
+	hit_feedback.reset()
+	world_layer.position = Vector2.ZERO
 	game_over = false
 	match_time = 99.0
 	result_label.text = ""
@@ -527,6 +540,10 @@ func _process(delta: float) -> void:
 		_show_select()
 		touch_pressed.clear()
 		return
+	if _key_just_pressed(KEY_F):
+		hit_feedback.toggle_shake()
+		if not hit_feedback.shake_enabled:
+			world_layer.position = Vector2.ZERO
 	if _key_just_pressed(KEY_R) or touch_pressed.get("restart", false):
 		_reset_match()
 	if not game_over:
@@ -538,6 +555,7 @@ func _process(delta: float) -> void:
 	else:
 		_update_animation_only(player, delta)
 		_update_animation_only(cpu, delta)
+	world_layer.position = hit_feedback.update(delta)
 	timer_label.text = str(int(ceil(match_time)))
 	_update_hud()
 	touch_pressed.clear()
@@ -721,6 +739,17 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	defender.flash = 0.16
 	_spawn_vfx("block" if blocked else ("special" if attacker.state == "special" else ("fire_hit" if attacker.id == "fire_knight" else ("wind_hit" if attacker.id == "wind_hashashin" else "impact"))), defender.pos + Vector2(0, -105), attacker.facing)
 	_spawn_vfx("impact", defender.pos + Vector2(0, -105), attacker.facing)
+	# Presentation only: a confirmed hit shakes the world layer.
+	# Misses return above and never reach this point; blocked hits
+	# stay very light. Combat values above are unchanged.
+	var shake_strength := 0.12
+	if not blocked:
+		match attacker.state:
+			"special": shake_strength = 0.45
+			"attack3": shake_strength = 0.38
+			"attack2": shake_strength = 0.30
+			_: shake_strength = 0.25
+	hit_feedback.trigger_hit(shake_strength)
 	defender.vel.x = float(attacker.facing) * (180.0 if blocked else 330.0)
 	if defender.health <= 0.0:
 		defender.dead = true
@@ -784,6 +813,6 @@ func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> void:
 	spr.flip_h = facing < 0
 	spr.position = pos
 	spr.z_index = 20
-	add_child(spr)
+	world_layer.add_child(spr)
 	spr.play("play")
 	spr.animation_finished.connect(spr.queue_free)
