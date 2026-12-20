@@ -44,7 +44,7 @@
       "pattern": "\\[HITSTOP_SELFTEST\\] PASS"
     },
     {
-      "description": "Camera shake self-test passes (trigger trauma/offset, decay to zero, toggle/intensity 0 off, reset)",
+      "description": "Camera shake self-test passes (trigger trauma/non-zero offset, decay to zero, toggle/intensity 0 off, clean reset)",
       "id": "camera_shake_selftest",
       "pattern": "\\[CAMERA_SHAKE_SELFTEST\\] PASS"
     }

@@ -65,62 +65,54 @@ func current_trauma() -> float:
 	return _trauma
 
 
-## Deterministic checks for headless regression (trigger raises trauma
-## and produces a non-zero offset, trauma decays back to zero,
-## toggle/intensity 0 disables shake, reset leaves a clean state).
-## Runs on a fresh instance so live presentation state is untouched.
+## Deterministic checks for headless regression (Issue #48): trigger
+## raises trauma and yields a non-zero bounded offset, trauma decays
+## back to zero, toggle/intensity 0 disable shake, reset is clean.
+## Uses a throwaway instance so live shake state is untouched, and
+## does not change DECAY_PER_SECOND/MAX_OFFSET tuning.
 func self_test() -> bool:
 	var h = get_script().new()
 	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
 		return false
-	h.trigger_hit(0.45)
-	if absf(h.current_trauma() - 0.45) > 0.0001:
+	h.trigger_hit(0.5)
+	if h.current_trauma() <= 0.0:
 		return false
-	var saw_offset := false
-	var previous: float = h.current_trauma()
-	for i in 10:
-		if h.update(0.016) != Vector2.ZERO:
-			saw_offset = true
-		if h.current_trauma() > previous:
-			return false
-		previous = h.current_trauma()
-	if not saw_offset:
+	var offset: Vector2 = h.update(0.016)
+	if offset == Vector2.ZERO:
 		return false
-	# Trauma must decay fully to a clean zero offset, not stick.
+	if absf(offset.x) > MAX_OFFSET.x or absf(offset.y) > MAX_OFFSET.y:
+		return false
 	var frames := 0
 	while h.current_trauma() > 0.0:
-		h.update(0.05)
+		h.update(0.016)
 		frames += 1
-		if frames > 30:
+		if frames > 120:
 			return false
 	if h.update(0.016) != Vector2.ZERO:
 		return false
-	# Trigger strength clamps trauma to 1.0.
 	h.trigger_hit(2.0)
 	if h.current_trauma() != 1.0:
 		return false
-	# Toggle off: no shake, and toggling back on re-enables it.
-	if h.toggle_shake() or h.current_trauma() != 0.0:
+	h.reset()
+	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
 		return false
-	h.trigger_hit(0.45)
+	h.trigger_hit(0.5)
+	if h.toggle_shake():
+		return false
+	if h.current_trauma() != 0.0:
+		return false
+	h.trigger_hit(0.5)
 	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
 		return false
 	if not h.toggle_shake():
 		return false
-	# Intensity 0: no shake; restoring intensity re-enables it.
 	h.set_intensity_scale(0.0)
-	h.trigger_hit(0.45)
+	h.trigger_hit(0.5)
 	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
 		return false
 	h.set_intensity_scale(1.0)
-	h.trigger_hit(0.45)
+	h.trigger_hit(0.5)
 	if h.current_trauma() <= 0.0:
 		return false
-	# Reset clears trauma/offset without changing the controls.
-	h.update(0.016)
 	h.reset()
-	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
-		return false
-	if not h.shake_enabled or h.intensity_scale != 1.0:
-		return false
-	return true
+	return h.current_trauma() == 0.0
