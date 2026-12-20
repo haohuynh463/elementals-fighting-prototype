@@ -44,7 +44,9 @@ Preset Web, Windows, Linux và Android nằm trong `export_presets.cfg`. Build k
 
 ### Export Android (debug APK)
 
-Đã kiểm chứng export thành công ngày 2026-12-19 với Godot 4.3.stable, OpenJDK (Temurin) 17, Android SDK Platform-Tools 37.0.4, Build-Tools 34.0.0, Platform android-34 và CMake 3.10.2.4988404. APK debug thu được khoảng 24 MB, package `com.hao.elementalsfighting`, versionName `0.1.0`, minSdk 21, targetSdk 34. Android CI emulator/GitHub Actions đã qua QA và merge qua PR #18; PR #20 sửa preview/VFX đã merge vào `main` (`788b9c1`). Android CI/artifact của `main` `788b9c1` đã qua QA verdict độc lập cho Issue #14. Hào vẫn không phải tester bắt buộc: cài/chơi thử trên thiết bị thật chỉ khi rảnh hoặc muốn, không phải yêu cầu bắt buộc.
+Đã kiểm chứng export thành công ngày 2026-12-19 với Godot 4.3.stable, OpenJDK (Temurin) 17, Android SDK Platform-Tools 37.0.4, Build-Tools 34.0.0, Platform android-34 và CMake 3.10.2.4988404. APK debug thu được khoảng 24 MB, package `com.hao.elementalsfighting`, versionName `0.1.0`, minSdk 21, targetSdk 34.
+
+Trạng thái hiện tại ở mức tổng quan: repo có hai workflow CI — **Android CI** (`.github/workflows/android-ci.yml`, build/kiểm tra Android và upload artifact) và **Headless Regression** (`.github/workflows/headless-regression.yml`, chạy Godot headless và upload artifact log). Android CI emulator/GitHub Actions đã qua QA và merge qua PR #18; PR #20 sửa preview/VFX bản export/Android đã merge vào `main`. Chi tiết artifact/checksum/release readiness cập nhật theo cổng Dev-Platform trong `docs/ROADMAP.md`, không hardcode SHA/checksum nhanh cũ vào README. Hào vẫn không phải tester bắt buộc: cài/chơi thử trên thiết bị thật chỉ khi rảnh hoặc muốn, không phải yêu cầu bắt buộc.
 
 Các bước lặp lại trên máy mới (Linux; Windows/macOS tương tự với đường dẫn tương ứng):
 
@@ -99,4 +101,13 @@ Không commit APK/AAB hay thư mục build vào repo.
 
 ## Asset và cộng tác
 
-Ưu tiên asset miễn phí có sẵn trên mạng, tôn trọng license/credit; không tự vẽ khi đã có bản phù hợp. Nguồn và license ở `CREDITS.md`, nhân vật mở rộng ở `ROSTER.md`, quy tắc làm việc của agent ở `AGENTS.md`.
+Ưu tiên asset miễn phí có sẵn trên mạng, tôn trọng license/credit; không tự vẽ khi đã có bản phù hợp. Nguồn và license ở `CREDITS.md`, nhân vật mở rộng ở `ROSTER.md`.
+
+## Bản đồ tài liệu
+
+- Kế hoạch triển khai theo cổng: [`docs/ROADMAP.md`](docs/ROADMAP.md)
+- Luật làm việc của đội: [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Trạng thái hiện tại/hàng đợi: STATUS Issue #15 trên GitHub
+- Cân bằng và hướng AI: [`docs/BALANCE.md`](docs/BALANCE.md)
+- Nguồn/license asset: [`CREDITS.md`](CREDITS.md); danh sách nhân vật: [`ROSTER.md`](ROSTER.md)
+- `orchestrator/` là legacy/archive, không dùng làm chỉ thị vận hành hiện tại.

@@ -1,4 +1,11 @@
-# Quy tắc điều phối Lead / Dev / QA
+# Quy tắc điều phối Lead / Dev / QA (legacy)
+
+> **LEGACY/ARCHIVE — không dùng làm chỉ thị vận hành hiện tại.**
+> Thư mục `orchestrator/` là bản điều phối tối thiểu cũ và xung đột quy tắc
+> hiện tại (mọi thao tác GitHub của đội qua Composio MCP). Chỉ thị hiện tại:
+> `AGENTS.md`, `CONTRIBUTING.md`, `docs/ROADMAP.md` ở gốc repo và STATUS
+> Issue #15 trên GitHub. Không xóa code/tài liệu legacy trong PR docs-sync
+> Issue #80.
 
 File này bổ sung cho `AGENTS.md` ở gốc repo, áp dụng cho các vòng làm việc
 nhiều agent (orchestrator). Nếu có xung đột, `AGENTS.md` gốc và chỉ đạo trực

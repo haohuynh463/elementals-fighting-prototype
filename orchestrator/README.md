@@ -1,4 +1,11 @@
-# Orchestrator tối thiểu
+# Orchestrator tối thiểu (legacy)
+
+> **LEGACY/ARCHIVE — không dùng làm chỉ thị vận hành hiện tại.**
+> Thư mục `orchestrator/` là bản điều phối tối thiểu cũ và xung đột quy tắc
+> hiện tại (mọi thao tác GitHub của đội qua Composio MCP). Chỉ thị hiện tại:
+> `AGENTS.md`, `CONTRIBUTING.md`, `docs/ROADMAP.md` ở gốc repo và STATUS
+> Issue #15 trên GitHub. Không xóa code/tài liệu legacy trong PR docs-sync
+> Issue #80.
 
 Điều phối nhiều AI agent làm game mà không trùng việc, không sửa cùng file,
 và bàn giao được khi một agent hết quota hoặc bị ngắt. Chỉ dùng Python stdlib;
