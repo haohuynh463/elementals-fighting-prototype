@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=45
 event_id=trial-r3-gameplay-20261220-1654
-updated=2026-12-20T17:03:12+07:00
+updated=2026-12-20T17:06:32+07:00
