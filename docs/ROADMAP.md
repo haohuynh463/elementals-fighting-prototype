@@ -121,6 +121,26 @@ Cập nhật gần nhất: 2026-12-21 (Issue #80, docs-sync gate).
 - ML/RL trải nghiệm.
 - Cấu hình daemon cuối cho từng worker.
 
+## Backlog / Quyết định chờ / Dự phòng
+
+Các ý tưởng từ chiều 20/12/2026, ghi lại để không quên. Mục này **không**
+phải giai đoạn đang chạy: mục chưa chốt/dự phòng không được triển khai
+nếu Hào chưa duyệt, và không thay các cổng ở trên.
+
+| Mục | Trạng thái | Ghi chú |
+| --- | --- | --- |
+| Combat Feel v1 | Chưa chốt | Đề xuất, chưa chốt sprint (phạm vi/thông số). |
+| AI đối thủ kịch bản | Đã chốt hướng | Giữ AI kịch bản, chưa RL; chi tiết triển khai là backlog chờ giao. |
+| Nhân vật thứ tư | Chưa chốt | Không tự thêm khi chưa có quyết định. |
+| QA/Playtest + telemetry/checklist | Chưa chốt | Đề xuất mở rộng QA, chưa chốt phạm vi/tần suất. |
+| Phân tích review/comment nhẹ; ML/RL trải nghiệm | Chưa chốt | Chỉ cân nhắc, chưa duyệt triển khai; không thay quyết định chưa RL cho AI đối thủ. |
+| Watchdog 90s và duplicate hook worker | Dự phòng | Chỉ dùng nếu số liệu production cho thấy cần; không triển khai mặc định, không rút ngắn cron. |
+| Event Bus/Inbox Queue | Chưa chốt | Ý tưởng giữ lại, chưa phải kiến trúc đang chạy. |
+| Helper Gemini xoay vòng/cooldown | Chưa chốt | Backlog hạ tầng cố vấn; cần xử lý 429/503/cooldown/backoff và quy tắc fallback trước khi coi là chuẩn. |
+| APK `main` hiện tại khi Hào muốn chơi | Đã chốt | Việc theo yêu cầu: lấy artifact CI đúng `main` kèm checksum; Hào không phải tester bắt buộc. |
+| About repo/license | Chưa chốt | Backlog rà soát mô tả repo/license/credit trước phát hành/thương mại; không tự quyết pháp lý. |
+| Manual dài | Dự phòng | Chỉ làm khi hướng đi đã chuẩn/ổn định; hiện ưu tiên ROADMAP/AGENTS/CONTRIBUTING ngắn, tránh manual dài dễ lỗi thời. |
+
 ## Rủi ro và cổng giảm rủi ro
 
 | Rủi ro | Biện pháp / cổng |
