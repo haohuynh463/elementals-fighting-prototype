@@ -1,5 +1,5 @@
-seq=6
-updated=2026-12-20T07:48+07
+seq=7
+updated=2026-12-20T08:04+07
 gameplay=ready#24,26
 presentation=ready#27
 platform=ready#24,26
