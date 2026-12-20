@@ -7,6 +7,13 @@ riêng; giá trị baseline của Fire Knight, Wind Hashashin và Ground Monk
 (Issue #12) hiện vẫn giống hệt nhau vì chưa tinh chỉnh cân bằng riêng. Đây là số liệu tĩnh để đối
 chiếu khi chỉnh cân bằng sau này, chưa phải kết luận cân bằng cuối cùng.
 
+## Hướng AI đối thủ
+
+Giữ **AI kịch bản** (scripted AI) và ưu tiên game feel/cân bằng; **chưa làm
+RL** (reinforcement learning) cho AI đối thủ. ML/RL trải nghiệm là ý tưởng
+chưa chốt, không tự triển khai khi chưa có quyết định mới của Hào/Lead (xem
+`docs/ROADMAP.md`). Mục này chỉ ghi hướng, không đổi số liệu cân bằng.
+
 ## Cách chạy
 
 Từ gốc repo:

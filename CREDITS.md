@@ -6,12 +6,12 @@
   - https://chierit.itch.io/elementals-wind-hashashin
   - License: CC BY 4.0. Được chỉnh sửa cho phù hợp game, dùng thương mại được, ghi credit "chierit" trong credits của game hoặc thêm link tới trang itch.io của tác giả. Không bán lại asset.
   - Chỉ dùng bản FREE; Elemental Mode trả phí không được dùng.
-  - [Asset/Docs] kiểm tra trực tiếp hai trang nguồn trên ngày 2026-12-19.
-- **Ground Monk** — Elementals series by **chierit** (nhân vật thứ ba, Lead chốt ngày 2026-12-19, Issue #12; asset đã đưa vào repo, chờ Dev-Gameplay tích hợp)
+  - [Character/Content] kiểm tra trực tiếp hai trang nguồn trên ngày 2026-12-19.
+- **Ground Monk** — Elementals series by **chierit** (nhân vật thứ ba, Lead chốt ngày 2026-12-19, Issue #12; asset đã đưa vào repo và đã tích hợp, nhân vật chọn được cùng Fire Knight/Wind Hashashin (PR #17))
   - https://chierit.itch.io/elementals-ground-monk
   - License: CC BY 4.0. Được chỉnh sửa cho phù hợp game (kèm file Aseprite trong bản tải), dùng thương mại được, ghi credit "chierit" trong credits của game hoặc thêm link tới trang itch.io của tác giả. Không bán lại asset.
   - Chỉ dùng bản FREE `Elementals_ground_monk_FREE_v1.3.1.zip`; bản FULL/Elemental Mode trả phí không được dùng và không được tải.
-  - [Asset/Docs] kiểm tra trực tiếp trang nguồn và tải bản FREE ngày 2026-12-19.
+  - [Character/Content] kiểm tra trực tiếp trang nguồn và tải bản FREE ngày 2026-12-19.
 
 ## Ứng viên nhân vật (chưa tích hợp, chưa tải asset vào repo)
 
