@@ -29,13 +29,14 @@ Trong trận:
 - J / K / L: Attack 1 / 2 / 3
 - U: tuyệt chiêu (cần 50 nộ)
 - F: bật/tắt rung màn hình khi trúng đòn (camera shake)
+- G: bật/tắt hitstop (đóng băng ngắn 40–90 ms khi đòn trúng thật, đòn nặng đóng băng lâu hơn đòn nhẹ, đỡ đòn ngắn nhất; đánh hụt không đóng băng, HUD/nút cảm ứng/đồng hồ trận vẫn chạy)
 - R: đấu lại (giữ nguyên nhân vật đã chọn)
 - Esc hoặc C: về màn hình chọn nhân vật
 - Điện thoại/web cảm ứng: nút trên màn hình (nút CHỌN NV để về màn hình chọn nhân vật)
 
 ## Tính năng MVP
 
-Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ khi đòn trúng (đỡ đòn rung rất nhẹ, đánh hụt không rung; HUD và nút cảm ứng không rung theo, bấm F để tắt/bật).
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
 
 ## Export
 

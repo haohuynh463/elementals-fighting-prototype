@@ -37,6 +37,11 @@
       "description": "Ground Monk is in the roster with idle preview frames loaded",
       "id": "roster_ground_monk",
       "pattern": "\\[FRAMES_LOADED\\] ground_monk idle=[1-9][0-9]*"
+    },
+    {
+      "description": "Hitstop module self-test passes (trigger lengths by attack weight, resume, off/intensity controls)",
+      "id": "hitstop_selftest",
+      "pattern": "\\[HITSTOP_SELFTEST\\] PASS"
     }
   ],
   "version": 1
