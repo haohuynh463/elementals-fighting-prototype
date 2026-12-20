@@ -1,4 +1,4 @@
 role=presentation
-event=pr
-issue=40
-updated=2026-12-20T14:53:42+07:00
+event=done
+issue=46
+updated=2026-12-20T17:25:48+07:00
