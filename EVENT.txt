@@ -1,0 +1,4 @@
+role=presentation
+event=baseline
+issue=0
+updated=2026-12-20T13:42+07
