@@ -1,0 +1,43 @@
+{
+  "forbidden_patterns": [
+    {
+      "description": "No GDScript runtime errors during headless load",
+      "id": "no_script_error",
+      "pattern": "SCRIPT ERROR"
+    },
+    {
+      "description": "No GDScript parse errors during headless load",
+      "id": "no_parse_error",
+      "pattern": "[Pp]arse [Ee]rror"
+    },
+    {
+      "description": "No failed resource loads during headless load",
+      "id": "no_failed_resource_load",
+      "pattern": "Failed loading resource|Failed to load"
+    }
+  ],
+  "quit_after_frames": 10,
+  "required_patterns": [
+    {
+      "description": "Main scene (main.tscn -> scripts/main.gd) loads headless and reports [SYSTEM_READY]",
+      "id": "main_scene_system_ready",
+      "pattern": "\\[SYSTEM_READY\\]"
+    },
+    {
+      "description": "Fire Knight is in the roster with idle preview frames loaded",
+      "id": "roster_fire_knight",
+      "pattern": "\\[FRAMES_LOADED\\] fire_knight idle=[1-9][0-9]*"
+    },
+    {
+      "description": "Wind Hashashin is in the roster with idle preview frames loaded",
+      "id": "roster_wind_hashashin",
+      "pattern": "\\[FRAMES_LOADED\\] wind_hashashin idle=[1-9][0-9]*"
+    },
+    {
+      "description": "Ground Monk is in the roster with idle preview frames loaded",
+      "id": "roster_ground_monk",
+      "pattern": "\\[FRAMES_LOADED\\] ground_monk idle=[1-9][0-9]*"
+    }
+  ],
+  "version": 1
+}
