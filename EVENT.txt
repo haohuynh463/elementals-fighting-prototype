@@ -1,5 +1,5 @@
 role=platform
-event=done
-issue=74
-event_id=daemon-self-recovery-platform-20261221-0026
-at=2026-12-21T00:35:34+07:00
+event=claim
+issue=75
+event_id=bell-helper-pilot-platform-20261221-0035
+at=2026-12-21T00:41:00+07:00
