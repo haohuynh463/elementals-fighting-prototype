@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=86
 event_id=daemon-recovery-pilot-platform-r2-20261221
-at=2026-12-21T04:14:31+07:00
+at=2026-12-21T04:18:47+07:00
