@@ -63,3 +63,56 @@ func reset() -> void:
 
 func current_trauma() -> float:
 	return _trauma
+
+
+## Deterministic checks for headless regression (Issue #48): trigger
+## raises trauma and yields a non-zero bounded offset, trauma decays
+## back to zero, toggle/intensity 0 disable shake, reset is clean.
+## Uses a throwaway instance so live shake state is untouched, and
+## does not change DECAY_PER_SECOND/MAX_OFFSET tuning.
+func self_test() -> bool:
+	var h = get_script().new()
+	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
+		return false
+	h.trigger_hit(0.5)
+	if h.current_trauma() <= 0.0:
+		return false
+	var offset: Vector2 = h.update(0.016)
+	if offset == Vector2.ZERO:
+		return false
+	if absf(offset.x) > MAX_OFFSET.x or absf(offset.y) > MAX_OFFSET.y:
+		return false
+	var frames := 0
+	while h.current_trauma() > 0.0:
+		h.update(0.016)
+		frames += 1
+		if frames > 120:
+			return false
+	if h.update(0.016) != Vector2.ZERO:
+		return false
+	h.trigger_hit(2.0)
+	if h.current_trauma() != 1.0:
+		return false
+	h.reset()
+	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
+		return false
+	h.trigger_hit(0.5)
+	if h.toggle_shake():
+		return false
+	if h.current_trauma() != 0.0:
+		return false
+	h.trigger_hit(0.5)
+	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
+		return false
+	if not h.toggle_shake():
+		return false
+	h.set_intensity_scale(0.0)
+	h.trigger_hit(0.5)
+	if h.current_trauma() != 0.0 or h.update(0.016) != Vector2.ZERO:
+		return false
+	h.set_intensity_scale(1.0)
+	h.trigger_hit(0.5)
+	if h.current_trauma() <= 0.0:
+		return false
+	h.reset()
+	return h.current_trauma() == 0.0

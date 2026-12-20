@@ -42,6 +42,11 @@
       "description": "Hitstop module self-test passes (trigger lengths by attack weight, resume, off/intensity controls)",
       "id": "hitstop_selftest",
       "pattern": "\\[HITSTOP_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Camera shake self-test passes (trigger trauma/non-zero offset, decay to zero, toggle/intensity 0 off, clean reset)",
+      "id": "camera_shake_selftest",
+      "pattern": "\\[CAMERA_SHAKE_SELFTEST\\] PASS"
     }
   ],
   "version": 1
