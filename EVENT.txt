@@ -1,5 +1,7 @@
 role: presentation
-event: claim
+event: done
 issue: 80
 event_id: roadmap-docs-presentation-20261221-0137
-at: 2026-12-21T01:52:28+07:00
+pr: 81
+head: 642d1ac45fc9b91b6e6c3764649f895af24f7824
+at: 2026-12-21T02:01:52+07:00
