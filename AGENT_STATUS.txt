@@ -1,7 +1,7 @@
-seq=32
-updated=2026-12-20T14:50+07
+seq=33
+updated=2026-12-20T14:52+07
 gameplay=0
-presentation=ready#40
+presentation=0
 platform=0
 qa=0
 content=0
