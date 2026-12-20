@@ -1,8 +1,8 @@
-seq=30
-updated=2026-12-20T14:08+07
+seq=31
+updated=2026-12-20T14:17+07
 gameplay=0
 presentation=0
-platform=ready#39
+platform=0
 qa=0
 content=0
 lead=idle
