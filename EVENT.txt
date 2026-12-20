@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=75
 event_id=bell-helper-pilot-platform-20261221-0035
-at=2026-12-21T00:43:50+07:00
+at=2026-12-21T00:46:22+07:00
