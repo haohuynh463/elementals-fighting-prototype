@@ -1,4 +1,4 @@
 role=presentation
-event=claim
+event=pr
 issue=40
-updated=2026-12-20T14:52:49+07:00
+updated=2026-12-20T14:53:42+07:00
