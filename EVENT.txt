@@ -1,5 +1,6 @@
 role=platform
-event=claim
+event=pr
 issue=65
+pr=66
 event_id=prod-platform-docs-sync-20261220-2232
-updated=2026-12-20T22:44:28+07
+updated=2026-12-20T22:45:07+07
