@@ -1,4 +1,5 @@
 role=platform
 event=done
-issue=39
-updated=2026-12-20T14:14:44+07
+issue=43
+event_id=trial-r1-platform-20261220-1635
+updated=2026-12-20T16:45:19+07
