@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=79
 event_id=daemon-recovery-replay-platform-20261221-0134
-at=2026-12-21T01:43:54+07:00
+at=2026-12-21T02:59:54+07:00
