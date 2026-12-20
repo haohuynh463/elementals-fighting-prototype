@@ -1,4 +1,5 @@
 role=content
-event=baseline
-issue=0
-updated=2026-12-20T13:42+07
+event=claim
+issue=47
+event_id=trial-r5-content-20261220-1729
+updated=2026-12-20T17:36:46+07:00
