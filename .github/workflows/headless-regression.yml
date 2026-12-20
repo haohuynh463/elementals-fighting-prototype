@@ -29,6 +29,7 @@ jobs:
 
       - name: Run headless regression
         run: |
+          set -o pipefail
           python3 tools/headless_regression/run_headless_regression.py \
             --godot "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" \
             | tee headless-regression-console.log
