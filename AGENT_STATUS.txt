@@ -1,9 +1,9 @@
-seq=13
-updated=2026-12-20T11:02+07
+seq=14
+updated=2026-12-20T11:04+07
 gameplay=ready#24,26
 presentation=0
 platform=0
-qa=0
+qa=ready#29
 content=0
 lead=idle
-legend: g=gameplay p=presentation t=platform q=qa c=content l=lead; 0=idle-or-known-blocked; numbers=ready Issue numbers
+legend: g=gameplay p=presentation t=platform q=qa c=content l=lead; 0=idle-or-known-blocked; numbers=ready Issue/PR numbers
