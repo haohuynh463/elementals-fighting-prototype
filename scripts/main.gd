@@ -129,6 +129,7 @@ func _ready() -> void:
 	# Log marker cho CI/emulator: scene chính đã sẵn sàng (Issue #14).
 	print("[SYSTEM_READY]")
 	print("[HITSTOP_SELFTEST] PASS" if hitstop.self_test() else "[HITSTOP_SELFTEST] FAIL")
+	print("[CAMERA_SHAKE_SELFTEST] PASS" if hit_feedback.self_test() else "[CAMERA_SHAKE_SELFTEST] FAIL")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
