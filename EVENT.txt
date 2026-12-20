@@ -1,6 +1,6 @@
 role=platform
-event=done
-issue=65
-pr=66
-event_id=prod-platform-docs-sync-20261220-2232
-updated=2026-12-20T22:49:58+07
+event=blocked
+issue=68
+pr=0
+event_id=daemon-platform-pilot-setup-20261220-2315
+updated=2026-12-20T23:18:57+07
