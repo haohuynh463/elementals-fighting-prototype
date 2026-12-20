@@ -1,0 +1,48 @@
+name: Headless Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headless-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GODOT_VERSION: "4.3-stable"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Godot
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -L --fail -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" --version
+
+      - name: Run headless regression
+        run: |
+          set -o pipefail
+          python3 tools/headless_regression/run_headless_regression.py \
+            --godot "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" \
+            | tee headless-regression-console.log
+
+      - name: Upload headless regression logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: headless-regression-logs-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            build/headless-regression/import.log
+            build/headless-regression/run.log
+            build/headless-regression/summary.txt
+            headless-regression-console.log
+          if-no-files-found: warn
+          retention-days: 14
