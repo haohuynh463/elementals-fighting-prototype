@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=48
 event_id=trial-r6-platform-20261220-1743
-updated=2026-12-20T18:01:26+07
+updated=2026-12-20T18:07:49+07
