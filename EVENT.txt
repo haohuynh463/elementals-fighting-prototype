@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 94
 event_id: lean-config-docs-presentation-20261221-0851
 pr: 95
 head: ae34c90842343ed7f41ec55feeab4af5e569a674
-at: 2026-12-21T09:33:20+07:00
+at: 2026-12-21T09:37:10+07:00
