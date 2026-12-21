@@ -37,6 +37,8 @@ def watchdog_alerts(events, now_s, seen=None):
     seen = seen if seen is not None else set()
     alerts = []
     for e in events:
+        if e.get("done"):
+            continue
         kinds = []
         if e.get("ack_s") is None and now_s - e["assigned_s"] > ACK_LIMIT_S:
             kinds.append("ack_overdue")
@@ -49,7 +51,9 @@ def watchdog_alerts(events, now_s, seen=None):
                 continue
             seen.add(key)
             alerts.append({"event_id": e["event_id"], "kind": kind,
-                           "age_s": now_s - e["assigned_s"]})
+                           "age_s": now_s - e["assigned_s"],
+                           "trace_comment_ids": e.get("trace_comment_ids", []),
+                           "bell": e.get("bell")})
     return alerts
 
 
@@ -177,14 +181,18 @@ def parse_claim_comments(comments, issue):
         m = re.search(r"event_id[: ]+`?([\w-]+)", body)
         if m:
             h = re.search(r"head(?:_sha)?[: ]+`?([0-9a-f]{6,40})", body)
+            role_m = re.match(r"\[([^\]]+)\]", body)
             claims.append({"comment_id": c["id"], "event_id": m.group(1), "issue": issue,
+                           "role": role_m.group(1) if role_m else None,
                            "head_sha": h.group(1) if h else None})
     return claims
 
 
-def claim_check(reader, *, issue, event_id, my_comment_id=None, head_sha=None):
+def claim_check(reader, *, issue, event_id, my_comment_id=None, head_sha=None, expected_role=None):
     """Read comments immediately before CLAIM; loser exits silently."""
     claims = parse_claim_comments(reader.list_comments(issue), issue)
+    if expected_role:
+        claims = [c for c in claims if c.get("role") == expected_role]
     group = filter_claims(claims, event_id, issue, head_sha)
     if not group:
         return {"action": "claim", "duplicate_attempts": 0}
@@ -242,7 +250,7 @@ def build_snapshot(reader, now_s):
     for a in status["assignments"]:
         comments = reader.list_comments(a["issue"]) if a.get("issue") else []
         traces = [c for c in comments if a["event_id"] in c.get("body", "")
-                  and re.match(r"\[(QA|Dev-\w+|Character/Content)\]\s+(CLAIM|ACK|DONE|PASS|FAIL)\b",
+                  and re.match(r"\[" + re.escape(a["role"]) + r"\]\s+(CLAIM|ACK|DONE|PASS|FAIL)\b",
                                c.get("body", ""))]
         trace_ts = [t for t in (_ts(c.get("created_at")) for c in traces) if t]
         slug = ROLE_SLUG.get(a["role"], a["role"].lower())
