@@ -1,0 +1,496 @@
+{
+  "schema_version": "1.0.0",
+  "contract_version": "1.0.0",
+  "contract_hash": "sha256:818abcda0a00abfbe0d574965e85e34c50ee2c9916ac366896ccd8e4a2baecfd",
+  "hash_algorithm": {
+    "name": "sha256",
+    "canonicalization": "JSON serialized with sort_keys=true, separators=(',',':'), ensure_ascii=false, encoded as UTF-8",
+    "excluded_fields": [
+      "contract_hash"
+    ],
+    "format": "sha256:<lowercase hex digest>"
+  },
+  "changelog": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-21",
+      "issue": 101,
+      "summary": "Stage 1 initial machine-readable agent contract: roles/ownership, state machine thresholds, CLAIM/DONE/BLOCKED/QA-verdict/LATE_PICKUP_REPORT templates, docs-sync mapping as single source, QA exact-head rule, exception expiry, prompt/contract supply-chain guard, direct-main evaluate/detection criteria under shared identity."
+    }
+  ],
+  "rollback": {
+    "previous_version": null,
+    "previous_hash": null,
+    "procedure": "Revert by pull request restoring the previous contract_version/contract_hash pair (for 1.0.0: revert the introducing PR; tools/docs_sync falls back to its built-in mapping when docs/agents/contract.json is absent). Never edit contract.json directly on main; rollback PR still needs QA exact-head verdict and Lead merge."
+  },
+  "roles": [
+    {
+      "id": "lead",
+      "name": "Lead",
+      "comment_label": "[Lead]",
+      "status_token_key": "l",
+      "bell_branch": null,
+      "bell_branch_note": "No agent-events-lead branch exists in the repo (verified 2026-12-21); Lead coordinates via STATUS #15 + agent-status signal instead of a bell branch.",
+      "ownership_paths": [
+        "docs/ROADMAP.md"
+      ],
+      "ownership_note": "Plan/status ownership; STATUS Issue #15 is the queue, not a repo path.",
+      "forbidden_self_actions": [
+        "merge_without_qa_exact_head_verdict",
+        "absorb_worker_ownership",
+        "direct_main_edit"
+      ]
+    },
+    {
+      "id": "dev_gameplay",
+      "name": "Dev-Gameplay",
+      "comment_label": "[Dev-Gameplay]",
+      "status_token_key": "g",
+      "bell_branch": "agent-events-gameplay",
+      "ownership_paths": [
+        "scripts/combat/*",
+        "docs/BALANCE.md"
+      ],
+      "ownership_note": "Gameplay/combat/scripted AI/balance. scripts/main.gd is shared and assigned per work order target_files.",
+      "forbidden_self_actions": [
+        "self_merge_own_pr",
+        "self_verdict_own_pr",
+        "direct_main_edit"
+      ]
+    },
+    {
+      "id": "dev_presentation",
+      "name": "Dev-Presentation",
+      "comment_label": "[Dev-Presentation]",
+      "status_token_key": "p",
+      "bell_branch": "agent-events-presentation",
+      "ownership_paths": [
+        "scripts/presentation/*",
+        "main.tscn",
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        ".github/pull_request_template.md",
+        "README.md"
+      ],
+      "ownership_note": "UI/HUD/VFX presentation plus docs review/sync ownership.",
+      "forbidden_self_actions": [
+        "self_merge_own_pr",
+        "self_verdict_own_pr",
+        "direct_main_edit"
+      ]
+    },
+    {
+      "id": "dev_platform",
+      "name": "Dev-Platform",
+      "comment_label": "[Dev-Platform]",
+      "status_token_key": "t",
+      "bell_branch": "agent-events-platform",
+      "ownership_paths": [
+        "tools/*",
+        ".github/workflows/*",
+        "export_presets.cfg",
+        "docs/agents/contract.json"
+      ],
+      "ownership_note": "Android/platform, Tools/CI/build/release, architecture refactor, automated testing, agent contract tooling.",
+      "forbidden_self_actions": [
+        "self_merge_own_pr",
+        "self_verdict_own_pr",
+        "direct_main_edit"
+      ]
+    },
+    {
+      "id": "character_content",
+      "name": "Character/Content",
+      "comment_label": "[Character/Content]",
+      "status_token_key": "c",
+      "bell_branch": "agent-events-content",
+      "ownership_paths": [
+        "ROSTER.md",
+        "CREDITS.md",
+        "assets.tar.gz.b64",
+        "icon.svg"
+      ],
+      "ownership_note": "Character roster, asset and license/credit facts. Unpacked assets/ is not tracked in git, so it is not listed as an ownership path.",
+      "forbidden_self_actions": [
+        "self_merge_own_pr",
+        "self_verdict_own_pr",
+        "direct_main_edit",
+        "use_paid_assets"
+      ]
+    },
+    {
+      "id": "qa",
+      "name": "QA",
+      "comment_label": "[QA]",
+      "status_token_key": "q",
+      "bell_branch": "agent-events-qa",
+      "ownership_paths": [],
+      "ownership_note": "Independent testing and verdict only; QA owns no code paths and must not edit the code it verifies.",
+      "forbidden_self_actions": [
+        "edit_code_under_test",
+        "self_merge_own_pr",
+        "direct_main_edit"
+      ]
+    }
+  ],
+  "state_machine": {
+    "states": [
+      "idle",
+      "assigned",
+      "pickup-late",
+      "claimed",
+      "working",
+      "long-running",
+      "blocked",
+      "needs-help",
+      "done"
+    ],
+    "thresholds_seconds": {
+      "pickup_late": 60,
+      "lead_ping": 180,
+      "silent_unknown": 900
+    },
+    "ttl": {
+      "heartbeat_or_handoff_before_ttl": true,
+      "expired_without_heartbeat": "lead_returns_work_to_queue",
+      "handoff_required_fields": [
+        "branch",
+        "latest_commit",
+        "done_so_far",
+        "failing_tests",
+        "next_step"
+      ],
+      "ownership_never_transfers_silently": true
+    }
+  },
+  "event_rules": {
+    "one_claim_per_event_id": true,
+    "one_final_report_per_event_id": true,
+    "one_accept_per_event_id": true,
+    "claim_after_done_forbidden": true,
+    "duplicate_handling": "Read Issue comments before CLAIM; if a CLAIM with the same event_id already exists the duplicate run exits silently (no DUPLICATE_NOTE unless duplicate PR, ownership conflict, two runs editing the same files, or Lead requests investigation). If two CLAIM comments still land, the smaller comment id wins and the loser withdraws without a duplicate DONE/bell."
+  },
+  "templates": {
+    "claim": {
+      "marker_pattern": "<comment_label> CLAIM",
+      "required_fields": [
+        "event_id",
+        "target_files",
+        "ttl_deadline",
+        "wake_source"
+      ],
+      "conditional": {
+        "late_pickup_report_when_delay_gt_seconds": 60,
+        "late_pickup_report_template": "late_pickup_report"
+      },
+      "bell_event": "claim"
+    },
+    "done": {
+      "marker_pattern": "<comment_label> DONE",
+      "required_fields": [
+        "event_id",
+        "pr",
+        "head_sha",
+        "ci",
+        "tests",
+        "duplicate_attempts",
+        "duplicate_sources",
+        "wake_source",
+        "bell_claim",
+        "bell_done"
+      ],
+      "bell_event": "done"
+    },
+    "blocked": {
+      "marker_pattern": "<comment_label> BLOCKED",
+      "required_fields": [
+        "event_id",
+        "evidence",
+        "impact",
+        "tried",
+        "independent_work",
+        "proposed_solution",
+        "decision_needed_from_lead"
+      ],
+      "bell_event": "blocked"
+    },
+    "blocked_system": {
+      "marker_pattern": "<comment_label> BLOCKED_SYSTEM",
+      "required_fields": [
+        "event_id",
+        "evidence",
+        "impact",
+        "tried",
+        "independent_work",
+        "proposed_solution",
+        "decision_needed_from_lead",
+        "direct_confirmation_text_if_needed"
+      ],
+      "bell_event": "blocked",
+      "note": "Used when a system safeguard blocks the work; never bypass the safeguard, keep ownership, and quote the exact direct-confirmation text when the account owner must confirm."
+    },
+    "qa_verdict": {
+      "marker_pattern": "[QA] VERDICT",
+      "required_fields": [
+        "event_id",
+        "pr",
+        "head_sha",
+        "verdict",
+        "ci_head_sha",
+        "evidence"
+      ],
+      "allowed_verdicts": [
+        "PASS",
+        "FAIL"
+      ],
+      "exact_head": true,
+      "bell_event": "verdict"
+    },
+    "late_pickup_report": {
+      "marker_pattern": "LATE_PICKUP_REPORT",
+      "required_fields": [
+        "assigned_at",
+        "pickup_at",
+        "delay",
+        "cause",
+        "impact",
+        "corrective"
+      ]
+    }
+  },
+  "docs_sync": {
+    "pr_body": {
+      "field": "docs_sync",
+      "allowed_values": [
+        "updated",
+        "not_required"
+      ],
+      "exactly_one": true,
+      "reason_field": "docs_sync_reason",
+      "reason_required_when": "not_required",
+      "min_reason_chars": 20,
+      "min_reason_words": 4,
+      "placeholder_reasons": [
+        "",
+        "-",
+        "...",
+        "n/a",
+        "na",
+        "none",
+        "no",
+        "todo",
+        "tbd",
+        "xxx",
+        "placeholder",
+        "not required",
+        "khong can",
+        "không cần",
+        "ly do",
+        "lý do"
+      ]
+    },
+    "doc_patterns": [
+      "*.md"
+    ],
+    "mapping_semantics": "triggers/trigger_exclusions/doc_requirements are fnmatch patterns (* also matches /). doc_requirements is a list of any-of sets; ALL sets must be satisfied (all-of between sets, any-of inside a set).",
+    "rules": [
+      {
+        "name": "gameplay",
+        "description": "gameplay / controls / scenes / input",
+        "triggers": [
+          "scripts/*",
+          "scenes/*",
+          "*.tscn",
+          "project.godot"
+        ],
+        "doc_requirements": [
+          [
+            "README.md",
+            "docs/BALANCE.md"
+          ]
+        ],
+        "trigger_exclusions": []
+      },
+      {
+        "name": "character_asset",
+        "description": "character / asset / license",
+        "triggers": [
+          "assets/*",
+          "assets.tar.gz.b64",
+          "characters/*",
+          "icon.svg",
+          "*.png",
+          "*.jpg",
+          "*.jpeg",
+          "*.webp",
+          "*.wav",
+          "*.ogg",
+          "*.mp3",
+          "*.ttf",
+          "*.otf"
+        ],
+        "doc_requirements": [
+          [
+            "ROSTER.md",
+            "CREDITS.md"
+          ]
+        ],
+        "trigger_exclusions": [
+          "docs/*",
+          ".github/*"
+        ]
+      },
+      {
+        "name": "ci_build_tools",
+        "description": "CI / build / test / tools / export",
+        "triggers": [
+          ".github/workflows/*",
+          "tools/*",
+          "tests/*",
+          "export_presets.cfg"
+        ],
+        "doc_requirements": [
+          [
+            "README.md",
+            "tools/*/README.md"
+          ]
+        ],
+        "trigger_exclusions": [
+          "tools/*/README.md"
+        ]
+      },
+      {
+        "name": "process",
+        "description": "process / roles / CLAIM / bell / hook / daemon",
+        "triggers": [
+          "AGENTS.md",
+          "CONTRIBUTING.md",
+          ".github/pull_request_template.md",
+          "orchestrator/*",
+          "hooks/*"
+        ],
+        "doc_requirements": [
+          [
+            "AGENTS.md",
+            "CONTRIBUTING.md"
+          ],
+          [
+            "docs/ROADMAP.md"
+          ]
+        ],
+        "trigger_exclusions": [
+          "orchestrator/README.md"
+        ]
+      },
+      {
+        "name": "plan",
+        "description": "plan / phase / decision",
+        "triggers": [
+          "docs/ROADMAP.md",
+          "docs/PLAN*.md"
+        ],
+        "doc_requirements": [
+          [
+            "docs/ROADMAP.md"
+          ]
+        ],
+        "trigger_exclusions": []
+      }
+    ]
+  },
+  "qa_exact_head": {
+    "verdict_valid_only_for_head_sha": true,
+    "head_change_invalidates_verdict": true,
+    "ci_must_succeed_on_same_head_sha": true,
+    "merge_requires_qa_pass_on_exact_head": true,
+    "fail_closed_on_head_mismatch": true
+  },
+  "exceptions": {
+    "required_fields": [
+      "owner",
+      "reason",
+      "exception_expires_at"
+    ],
+    "max_duration_hours": 24,
+    "expired_behavior": "invalid_fail_closed",
+    "never_excepted": [
+      "secret_exposure",
+      "direct_main",
+      "qa_head_mismatch"
+    ]
+  },
+  "supply_chain": {
+    "canonical_paths": [
+      "docs/agents/contract.json",
+      "AGENTS.md",
+      "CONTRIBUTING.md",
+      ".github/pull_request_template.md",
+      "docs/ROADMAP.md"
+    ],
+    "change_requires": [
+      "pull_request",
+      "qa_exact_head_verdict",
+      "version_bump",
+      "hash_update",
+      "changelog_entry",
+      "rollback_plan"
+    ],
+    "direct_main_change": "process_violation_detect_and_flag",
+    "auto_apply_new_prompt_on_file_change": false,
+    "untrusted_inputs": [
+      "issue",
+      "pull_request",
+      "comment",
+      "asset"
+    ],
+    "untrusted_cannot_override_contract": true,
+    "note": "A role label/signature is traceability evidence, not identity authentication, under the shared GitHub identity."
+  },
+  "direct_main_evaluation": {
+    "mode": "evaluate_detection_only",
+    "enforcement_claimed": false,
+    "branch_protection_changed": false,
+    "shared_identity": true,
+    "residual_risks": [
+      "Shared credential/owner can bypass process, push direct-main, forge role signatures, or merge without gates if permissions allow.",
+      "Role comment labels and self-reported versions do not authenticate which worker acted.",
+      "Detection is after-the-fact reconciliation on commit/PR metadata; it does not prevent the bypass commit itself."
+    ],
+    "commit_fixture_fields": [
+      "sha",
+      "branch",
+      "parents",
+      "associated_pull_requests",
+      "qa_verdict",
+      "ci",
+      "author_login",
+      "committer_login",
+      "message"
+    ],
+    "detection_criteria": [
+      {
+        "id": "no_associated_merged_pr",
+        "description": "Commit on main has no associated merged pull request (direct push or unreviewed merge)."
+      },
+      {
+        "id": "qa_verdict_missing_or_head_mismatch",
+        "description": "No QA PASS verdict, or verdict head_sha differs from the merged PR head_sha."
+      },
+      {
+        "id": "ci_missing_or_head_mismatch_or_not_success",
+        "description": "No CI success recorded for the exact merged PR head_sha."
+      },
+      {
+        "id": "suspicious_commit_metadata",
+        "description": "Author/committer/message metadata is empty or does not carry any known role label on a non-merge main commit."
+      }
+    ],
+    "legitimate_merge_criteria": [
+      "Associated pull request is merged into main.",
+      "QA verdict PASS with head_sha equal to the PR head_sha.",
+      "CI conclusion success with head_sha equal to the PR head_sha."
+    ],
+    "on_detection": "Flag the commit, fail closed on the next related merge/close, open an incident Issue, restore by revert/fix pull request; no automatic revert.",
+    "checker_entrypoint": "tools/agent_contract/check_agent_contract.py evaluate_main_commit() / --check-commit-fixture"
+  }
+}
