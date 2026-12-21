@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "tools/agent_helper/**"
+      - "tools/agent_watchdog/**"
       - "docs/agents/prompt-registry.json"
       - "docs/agents/prompts/**"
       - "docs/agents/contract.json"
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "tools/agent_helper/**"
+      - "tools/agent_watchdog/**"
       - "docs/agents/prompt-registry.json"
       - "docs/agents/prompts/**"
       - "docs/agents/contract.json"
@@ -33,7 +35,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Unit tests
-        run: python3 -m unittest tools.agent_helper.test_agent_helper -v
+        shell: bash
+        run: set -o pipefail; python3 -m unittest tools.agent_helper.test_agent_helper tools.agent_watchdog.test_watchdog -v 2>&1 | tee test-output.txt
       - name: Verify contract + prompt registry + helper checksum
         run: python3 tools/agent_helper/agent_helper.py verify
       - name: Validate prompt metadata + work-order schema checker
