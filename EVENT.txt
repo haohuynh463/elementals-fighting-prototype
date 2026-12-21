@@ -1,9 +1,9 @@
 role=qa
 event=verdict
-issue=138
-pr=fork-1
-event_id=qa-138-museknock-anti-echo-9b49f9f-20261222-0003
-head=9b49f9f0a4216a7a12d8ff2eeff64fbb27c7dd15
+issue=141
+pr=142
+event_id=infra-accel-qa-141-fix2-20261222-0154
+head=5a8262dc12b81ba72b935d100184781886f28b2a
 verdict=fail
-comment=7920188334
-updated=2026-12-22T00:09:28+07:00
+comment=7923255059
+updated=2026-12-22T02:02:00+07:00
