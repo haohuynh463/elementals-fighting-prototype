@@ -5,7 +5,13 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #136, MuseKnock: Hào duyệt
+Cập nhật gần nhất: 2026-12-22 (Issue #140/#141, cổng quy trình máy ép
+ba lớp: Hào chốt 23:40 ngày 21/12/2026 ưu tiên sửa lỗi quy trình
+trước mở rộng MuseKnock rollout/game và nhắc 01:16 ngày 22/12/2026
+hạn chế cho AI nhớ thông tin/quy trình, phần nào máy ép được thì máy
+ép; instrument/fix trước, pilot đo ít nhất 20 assignment production
+sau, chưa tuyên bố cổng đạt và chưa mở rộng rollout/game. Trước đó
+2026-12-21, Issue #136, MuseKnock: Hào duyệt
 19:56 ngày 21/12/2026 ghi bền quy tắc chống thẻ Cloudflare/
 BLOCKED_SYSTEM và 20:10 cùng ngày bổ sung chống wake/token thừa
 D8-D11 làm cổng vận hành rollout; Lead A6 PASS tại Issue
@@ -90,6 +96,34 @@ trí nhớ AI, contract/helper/registry 1.2.0 + prompt v3.1.0 qua PR
   quyết định/lịch/cổng/rủi ro; `AGENTS.md` giữ ownership/luật ngắn và
   chỉ trỏ contract; `CONTRIBUTING.md` giữ checklist thao tác; STATUS
   #15 chỉ là trạng thái hiện tại.
+- **Cổng quy trình máy ép ba lớp (Hào chốt 23:40 ngày 21/12/2026,
+  nhắc 01:16 ngày 22/12/2026; Issue #140/#141):** ưu tiên sửa lỗi
+  quy trình trước mở rộng MuseKnock rollout/game. Thứ tự bắt buộc là
+  instrument/fix trước, pilot đo ít nhất 20 assignment production
+  sau; chưa đủ số đo thì không tuyên bố cổng quy trình/hạ tầng/game
+  đã đạt và không mở rộng rollout/game. Cổng gồm ACK/CLAIM trong 60
+  giây từ signal (trễ hơn kèm `LATE_PICKUP_REPORT`), watchdog phát
+  hiện im lặng/ACK quá hạn trong 1–2 phút, atomic claim/lease/fence
+  theo `event_id` (+ head SHA cho QA verdict) để cron/hook/MuseKnock
+  đồng thời chỉ một CLAIM/verdict thắng và lượt thua thoát im lặng,
+  decision capture có quan hệ supersedes rõ ràng (quyết định mới
+  thay thế quyết định cũ, không để AI tự nhớ bản nào còn hiệu lực),
+  heartbeat/recheck cho trạng thái blocked trước khi hết TTL, và CI
+  gate exact-head chặn merge/đóng khi thiếu CLAIM/ACK/báo cáo/QA
+  verdict đúng head SHA. Ba lớp ép là: (1) Lead helper/watchdog,
+  (2) worker helper/bootstrap canonical (prompt chỉ là bootstrap
+  ngắn: xác định vai, đọc STATUS/work order/contract/prompt
+  canonical mới nhất, gọi helper `start`, báo version/hash đã nạp),
+  (3) GitHub webhook/CI (webhook PR/CI/fork tự báo Lead kèm dedupe,
+  CI gate schema work order/DONE/QA theo acceptance ID), theo
+  nguyên tắc không dựa trí nhớ AI hay prompt dài để chữa CLAIM trùng/quên báo cáo/quên
+  chuông. Queue/Durable Object/D1 chỉ xét khi số đo pilot chứng
+  minh cơ chế hiện tại không đủ; không thêm hạ tầng lưu trữ/điều
+  phối chỉ vì dự đoán. Test bắt buộc gồm MuseKnock + hook + cron
+  đồng thời chỉ một CLAIM/verdict thắng và worker cố tình quên báo
+  cáo/chuông vẫn bị hệ thống phát hiện; rollout helper/bootstrap/
+  prompt registry một đợt toàn đội, QA verdict độc lập exact-head,
+  chỉ tuyên bố lưu bền khi merge `main` kèm SHA.
 - **Cấu hình gọn hiện hành (Hào duyệt 08:51 ngày 21/12/2026):** hook chính
   60s + cron fallback + helper chuông CLAIM/DONE/BLOCKED + watchdog. Daemon
   Dev-Platform dormant/tắt và không nhân rộng; duplicate hook phía Lead
@@ -180,6 +214,15 @@ biến backlog dưới đây thành việc đang chạy. Triển khai từng gia
 xen production/game thật; mỗi giai đoạn work order đúng ownership,
 `target_files` không tranh chấp, QA độc lập, CI xanh, docs-sync, Lead
 merge/đóng, rồi cập nhật trạng thái/cổng ở đây.
+
+Thứ tự cổng quy trình từ 22/12/2026 (Issue #140/#141): instrument/fix
+ba lớp Lead helper/watchdog + worker helper/bootstrap + GitHub
+webhook/CI trước, gồm ACK 60 giây, watchdog 1–2 phút, atomic
+claim/lease/fence, decision capture supersedes, heartbeat/recheck
+blocked và CI gate exact-head; sau đó mới pilot đo ít nhất 20
+assignment production. Queue/Durable Object/D1 chỉ khi số đo chứng
+minh cần. Các giai đoạn dưới đây là khung triển khai/đo của cổng
+này, không phải bằng chứng cổng đã đạt.
 
 - **Giai đoạn 0 — Hoàn tất cấu hình gọn + CI docs-sync + baseline lỗi quy
   trình.** Trạng thái: đang khép (Issue #89/#90 xong, Issue #94 đồng bộ

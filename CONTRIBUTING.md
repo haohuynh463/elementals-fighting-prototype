@@ -47,6 +47,48 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
   mới hoặc tính năng game mới, trừ Hào tự yêu cầu hoặc sửa lỗi nghiêm
   trọng.
 
+## Cổng quy trình máy ép ba lớp (checklist, Issue #140/#141)
+
+Hào chốt 23:40 ngày 21/12/2026 ưu tiên quy trình trước rollout/game
+và nhắc 01:16 ngày 22/12/2026: hạn chế cho AI nhớ thông tin/quy
+trình, phần nào máy ép được thì máy ép; thứ tự instrument/fix
+trước, pilot
+đo ít nhất 20 assignment production sau; chưa đủ số đo thì không
+tuyên bố cổng đạt và không mở rộng rollout/game.
+
+- [ ] ACK/CLAIM trong 60 giây từ signal; trễ hơn kèm
+      `LATE_PICKUP_REPORT` đủ assigned_at/pickup_at/delay/cause/
+      impact/corrective.
+- [ ] Lớp worker helper/bootstrap canonical kiểm comment ngay trước
+      CLAIM và giữ atomic claim/lease/fence theo `event_id` (+ head
+      SHA cho QA verdict); cron/hook/MuseKnock đồng thời chỉ một
+      CLAIM/verdict thắng, lượt thua thoát im lặng, DONE ghi đúng
+      `duplicate_attempts`/`duplicate_sources` nếu biết. Prompt chỉ
+      là bootstrap ngắn: xác định vai, đọc STATUS/work order/
+      contract/prompt canonical mới nhất, gọi helper `start`, báo
+      version/hash đã nạp.
+- [ ] Lead helper/watchdog phát hiện im lặng/ACK quá hạn trong
+      1–2 phút, đối chiếu CLAIM/DONE/bell/PR/CI/QA trước
+      merge/đóng; worker quên báo cáo/chuông vẫn phải bị hệ thống
+      phát hiện trong test và pilot.
+- [ ] Decision capture ghi `decision_id`, hiệu lực và quan hệ
+      supersedes rõ ràng; quyết định mới thay thế quyết định cũ,
+      không dựa trí nhớ AI để chọn bản còn hiệu lực.
+- [ ] Blocked/needs-help có heartbeat/recheck trước TTL kèm
+      evidence/impact/tried/independent_work/proposed_solution/
+      decision_needed_from_Lead; không im lặng chờ Hào chuyển lời.
+- [ ] GitHub webhook/CI là lớp ép ngoài worker: webhook PR/CI/fork
+      tự báo Lead kèm dedupe; CI gate schema work order/DONE/QA
+      theo acceptance ID và exact-head, chặn merge/đóng khi thiếu
+      CLAIM/ACK/báo cáo/QA verdict đúng head SHA.
+- [ ] Queue/Durable Object/D1 chỉ đề xuất khi số đo pilot chứng
+      minh cơ chế hiện tại không đủ, kèm chi phí/tác hại/rollback;
+      không thêm hạ tầng chỉ vì dự đoán.
+- [ ] Rollout helper/bootstrap/prompt registry một đợt toàn đội,
+      kiểm chứng từng vai nạp đúng version/hash, QA verdict độc
+      lập exact-head; chỉ tuyên bố lưu bền/đạt cổng khi merge
+      `main` kèm SHA và pilot đủ ít nhất 20 assignment production.
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
