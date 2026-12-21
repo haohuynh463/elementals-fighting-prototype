@@ -1,7 +1,8 @@
 role=qa
-event=done
-issue=52
-event_id=trial-r9-qa-20261220-1825
-verdict=PASS
-comment=7885824750
-updated=2026-12-20T18:28:15+07:00
+event=claim
+issue=127
+event_id=museknock-m7-docs-qa-20261221-1734
+pr=128
+head_sha=10cc44acaf018d204c66fc54fc624d0ca0e71736
+comment=7909375289
+updated=2026-12-21T17:40:34+07:00
