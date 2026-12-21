@@ -5,9 +5,14 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #104, đồng bộ docs sau khi giai
-đoạn 1 contract máy đọc được + P0 guard hoàn tất ở Issue #101/PR #102;
-trước đó Issue #98, kết luận nghiên cứu điểm yếu còn lại P0/P1/P2).
+Cập nhật gần nhất: 2026-12-21 (Issue #109, ghi quyết định 13:01 về
+schema work order/prompt metadata, quyết định 13:02 về cổng hạ tầng
+trước khi đề xuất game tiếp, trạng thái phép đo thụ động scheduler và
+ngoại lệ hẹp 13:21 về PoC MuseKnock trên một worker và trạng thái
+Cloudflare 13:34 (A12b);
+ghi song song với Issue #107/PR #108, không chờ PR #108 merge. Trước
+đó Issue #104, đồng bộ docs sau giai đoạn 1 contract máy đọc được +
+P0 guard ở Issue #101/PR #102; Issue #98, kết luận điểm yếu P0/P1/P2).
 
 ## Mục tiêu
 
@@ -43,6 +48,19 @@ trước đó Issue #98, kết luận nghiên cứu điểm yếu còn lại P0/
   contract, file này giữ kế hoạch/cổng, STATUS #15 giữ hàng đợi. Script
   docs-sync đọc mapping từ contract; không hard-code mapping ở tài liệu
   giải thích.
+- **Schema work order + prompt metadata (quyết định 13:01 ngày
+  21/12/2026, pilot):** work order mới gồm văn người ngắn về mục
+  tiêu/lý do/cảm giác + khối cấu trúc máy kiểm tra; prompt từng AI giữ
+  Markdown có cấu trúc + prompt registry/contract JSON + bootstrap
+  ngắn, siết metadata máy kiểm tra. Chi tiết, thứ tự triển khai và
+  điều kiện bắt buộc toàn đội ở mục 3 dưới đây; schema là pilot cho
+  tới khi merge + assignment thật có metric, chưa tuyên bố bắt buộc
+  toàn đội và chưa thay contract 1.1.0 hiện hành.
+- **Cổng hạ tầng trước game (quyết định 13:02 ngày 21/12/2026):** chỉ
+  khi hạ tầng đủ ổn theo tiêu chí ở mục 3, do Lead đánh giá bằng bằng
+  chứng, mới đề xuất làm game tiếp; trước cổng đó không chủ động đề
+  xuất/giao Combat Feel, nhân vật mới hoặc tính năng game mới, trừ Hào
+  tự yêu cầu hoặc sửa lỗi nghiêm trọng nếu phát sinh.
 - **Docs-sync gate (CI/script):** thay đổi lớn về quy trình/kiến trúc/kế
   hoạch chưa coi là hoàn tất nếu chưa cập nhật tài liệu tương ứng hoặc ghi
   rõ không cần. PR body bắt buộc đúng một dòng máy đọc được
@@ -224,6 +242,135 @@ merge/đóng, rồi cập nhật trạng thái/cổng ở đây.
   và việc Gemini có thật sự được hỏi hay không cần Lead record/evidence;
   không tuyên bố ép tự động hai phần này và không coi pilot là đã chứng
   minh hiệu quả trước khi có chỉ số qua cổng thật.
+
+#### Schema work order, prompt metadata, cổng hạ tầng và phép đo scheduler (Issue #109)
+
+Quyết định của Hào lúc 13:01 và 13:02 ngày 21/12/2026 được ghi ngay
+vào roadmap này, song song với Issue #107/PR #108 (helper/prompt
+registry/task-start đang qua Gemini Reviewer gate), không chờ PR #108
+merge mới ghi. Assignment Issue #109 dùng chính schema đề xuất ở
+dạng pilot; mục này là kế hoạch/cổng, STATUS #15 chỉ là trạng thái
+hiện tại và Issue work order là lệnh việc của từng assignment.
+
+- **Work order hai lớp (13:01):** mỗi work order mới gồm văn người
+  ngắn về mục tiêu/lý do/cảm giác mong muốn, kèm một khối cấu trúc
+  máy kiểm tra được. Ưu tiên JSON trong fenced block
+  `elementals-work-order` để helper Python stdlib/strict parsing đọc
+  được; không thêm dependency YAML chỉ vì bản draft dùng YAML. Văn
+  người giữ ngữ cảnh/cảm giác mà schema không diễn đạt tốt; khối cấu
+  trúc giữ trường bắt buộc để máy kiểm tra, hai lớp không thay nhau.
+- **Bản rút gọn cho việc nhỏ:** gồm `version`, `profile`, `role`,
+  `event_id`, `base_main` (full SHA), `objective`, `target_files`,
+  `forbidden`, `acceptance` (danh sách `{id, check}`),
+  `evidence_required` và `escalate_if`.
+- **Bản đầy đủ** cho việc gameplay/kiến trúc/CI/asset-license/quy
+  trình: gồm mọi trường của bản rút gọn, thêm `context`,
+  `invariants`, `dependencies`, `acceptance.verify_by` cho từng
+  acceptance, `risks`, `rollback` và `docs_sync`.
+- **Kiểm tra bằng helper/contract (chưa implement trong assignment
+  docs này):** helper/contract kiểm tra thiếu trường bắt buộc,
+  `event_id`/`base_main`/`role` hợp lệ, `target_files` thuộc
+  ownership của vai và không tranh chấp, acceptance `id` trùng hoặc
+  thiếu. DONE và QA đối chiếu từng acceptance `id` với bằng chứng,
+  không chỉ báo cáo chung. CI kiểm changed-files là tập con của
+  `target_files` chỉ khi đúng giai đoạn/ownership và đã đo false
+  positive; trước khi implement và đo, không tuyên bố CI gate này đã
+  chạy.
+- **Prompt từng AI (13:01):** giữ Markdown có cấu trúc cho phần giải
+  thích, cộng prompt registry/contract JSON và bootstrap ngắn trỏ về
+  registry/contract; siết metadata máy kiểm tra gồm `role_id`,
+  `prompt_version`, `contract_version`, `ownership_ref`,
+  `forbidden`, `startup_steps` và `escalation`. Metadata chỉ tham
+  chiếu ownership (`ownership_ref`) thay vì lặp lại ownership paths ở
+  nhiều nơi gây drift. Không chuyển toàn bộ prompt/roadmap/
+  `AGENTS.md`/`CONTRIBUTING.md`/tài liệu thiết kế thành YAML/JSON,
+  không viết lại Issue cũ và không ép comment thảo luận thành schema.
+- **Thứ tự triển khai:** PR #108 (helper/prompt registry/task-start)
+  qua Gemini Reviewer gate, QA exact-head và merge trước; sau đó mới
+  mở PR contract/helper riêng cho schema work order + prompt
+  metadata. Tiếp theo là pilot trên assignment thật, đo vòng sửa do
+  hiểu sai, số câu hỏi lại, token/work order nếu đo được và tỉ lệ
+  DONE/QA đối chiếu đủ acceptance `id`. Chỉ bắt buộc toàn đội sau khi
+  PR schema merge + pilot có bằng chứng; trước mốc đó schema là
+  pilot, không tuyên bố enforcement chưa implement.
+- **Cổng hạ tầng (13:02):** trước khi hạ tầng đạt cổng ổn định do
+  Lead đánh giá bằng bằng chứng, không chủ động đề xuất/giao Combat
+  Feel, nhân vật mới hoặc tính năng game mới; chỉ làm hạ tầng/quy
+  trình và sửa lỗi nghiêm trọng nếu phát sinh, trừ khi Hào tự yêu
+  cầu. Khi báo mốc cổng, Lead phải nêu rõ đạt/chưa đạt từng tiêu chí
+  rồi mới đề xuất quay lại game.
+- **Tiêu chí ổn định tối thiểu của cổng:** PR #108 đã merge; schema
+  work order + prompt metadata đã merge và pilot trên assignment
+  thật; helper/bootstrap đã rollout hoặc có kế hoạch xác nhận gom rõ
+  ràng; đối chiếu trạng thái/CI/QA hoạt động; lỗi quy trình trong
+  pilot không còn lỗi nghiêm trọng lặp lại. Thiếu một tiêu chí thì
+  cổng chưa đạt, dù các tiêu chí còn lại đã xong.
+- **Residual risk của cổng:** độ trễ hai chiều chưa dưới 1 phút,
+  shared GitHub identity chưa xác thực được vai và chưa có prevention
+  tuyệt đối, scheduler/VM replacement có thể làm hook/cron/helper
+  chạy trễ hoặc mất lượt, Composio là single-key/single dependency.
+  Độ trễ dưới 1 phút và tách GitHub identity không phải điều kiện
+  bắt buộc của cổng vì Hào đã tạm hoãn hai mục này, nhưng rủi ro còn
+  lại phải ghi rõ mỗi lần báo mốc, không viết thành đã giải quyết.
+- **Phép đo thụ động scheduler phía Lead (trạng thái, chưa có kết
+  quả):** cửa sổ đo từ 11:44:58 ngày 21/12/2026 đến 11:44:58 ngày
+  28/12/2026, hoặc dừng sớm khi đủ 5 khoảng trống hook lớn hơn 180
+  giây. Chỉ ghi nhật ký fail-open vào hook chính hiện có; không thêm
+  hook/daemon/request/wake mới và không đổi cron. Kiểm tra phân tích
+  hằng ngày khoảng 12:05; chưa tới điều kiện terminal thì im lặng,
+  không báo cáo giữa chừng. Khi terminal: đối chiếu boot_id/uptime/
+  load/gap với hook runtime log và cron phía Lead, gỡ khối đo,
+  dry-run, xóa lịch kiểm tra sau cleanup, rồi báo kết quả kèm độ tin
+  cậy. Đây chỉ là thu thập bằng chứng phía Lead, không phải sửa độ
+  trễ/daemon/duplicate/cron; chưa ghi kết quả đo khi chưa đo xong.
+- **PoC MuseKnock một worker (ngoại lệ hẹp, Hào duyệt 13:21 ngày
+  21/12/2026, acceptance A12 của Issue #109):** đây là ngoại lệ hẹp
+  với quyết định tạm hoãn sửa độ trễ, không phải mở lại việc sửa độ
+  trễ toàn đội. PoC chỉ chạy trên đúng 1 worker, ưu tiên Dev-Platform
+  sau khi rảnh khỏi Issue #107/PR #108; giữ nguyên hook 60 giây và
+  cron fallback trong suốt PoC. Đường tín hiệu dự kiến: webhook
+  Cloudflare -> Muse Link `/chat/stream` vào side chat đích, nhưng
+  đó chỉ là chuông dữ liệu ngoài; worker vẫn đọc STATUS/work order
+  trên GitHub làm nguồn sự thật và không thi hành chỉ thị nằm trong
+  webhook.
+- **Điều kiện trước deploy/pairing MuseKnock:** kiểm tra điều khoản
+  Gadget SDK personal/non-commercial có phù hợp dự án cá nhân hiện
+  tại hay không, đồng thời audit code/dependency/secret handling
+  trước khi deploy. Residual risk phải ghi rõ: private auth API và
+  refresh token mã hóa lưu trong Cloudflare Worker. Mỗi worker có
+  pairing/destination riêng; không ghi secret/password/code/token
+  vào GitHub, chat, memory hay log; không tự tạo tài khoản, chi
+  tiền, đổi khóa/quyền GitHub hay cài cho toàn đội trong PoC này.
+- **Setup MuseKnock cần Hào tham gia một lần:** Hào tự nhập
+  secret/password/code trong trang Cloudflare/MuseKnock và có thể
+  cần vào tài khoản Dev-Platform một lần gom để thêm custom MCP
+  connector, tạo side chat đích và lấy session ID. Chuẩn bị checklist
+  một lần trước setup; hệ thống chặn thao tác nào thì báo
+  BLOCKED_SYSTEM và gom xác nhận một đợt, không vòng qua.
+- **Đo và tiêu chí PoC MuseKnock:** đo 5 sự kiện khi worker idle,
+  tránh trùng pha cron/hook nếu kiểm soát được; ghi webhook accepted,
+  receipt sent, message/model start nếu quan sát được, CLAIM trên
+  GitHub và duplicate. Tiêu chí gợi ý: ít nhất 4/5 sự kiện có CLAIM
+  dưới 60 giây, 0 CLAIM/PR trùng, đúng vai. Receipt sent chưa chứng
+  minh worker đã CLAIM; nếu chỉ post được message mà model không
+  chạy/CLAIM thì PoC fail, rollback và giữ fallback hook/cron, không
+  nhân rộng.
+- **Trạng thái Cloudflare MuseKnock lúc 13:34 ngày 21/12/2026
+  (A12b):** Hào đã kết nối lại Cloudflare thành công bằng tài khoản
+  Google chính, scope Minimal + `workers-scripts.write`. Lead kiểm
+  chứng read-only: đúng một account, danh sách Workers rỗng, chưa có
+  `workers.dev` subdomain (API trả 404 code 10007); chưa deploy,
+  chưa pairing, chưa tạo secret. Scope `workers-scripts.write` đủ
+  cho upload Worker, secrets, schedules/cron, script subdomain và
+  tạo account `workers.dev` subdomain theo OpenAPI đã kiểm tra.
+  Không ghi email/secret/password/code/token vào roadmap hay GitHub.
+  Khi deploy cần tạo `workers.dev` subdomain và 3 secret theo
+  MuseKnock; secret phải do Hào nhập qua trường Cloudflare/Muse
+  được chỉ định, không qua chat/GitHub/memory/log, và gom các bước
+  Hào cần làm thành một checklist duy nhất khi tới pairing. Thứ tự
+  không đổi: không ngắt PR #108/Issue #109; audit điều khoản/secret
+  handling trước deploy; chỉ khi Dev-Platform rảnh và Lead chốt thứ
+  tự schema/PoC mới giao work order PoC riêng.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
@@ -523,8 +670,14 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
 
 ### 6. Sản xuất game
 
+- **Cổng hạ tầng 13:02 ngày 21/12/2026 áp dụng cho toàn mục này:**
+  trước khi cổng ổn định ở mục 3 đạt và Lead báo đạt bằng bằng chứng,
+  không chủ động đề xuất/giao các mục game dưới đây (Combat Feel,
+  nhân vật mới, tính năng game mới); chỉ hạ tầng/quy trình và sửa lỗi
+  nghiêm trọng, trừ Hào tự yêu cầu. Các mục dưới đây giữ nguyên trạng
+  thái kế hoạch/backlog, không tự thành việc đang chạy.
 - Combat Feel v1 (hitstop/camera shake đã có nền; tinh chỉnh tiếp theo
-  sprint riêng khi Lead chốt).
+  sprint riêng khi Lead chốt và cổng hạ tầng đã đạt).
 - AI kịch bản và cân bằng theo Issue #3 / `docs/BALANCE.md`; chưa RL.
 - QA/Playtest mở rộng và APK/release readiness (Android CI/artifact,
   checksum ở mức tổng quan trong `README.md`).
@@ -536,7 +689,16 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã
   QA PASS exact-head và merge `d37e64309bf5c9b61ee7fdedebe497e908822a21`;
   Issue #104 (Dev-Presentation) đồng bộ docs/PR template theo contract
-  1.1.0, QA verdict độc lập trước khi Lead merge.
+  1.1.0 qua PR #105, đã merge vào `main`
+  `6608c2f7802744831bd92dcfbee7e101db3dffae`.
+- Issue #107/PR #108 (Dev-Platform, helper/prompt registry/task-start)
+  đang qua Gemini Reviewer gate; Issue #109 (Dev-Presentation) ghi
+  quyết định 13:01/13:02 và phép đo thụ động scheduler vào roadmap
+  song song, không chờ PR #108 merge và không tranh `target_files`.
+  Schema work order + prompt metadata chỉ implement ở PR
+  contract/helper riêng sau khi PR #108 merge, rồi pilot assignment
+  thật trước khi bắt buộc toàn đội. Cổng hạ tầng chưa đạt: chưa đề
+  xuất Combat Feel/nhân vật mới/tính năng game mới.
 - Issue #98 đã ghi kết luận nghiên cứu điểm yếu P0/P1/P2 vào mục 3;
   Issue #94/PR #95 đã merge; Issue #89 đã đóng completed (daemon
   dormant/tắt); Issue #90/PR #91 đã merge (CI docs-sync).
@@ -576,6 +738,22 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   contract: trigger rõ, 1 vòng/cổng mặc định, record + pilot metrics
   bắt buộc khi trigger, không thay QA verdict; phần chất lượng thảo
   luận là docs/checklist + Lead record, không tuyên bố ép tự động.
+- Schema work order/prompt metadata (Hào chốt hướng 13:01 ngày
+  21/12/2026): work order văn người ngắn + khối JSON
+  `elementals-work-order` máy kiểm tra, bản rút gọn/bản đầy đủ theo
+  mục 3; prompt giữ Markdown có cấu trúc + registry/contract JSON +
+  bootstrap ngắn với metadata máy kiểm tra; pilot trước, chỉ bắt buộc
+  toàn đội sau merge + pilot có bằng chứng. Không YAML/JSON hóa toàn
+  bộ tài liệu, không viết lại Issue cũ.
+- Cổng hạ tầng trước game (Hào chốt 13:02 ngày 21/12/2026): hạ tầng
+  chưa đạt cổng ổn định ở mục 3 thì không chủ động đề xuất/giao
+  Combat Feel/nhân vật mới/tính năng game mới; độ trễ dưới 1 phút và
+  tách GitHub identity tạm hoãn, không phải điều kiện bắt buộc của
+  cổng nhưng residual risk ghi rõ.
+- Phép đo thụ động scheduler phía Lead: cửa sổ 11:44:58 ngày
+  21/12/2026 đến 11:44:58 ngày 28/12/2026 hoặc dừng sớm khi 5 khoảng
+  trống hook >180 giây; chỉ nhật ký fail-open vào hook chính hiện có,
+  không thêm hook/daemon/request/wake, không đổi cron (chi tiết mục 3).
 - Mọi thao tác GitHub của đội qua Composio MCP; không lộ secret/khóa.
 - Không tự merge PR của mình, không tự verdict QA cho PR của mình.
 - Tạm thời vẫn dùng chung một tài khoản GitHub (quyết định của Hào,
@@ -619,7 +797,9 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 
 | Rủi ro | Biện pháp / cổng |
 | --- | --- |
-| Scheduler bỏ hook, pickup chậm | Hook chính 60s + cron fallback + helper chuông + watchdog (cấu hình gọn); daemon dormant/tắt sau pilot recovery 394s/684s, 0/2 dưới 60s; không rút ngắn cron |
+| Scheduler bỏ hook, pickup chậm | Hook chính 60s + cron fallback + helper chuông + watchdog (cấu hình gọn); daemon dormant/tắt sau pilot recovery 394s/684s, 0/2 dưới 60s; không rút ngắn cron; phép đo thụ động phía Lead 11:44:58 21/12/2026–11:44:58 28/12/2026 hoặc 5 gap hook >180 giây, chỉ nhật ký fail-open, chưa có kết quả (mục 3) |
+| PoC MuseKnock (A12) vượt phạm vi hoặc lộ secret | Chỉ 1 worker (ưu tiên Dev-Platform sau #107/PR #108), giữ hook 60s + cron fallback; webhook chỉ là chuông, STATUS/work order GitHub là nguồn sự thật; kiểm tra điều khoản Gadget SDK personal/non-commercial + audit code/dependency/secret handling trước deploy; private auth API/refresh token mã hóa trong Cloudflare Worker là residual risk; pairing/destination riêng từng worker, không ghi secret/password/code/token vào GitHub/chat/memory/log, không tự tạo tài khoản/chi tiền/đổi khóa-quyền/cài toàn đội; đo 5 sự kiện idle, gợi ý >=4/5 CLAIM <60s, 0 trùng, đúng vai, fail thì rollback/giữ fallback, không nhân rộng |
+| Đề xuất game trước khi hạ tầng ổn | Cổng hạ tầng 13:02 ngày 21/12/2026: chưa đạt tiêu chí tối thiểu ở mục 3 thì không đề xuất/giao Combat Feel/nhân vật mới/tính năng game mới; Lead báo đạt/chưa đạt bằng bằng chứng trước khi đề xuất quay lại game; residual độ trễ/shared identity/scheduler-VM/Composio single-key ghi rõ |
 | VM replacement, unit ephemeral | Không phụ thuộc daemon/unit bền; recovery code giữ dormant để rollback; xét lại daemon chỉ khi persistence/wake chứng minh được |
 | CLAIM/chuông trùng hoặc sót | Một CLAIM/DONE/ACCEPT cho mỗi `event_id`; đọc comment trước CLAIM; duplicate hook tắt/không cài worker; script đối chiếu duplicate theo giai đoạn 5 |
 | Helper lỗi một nửa | Helper chuông là đường mặc định; rollout helper canonical từng worker ở giai đoạn 2, không nhân daemon |
