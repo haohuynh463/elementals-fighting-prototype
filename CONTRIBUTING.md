@@ -31,9 +31,12 @@ quy tắc agent tổng ở `AGENTS.md`.
   dừng, báo Lead xin mở rộng hoặc tách Issue mới; không sửa "tiện tay".
 - Kiểm thử ở máy trước, rồi push và mở PR một lần. Tiêu đề PR ký tên vai.
   PR ghi Issue liên quan, thay đổi, file đã sửa, kiểm thử và kết quả; đổi
-  giao diện/trình bày thì kèm ảnh chụp màn hình.
-- Chờ CI liên quan success trên đúng head của PR; ghi head/CI/artifact
-  trong báo cáo DONE.
+  giao diện/trình bày thì kèm ảnh chụp màn hình. PR body bắt buộc đúng một
+  dòng `docs_sync: updated` hoặc `docs_sync: not_required` (kèm
+  `docs_sync_reason: ...` cụ thể nếu `not_required`); xem Docs-sync
+  checklist bên dưới.
+- Chờ CI liên quan (gồm workflow docs-sync) success trên đúng head của PR;
+  ghi head/CI/artifact trong báo cáo DONE.
 - **Không tự merge PR của mình và không tự verdict QA cho PR của mình.**
   QA verdict độc lập trước, Lead merge sau.
 - Một CLAIM, một báo cáo DONE, một ACCEPT cho mỗi `event_id`. DONE ghi PR,
@@ -44,9 +47,33 @@ quy tắc agent tổng ở `AGENTS.md`.
 ## Docs-sync checklist
 
 Thay đổi lớn về quy trình/kiến trúc/kế hoạch chưa hoàn tất nếu chưa cập
-nhật tài liệu tương ứng hoặc ghi rõ không cần.
+nhật tài liệu tương ứng hoặc ghi rõ không cần. Kế hoạch hợp lý/đã duyệt
+phải ghi vào `docs/ROADMAP.md` trước hoặc cùng đợt triển khai để tránh
+quên; không tích lũy kế hoạch trong ngữ cảnh AI rồi mới ghi sau.
 
-- [ ] PR ghi **docs updated** (file nào) hoặc **N/A + lý do**.
+Contract CI/script (Issue #90, PR #91; chi tiết mapping ở
+`tools/docs_sync/README.md`):
+
+- PR body bắt buộc đúng một dòng máy đọc được `docs_sync: updated` hoặc
+  `docs_sync: not_required`. `not_required` phải kèm
+  `docs_sync_reason: ...` cụ thể (không rỗng/placeholder/quá ngắn).
+- Script đối chiếu changed files với mapping: gameplay/điều khiển ->
+  `README.md`/`docs/BALANCE.md`; nhân vật/asset/license ->
+  `ROSTER.md`/`CREDITS.md`; CI/build/test/tools -> README kỹ thuật tương
+  ứng (và `docs/ROADMAP.md` khi đổi cổng/kế hoạch); quy trình/phân
+  vai/CLAIM/chuông/hook/daemon -> (`AGENTS.md` hoặc `CONTRIBUTING.md`) +
+  `docs/ROADMAP.md`; kế hoạch/giai đoạn/quyết định -> `docs/ROADMAP.md`.
+- Thiếu field, giá trị sai/trùng, thiếu reason, hoặc `updated` mà thiếu
+  tài liệu tương ứng thì CI FAIL. Script chỉ kiểm hiện diện file/field,
+  không phán nội dung tài liệu đúng/sai; QA vẫn verdict độc lập.
+- Cấu hình hiện hành (21/12/2026): hook chính 60s + cron fallback + helper
+  chuông CLAIM/DONE/BLOCKED + watchdog; daemon Dev-Platform dormant/tắt,
+  duplicate hook phía Lead tắt, không cài duplicate hook cho worker.
+  Không ghi daemon/duplicate là cấu hình đang chạy/bắt buộc.
+
+- [ ] PR body có đúng một dòng `docs_sync: updated|not_required` (kèm
+      `docs_sync_reason:` cụ thể nếu `not_required`) và tài liệu tương
+      ứng theo mapping ở trên.
 - [ ] Tài liệu đi cùng code trong cùng PR; Dev-Presentation là chủ
       rà soát/đồng bộ tài liệu.
 - [ ] Ở cổng lớn: cập nhật `docs/ROADMAP.md` (ngày, trạng thái cổng, link
