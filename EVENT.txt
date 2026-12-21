@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 109
 event_id: roadmap-workorder-infra-gate-presentation-20261221-1305
 pr: 110
-head: a2262fad35343665318ac1c0e495c43044e6dd45
-at: 2026-12-21T13:18:12+07:00
+head: 64b7a60001a6eeb433da0211955c0080fd31b352
+at: 2026-12-21T13:51:03+07:00
