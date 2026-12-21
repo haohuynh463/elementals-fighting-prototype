@@ -137,13 +137,6 @@ def fetch_status(repo="haohuynh463/elementals-fighting-prototype"):
         return json.load(resp)["body"]
 
 
-if __name__ == "__main__":
-    import sys
-    if "--dry-run" in sys.argv:
-        body = fetch_status()
-        print("\n".join(body.splitlines()[:6]))
-        print("watchdog dry-run: STATUS read OK, no alerts emitted, no wake/token created")
-
 
 # --- Runner layer (fix3 P2b/P3a) ---
 import re
@@ -179,7 +172,9 @@ def parse_claim_comments(comments, issue):
             continue
         m = re.search(r"event_id[: ]+`?([\w-]+)", body)
         if m:
-            claims.append({"comment_id": c["id"], "event_id": m.group(1), "issue": issue})
+            h = re.search(r"head(?:_sha)?[: ]+`?([0-9a-f]{6,40})", body)
+            claims.append({"comment_id": c["id"], "event_id": m.group(1), "issue": issue,
+                           "head_sha": h.group(1) if h else None})
     return claims
 
 
@@ -197,38 +192,69 @@ def claim_check(reader, *, issue, event_id, my_comment_id=None, head_sha=None):
             "duplicate_attempts": duplicate_attempts(group)}
 
 
+ROLE_SLUG = {"Dev-Platform": "platform", "Dev-Gameplay": "gameplay",
+             "Dev-Presentation": "presentation", "QA": "qa", "Lead": "lead",
+             "Character/Content": "character-content"}
+
+
 def parse_status(body):
     seq = re.search(r"seq=(\d+)", body)
+    upd = re.search(r"updated: ([\dT:+-]+)", body)
     assignments = []
     for line in body.splitlines():
-        m = re.match(r"(Dev-\w+|QA|Lead|Character/Content): state:(\w+).*?event_id:([\w-]+)", line)
-        if m:
+        m = re.match(r"(Dev-\w+|QA|Lead|Character/Content): state:(\w+)(.*)", line)
+        if not m:
+            continue
+        ev = re.search(r"event_id:([\w-]+)", line)
+        iss = re.search(r"assigned:#(\d+)", line)
+        if ev:
             assignments.append({"role": m.group(1), "state": m.group(2),
-                                "event_id": m.group(3)})
-    return {"seq": int(seq.group(1)) if seq else None, "assignments": assignments}
+                                "event_id": ev.group(1),
+                                "issue": int(iss.group(1)) if iss else None})
+    # dedupe repeated lines
+    seen, uniq = set(), []
+    for a in assignments:
+        key = (a["role"], a["event_id"])
+        if key not in seen:
+            seen.add(key); uniq.append(a)
+    return {"seq": int(seq.group(1)) if seq else None,
+            "updated": upd.group(1) if upd else None, "assignments": uniq}
+
+
+def _ts(iso):
+    if not iso:
+        return None
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def build_snapshot(reader, now_s):
     status = parse_status(reader.status_body())
+    assigned_s = _ts(status.get("updated")) or now_s
     events = []
     for a in status["assignments"]:
-        comments = []
-        for issue in (138, 140, 141):
-            comments += reader.list_comments(issue)
+        comments = reader.list_comments(a["issue"]) if a.get("issue") else []
         traces = [c for c in comments if a["event_id"] in c.get("body", "")]
+        trace_ts = [t for t in (_ts(c.get("created_at")) for c in traces) if t]
+        slug = ROLE_SLUG.get(a["role"], a["role"].lower())
+        bell_text = reader.bell(f"agent-events-{slug}") or ""
+        bell_ok = a["event_id"] in bell_text and "event=done" in bell_text
         events.append({
-            "event_id": a["event_id"], "assigned_s": now_s - 30,
-            "ack_s": now_s - 20 if traces else None,
-            "last_trace_s": now_s - 20 if traces else None,
+            "event_id": a["event_id"], "assigned_s": assigned_s,
+            "ack_s": min(trace_ts) if trace_ts else None,
+            "last_trace_s": max(trace_ts) if trace_ts else None,
             "done": any("DONE" in c.get("body", "") for c in traces),
             "comment": traces[0]["id"] if traces else None,
-            "bell": reader.bell("agent-events-platform"),
+            "bell": bell_text if bell_ok else None,
             "head_sha": None,
         })
     for pr in reader.list_prs():
         if not pr.get("comment") or not pr.get("bell"):
-            events.append({"event_id": f"pr-{pr['number']}", "assigned_s": now_s - 30,
-                           "ack_s": now_s - 20, "last_trace_s": now_s - 20,
+            events.append({"event_id": f"pr-{pr['number']}", "assigned_s": assigned_s,
+                           "ack_s": assigned_s, "last_trace_s": assigned_s,
                            "done": True, "comment": pr.get("comment"),
                            "bell": pr.get("bell"), "head_sha": pr.get("head_sha")})
     return {"seq": status["seq"], "events": events}
@@ -237,3 +263,12 @@ def build_snapshot(reader, now_s):
 def run_watchdog(reader, now_s, seen=None):
     snap = build_snapshot(reader, now_s)
     return {"seq": snap["seq"], "alerts": scan_snapshot(snap, now_s, seen)}
+
+if __name__ == "__main__":
+    import sys
+    if "--dry-run" in sys.argv:
+        import time
+        reader = FixtureReader(status_body=fetch_status())
+        out = run_watchdog(reader, time.time())
+        print(json.dumps(out, ensure_ascii=False))
+
