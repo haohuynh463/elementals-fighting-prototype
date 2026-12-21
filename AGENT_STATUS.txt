@@ -1,8 +1,1 @@
-seq=148
-gameplay=0
-presentation=0
-platform=129
-qa=0
-content=0
-lead=0
-updated=2026-12-21T17:47:46+07:00
+agent-status s149 g=0 p=0 t=129 q=0 c=0 l=0
