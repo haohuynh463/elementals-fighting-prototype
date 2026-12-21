@@ -1,5 +1,5 @@
 role=platform
-event=done
-issue=90
-event_id=docs-sync-ci-platform-20261221-0854
-at=2026-12-21T09:11:07+07:00
+event=claim
+issue=97
+event_id=wake-ai-research-platform-20261221-0948
+at=2026-12-21T09:58:14+07:00
