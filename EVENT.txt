@@ -1,9 +1,8 @@
 role=qa
-event=verdict
-verdict=fail
+event=claim
 issue=141
 pr=142
-event_id=infra-accel-qa-141-fix4-20261222-0236
-comment=7924287345
-head_sha=4c76a3f980e66f421b3105b0c9cb56629bbc0d4a
-at=2026-12-22T02:42:28+07:00
+event_id=infra-accel-qa-141-fix5-20261222-0255
+comment=7924690061
+head_sha=678c323bd95185aaf7daddc9c6dd60753974259c
+at=2026-12-22T02:57:08+07:00
