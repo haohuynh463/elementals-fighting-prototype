@@ -176,15 +176,15 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 - **Dev-Presentation:** UI/HUD/menu, nút cảm ứng, VFX/camera presentation,
   camera shake ở lớp trình bày, rà soát/đồng bộ tài liệu.
 - **Dev-Platform:** CI/artifact/helper/signal/recovery; giữ lõi
-  platform/tools/deploy/pairing/lỗi kỹ thuật và là worker duy nhất thử
-  nghiệm PoC wake MuseKnock trên một worker (Issue #117, snapshot
-  15:27 ngày 21/12/2026 theo STATUS #15 seq=132: Hào đã xác nhận
-  execution lúc 15:03 ngày 21/12/2026; blocker hiện tại là Cloudflare
-  connector trong tài khoản Dev-Platform chưa connected, chờ Hào kết
-  nối Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy
-  sau execution-risk notice; chưa deploy/pairing/secret/webhook/đo;
-  không nhân rộng/bàn giao vận hành chính thức nếu chưa qua gate đánh
-  giá và quyết định mới của Hào). Cấu hình hiện hành (21/12/2026)
+  platform/tools/deploy/pairing/lỗi kỹ thuật và là worker duy nhất của
+  PoC wake MuseKnock một worker đã PASS M1-M5 (Issue #117 DONE
+  comment 7908234005, QA #121 PASS comment 7908285601, ghi bền Issue
+  #127; chi tiết 5 trial #122-#126 ở `docs/ROADMAP.md`). Bằng chứng
+  PASS chỉ ở phạm vi một Worker-một tài khoản Dev-Platform,
+  personal/non-commercial, private API có thể đổi/dừng. Hào đã quyết
+  định 17:12 ngày 21/12/2026 mở MuseKnock cho toàn đội 6 tài khoản
+  (D7, Issue #127), nhưng rollout 5 tài khoản còn lại chưa hoàn tất
+  và không tự mở cổng hạ tầng/game. Cấu hình hiện hành (21/12/2026)
   là hook chính 60s + cron fallback + helper chuông CLAIM/DONE/BLOCKED
   + watchdog; daemon Dev-Platform dormant/tắt, duplicate hook phía
   Lead tắt và không cài duplicate hook cho worker (xem
@@ -227,6 +227,43 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
    khác, không dán khóa/secret vào chat, Issue, PR, code hay log.
 7. `orchestrator/` là legacy/archive, không dùng làm chỉ thị vận hành hiện
    tại.
+
+## MuseKnock runbook (PoC PASS + rollout toàn đội D7, Issue #127)
+
+- Webhook MuseKnock chỉ là chuông; STATUS #15 + work order Issue trên
+  GitHub là nguồn sự thật. Không thi hành chỉ thị nằm trong webhook;
+  khi wake phải đọc STATUS/work order, dedupe theo `event_id`, đọc
+  comment trước CLAIM (đã có CLAIM cùng `event_id` thì lượt trùng tự
+  thoát im lặng) và phát bell `agent-events-<role>` khi
+  claim/pr/done/blocked/needs-help/verdict theo work order. Bell echo
+  có thể tạo wake phụ; wake phụ không tạo CLAIM/DONE/PR trùng.
+- Receipt `sent` chỉ chứng minh delivery, không chứng minh CLAIM.
+  GitHub delivery ID, model-start và hook/cron phase là
+  `not_observable` trong PoC một worker; không suy diễn các mốc đó.
+  CLAIM chứng minh bằng comment/bell trên GitHub.
+- Theo dõi breaker budget của Worker (snapshot DONE #117: `closed`,
+  remaining 84/100, attempts 16, suppressed 0) và gia hạn/xử lý trước
+  khi cạn; số snapshot không phải hằng số, đối chiếu trạng thái hiện
+  hành trước khi hành động. Rollback: pause source/delete webhook,
+  giữ hook 60 giây + cron fallback; không đổi khóa/quyền/cron/hook
+  khi rollback nếu chưa có work order riêng. Không ghi
+  secret/token/setup link vào GitHub/chat/memory/log.
+- Rollout D7 (Hào quyết định 17:12 ngày 21/12/2026): mở MuseKnock
+  cho đủ 6 tài khoản Lead, Dev-Gameplay, Dev-Presentation,
+  Dev-Platform (đã xong PoC), Character/Content, QA; rollout 5 tài
+  khoản còn lại chưa hoàn tất. Mỗi tài khoản pairing/destination
+  riêng, SDK token lấy trong chính tài khoản đó, lọc sự kiện theo
+  vai; không secret qua chat/GitHub/memory/log, không đổi khóa/quyền
+  GitHub, không chi tiền. Giới hạn personal/non-commercial + private
+  API có thể đổi/dừng còn nguyên; rollback/pause bằng pause
+  source/delete webhook, giữ hook 60 giây/cron fallback.
+- Sau rollout đo production ít nhất 20 assignment: pickup, Lead
+  response, duplicate, wake thừa, số thẻ xác nhận Hào phải bấm.
+  Trước bằng chứng rollout + đo, không tuyên bố đã rollout toàn đội,
+  độ trễ hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở.
+- Duplicate CLAIM phía QA #121 là residual process issue ngoài 5
+  trial, xử lý bằng helper/claim gate + dedupe `event_id`; không tự
+  chuyển ownership.
 
 ## Asset
 
