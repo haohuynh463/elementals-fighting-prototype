@@ -144,6 +144,85 @@ class ContractValidationTest(unittest.TestCase):
             qa["forbidden_self_actions"].remove("edit_code_under_test")
         self.assertInvalid(mutated(mutate), "edit_code_under_test")
 
+    # --- Gemini Reviewer supplement + accepted design gate (#101) -------
+    def test_gemini_section_missing_fails(self):
+        contract = mutated(lambda c: c.pop("gemini_reviewer"))
+        self.assertInvalid(contract, "gemini_reviewer")
+
+    def test_gemini_trigger_missing_fails(self):
+        def mutate(c):
+            c["gemini_reviewer"]["trigger_conditions"].remove(
+                "repeated_process_failure")
+        self.assertInvalid(mutated(mutate), "trigger_conditions")
+
+    def test_gemini_pool_order_fails(self):
+        def mutate(c):
+            c["gemini_reviewer"]["pool_rule"][
+                "fallback_only_if_all_first_model_accounts_fail"] = False
+        self.assertInvalid(mutated(mutate), "pool_rule")
+
+    def test_gemini_record_field_missing_fails(self):
+        def mutate(c):
+            c["gemini_reviewer"]["required_record_fields"].remove(
+                "qa_verdict_ref")
+        self.assertInvalid(mutated(mutate), "required_record_fields")
+
+    def test_gemini_discussion_limit_unbounded_fails(self):
+        def mutate(c):
+            c["gemini_reviewer"]["discussion_limit"][
+                "default_review_rounds_per_gate"] = 99
+        self.assertInvalid(mutated(mutate), "discussion_limit")
+
+    def test_gemini_role_boundary_fails(self):
+        def mutate(c):
+            c["gemini_reviewer"]["cannot_merge"] = False
+            c["gemini_reviewer"]["cannot_replace_qa_verdict"] = False
+        errors = checker.validate_contract(mutated(mutate))
+        self.assertTrue(any("cannot_merge" in e for e in errors), errors)
+        self.assertTrue(
+            any("cannot_replace_qa_verdict" in e for e in errors), errors)
+
+    def test_gemini_pilot_metrics_missing_fails(self):
+        def mutate(c):
+            c["gemini_reviewer"]["pilot_metrics"].remove("quota_attempts")
+        self.assertInvalid(mutated(mutate), "pilot_metrics")
+
+    def test_min_parser_version_newer_than_checker_fails_closed(self):
+        contract = mutated(lambda c: c.update(min_parser_version="9.9.9"))
+        self.assertInvalid(contract, "min_parser_version")
+
+    def test_event_id_pattern_and_bell_evidence(self):
+        self.assertTrue(checker.EVENT_ID_RE.match(
+            "stage1-agent-contract-platform-20261221-1028"))
+        self.assertFalse(checker.EVENT_ID_RE.match("Bad Event!"))
+        contract = mutated(
+            lambda c: c["event_rules"].update(
+                bell_is_pickup_evidence=True))
+        self.assertInvalid(contract, "bell_is_pickup_evidence")
+
+    def test_ownership_overlap_fails(self):
+        def mutate(c):
+            qa = next(r for r in c["roles"] if r["id"] == "qa")
+            qa["ownership_paths"] = ["tools/*"]
+        self.assertInvalid(mutated(mutate), "overlap DISALLOWED")
+
+    def test_qa_full_head_sha_and_exception_authorized_by(self):
+        def mutate(c):
+            c["qa_exact_head"]["head_sha_format"] = "short_ok"
+            c["exceptions"]["required_fields"].remove("authorized_by")
+        errors = checker.validate_contract(mutated(mutate))
+        self.assertTrue(any("head_sha_format" in e for e in errors), errors)
+        self.assertTrue(any("authorized_by" in e for e in errors), errors)
+
+    def test_formatting_variant_same_hash_one_char_tamper_fails(self):
+        contract = load_contract()
+        reformatted = json.loads(json.dumps(contract, indent=4))
+        self.assertEqual(checker.canonical_hash(reformatted),
+                         contract["contract_hash"])
+        contract["gemini_reviewer"]["enabled_pilot"] = False
+        self.assertInvalid(contract, "contract_hash")
+
+
 
 LEGIT_MERGE = {
     "sha": "a" * 40,
