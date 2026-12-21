@@ -1,0 +1,46 @@
+name: Docs Sync
+
+# Issue #90: docs-sync gate for PRs.
+# - pull_request: unit test matrix + gate on the base...head diff and the
+#   PR body (passed via env, never interpolated into a shell script).
+# - push to main: unit/self-test only; the PR-body gate is not applied to
+#   merge commits, to avoid false positives.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-sync-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run docs-sync unit tests
+        run: python3 -m unittest discover -s tools/docs_sync -p 'test_*.py' -v
+
+      - name: Docs-sync gate (pull_request only)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
+          echo "Changed files:"
+          cat "$RUNNER_TEMP/changed-files.txt"
+          python3 tools/docs_sync/check_docs_sync.py \
+            --changed-files-file "$RUNNER_TEMP/changed-files.txt" \
+            --pr-body-env PR_BODY
