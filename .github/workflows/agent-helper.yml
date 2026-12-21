@@ -1,0 +1,38 @@
+name: Agent Helper
+
+on:
+  pull_request:
+    paths:
+      - "tools/agent_helper/**"
+      - "docs/agents/prompt-registry.json"
+      - "docs/agents/prompts/**"
+      - "docs/agents/contract.json"
+      - ".github/workflows/agent-helper.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/agent_helper/**"
+      - "docs/agents/prompt-registry.json"
+      - "docs/agents/prompts/**"
+      - "docs/agents/contract.json"
+      - ".github/workflows/agent-helper.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-helper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python3 -m unittest tools.agent_helper.test_agent_helper -v
+      - name: Verify contract + prompt registry + helper checksum
+        run: python3 tools/agent_helper/agent_helper.py verify
