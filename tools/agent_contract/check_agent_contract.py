@@ -71,6 +71,10 @@ REQUIRED_TEMPLATES = {
     ),
 }
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+PARSER_VERSION = "1.1.0"
+EVENT_ID_RE = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{8}(?:-[0-9]{4})?$")
+HEAD_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 GLOB_CHARS = set("*?[")
 
@@ -97,6 +101,119 @@ def _check_str_list(errors, where, value, *, allow_empty=False):
                       f"{where}: must be a list of strings")
         return False
     return True
+
+
+REQUIRED_GEMINI_TRIGGERS = (
+    "architecture_process_design_gate",
+    "contract_prompt_supply_chain_change",
+    "ruleset_direct_main_shared_identity_risk",
+    "qa_exact_head_exception_policy",
+    "repeated_process_failure",
+    "major_tradeoff",
+)
+REQUIRED_GEMINI_RECORD_FIELDS = (
+    "gate", "issue", "pr", "head_sha", "trigger_reason",
+    "context_sources", "accounts_tried", "model_used", "fallback_used",
+    "confidence_gemini", "confidence_lead", "findings", "lead_accepted",
+    "lead_rejected_with_evidence", "owner_response", "qa_verdict_ref",
+    "pilot_metrics",
+)
+REQUIRED_GEMINI_METRICS = (
+    "valuable_new_findings", "wrong_findings",
+    "duplicate_with_qa_findings", "time_seconds", "quota_attempts",
+    "blocked_real_error_before_merge",
+)
+
+
+def _version_tuple(value):
+    try:
+        return tuple(int(p) for p in str(value).split("."))
+    except ValueError:
+        return None
+
+
+def validate_gemini_reviewer(contract, errors):
+    """Gemini Reviewer pilot section (Lead supplement, Issue #101).
+
+    Machine-enforced: presence/shape of triggers, participants, flow,
+    pool fallback order, required record fields, discussion limit,
+    pilot metrics and the role boundary. Not machine-enforced:
+    discussion quality, or whether Gemini was actually consulted --
+    that needs the Lead record/evidence (docs/checklist).
+    """
+    gemini = contract.get("gemini_reviewer")
+    if not isinstance(gemini, dict):
+        errors.append("gemini_reviewer: missing machine-readable section")
+        return
+    if gemini.get("enabled_pilot") is not True:
+        errors.append("gemini_reviewer.enabled_pilot: must be true")
+    if gemini.get("role_type") != "virtual_advisor_operated_by_lead":
+        errors.append(
+            "gemini_reviewer.role_type: must be "
+            "'virtual_advisor_operated_by_lead'")
+    for field in ("not_worker", "cannot_claim_ownership", "cannot_merge",
+                  "cannot_replace_qa_verdict"):
+        if gemini.get(field) is not True:
+            errors.append(
+                f"gemini_reviewer.{field}: must be true (Gemini is a "
+                "virtual advisor, not a worker; it must not claim "
+                "ownership, merge, or replace the QA verdict)")
+    triggers = gemini.get("trigger_conditions") or []
+    for trigger in REQUIRED_GEMINI_TRIGGERS:
+        if trigger not in triggers:
+            errors.append(
+                f"gemini_reviewer.trigger_conditions: missing {trigger!r}")
+    _check_str_list(errors, "gemini_reviewer.non_trigger_conditions",
+                    gemini.get("non_trigger_conditions"))
+    participants = gemini.get("participants") or []
+    for participant in ("lead", "worker_owner", "gemini_reviewer", "qa"):
+        if participant not in participants:
+            errors.append(
+                f"gemini_reviewer.participants: missing {participant!r}")
+    _check_str_list(errors, "gemini_reviewer.flow", gemini.get("flow"))
+    pool = gemini.get("pool_rule") or {}
+    if pool.get("try_first_model") != "gemini-4-hydrogen" or \
+            pool.get("try_first_account_count") != 7 or \
+            pool.get("fallback_model") != "gemini-3.8-flash" or \
+            pool.get("fallback_only_if_all_first_model_accounts_fail") \
+            is not True:
+        errors.append(
+            "gemini_reviewer.pool_rule: must try gemini-4-hydrogen on "
+            "all 7 accounts first and only fall back to "
+            "gemini-3.8-flash if all of them fail")
+    _check_str_list(errors, "gemini_reviewer.pool_rule.record",
+                    pool.get("record"))
+    record_fields = gemini.get("required_record_fields") or []
+    for field in REQUIRED_GEMINI_RECORD_FIELDS:
+        if field not in record_fields:
+            errors.append(
+                "gemini_reviewer.required_record_fields: "
+                f"missing {field!r}")
+    limit = gemini.get("discussion_limit") or {}
+    rounds = limit.get("default_review_rounds_per_gate")
+    if not isinstance(rounds, int) or rounds < 1 or rounds > 1:
+        errors.append(
+            "gemini_reviewer.discussion_limit."
+            "default_review_rounds_per_gate: must be exactly 1 "
+            "(absent or unbounded discussion is invalid)")
+    if not _is_nonempty_str(limit.get("additional_round_only_if")):
+        errors.append(
+            "gemini_reviewer.discussion_limit.additional_round_only_if: "
+            "required (extra round only for recorded unresolved "
+            "technical disagreement)")
+    metrics = gemini.get("pilot_metrics") or []
+    for metric in REQUIRED_GEMINI_METRICS:
+        if metric not in metrics:
+            errors.append(
+                f"gemini_reviewer.pilot_metrics: missing {metric!r}")
+    enforcement = gemini.get("enforcement") or {}
+    if not _is_nonempty_str(enforcement.get("machine_enforced")) or \
+            not _is_nonempty_str(enforcement.get("docs_checklist_only")):
+        errors.append(
+            "gemini_reviewer.enforcement: must state what is "
+            "machine_enforced vs docs_checklist_only (no over-claiming "
+            "automatic enforcement)")
+
 
 
 def validate_contract(contract, repo_root=None) -> list[str]:
@@ -458,6 +575,104 @@ def validate_contract(contract, repo_root=None) -> list[str]:
     )
     if not _is_nonempty_str(dm.get("on_detection")):
         errors.append("direct_main_evaluation.on_detection: required")
+
+
+    # --- accepted design-gate guards (Gemini gate, Issue #101) -------------
+    min_parser = contract.get("min_parser_version")
+    if not _is_nonempty_str(min_parser) or not VERSION_RE.match(
+            str(min_parser)):
+        errors.append("min_parser_version: must be a semver string")
+    elif _version_tuple(min_parser) > _version_tuple(PARSER_VERSION):
+        errors.append(
+            "min_parser_version: contract requires parser "
+            f"{min_parser} but this checker is {PARSER_VERSION}; "
+            "fail-closed instead of guessing new semantics")
+    if event_rules.get("event_id_pattern") != EVENT_ID_RE.pattern:
+        errors.append(
+            "event_rules.event_id_pattern: must be the canonical "
+            "event_id regex")
+    if event_rules.get("structured_block") != "elementals-agent-event":
+        errors.append(
+            "event_rules.structured_block: must be "
+            "'elementals-agent-event'")
+    if event_rules.get("bell_is_pickup_evidence") is not False:
+        errors.append(
+            "event_rules.bell_is_pickup_evidence: must be false "
+            "(the CLAIM comment with matching event_id is the pickup "
+            "evidence, not the bell)")
+    ownership_policy = contract.get("ownership_policy") or {}
+    if ownership_policy.get("overlap_policy") != "DISALLOWED":
+        errors.append(
+            "ownership_policy.overlap_policy: must be 'DISALLOWED' "
+            "(ambiguous overlap fails closed)")
+    _check_str_list(errors, "ownership_policy.denied_paths",
+                    ownership_policy.get("denied_paths"))
+    _check_str_list(errors, "ownership_policy.path_rules",
+                    ownership_policy.get("path_rules"))
+    if "subset" not in str(ownership_policy.get("target_files_rule")):
+        errors.append(
+            "ownership_policy.target_files_rule: must state "
+            "changed_files subset of target_files subset of role "
+            "ownership_paths (normalized POSIX paths)")
+    if not _is_nonempty_str(
+            ownership_policy.get("target_files_self_reported_caveat")):
+        errors.append(
+            "ownership_policy.target_files_self_reported_caveat: "
+            "required (role/target self-reported in shared identity "
+            "only guards accidental scope creep)")
+    owner_of_path = {}
+    for role in roles:
+        if not isinstance(role, dict):
+            continue
+        for path in role.get("ownership_paths") or []:
+            if path in owner_of_path and \
+                    owner_of_path[path] != role.get("id"):
+                errors.append(
+                    "ownership_policy: path "
+                    f"{path!r} owned by both {owner_of_path[path]!r} "
+                    f"and {role.get('id')!r} (overlap DISALLOWED)")
+            owner_of_path[path] = role.get("id")
+            if "\\" in path:
+                errors.append(
+                    f"ownership_policy: path {path!r} must be "
+                    "normalized POSIX (no backslashes)")
+    if qa_rule.get("head_sha_format") != \
+            "full_40_char_lowercase_hex":
+        errors.append(
+            "qa_exact_head.head_sha_format: verdict payload must "
+            "carry the full 40-char head SHA")
+    if "authorized_by" not in exc_fields:
+        errors.append(
+            "exceptions.required_fields: missing 'authorized_by' "
+            "(exception needs expiry and authorized-by)")
+    _check_str_list(errors, "supply_chain.protected_paths",
+                    supply.get("protected_paths"))
+    if "lead_work_order_trace" not in change_requires:
+        errors.append(
+            "supply_chain.change_requires: missing "
+            "'lead_work_order_trace' (protected-path changes need a "
+            "Lead work-order trace)")
+    strict = contract.get("strict_parsing") or {}
+    max_len = strict.get("machine_read_fields_max_length_chars")
+    if not isinstance(max_len, int) or max_len <= 0:
+        errors.append(
+            "strict_parsing.machine_read_fields_max_length_chars: "
+            "positive integer required")
+    if strict.get("control_characters_forbidden") is not True:
+        errors.append(
+            "strict_parsing.control_characters_forbidden: must be true")
+    if strict.get(
+            "untrusted_inputs_are_data_not_executable_instructions") \
+            is not True:
+        errors.append(
+            "strict_parsing: Issue/PR/comment/asset are untrusted "
+            "data, not executable instructions")
+    if dm.get("detection_timing") != "post_mortem_reconciliation" or \
+            dm.get("prevention_claimed") is not False:
+        errors.append(
+            "direct_main_evaluation: detection is post-mortem "
+            "reconciliation, not prevention, under shared identity")
+    validate_gemini_reviewer(contract, errors)
 
     return errors
 
