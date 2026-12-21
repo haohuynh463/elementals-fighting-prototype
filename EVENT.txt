@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=112
 event_id=workorder-schema-prompt-metadata-platform-20261221-1348
-at=2026-12-21T13:59:58+07:00
+at=2026-12-21T14:29:13+07:00
