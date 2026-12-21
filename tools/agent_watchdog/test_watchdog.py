@@ -105,3 +105,26 @@ class Runner(unittest.TestCase):
         self.assertIn("missing_comment", kinds)
         out2 = run_watchdog(reader, 1010, seen)
         self.assertEqual(out2["alerts"], [])
+
+
+class Fix4(unittest.TestCase):
+    def test_claim_check_head_sha(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, claim_check
+        reader = FixtureReader(comments=[
+            {"id": 10, "issue": 141, "body": "[QA] CLAIM event_id: e1 head: abc123"}])
+        self.assertEqual(claim_check(reader, issue=141, event_id="e1",
+                                     my_comment_id=99, head_sha="abc123")["action"],
+                         "exit_silent")
+        self.assertEqual(claim_check(reader, issue=141, event_id="e1",
+                                     my_comment_id=99, head_sha="def456")["action"],
+                         "claim")
+
+    def test_runner_real_timestamps_overdue(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, run_watchdog
+        body = ("updated: 2026-12-22T00:00:00+07:00\nagent-status: seq=1\n"
+                "QA: state:assigned; assigned:#999; event_id:e9\n")
+        reader = FixtureReader(status_body=body, comments=[], bells={})
+        out = run_watchdog(reader, 9999999999, set())
+        kinds = {a["kind"] for a in out["alerts"]}
+        self.assertIn("ack_overdue", kinds)
+        self.assertIn("silent_unknown", kinds)
