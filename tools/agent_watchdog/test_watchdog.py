@@ -82,8 +82,8 @@ class Runner(unittest.TestCase):
     def test_claim_check_win_lose(self):
         from tools.agent_watchdog.watchdog import FixtureReader, claim_check
         reader = FixtureReader(comments=[
-            {"id": 10, "issue": 141, "body": "CLAIM event_id: e1"},
-            {"id": 12, "issue": 141, "body": "CLAIM event_id: other"},
+            {"id": 10, "issue": 141, "body": "[QA] CLAIM event_id: e1"},
+            {"id": 12, "issue": 141, "body": "[QA] CLAIM event_id: other"},
         ])
         self.assertEqual(claim_check(reader, issue=141, event_id="e1",
                                      my_comment_id=10)["action"], "proceed")
@@ -128,3 +128,20 @@ class Fix4(unittest.TestCase):
         kinds = {a["kind"] for a in out["alerts"]}
         self.assertIn("ack_overdue", kinds)
         self.assertIn("silent_unknown", kinds)
+
+
+class Fix5(unittest.TestCase):
+    def test_lead_assignment_only_not_trace(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, claim_check, run_watchdog
+        body = ("updated: 2026-12-22T02:34:31+07:00\nagent-status: seq=187\n"
+                "QA: state:assigned; assigned:#141; event_id:e5\n")
+        lead = {"id": 7924084197, "issue": 141, "created_at": "2026-12-22T02:34:33+07:00",
+                "body": "[Lead] giao CLAIM/DONE event_id:e5 head: 4c76a3f"}
+        reader = FixtureReader(status_body=body, comments=[lead], bells={})
+        self.assertEqual(claim_check(reader, issue=141, event_id="e5",
+                                     head_sha="4c76a3f")["action"], "claim")
+        out = run_watchdog(reader, 9999999999, set())
+        kinds = {a["kind"] for a in out["alerts"]}
+        self.assertIn("ack_overdue", kinds)
+        self.assertNotIn("missing_bell", kinds)
+        self.assertEqual(out["assignments"][0]["event_id"], "e5")
