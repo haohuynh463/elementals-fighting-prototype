@@ -96,7 +96,7 @@ class Runner(unittest.TestCase):
         reader = FixtureReader(
             status_body="agent-status: seq=184\nDev-Platform: state:assigned; event_id:e1\n",
             comments=[{"id": 1, "issue": 141, "body": "DONE event_id:e1"}],
-            bells={}, prs=[{"number": 7, "head_sha": "abc", "comment": None, "bell": None}])
+            bells={}, prs=[{"number": 7, "head_sha": "abc", "comment": None, "bell": None, "verified_done": True}])
         seen = set()
         out = run_watchdog(reader, 1000, seen)
         kinds = {a["kind"] for a in out["alerts"]}
@@ -145,3 +145,34 @@ class Fix5(unittest.TestCase):
         self.assertIn("ack_overdue", kinds)
         self.assertNotIn("missing_bell", kinds)
         self.assertEqual(out["assignments"][0]["event_id"], "e5")
+
+
+class Fix6(unittest.TestCase):
+    def test_claim_mentioning_done_not_done(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, claim_check, run_watchdog
+        body = ("updated: 2026-12-22T02:53:22+07:00\nagent-status: seq=189\n"
+                "QA: state:assigned; assigned:#141; event_id:e6\n")
+        comments = [
+            {"id": 1, "issue": 141, "created_at": "2026-12-22T02:55:45+07:00",
+             "body": "[QA] CLAIM event_id:e6 alerts trong DONE của Dev-Platform"},
+            {"id": 2, "issue": 141, "created_at": "2026-12-22T02:56:00+07:00",
+             "body": "[QA] FAIL event_id:other CLAIM: 100"},
+        ]
+        reader = FixtureReader(status_body=body, comments=comments, bells={})
+        out = run_watchdog(reader, 9999999999, set())
+        self.assertNotIn("missing_bell", {a["kind"] for a in out["alerts"]})
+        # FAIL comment alone is not a pseudo-claim
+        reader2 = FixtureReader(comments=[comments[1]])
+        self.assertEqual(claim_check(reader2, issue=141, event_id="e6")["action"], "claim")
+
+    def test_head_prefix_and_pr_verified(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, claim_check, run_watchdog
+        reader = FixtureReader(comments=[
+            {"id": 1, "issue": 141, "body": "[QA] CLAIM event_id:e6 head: 678c323bd95185aaf7daddc9c6dd60753974259c"}])
+        self.assertEqual(claim_check(reader, issue=141, event_id="e6",
+                                     my_comment_id=9, head_sha="678c323")["action"],
+                         "exit_silent")
+        body = "updated: 2026-12-22T03:00:00+07:00\nagent-status: seq=1\n"
+        reader2 = FixtureReader(status_body=body, comments=[], bells={},
+                                prs=[{"number": 142, "head_sha": "abc"}])
+        self.assertEqual(run_watchdog(reader2, 9999999999, set())["alerts"], [])
