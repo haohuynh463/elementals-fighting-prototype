@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 98
 event_id: weakness-research-roadmap-presentation-20261221-0945
 pr: 99
 head: a20c6a928e23514805ea0d2927d19c2c3243dfdc
-at: 2026-12-21T09:55:14+07:00
+at: 2026-12-21T09:59:38+07:00
