@@ -168,6 +168,8 @@ def parse_claim_comments(comments, issue):
     claims = []
     for c in comments:
         body = c.get("body", "")
+        if body.startswith("[Lead]") or not re.match(r"\[(QA|Dev-\w+|Character/Content)\]", body):
+            continue
         if "CLAIM" not in body and "ACK" not in body:
             continue
         m = re.search(r"event_id[: ]+`?([\w-]+)", body)
@@ -237,7 +239,9 @@ def build_snapshot(reader, now_s):
     events = []
     for a in status["assignments"]:
         comments = reader.list_comments(a["issue"]) if a.get("issue") else []
-        traces = [c for c in comments if a["event_id"] in c.get("body", "")]
+        traces = [c for c in comments if a["event_id"] in c.get("body", "")
+                  and not c.get("body", "").startswith("[Lead]")
+                  and re.match(r"\[(QA|Dev-\w+|Character/Content)\]", c.get("body", ""))]
         trace_ts = [t for t in (_ts(c.get("created_at")) for c in traces) if t]
         slug = ROLE_SLUG.get(a["role"], a["role"].lower())
         bell_text = reader.bell(f"agent-events-{slug}") or ""
@@ -262,13 +266,55 @@ def build_snapshot(reader, now_s):
 
 def run_watchdog(reader, now_s, seen=None):
     snap = build_snapshot(reader, now_s)
-    return {"seq": snap["seq"], "alerts": scan_snapshot(snap, now_s, seen)}
+    status = parse_status(reader.status_body())
+    return {"seq": snap["seq"], "assignments": status["assignments"],
+            "alerts": scan_snapshot(snap, now_s, seen)}
+
+class PublicApiReader:
+    """Real read-only GitHub reader (public API shape; Composio reader swaps in)."""
+
+    def __init__(self, repo="haohuynh463/elementals-fighting-prototype"):
+        self.repo = repo
+        self._cache = {}
+
+    def _get(self, path):
+        if path not in self._cache:
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{self.repo}{path}",
+                headers={"Accept": "application/vnd.github+json",
+                         "User-Agent": "agent-watchdog"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                self._cache[path] = json.load(resp)
+        return self._cache[path]
+
+    def status_body(self):
+        return self._get("/issues/15")["body"]
+
+    def list_comments(self, issue):
+        if not issue:
+            return []
+        return self._get(f"/issues/{issue}/comments?per_page=100")
+
+    def bell(self, branch):
+        try:
+            import base64
+            data = self._get(f"/contents/EVENT.txt?ref={branch}")
+            return base64.b64decode(data["content"]).decode()
+        except Exception:
+            return None
+
+    def list_prs(self):
+        return [{"number": p["number"], "head_sha": p["head"]["sha"],
+                 "comment": None, "bell": None}
+                for p in self._get("/pulls?state=open&per_page=20")]
 
 if __name__ == "__main__":
     import sys
     if "--dry-run" in sys.argv:
         import time
-        reader = FixtureReader(status_body=fetch_status())
+        reader = PublicApiReader()
         out = run_watchdog(reader, time.time())
         print(json.dumps(out, ensure_ascii=False))
+
+
 
