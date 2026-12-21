@@ -1,5 +1,7 @@
 role: presentation
-event: claim
+event: done
 issue: 104
 event_id: stage1-contract-docs-presentation-20261221-1028
-at: 2026-12-21T11:37:25+07:00
+pr: 105
+head: 032d8a94277823edc35603cd48ef87e08edc5b38
+at: 2026-12-21T11:48:59+07:00
