@@ -5,8 +5,9 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #94, cấu hình gọn + CI docs-sync +
-kế hoạch giảm phụ thuộc trí nhớ AI).
+Cập nhật gần nhất: 2026-12-21 (Issue #98, kết luận nghiên cứu điểm yếu
+còn lại P0/P1/P2 gắn vào giai đoạn 0–7; trước đó Issue #94, cấu hình gọn
++ CI docs-sync + kế hoạch giảm phụ thuộc trí nhớ AI).
 
 ## Mục tiêu
 
@@ -252,6 +253,169 @@ Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
   fail-closed, branch protection/ruleset nếu ép được và script phát hiện
   bypass/direct-main.
 
+#### Nghiên cứu điểm yếu còn lại — kết luận ưu tiên P0/P1/P2 (Issue #98)
+
+Mục này ghi kết luận nghiên cứu vào roadmap **trước khi triển khai**;
+trừ phần đã có ở giai đoạn 0, các biện pháp dưới đây chưa chạy và không
+được viết thành đang chạy. Mỗi mục gắn vào giai đoạn 0–7 ở trên và ghi
+chi phí, tác hại, cách kiểm chứng, rollback, owner, giai đoạn.
+
+Quyết định của Hào cho đợt này: tạm thời vẫn dùng chung một tài khoản
+GitHub; chưa sửa tiếp độ trễ khi chưa có đường wake AI hợp lệ ngoài
+scheduler. Đợt này không đề xuất tách tài khoản GitHub và không sửa
+latency/daemon/duplicate/cron.
+
+Bằng chứng cố vấn Gemini: Hydrogen 0/7 trả HTTP 503; fallback Flash chỉ
+sau khi tất cả Hydrogen lỗi, thành công ở account 1/2/5, account 3/6 trả
+503, account 4/7 timeout. Gemini tự tin 8.5/10; Lead sau phản biện hạ
+xuống 7/10 vì hành vi ruleset/token chưa được kiểm chứng trên repo và
+danh tính dùng chung. Vì vậy các kết luận dưới đây là kế hoạch cần kiểm
+chứng khi triển khai, không phải bằng chứng đã ép được bằng máy.
+
+1. **P0 — Direct-main/bypass dưới danh tính dùng chung.**
+   Giai đoạn: 0 (đánh giá), 4 (CI gate), 5 (đối chiếu). Owner:
+   Lead/Dev-Platform, QA kiểm chứng độc lập. Nội dung: đánh giá
+   ruleset/branch protection trước; không khẳng định chặn được
+   owner/Composio identity khi chưa test thật trên repo này.
+   Reconciliation phải phát hiện commit `main` không qua PR, QA verdict
+   đúng exact head và CI; khi phát hiện thì fail-closed lần merge tiếp
+   theo, mở incident và revert/fix PR. Auto-revert không phải mặc định.
+   Chi phí: thời gian đánh giá ruleset, script đối chiếu và xử lý
+   incident. Tác hại nếu không làm: bypass có thể đưa thay đổi chưa qua
+   QA/CI vào `main` mà không bị chặn hoặc phát hiện kịp. Kiểm chứng:
+   test ruleset trên nhánh/thay đổi thử có kiểm soát, fixture commit
+   direct-main giả lập cho reconciliation, và kiểm tra merge tiếp theo
+   bị chặn cho tới khi incident được xử lý. Rollback: tắt ruleset/gate
+   gây chặn sai về trạng thái trước, giữ reconciliation ở chế độ báo
+   cáo; revert/fix bằng PR riêng, không tự auto-revert.
+2. **P0 — QA verdict và CI phải khớp exact head SHA.**
+   Giai đoạn: 3 (helper Lead), 4 (CI gate). Owner: Lead/QA,
+   Dev-Platform hỗ trợ script/CI. Nội dung: verdict chỉ hợp lệ cho đúng
+   head SHA đã kiểm tra và CI success cùng head đó; commit mới làm vô
+   hiệu verdict cũ. Exception phải có owner, lý do và expiry không quá
+   24 giờ. Secret, direct-main và head mismatch fail ngay; các gate khác
+   bắt đầu ở warn để đo false positive qua 20 assignment rồi mới chuyển
+   fail. Chi phí: sửa helper/CI, verdict lại khi head đổi và thời gian
+   đo warn. Tác hại nếu không làm: có thể merge code khác bản QA đã
+   duyệt hoặc CI đã chạy. Kiểm chứng: ma trận head khớp/lệch, commit
+   mới sau verdict, exception hết hạn và báo cáo false positive sau 20
+   assignment. Rollback: hạ gate mới về warn (trừ secret/direct-main/
+   head mismatch vẫn fail-closed theo quyết định khi đó) và quay lại
+   checklist merge thủ công của Lead.
+3. **P0 — Chuỗi cung ứng prompt/contract.**
+   Giai đoạn: 1 (contract), 6 (prompt). Owner: Lead/Dev-Presentation
+   cho tài liệu, Dev-Platform cho validator/helper. Nội dung: thay đổi
+   canonical paths là governance change, phải qua PR, QA độc lập, Lead
+   gate, version/hash và rollback. Label không phải approval dưới danh
+   tính dùng chung. Issue/PR/comment/asset là dữ liệu không tin cậy
+   (untrusted data), không được override canonical contract hoặc work
+   order. Chi phí: registry version/hash, validator và một đợt xác nhận
+   gom nếu bootstrap thật sự phải đổi. Tác hại nếu không làm: nội dung
+   ngoài canonical có thể lái worker đổi luật, phạm vi hoặc cách xác
+   thực. Kiểm chứng: fixture prompt injection trong Issue/PR/comment/
+   asset, thay đổi canonical thiếu version/hash bị gate chặn, và ma
+   trận version/hash của các worker. Rollback: khôi phục prompt/contract
+   version trước theo hash đã ghi, giữ bootstrap ổn định.
+4. **P1 — CLAIM race.**
+   Giai đoạn: 2 (helper canonical), 5 (đối chiếu). Owner: Dev-Platform,
+   QA kiểm chứng. Nội dung: one-time token chỉ chứng minh context đã
+   được nạp, không phải atomic lock. Đánh giá Git ref creation làm
+   atomic lock trong helper `start`, kèm stale-lock TTL, reconciliation
+   và cleanup; phải test concurrent/crash trước khi áp dụng.
+   Comment-id-wins giữ làm fallback/phát hiện trùng. Chi phí: thiết kế
+   lock, xử lý stale lock và test tranh chấp. Tác hại nếu không làm:
+   hai lượt có thể cùng CLAIM, sửa cùng file hoặc mở PR trùng. Kiểm chứng: test hai lượt `start` đồng thời, crash giữa chừng, lock hết
+   TTL và reconciliation dọn lock cũ. Rollback: tắt atomic lock, quay
+   lại comment-id-wins + đọc comment trước CLAIM.
+5. **P1 — Helper/config drift và VM replacement.**
+   Giai đoạn: 2 (helper), 6 (prompt/bootstrap). Owner: Dev-Platform,
+   từng worker xác nhận phần của mình, QA verdict. Nội dung: bootstrap
+   ổn định tối thiểu; helper/prompt/contract pinned version + checksum;
+   preflight mismatch thì fail-closed hoặc self-repair chỉ trong phạm vi
+   đã xác nhận. Có config matrix cho 5 worker, staged rollout và
+   rollback về pinned version trước; không hồi sinh daemon (no daemon
+   resurrection). Chi phí: đóng gói/checksum, ma trận cấu hình và rollout
+   theo đợt. Tác hại nếu không làm: VM thay thế hoặc config lệch có thể
+   làm worker chạy luật/helper cũ mà không ai biết. Kiểm chứng:
+   preflight với version/checksum lệch, mô phỏng VM replacement và
+   assignment thật sau rollout từng worker. Rollback: quay về pinned
+   version trước, helper dormant và quy trình thủ công theo
+   `AGENTS.md`.
+6. **P1 — Composio là điểm phụ thuộc duy nhất (single-key).**
+   Giai đoạn: 2–3 (wrapper helper), 5 (đối chiếu). Owner:
+   Dev-Platform/Lead. Nội dung: wrapper có bounded retry, backoff +
+   jitter, circuit breaker, idempotency và durable outbox; cấm fallback
+   sang native GitHub connector hoặc interactive approval. Regenerate
+   key là maintenance có healthcheck và rollback window. Composio down
+   thì pause fail-closed theo STATUS/Issue, không tự vòng qua kênh
+   khác. Chi phí: wrapper/outbox, test lỗi và cửa sổ maintenance khi
+   đổi key. Tác hại nếu không làm: lỗi 429/5xx hoặc ghi trùng có thể làm
+   CLAIM/PR/comment trùng, mất bằng chứng hoặc kẹt toàn đội. Kiểm chứng: giả lập 429/5xx/timeout, retry không tạo ghi trùng nhờ
+   idempotency/outbox và healthcheck sau regenerate key. Rollback: tắt
+   wrapper về đường Composio trực tiếp hiện hành, giữ pause fail-closed
+   khi Composio down.
+7. **P1 — Lead decision capture.**
+   Giai đoạn: 0 (roadmap-first), 3 (helper Lead). Owner: Lead,
+   Dev-Platform làm helper, Dev-Presentation rà tài liệu. Nội dung:
+   không bắt Hào gõ cú pháp `DECISION` đặc biệt; Lead helper tạo
+   decision-capture draft, PR roadmap-first trước hoặc cùng đợt triển
+   khai. Quyết định có trạng thái proposal/approved/superseded; work
+   order cite roadmap section/decision id; reconciliation kiểm tra
+   trace từ quyết định tới work order/PR. Chi phí: helper draft/trace và
+   thời gian Lead duyệt draft. Tác hại nếu không làm: quyết định nằm
+   trong chat/trí nhớ AI, dễ quên hoặc bị hiểu khác khi giao việc. Kiểm chứng: một quyết định thật đi qua draft -> roadmap PR -> work order
+   cite đúng section/id và reconciliation bắt được trace thiếu. Rollback:
+   Lead ghi quyết định thủ công vào roadmap như hiện tại, tắt draft tự
+   động.
+8. **P2 — Context loaded không đồng nghĩa đã hiểu.**
+   Giai đoạn: 1, 2, 6. Owner: Lead/QA, Dev-Platform hỗ trợ gate. Nội
+   dung: bỏ tự khai “đã hiểu” làm bằng chứng; thay bằng behavioral
+   gates gồm `target_files`, contract tests, `docs_sync`, QA độc lập và
+   reconciliation. Preflight manifest chỉ giữ nếu máy kiểm được. Chi phí: contract tests/gate và verdict lại khi hành vi lệch. Tác hại nếu
+   không làm: token/manifest tạo cảm giác an toàn giả trong khi worker
+   vẫn làm sai phạm vi. Kiểm chứng: fixture CLAIM đúng token nhưng sai
+   `target_files`/contract bị chặn, và báo cáo lỗi hành vi qua các
+   assignment thật. Rollback: gỡ manifest không máy-kiểm-được, giữ
+   behavioral gates và QA thủ công.
+9. **P2 — Chi phí token/context.**
+   Giai đoạn: 2–3 (context pack), 7 (đo lường). Owner:
+   Lead/Dev-Platform. Nội dung: context pack cắt theo domain của role,
+   `target_files` và loại việc; hash-cache và size budget; roadmap chỉ
+   nạp phần liên quan. Log context size, token, outcome và rework.
+   Không tuyên bố phần trăm tiết kiệm trước baseline 20 assignment. Chi phí: tạo context pack, cache/log và thời gian phân tích. Tác hại nếu
+   không làm: context phình, tốn token và tăng nguy cơ nhiễu/quên yêu
+   cầu cốt lõi. Kiểm chứng: so context size/token/outcome/rework trước
+   và sau trên cùng loại việc, đủ baseline 20 assignment. Rollback: quay
+   lại context pack đầy đủ hơn cho loại việc bị rework tăng.
+10. **Baseline metric mỗi 20 assignment.**
+    Giai đoạn: 0 (baseline ban đầu), 7 (đo định kỳ). Owner: Lead/QA đo,
+    Dev-Platform script. Nội dung: đo duplicate CLAIM/PR, missing/late
+    bell, claim-after-done, out-of-scope, missing late report, docs
+    stale, false positive/negative, QA head mismatch, direct-main/
+    bypass, helper bypass, missing/wrong prompt-contract version/hash/
+    token, config drift, Composio 429/5xx/duplicate write, Lead stale
+    status, context/token cost và QA fail/rework. Không tuyên bố
+    80–90% máy ép khi dữ liệu thật chưa chứng minh lỗi gần 0. Chi phí:
+    script/log và thời gian tổng hợp mỗi 20 assignment. Tác hại nếu
+    không làm: không biết biện pháp nào hiệu quả, dễ tuyên bố đạt quá
+    sớm. Kiểm chứng: báo cáo 20 assignment thật đối chiếu được tới
+    Issue/PR/CI/chuông. Rollback: không tuyên bố đạt; quay lại giai đoạn
+    gây lỗi và đo lại.
+11. **Residual risks còn lại sau các biện pháp trên.**
+    Giai đoạn: rà soát ở mọi cổng 0–7. Owner: Lead, QA/Dev-Platform
+    cung cấp bằng chứng. Nội dung: danh tính dùng chung không chứng minh
+    được worker nào đã hành động; ruleset có thể không chặn được
+    owner/shared credential; scheduler latency còn tồn tại và đợt này
+    không sửa tiếp; Composio là single dependency; context token không
+    chứng minh đã hiểu. Chi phí: chấp nhận rủi ro còn lại, rà soát mỗi
+    cổng và incident handling khi rủi ro thành sự cố. Tác hại: bypass,
+    pickup chậm, kẹt khi Composio down hoặc hiểu sai vẫn có thể xảy ra
+    dù có gate phát hiện. Kiểm chứng: baseline metric mục 10, incident
+    review và test ruleset/token trên repo thật trước khi nâng mức
+    tuyên bố. Rollback: hạ tuyên bố về mức bằng chứng thật, fail-closed
+    merge/đóng việc liên quan và mở work order riêng nếu Hào/Lead đổi
+    quyết định.
+
 ### 4. Chuẩn hóa tài liệu và luật
 
 - ROADMAP, `CONTRIBUTING.md`, `AGENTS.md`, PR template theo docs-sync gate
@@ -282,10 +446,13 @@ Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
 ## Việc đang làm / tiếp theo (2026-12-21)
 
-- Issue #94: đồng bộ tài liệu cấu hình gọn + kế hoạch giảm phụ thuộc trí
-  nhớ AI (Dev-Presentation); QA verdict độc lập trước khi Lead merge.
-- Issue #89 đã đóng completed (daemon dormant/tắt); Issue #90/PR #91 đã
-  merge (CI docs-sync).
+- Issue #98: ghi kết luận nghiên cứu điểm yếu còn lại P0/P1/P2 vào mục 3
+  ở trên (Dev-Presentation); QA verdict độc lập trước khi Lead merge.
+  Việc triển khai từng biện pháp vẫn theo giai đoạn 0–7 và work order
+  riêng, chưa chạy chỉ vì đã ghi vào roadmap.
+- Issue #94/PR #95 đã merge (đồng bộ tài liệu cấu hình gọn + kế hoạch
+  giảm phụ thuộc trí nhớ AI); Issue #89 đã đóng completed (daemon
+  dormant/tắt); Issue #90/PR #91 đã merge (CI docs-sync).
 - Giai đoạn 1–7 của mục giảm phụ thuộc trí nhớ AI chưa chạy; Lead giao
   từng giai đoạn bằng work order riêng khi tới lượt, xen production/game.
 - QA verdict độc lập cho mọi PR trước khi Lead merge.
@@ -309,6 +476,10 @@ Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
   chiếu mapping changed files, CI FAIL khi thiếu field/reason/tài liệu.
 - Mọi thao tác GitHub của đội qua Composio MCP; không lộ secret/khóa.
 - Không tự merge PR của mình, không tự verdict QA cho PR của mình.
+- Tạm thời vẫn dùng chung một tài khoản GitHub (quyết định của Hào,
+  Issue #98); chưa sửa tiếp độ trễ khi chưa có đường wake AI hợp lệ
+  ngoài scheduler, và đợt này không đề xuất tách tài khoản hay sửa
+  latency/daemon/duplicate/cron.
 
 ### Chưa chốt
 
@@ -337,7 +508,7 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | Duplicate hook | Đã tắt/không cài worker | Duplicate hook phía Lead tắt; không cài duplicate hook cho worker. |
 | Daemon Dev-Platform | Dormant/tắt | Chỉ xét lại khi persistence/wake chứng minh được qua vòng thật, không tăng trùng lặp. |
 | Event Bus/Inbox Queue | Chưa chốt | Ý tưởng giữ lại, chưa phải kiến trúc đang chạy. |
-| Helper Gemini xoay vòng/cooldown | Chưa chốt | Backlog hạ tầng cố vấn; cần xử lý 429/503/cooldown/backoff và quy tắc fallback trước khi coi là chuẩn. |
+| Helper Gemini xoay vòng/cooldown | Chưa chốt | Backlog hạ tầng cố vấn; bằng chứng Issue #98: Hydrogen 0/7 HTTP 503, fallback Flash thành công account 1/2/5, 3/6 trả 503, 4/7 timeout; cần xử lý 429/503/cooldown/backoff và quy tắc fallback trước khi coi là chuẩn. |
 | APK `main` hiện tại khi Hào muốn chơi | Đã chốt | Việc theo yêu cầu: lấy artifact CI đúng `main` kèm checksum; Hào không phải tester bắt buộc. |
 | About repo/license | Chưa chốt | Backlog rà soát mô tả repo/license/credit trước phát hành/thương mại; không tự quyết pháp lý. |
 | Manual dài | Dự phòng | Chỉ làm khi hướng đi đã chuẩn/ổn định; hiện ưu tiên ROADMAP/AGENTS/CONTRIBUTING ngắn, tránh manual dài dễ lỗi thời. |
@@ -353,6 +524,8 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | Tài liệu lệch trạng thái | Kế hoạch ghi roadmap trước/cùng đợt; docs-sync CI/script FAIL khi thiếu `docs_sync:`/reason/tài liệu tương ứng; QA verdict độc lập về nội dung |
 | AI quên/bỏ qua contract | Context pack + task-start checklist + contract/prompt version/hash trong CLAIM (giai đoạn 1/2/6); script đối chiếu và merge gate fail-closed |
 | Hào thành nút thắt | Lead-only, Hào không chuyển lời/test bắt buộc; chỉ quyết định hướng lớn/ngoại lệ; xác nhận trực tiếp gom một đợt khi thật cần |
+| Direct-main/bypass dưới danh tính dùng chung | Đánh giá ruleset/branch protection trước, không khẳng định chặn owner/Composio identity khi chưa test; reconciliation phát hiện, fail-closed merge tiếp theo, incident + revert/fix PR (P0, Issue #98) |
+| Composio single-key/single dependency | Wrapper bounded retry/backoff+jitter/circuit breaker/idempotency/durable outbox; cấm fallback native/interactive approval; Composio down thì pause fail-closed (P1, Issue #98) |
 
 ## Cách cập nhật file này
 
