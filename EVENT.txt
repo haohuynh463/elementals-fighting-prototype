@@ -1,5 +1,5 @@
 role=platform
-event=done
-issue=122
-event_id=museknock-m5-trial1-platform-20261221-1630
-at=2026-12-21T16:35:08+07:00
+event=claim
+issue=123
+event_id=museknock-m5-trial2-platform-20261221-1630
+at=2026-12-21T16:38:03+07:00
