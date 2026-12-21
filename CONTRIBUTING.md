@@ -115,7 +115,7 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
   boundary. Docs/checklist only: chất lượng thảo luận và Gemini có
   thật sự được hỏi hay không cần Lead record; không tuyên bố ép tự động.
 
-## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token + chống thẻ, Issue #127/#132/#136)
+## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token + chống thẻ/wake thừa, Issue #127/#132/#136)
 
 Kết quả/giai đoạn/cổng ở `docs/ROADMAP.md` (M1-M5 PASS một worker
 Dev-Platform, Issue #117 DONE comment 7908234005, QA #121 PASS
@@ -126,8 +126,9 @@ Wrangler/Cloudflare API bằng API token scope hẹp
 `Workers Scripts Edit` qua secure entry từng tài khoản đích, quyết
 định fork/deploy thủ công 17:54 ngày 21/12/2026 chỉ còn là lịch sử
 đã superseded; Issue #136: Hào duyệt 19:56 ngày 21/12/2026 ghi bền
-quy tắc chống thẻ Cloudflare/BLOCKED_SYSTEM, Lead A6 PASS tại Issue
-#129 comment 7912400888); mục này chỉ là checklist
+quy tắc chống thẻ Cloudflare/BLOCKED_SYSTEM và chống wake/token
+thừa D8-D11, Lead A6 PASS tại Issue #129 comment 7912400888); mục
+này chỉ là checklist
 thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai.
 
 - [ ] Webhook chỉ là chuông: khi wake, đọc STATUS #15 + work order
@@ -166,6 +167,18 @@ thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai
       proposed_solution/decision_needed_from_Lead và phát chuông
       blocked; không im lặng chờ Hào, không retry lặp, không vòng
       qua safeguard.
+- [ ] Chống wake/token thừa (Issue #136 D8-D11): Worker MuseKnock
+      dedupe theo commit/event trước khi gửi chuông; duplicate
+      delivery GUID, bell echo cùng commit/event hoặc sự kiện không
+      đổi trạng thái không wake side chat lần nữa. Lọc ở Worker là
+      lớp chính để tiết kiệm token.
+- [ ] Payload chuông rút gọn chỉ gồm vai, Issue/PR, loại sự kiện,
+      event_id/commit và mốc thời gian; không gửi toàn bộ JSON
+      GitHub vào side chat.
+- [ ] Side chat im lặng khi sự kiện đã xử lý hoặc không đổi trạng
+      thái, chỉ phản hồi/hành động khi có việc cần vai đích/Lead xử
+      lý; im lặng không xóa chi phí wake đã xảy ra và không thay thế
+      dedupe ở Worker/payload tối thiểu.
 - [ ] Rollout D7: đủ 6 tài khoản Lead, Dev-Gameplay,
       Dev-Presentation, Dev-Platform (PoC ready), Character/Content,
       QA; Lead A6 đã PASS, rollout các vai còn lại chưa hoàn tất.
@@ -218,7 +231,11 @@ thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai
       hook 60 giây/cron fallback giữ nguyên. QA measurement #130
       gated tới đủ 6 tài khoản ready, sau đó đo
       production ít nhất 20 assignment: pickup, Lead response,
-      duplicate, wake thừa, số thẻ xác nhận Hào phải bấm. Trước bằng
+      duplicate, wake thừa/echo/sai vai, token mỗi assignment và số
+      thẻ xác nhận Hào phải bấm, tách wake hợp lệ khỏi wake thừa.
+      Token không quan sát trực tiếp được thì ghi `not_observable`
+      kèm proxy đếm được như số wake/side-chat run/payload size,
+      không bịa số token. Trước bằng
       chứng rollout + đo, không tuyên bố đã rollout toàn đội, độ trễ
       hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở. Duplicate
       CLAIM phía QA #121 là residual ngoài trial, xử lý bằng
