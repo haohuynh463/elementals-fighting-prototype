@@ -1,5 +1,5 @@
 import unittest
-from watchdog import (winning_claim, duplicate_attempts, latest_decision,
+from tools.agent_watchdog.watchdog import (winning_claim, duplicate_attempts, latest_decision,
                       watchdog_alerts, latency_segments)
 
 
