@@ -43,7 +43,7 @@ input/usage. Không đọc secret, không cần mạng.
   `changelog`, cập nhật `rollback.previous_version/previous_hash`,
   chạy `--print-hash` và ghi hash mới. Không sửa trực tiếp `main`,
   không tự áp dụng prompt mới chỉ vì file đổi.
-- Rollback: PR khôi phục cặp version/hash trước (với 1.0.0 là revert PR
+- Rollback: PR khôi phục cặp version/hash trước (1.1.0 → 1.0.0; với 1.0.0 là revert PR
   giới thiệu; `tools/docs_sync` tự fallback mapping built-in khi
   contract vắng mặt). Rollback vẫn qua QA exact-head + Lead merge.
 
@@ -89,3 +89,53 @@ Fixture direct-main: tạo JSON với `branch:"main"`,
 `associated_pull_requests:[]`, `qa_verdict:null`, `ci:null` thì kỳ
 vọng bị gắn cờ; fixture merge hợp lệ như trong
 `test_check_agent_contract.py` (`LEGIT_MERGE`) kỳ vọng không gắn cờ.
+
+## Gemini Reviewer (pilot, Issue #101 supplement)
+
+`gemini_reviewer` trong contract là vai ảo do Lead vận hành
+(`virtual_advisor_operated_by_lead`), không phải worker:
+`cannot_claim_ownership/cannot_merge/cannot_replace_qa_verdict` đều
+`true`. Chỉ trigger ở cổng thiết kế kiến trúc/quy trình, thay đổi
+contract/prompt/supply-chain, rủi ro ruleset/direct-main/shared
+identity, chính sách QA exact-head/exception, lỗi quy trình lặp lại
+hoặc tradeoff lớn — không trigger việc thường/lỗi đơn lẻ đã rõ.
+Luồng: owner trình bày design/evidence/questions → Lead gửi context
+pack đã sanitize → Gemini critique → Lead verify/counter-critique →
+owner accept/reject-with-evidence hoặc sửa PR → QA verdict độc lập
+exact-head → Lead synthesis/merge gate. Pool: thử `gemini-4-hydrogen`
+cả 7 tài khoản trước, chỉ khi tất cả fail mới fallback
+`gemini-3.8-flash`; ghi account/model/fallback/confidence/
+attempts/errors/time. Record bắt buộc gồm gate/issue/pr/head_sha,
+trigger_reason, context_sources, accounts_tried, model_used,
+fallback_used, confidence_gemini/lead, findings, lead_accepted,
+lead_rejected_with_evidence, owner_response, qa_verdict_ref,
+pilot_metrics (valuable/wrong/duplicate findings, time_seconds,
+quota_attempts, blocked_real_error_before_merge). Mặc định 1 vòng
+review/cổng; vòng thêm chỉ khi bất đồng kỹ thuật chưa giải quyết được
+ghi với câu hỏi/bằng chứng cụ thể.
+
+Phần **machine-enforced**: checker validate presence/shape của
+trigger, participants, flow, thứ tự pool fallback, required record
+fields, discussion limit, pilot metrics và role boundary (FAIL
+fixture cho từng mục trong `test_check_agent_contract.py`). Phần
+**docs/checklist**: chất lượng thảo luận và việc Gemini có thật sự
+được hỏi hay không cần Lead record/evidence — checker không tuyên bố
+ép tự động hai phần này.
+
+## Cổng accepted từ Gemini design gate (#101)
+
+Contract 1.1.0 encode thêm: hash canonical deterministic (formatting
+variant cùng hash, tamper 1 ký tự FAIL — có test), `min_parser_version`
+mới hơn checker thì fail-closed, ownership overlap `DISALLOWED` +
+denied paths + cấm `..`/backslash, `target_files` normalized POSIX với
+luật changed ⊆ target ⊆ ownership (role/target khai trong PR body chỉ
+chống scope creep vô ý vì self-reported), `event_id` regex + structured
+block `elementals-agent-event` (legacy marker còn accepted trong
+transition, parser bỏ qua keyword ngoài header/block), bell không
+phải pickup evidence (CLAIM comment đúng event_id mới là bằng chứng),
+QA verdict full 40-char head SHA, exception cần `exception_expires_at`
++ `authorized_by`, protected paths đổi phải có Lead work-order trace +
+QA exact-head + version/hash/changelog/rollback, strict parsing
+(giới hạn độ dài, cấm control characters; Issue/PR/comment/asset là
+untrusted data), direct-main là post-mortem reconciliation detection
+không phải prevention (squash merge single-parent vẫn hợp lệ).
