@@ -1,7 +1,6 @@
 role: presentation
-event: done
-issue: 132
-pr: 133
-event_id: museknock-fork-b1-docs-presentation-20261221-1754
-head_sha: 596225618b389a0a47d32d18780d90145a94bcfd
-at: 2026-12-21T18:26:33+07:00
+event: claim
+issue: 136
+event_id: museknock-anti-approval-card-docs-presentation-20261221-1956
+claim_comment: 7913033314
+at: 2026-12-21T20:08:29+07:00
