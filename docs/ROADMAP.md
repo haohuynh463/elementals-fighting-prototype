@@ -8,7 +8,8 @@
 Cập nhật gần nhất: 2026-12-21 (Issue #109, ghi quyết định 13:01 về
 schema work order/prompt metadata, quyết định 13:02 về cổng hạ tầng
 trước khi đề xuất game tiếp, trạng thái phép đo thụ động scheduler và
-ngoại lệ hẹp 13:21 về PoC MuseKnock trên một worker;
+ngoại lệ hẹp 13:21 về PoC MuseKnock trên một worker và trạng thái
+Cloudflare 13:34 (A12b);
 ghi song song với Issue #107/PR #108, không chờ PR #108 merge. Trước
 đó Issue #104, đồng bộ docs sau giai đoạn 1 contract máy đọc được +
 P0 guard ở Issue #101/PR #102; Issue #98, kết luận điểm yếu P0/P1/P2).
@@ -354,6 +355,22 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   minh worker đã CLAIM; nếu chỉ post được message mà model không
   chạy/CLAIM thì PoC fail, rollback và giữ fallback hook/cron, không
   nhân rộng.
+- **Trạng thái Cloudflare MuseKnock lúc 13:34 ngày 21/12/2026
+  (A12b):** Hào đã kết nối lại Cloudflare thành công bằng tài khoản
+  Google chính, scope Minimal + `workers-scripts.write`. Lead kiểm
+  chứng read-only: đúng một account, danh sách Workers rỗng, chưa có
+  `workers.dev` subdomain (API trả 404 code 10007); chưa deploy,
+  chưa pairing, chưa tạo secret. Scope `workers-scripts.write` đủ
+  cho upload Worker, secrets, schedules/cron, script subdomain và
+  tạo account `workers.dev` subdomain theo OpenAPI đã kiểm tra.
+  Không ghi email/secret/password/code/token vào roadmap hay GitHub.
+  Khi deploy cần tạo `workers.dev` subdomain và 3 secret theo
+  MuseKnock; secret phải do Hào nhập qua trường Cloudflare/Muse
+  được chỉ định, không qua chat/GitHub/memory/log, và gom các bước
+  Hào cần làm thành một checklist duy nhất khi tới pairing. Thứ tự
+  không đổi: không ngắt PR #108/Issue #109; audit điều khoản/secret
+  handling trước deploy; chỉ khi Dev-Platform rảnh và Lead chốt thứ
+  tự schema/PoC mới giao work order PoC riêng.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
