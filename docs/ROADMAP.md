@@ -5,7 +5,12 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #132, MuseKnock: quyết định
+Cập nhật gần nhất: 2026-12-21 (Issue #136, MuseKnock: Hào duyệt
+19:56 ngày 21/12/2026 ghi bền quy tắc chống thẻ Cloudflare/
+BLOCKED_SYSTEM làm cổng vận hành rollout; Lead A6 PASS tại Issue
+#129 comment 7912400888, Dev-Platform PoC ready, rollout các vai còn
+lại chưa hoàn tất, QA #130 gated tới đủ 6 tài khoản ready, hook 60
+giây/cron fallback giữ nguyên. Trước đó Issue #132, MuseKnock: quyết định
 mới nhất 18:08 ngày 21/12/2026 của Hào là đường deploy chính
 Wrangler/Cloudflare API bằng API token scope hẹp
 `Workers Scripts Edit`, nhập qua secure entry trong từng tài khoản
@@ -540,6 +545,15 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   STATUS/Issue/PR là nguồn sự thật. Trước bằng chứng rollout + đo
   không tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút đã
   đạt hay cổng hạ tầng/game đã mở.
+- **Cổng chống thẻ phê duyệt MuseKnock (Issue #136; Hào duyệt 19:56
+  ngày 21/12/2026):** quy tắc chống thẻ là cổng vận hành rollout
+  MuseKnock, chi tiết runbook ở `AGENTS.md`/`CONTRIBUTING.md`, không
+  chép thành nguồn thứ hai tại đây. Trạng thái thật: Lead A6 PASS
+  (Issue #129 comment 7912400888), Dev-Platform PoC ready, rollout
+  các vai còn lại chưa hoàn tất; QA #130 gated tới đủ 6 tài khoản
+  ready rồi đo ít nhất 20 assignment production; hook 60 giây/cron
+  fallback giữ nguyên, chưa tuyên bố rollout toàn đội xong hay độ
+  trễ dưới 1 phút đã đạt.
 - **Residual duplicate CLAIM phía QA #121:** duplicate CLAIM phía QA
   trong #121 nằm ngoài 5 trial #122-#126, là residual process issue,
   không làm sai verdict M5/QA #121 PASS. Hướng xử lý là helper/claim

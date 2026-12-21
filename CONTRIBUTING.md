@@ -115,7 +115,7 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
   boundary. Docs/checklist only: chất lượng thảo luận và Gemini có
   thật sự được hỏi hay không cần Lead record; không tuyên bố ép tự động.
 
-## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token, Issue #127/#132)
+## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token + chống thẻ, Issue #127/#132/#136)
 
 Kết quả/giai đoạn/cổng ở `docs/ROADMAP.md` (M1-M5 PASS một worker
 Dev-Platform, Issue #117 DONE comment 7908234005, QA #121 PASS
@@ -125,7 +125,9 @@ mới nhất 18:08 ngày 21/12/2026 của Hào là đường deploy chính
 Wrangler/Cloudflare API bằng API token scope hẹp
 `Workers Scripts Edit` qua secure entry từng tài khoản đích, quyết
 định fork/deploy thủ công 17:54 ngày 21/12/2026 chỉ còn là lịch sử
-đã superseded); mục này chỉ là checklist
+đã superseded; Issue #136: Hào duyệt 19:56 ngày 21/12/2026 ghi bền
+quy tắc chống thẻ Cloudflare/BLOCKED_SYSTEM, Lead A6 PASS tại Issue
+#129 comment 7912400888); mục này chỉ là checklist
 thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai.
 
 - [ ] Webhook chỉ là chuông: khi wake, đọc STATUS #15 + work order
@@ -147,10 +149,27 @@ thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai
 - [ ] Rollback khi cần: pause source/delete webhook, giữ hook 60
       giây + cron fallback; không đổi khóa/quyền/cron/hook và không
       ghi secret/token/setup link vào GitHub/chat/memory/log.
+- [ ] Chống thẻ phê duyệt (Issue #136): scheduled check chỉ đọc
+      GitHub STATUS/Issue/PR qua đường đã chốt; không gọi Cloudflare
+      API định kỳ, không lặp list Worker scripts/settings/schedules
+      read-only nếu không có acceptance cụ thể. Cloudflare chỉ dùng
+      khi có work order deploy/kiểm chứng cụ thể, gom thao tác thành
+      một đợt trong đúng tài khoản/vai; không tự mở rộng phạm vi
+      scheduled check sang Worker/vai khác.
+- [ ] Không pause/resume GitHub webhook bằng API update config không
+      kèm secret; pause/resume phải giữ secret hoặc dùng đường an
+      toàn đã kiểm chứng, vì update không secret có thể làm GitHub
+      xóa secret và delivery trả 401.
+- [ ] Bị thẻ phê duyệt/execution-risk chặn thao tác thật sự cần
+      thiết thì dừng đúng thao tác đó, báo BLOCKED_SYSTEM ngay trên
+      Issue kèm evidence/impact/tried/independent_work/
+      proposed_solution/decision_needed_from_Lead và phát chuông
+      blocked; không im lặng chờ Hào, không retry lặp, không vòng
+      qua safeguard.
 - [ ] Rollout D7: đủ 6 tài khoản Lead, Dev-Gameplay,
-      Dev-Presentation, Dev-Platform (đã xong PoC), Character/Content,
-      QA; rollout 5 tài khoản còn lại chưa hoàn tất. Mỗi tài khoản
-      pairing/destination riêng, SDK token lấy trong chính tài khoản
+      Dev-Presentation, Dev-Platform (PoC ready), Character/Content,
+      QA; Lead A6 đã PASS, rollout các vai còn lại chưa hoàn tất.
+      Mỗi tài khoản pairing/destination riêng, SDK token lấy trong chính tài khoản
       đó, lọc sự kiện theo vai; không secret qua
       chat/GitHub/memory/log, không đổi khóa/quyền GitHub, không chi
       tiền. Personal/non-commercial, private API có thể đổi/dừng;
@@ -194,8 +213,10 @@ thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai
       là chuông, STATUS/Issue/PR là nguồn sự thật. Sau mỗi tài khoản
       kiểm chứng ready/destination/test, đúng vai/sai vai,
       duplicate, pause/rollback, breaker remaining; thu hồi token.
-- [ ] Rollout toàn đội chưa hoàn tất, không tuyên bố rollout xong;
-      QA measurement #130 gated tới đủ 6 tài khoản ready, sau đó đo
+- [ ] Trạng thái thật: Lead A6 PASS, Dev-Platform PoC ready, rollout
+      các vai còn lại chưa hoàn tất, không tuyên bố rollout xong;
+      hook 60 giây/cron fallback giữ nguyên. QA measurement #130
+      gated tới đủ 6 tài khoản ready, sau đó đo
       production ít nhất 20 assignment: pickup, Lead response,
       duplicate, wake thừa, số thẻ xác nhận Hào phải bấm. Trước bằng
       chứng rollout + đo, không tuyên bố đã rollout toàn đội, độ trễ
