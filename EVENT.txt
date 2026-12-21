@@ -1,6 +1,7 @@
 role: presentation
-event: claim
+event: pr
 issue: 94
 event_id: lean-config-docs-presentation-20261221-0851
-claim_comment: 7899644839
-at: 2026-12-21T09:30:08+07:00
+pr: 95
+head: ae34c90842343ed7f41ec55feeab4af5e569a674
+at: 2026-12-21T09:33:20+07:00
