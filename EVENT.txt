@@ -1,7 +1,5 @@
 role: presentation
-event: done
-issue: 114
-event_id: load-balance-durable-docs-presentation-20261221-1428
-pr: 118
-head_sha: f7df6f5e7205bcbf12dce2234e9caef3229d4c50
-at: 2026-12-21T15:43:30+07:00
+event: claim
+issue: 127
+event_id: museknock-m7-docs-presentation-20261221-1655
+at: 2026-12-21T17:06:53+07:00
