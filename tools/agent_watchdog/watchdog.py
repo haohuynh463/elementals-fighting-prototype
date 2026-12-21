@@ -79,10 +79,14 @@ def distinguishing_token(issue, revision):
     return issue * 1000 + revision
 
 
+def _head_match(a, b):
+    return bool(a and b and (a.startswith(b) or b.startswith(a)))
+
+
 def filter_claims(claims, event_id, issue, head_sha=None):
     return [c for c in claims
             if c.get("event_id") == event_id and c.get("issue") == issue
-            and (head_sha is None or c.get("head_sha") == head_sha)]
+            and (head_sha is None or _head_match(c.get("head_sha"), head_sha))]
 
 
 def claim_outcome(claims, event_id, issue, my_comment_id, head_sha=None):
@@ -168,9 +172,7 @@ def parse_claim_comments(comments, issue):
     claims = []
     for c in comments:
         body = c.get("body", "")
-        if body.startswith("[Lead]") or not re.match(r"\[(QA|Dev-\w+|Character/Content)\]", body):
-            continue
-        if "CLAIM" not in body and "ACK" not in body:
+        if not re.match(r"\[(QA|Dev-\w+|Character/Content)\]\s+(CLAIM|ACK)\b", body):
             continue
         m = re.search(r"event_id[: ]+`?([\w-]+)", body)
         if m:
@@ -240,8 +242,8 @@ def build_snapshot(reader, now_s):
     for a in status["assignments"]:
         comments = reader.list_comments(a["issue"]) if a.get("issue") else []
         traces = [c for c in comments if a["event_id"] in c.get("body", "")
-                  and not c.get("body", "").startswith("[Lead]")
-                  and re.match(r"\[(QA|Dev-\w+|Character/Content)\]", c.get("body", ""))]
+                  and re.match(r"\[(QA|Dev-\w+|Character/Content)\]\s+(CLAIM|ACK|DONE|PASS|FAIL)\b",
+                               c.get("body", ""))]
         trace_ts = [t for t in (_ts(c.get("created_at")) for c in traces) if t]
         slug = ROLE_SLUG.get(a["role"], a["role"].lower())
         bell_text = reader.bell(f"agent-events-{slug}") or ""
@@ -250,13 +252,16 @@ def build_snapshot(reader, now_s):
             "event_id": a["event_id"], "assigned_s": assigned_s,
             "ack_s": min(trace_ts) if trace_ts else None,
             "last_trace_s": max(trace_ts) if trace_ts else None,
-            "done": any("DONE" in c.get("body", "") for c in traces),
+            "done": any(re.match(r"\[(QA|Dev-\w+|Character/Content)\]\s+(DONE|PASS|FAIL)\b",
+                                 c.get("body", "")) for c in traces),
             "comment": traces[0]["id"] if traces else None,
             "bell": bell_text if bell_ok else None,
-            "head_sha": None,
+            "head_sha": None, "trace_comment_ids": [c["id"] for c in traces],
         })
     for pr in reader.list_prs():
-        if not pr.get("comment") or not pr.get("bell"):
+        # Only alert for PRs with verified trace fields; unverified PRs are
+        # not synthetic done events (no false missing/silent alerts).
+        if pr.get("verified_done"):
             events.append({"event_id": f"pr-{pr['number']}", "assigned_s": assigned_s,
                            "ack_s": assigned_s, "last_trace_s": assigned_s,
                            "done": True, "comment": pr.get("comment"),
@@ -293,7 +298,13 @@ class PublicApiReader:
     def list_comments(self, issue):
         if not issue:
             return []
-        return self._get(f"/issues/{issue}/comments?per_page=100")
+        out, page = [], 1
+        while True:
+            batch = self._get(f"/issues/{issue}/comments?per_page=100&page={page}")
+            out += batch
+            if len(batch) < 100:
+                return out
+            page += 1
 
     def bell(self, branch):
         try:
