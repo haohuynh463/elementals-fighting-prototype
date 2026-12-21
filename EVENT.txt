@@ -1,8 +1,9 @@
 role=qa
-event=claim
+event=verdict
 issue=134
-event_id=museknock-fork-b1-qa-pr133-20261221-1830
 pr=133
+event_id=museknock-fork-b1-qa-pr133-20261221-1830
+verdict=PASS
+comment=7910689918
 head_sha=596225618b389a0a47d32d18780d90145a94bcfd
-comment=7910655075
-updated=2026-12-21T18:33:26+07:00
+updated=2026-12-21T18:34:34+07:00
