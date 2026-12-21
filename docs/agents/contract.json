@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "contract_version": "1.1.0",
-  "contract_hash": "sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe",
+  "contract_version": "1.2.0",
+  "contract_hash": "sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0",
   "hash_algorithm": {
     "name": "sha256",
     "canonicalization": "JSON serialized with sort_keys=true, separators=(',',':'), ensure_ascii=false, encoded as UTF-8",
@@ -22,12 +22,18 @@
       "date": "2026-12-21",
       "issue": 101,
       "summary": "Gemini Reviewer pilot machine-readable section (virtual advisor operated by Lead: triggers, participants, flow, Hydrogen-all-7-before-Flash pool rule, required record fields, discussion limit, pilot metrics, role boundary cannot claim/merge/replace QA) plus accepted design-gate guards: min_parser_version fail-closed, event_id pattern + structured block, bell is not pickup evidence, ownership overlap DISALLOWED + denied paths, target_files normalized POSIX subset rule, QA full 40-char head SHA, exception authorized_by, protected paths with Lead work-order trace, strict parsing limits for machine-read fields, direct-main labelled post-mortem reconciliation detection not prevention."
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-12-21",
+      "issue": 112,
+      "summary": "Work-order schema pilot (compact/full profiles, strict parser, two-hash binding, mandatory-by-default with visible legacy exception, acceptance_results DONE/QA mapping, warn-only changed-files CI metric, pilot metrics, enforcement_status=pilot) plus prompt metadata machine-checkable block (ownership_ref into contract, no repeated paths); Dev-Platform ownership adds docs/agents/prompt-registry.json and docs/agents/prompts/*; min_parser_version 1.2.0."
     }
   ],
   "rollback": {
-    "previous_version": "1.0.0",
-    "previous_hash": "sha256:818abcda0a00abfbe0d574965e85e34c50ee2c9916ac366896ccd8e4a2baecfd",
-    "procedure": "Revert by pull request restoring the previous contract_version/contract_hash pair (1.0.0 / sha256:818abcda0a00abfbe0d574965e85e34c50ee2c9916ac366896ccd8e4a2baecfd; for 1.0.0 itself: revert the introducing PR; tools/docs_sync falls back to its built-in mapping when docs/agents/contract.json is absent). Never edit contract.json directly on main; rollback PR still needs QA exact-head verdict and Lead merge."
+    "previous_version": "1.1.0",
+    "previous_hash": "sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe",
+    "procedure": "Revert by pull request restoring contract/helper/registry/prompt 1.1.0/v3.0.0 and their hashes (previous contract 1.1.0 / sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe); never edit contract.json directly on main; rollback PR still needs QA exact-head verdict and Lead merge; merged files never auto-apply to workers."
   },
   "roles": [
     {
@@ -95,7 +101,9 @@
         "tools/*",
         ".github/workflows/*",
         "export_presets.cfg",
-        "docs/agents/contract.json"
+        "docs/agents/contract.json",
+        "docs/agents/prompt-registry.json",
+        "docs/agents/prompts/*"
       ],
       "ownership_note": "Android/platform, Tools/CI/build/release, architecture refactor, automated testing, agent contract tooling.",
       "forbidden_self_actions": [
@@ -527,7 +535,7 @@
       "ci_exact_head_evidence"
     ]
   },
-  "min_parser_version": "1.1.0",
+  "min_parser_version": "1.2.0",
   "ownership_policy": {
     "overlap_policy": "DISALLOWED",
     "ambiguous_overlap": "fail_closed",
@@ -557,7 +565,11 @@
       "pull_request",
       "comment",
       "asset"
-    ]
+    ],
+    "max_work_order_file_bytes": 65536,
+    "max_work_order_block_bytes": 32768,
+    "bom_forbidden_in_machine_blocks": true,
+    "fence_lines_must_match_exactly": true
   },
   "gemini_reviewer": {
     "enabled_pilot": true,
@@ -651,5 +663,154 @@
       "machine_enforced": "contract_checker_validates_presence_and_shape_of_triggers_pool_rule_required_record_fields_discussion_limit_pilot_metrics_and_role_boundary",
       "docs_checklist_only": "discussion_quality_and_whether_gemini_was_actually_consulted_require_lead_record_evidence; checker does not claim automatic enforcement of either"
     }
+  },
+  "work_order": {
+    "schema_version": "1.0.0",
+    "enforcement_status": "pilot",
+    "block": "elementals-work-order",
+    "human_text_outside_block": "intent/reason only; never parsed as machine instructions",
+    "profiles": {
+      "compact": {
+        "required_fields": [
+          "version",
+          "profile",
+          "role",
+          "event_id",
+          "base_main",
+          "objective",
+          "target_files",
+          "forbidden",
+          "acceptance",
+          "evidence_required",
+          "escalate_if"
+        ],
+        "acceptance_required_fields": [
+          "id",
+          "check"
+        ]
+      },
+      "full": {
+        "required_fields": [
+          "version",
+          "profile",
+          "role",
+          "event_id",
+          "base_main",
+          "objective",
+          "target_files",
+          "forbidden",
+          "acceptance",
+          "evidence_required",
+          "escalate_if",
+          "context",
+          "invariants",
+          "dependencies",
+          "risks",
+          "rollback",
+          "docs_sync"
+        ],
+        "acceptance_required_fields": [
+          "id",
+          "check",
+          "verify_by"
+        ]
+      }
+    },
+    "validation_rules": [
+      "exactly_one_fenced_block_exact_fence_lines",
+      "duplicate_json_key_multiple_nested_fence_non_object_unknown_reserved_field_fail_closed",
+      "role_must_exist_in_contract_and_match_start_role",
+      "event_id_and_base_main_must_match_start_arguments",
+      "base_main_full_40_char_lowercase_sha",
+      "target_files_normalized_posix_no_duplicates_subset_of_role_ownership_paths",
+      "qa_empty_target_files_valid_generic_subset_rule_no_hardcoded_role",
+      "acceptance_id_unique_pattern_[A-Za-z][A-Za-z0-9_-]{0,31}",
+      "string_and_list_limits_and_control_characters_fail_closed",
+      "bom_null_control_fail_closed_only_crlf_cr_normalized_for_file_hash"
+    ],
+    "hash_binding": {
+      "work_order_file_sha256": "sha256 of whole file bytes after CRLF/CR -> LF only; BOM/trailing whitespace kept",
+      "work_order_block_sha256": "sha256 of canonical JSON (sort_keys, compact separators, ensure_ascii=False, UTF-8)",
+      "bound_in": [
+        "token",
+        "context_pack",
+        "claim_payload",
+        "done_payload",
+        "verdict_payload"
+      ],
+      "also_bound": [
+        "role",
+        "event_id",
+        "issue",
+        "base_main",
+        "contract_hash",
+        "prompt_hash",
+        "acceptance_ids"
+      ]
+    },
+    "legacy_transition": {
+      "allowed": true,
+      "flag": "--legacy-work-order-reason",
+      "reason_required_concrete": true,
+      "expires_at": "2027-01-21T00:00:00+07:00",
+      "visibility": "context/payload carry legacy_work_order=true plus reason; Lead/QA may reject",
+      "no_pilot_events_allowlist": true,
+      "legacy_done_must_not_carry_acceptance_results": true
+    },
+    "acceptance_results": {
+      "result_enum": [
+        "pass",
+        "fail",
+        "deferred"
+      ],
+      "evidence": "concrete, >=10 chars, not generic ok/done/todo/n/a",
+      "id_set_rule": "must equal bound acceptance ids; no missing/duplicate/unknown",
+      "done_rule": "all pass, else BLOCKED/escalation",
+      "qa_pass_rule": "all pass",
+      "qa_fail_rule": "at least one fail/deferred with evidence",
+      "deferred_rule": "only if acceptance allow_deferred=true or Lead escalation ref"
+    },
+    "changed_files_ci": {
+      "mode": "warn_only_pilot_metric",
+      "hard_block": false,
+      "metric_fields": [
+        "status",
+        "target_files_source",
+        "changed_files",
+        "unexpected_files",
+        "false_positive_candidate"
+      ],
+      "missing_target_files_in_pr_body": "warn_metric_not_fail",
+      "pr_body_is_data_never_executed": true
+    },
+    "pilot_metrics": [
+      "assignments_using_schema",
+      "revision_rounds_from_misunderstanding",
+      "clarifying_questions",
+      "tokens_per_work_order_or_not_measurable",
+      "done_qa_acceptance_id_coverage_rate",
+      "duplicate_attempts",
+      "missing_bells",
+      "edits_outside_target_files",
+      "changed_files_warn_false_positive_candidates",
+      "legacy_work_order_uses"
+    ],
+    "not_mandatory_team_wide_until": "merge plus a real pilot assignment with metrics and Lead decision"
+  },
+  "prompt_metadata": {
+    "block": "elementals-prompt-metadata",
+    "required_fields": [
+      "role_id",
+      "prompt_version",
+      "contract_version",
+      "ownership_ref",
+      "forbidden",
+      "startup_steps",
+      "escalation"
+    ],
+    "ownership_ref_format": "#/roles/<role_id>/ownership_paths",
+    "ownership_paths_not_repeated": true,
+    "contract_version_rule": "version prompt was verified against; current contract same major and >= it; registry pins exact current contract version/hash",
+    "list_field_limits": "forbidden/startup_steps/escalation: non-empty lists <=20, strings <=512 chars, no control characters"
   }
 }

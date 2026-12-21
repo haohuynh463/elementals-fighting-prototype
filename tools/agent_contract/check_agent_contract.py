@@ -27,7 +27,9 @@ No secret is read; the checker is local/CI only and uses little resource.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -71,7 +73,7 @@ REQUIRED_TEMPLATES = {
     ),
 }
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
-PARSER_VERSION = "1.1.0"
+PARSER_VERSION = "1.2.0"
 EVENT_ID_RE = re.compile(
     r"^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{8}(?:-[0-9]{4})?$")
 HEAD_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -673,8 +675,192 @@ def validate_contract(contract, repo_root=None) -> list[str]:
             "direct_main_evaluation: detection is post-mortem "
             "reconciliation, not prevention, under shared identity")
     validate_gemini_reviewer(contract, errors)
+    validate_work_order_section(contract, errors)
+    validate_prompt_metadata_section(contract, errors)
 
     return errors
+
+
+WORK_ORDER_COMPACT_FIELDS = (
+    "version", "profile", "role", "event_id", "base_main", "objective",
+    "target_files", "forbidden", "acceptance", "evidence_required",
+    "escalate_if",
+)
+WORK_ORDER_FULL_FIELDS = WORK_ORDER_COMPACT_FIELDS + (
+    "context", "invariants", "dependencies", "risks", "rollback",
+    "docs_sync",
+)
+
+
+def validate_work_order_section(contract, errors):
+    """Issue #112 S1/S2: schema section must stay pilot + complete."""
+    wo = contract.get("work_order")
+    if not isinstance(wo, dict):
+        errors.append("work_order: section required (schema pilot)")
+        return
+    if not _is_nonempty_str(wo.get("schema_version")) or not VERSION_RE.match(
+            str(wo.get("schema_version"))):
+        errors.append("work_order.schema_version: semver required")
+    if wo.get("enforcement_status") != "pilot":
+        errors.append(
+            "work_order.enforcement_status: must be 'pilot' until merge + "
+            "real pilot metrics + Lead decision")
+    if wo.get("block") != "elementals-work-order":
+        errors.append("work_order.block: must be 'elementals-work-order'")
+    profiles = wo.get("profiles") or {}
+    for name, expected in (("compact", WORK_ORDER_COMPACT_FIELDS),
+                           ("full", WORK_ORDER_FULL_FIELDS)):
+        fields = (profiles.get(name) or {}).get("required_fields")
+        if fields != list(expected):
+            errors.append(
+                f"work_order.profiles.{name}.required_fields: must be "
+                f"{list(expected)}")
+    _check_str_list(errors, "work_order.validation_rules",
+                    wo.get("validation_rules"))
+    _check_str_list(errors, "work_order.pilot_metrics",
+                    wo.get("pilot_metrics"))
+    legacy = wo.get("legacy_transition") or {}
+    if legacy.get("allowed") is not True or \
+            legacy.get("no_pilot_events_allowlist") is not True or \
+            not _is_nonempty_str(legacy.get("expires_at")):
+        errors.append(
+            "work_order.legacy_transition: allowed with expiry, visible "
+            "flag, and no hard-coded pilot_events allowlist required")
+    results = wo.get("acceptance_results") or {}
+    if results.get("result_enum") != ["pass", "fail", "deferred"]:
+        errors.append(
+            "work_order.acceptance_results.result_enum: must be "
+            "['pass', 'fail', 'deferred']")
+    changed = wo.get("changed_files_ci") or {}
+    if changed.get("mode") != "warn_only_pilot_metric" or \
+            changed.get("hard_block") is not False:
+        errors.append(
+            "work_order.changed_files_ci: warn-only pilot metric, "
+            "hard_block=false required (gate A7/D1)")
+    strict = contract.get("strict_parsing") or {}
+    for field in ("max_work_order_file_bytes", "max_work_order_block_bytes"):
+        if not isinstance(strict.get(field), int) or strict[field] <= 0:
+            errors.append(f"strict_parsing.{field}: positive integer required")
+    by_id = {r.get("id"): r for r in contract.get("roles") or []
+             if isinstance(r, dict)}
+    platform_paths = (by_id.get("dev_platform") or {}).get(
+        "ownership_paths") or []
+    for needed in ("docs/agents/prompt-registry.json",
+                   "docs/agents/prompts/*"):
+        if needed not in platform_paths:
+            errors.append(
+                f"roles.dev_platform.ownership_paths: missing {needed!r} "
+                "(Issue #112 S7)")
+
+
+def validate_prompt_metadata_section(contract, errors):
+    """Issue #112 S6/A6: metadata schema declared in contract."""
+    meta = contract.get("prompt_metadata")
+    if not isinstance(meta, dict):
+        errors.append("prompt_metadata: section required")
+        return
+    if meta.get("block") != "elementals-prompt-metadata":
+        errors.append(
+            "prompt_metadata.block: must be 'elementals-prompt-metadata'")
+    expected = ["role_id", "prompt_version", "contract_version",
+                "ownership_ref", "forbidden", "startup_steps", "escalation"]
+    if meta.get("required_fields") != expected:
+        errors.append(
+            f"prompt_metadata.required_fields: must be {expected}")
+    if meta.get("ownership_paths_not_repeated") is not True:
+        errors.append(
+            "prompt_metadata.ownership_paths_not_repeated: must be true "
+            "(ownership_ref only, no drift)")
+
+
+def load_helper(repo_root=None):
+    """Import the canonical helper from its fixed repo path only (A3).
+
+    The helper parser is a pure function and importing it has no
+    side effects; the checker never imports code from PR-body/issue
+    content or any caller-chosen path.
+    """
+    if repo_root:
+        path = os.path.join(
+            repo_root, "tools", "agent_helper", "agent_helper.py")
+    else:
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.normpath(os.path.join(
+            here, "..", "agent_helper", "agent_helper.py"))
+    spec = importlib.util.spec_from_file_location("agent_helper", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_prompt_metadata_files(contract, repo_root):
+    """Validate every registry prompt's metadata block (S6)."""
+    helper = load_helper(repo_root)
+    with open(os.path.join(repo_root, "docs", "agents",
+                           "prompt-registry.json"), encoding="utf-8") as fh:
+        registry = json.load(fh)
+    errors = []
+    for role_id, entry in sorted((registry.get("roles") or {}).items()):
+        prompt_path = os.path.join(repo_root, entry.get("prompt_file", ""))
+        try:
+            with open(prompt_path, encoding="utf-8") as fh:
+                text = fh.read()
+            metadata = helper.parse_prompt_metadata(text, contract)
+            helper.validate_prompt_metadata(
+                metadata, contract, role_id, entry)
+        except (OSError, helper.HelperError) as exc:
+            errors.append(f"prompt_metadata[{role_id}]: {exc}")
+    return errors
+
+
+def parse_pr_target_files(pr_body):
+    """Safely parse target_files from a PR body (data, never executed).
+
+    Accepts a line `target_files: ["a", "b"]` (JSON list) anywhere in the
+    body. Returns (files_or_None, source_label).
+    """
+    if not pr_body:
+        return None, "missing_pr_body"
+    for line in pr_body.splitlines():
+        stripped = line.strip().lstrip("-* ").strip()
+        if stripped.startswith("target_files:"):
+            payload = stripped[len("target_files:"):].strip().strip("`")
+            try:
+                files = json.loads(payload)
+            except json.JSONDecodeError:
+                return None, "unparseable_pr_body_target_files"
+            if isinstance(files, list) and all(
+                    isinstance(f, str) for f in files):
+                return files, "pr_body"
+            return None, "unparseable_pr_body_target_files"
+    return None, "missing_target_files_in_pr_body"
+
+
+def changed_files_warn_metric(pr_body, changed_files):
+    """Gate A7/S8: warn-only structured metric, never a hard failure."""
+    target_files, source = parse_pr_target_files(pr_body)
+    changed = sorted(set(changed_files or []))
+    if target_files is None:
+        return {
+            "status": "warn_missing_target_files",
+            "target_files_source": source,
+            "changed_files": changed,
+            "unexpected_files": [],
+            "false_positive_candidate": True,
+            "hard_block": False,
+        }
+    unexpected = [f for f in changed if not any(
+        fnmatch.fnmatchcase(f, pat) for pat in target_files)]
+    return {
+        "status": "warn_unexpected_files" if unexpected else "ok",
+        "target_files_source": source,
+        "target_files": target_files,
+        "changed_files": changed,
+        "unexpected_files": unexpected,
+        "false_positive_candidate": bool(unexpected),
+        "hard_block": False,
+    }
+
 
 
 def evaluate_main_commit(commit: dict, role_labels=()) -> list[str]:
@@ -744,6 +930,18 @@ def main(argv=None) -> int:
                         help="Print the recomputed contract_hash and exit")
     parser.add_argument("--check-commit-fixture", default=None,
                         help="JSON file with a main-commit fixture to flag")
+    parser.add_argument("--check-work-order", default=None,
+                        help="Work-order file to strict-parse + validate")
+    parser.add_argument("--expect-role", default=None)
+    parser.add_argument("--expect-event-id", default=None)
+    parser.add_argument("--expect-base-main", default=None)
+    parser.add_argument("--check-prompt-metadata", action="store_true",
+                        help="Validate prompt metadata for all registry roles")
+    parser.add_argument("--changed-files-warn", action="store_true",
+                        help="Warn-only changed-files subset metric (A7)")
+    parser.add_argument("--pr-body-file", default=None)
+    parser.add_argument("--changed-files-file", default=None)
+    parser.add_argument("--metric-out", default=None)
     args = parser.parse_args(argv)
 
     path = args.contract or default_contract_path()
@@ -758,7 +956,49 @@ def main(argv=None) -> int:
         print(canonical_hash(contract))
         return 0
 
+    if args.changed_files_warn:
+        pr_body = ""
+        if args.pr_body_file and os.path.exists(args.pr_body_file):
+            with open(args.pr_body_file, encoding="utf-8") as fh:
+                pr_body = fh.read()
+        changed = []
+        if args.changed_files_file and os.path.exists(args.changed_files_file):
+            with open(args.changed_files_file, encoding="utf-8") as fh:
+                changed = [ln.strip() for ln in fh if ln.strip()]
+        metric = changed_files_warn_metric(pr_body, changed)
+        text = json.dumps(metric, ensure_ascii=False, sort_keys=True)
+        print(f"[changed-files-warn] {text}")
+        if args.metric_out:
+            with open(args.metric_out, "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        return 0  # warn-only pilot: never hard-block (gate A7/D1)
+
+    if args.check_work_order:
+        helper = load_helper(args.repo_root)
+        try:
+            info = helper.parse_work_order_file(
+                args.check_work_order, contract,
+                expect_role=args.expect_role,
+                expect_event_id=args.expect_event_id,
+                expect_base_main=args.expect_base_main)
+        except helper.HelperError as exc:
+            print(f"[agent-contract] work-order FAIL: {exc}")
+            return 1
+        print(json.dumps({
+            "ok": True, "profile": info["profile"],
+            "acceptance_ids": info["acceptance_ids"],
+            "work_order_file_sha256": info["work_order_file_sha256"],
+            "work_order_block_sha256": info["work_order_block_sha256"],
+        }, ensure_ascii=False, sort_keys=True))
+        return 0
+
     errors = validate_contract(contract, repo_root=args.repo_root)
+    if args.check_prompt_metadata:
+        if not args.repo_root:
+            print("[agent-contract] --check-prompt-metadata needs --repo-root")
+            return 2
+        errors = errors + check_prompt_metadata_files(
+            contract, args.repo_root)
     if errors:
         for error in errors:
             print(f"[agent-contract] FAIL: {error}")

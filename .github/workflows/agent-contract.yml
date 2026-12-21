@@ -35,3 +35,33 @@ jobs:
 
       - name: Run docs-sync unit tests (contract mapping source)
         run: python3 -m unittest discover -s tools/docs_sync -p 'test_*.py' -v
+
+      - name: Validate prompt metadata (Issue #112)
+        run: python3 tools/agent_contract/check_agent_contract.py --repo-root . --check-prompt-metadata
+
+      # Gate A7/S8: warn-only pilot metric, never hard-block. PR body is
+      # data parsed for target_files, never executed.
+      - name: Changed-files subset warn metric (pilot, non-blocking)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/pr-body.md
+          git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+          git diff --name-only "$BASE_SHA"...HEAD > /tmp/changed-files.txt || \
+            git diff --name-only HEAD > /tmp/changed-files.txt || true
+          python3 tools/agent_contract/check_agent_contract.py \
+            --changed-files-warn --pr-body-file /tmp/pr-body.md \
+            --changed-files-file /tmp/changed-files.txt \
+            --metric-out /tmp/changed-files-metric.json
+
+      - name: Upload changed-files warn metric
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: changed-files-warn-metric
+          path: /tmp/changed-files-metric.json
+          if-no-files-found: ignore

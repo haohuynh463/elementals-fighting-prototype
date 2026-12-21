@@ -314,5 +314,91 @@ class CliTest(unittest.TestCase):
         self.assertIn("contract_hash", proc.stdout)
 
 
+class Issue112SchemaTest(ContractValidationTest):
+    def test_work_order_section_pilot_required(self):
+        self.assertInvalid(
+            mutated(lambda c: c.pop("work_order")), "work_order")
+        self.assertInvalid(
+            mutated(lambda c: c["work_order"].update(
+                enforcement_status="mandatory")),
+            "enforcement_status")
+        self.assertInvalid(
+            mutated(lambda c: c["work_order"]["profiles"]["compact"]
+                    ["required_fields"].remove("objective")),
+            "profiles.compact")
+        self.assertInvalid(
+            mutated(lambda c: c["work_order"]["changed_files_ci"].update(
+                hard_block=True)),
+            "changed_files_ci")
+        self.assertInvalid(
+            mutated(lambda c: c["roles"][3]["ownership_paths"].remove(
+                "docs/agents/prompts/*")),
+            "ownership_paths")
+
+    def test_prompt_metadata_section_required(self):
+        self.assertInvalid(
+            mutated(lambda c: c.pop("prompt_metadata")), "prompt_metadata")
+        self.assertInvalid(
+            mutated(lambda c: c["prompt_metadata"].update(
+                ownership_paths_not_repeated=False)),
+            "ownership_paths_not_repeated")
+
+    def test_changed_files_warn_metric_never_blocks(self):
+        body = '- target_files: ["tools/agent_helper/agent_helper.py", "docs/agents/prompts/*"]\n'
+        metric = checker.changed_files_warn_metric(
+            body, ["tools/agent_helper/agent_helper.py",
+                   "docs/agents/prompts/qa.md"])
+        self.assertEqual(metric["status"], "ok")
+        self.assertFalse(metric["hard_block"])
+        metric = checker.changed_files_warn_metric(
+            body, ["scripts/main.gd"])
+        self.assertEqual(metric["status"], "warn_unexpected_files")
+        self.assertEqual(metric["unexpected_files"], ["scripts/main.gd"])
+        self.assertTrue(metric["false_positive_candidate"])
+        metric = checker.changed_files_warn_metric("no target list", ["a.py"])
+        self.assertEqual(metric["status"], "warn_missing_target_files")
+        # PR body is data: shell-looking content is not executed/parsed.
+        metric = checker.changed_files_warn_metric(
+            'target_files: $(rm -rf /)', ["a.py"])
+        self.assertEqual(metric["status"], "warn_missing_target_files")
+
+    def test_check_work_order_cli_compact_qa_and_full(self):
+        contract = load_contract()
+        base = "e" * 40
+        compact = {
+            "version": "1.0.0", "profile": "compact", "role": "qa",
+            "event_id": "qa-compact-platform-20261221-1400",
+            "base_main": base, "objective": "verdict exact head",
+            "target_files": [], "forbidden": ["edit code under test"],
+            "acceptance": [{"id": "Q1", "check": "ci exact head"}],
+            "evidence_required": ["ci link"], "escalate_if": ["head changed"],
+        }
+        full = dict(compact, profile="full", role="dev_platform",
+                    event_id="full-wo-platform-20261221-1401",
+                    target_files=["tools/agent_helper/agent_helper.py"],
+                    acceptance=[{"id": "S1", "check": "schema",
+                                 "verify_by": "unit tests"}],
+                    context="ctx", invariants=["pilot"],
+                    dependencies=["none"], risks=["drift"],
+                    rollback="revert by PR", docs_sync="updated")
+        for wo in (compact, full):
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".md", delete=False) as fh:
+                fh.write("Human intent.\n\n```elementals-work-order\n"
+                         + json.dumps(wo) + "\n```\n")
+                name = fh.name
+            try:
+                rc = checker.main([
+                    "--contract", CONTRACT_PATH, "--check-work-order", name,
+                    "--expect-role", wo["role"],
+                    "--expect-event-id", wo["event_id"],
+                    "--expect-base-main", base])
+                self.assertEqual(rc, 0)
+            finally:
+                os.unlink(name)
+        self.assertEqual(contract["work_order"]["enforcement_status"],
+                         "pilot")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

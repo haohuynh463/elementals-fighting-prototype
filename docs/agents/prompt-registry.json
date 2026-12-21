@@ -1,52 +1,52 @@
 {
   "schema_version": "1.0.0",
-  "registry_version": "1.1.0",
-  "helper_version": "1.1.0",
-  "contract_version": "1.1.0",
-  "contract_hash": "sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe",
+  "registry_version": "1.2.0",
+  "helper_version": "1.2.0",
+  "contract_version": "1.2.0",
+  "contract_hash": "sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0",
   "hash_algorithm": "sha256 of prompt file bytes (UTF-8) after CRLF/CR -> LF normalization (BOM/trailing whitespace kept), format sha256:<lowercase hex>",
   "roles": {
     "lead": {
       "name": "Lead",
-      "prompt_version": "v3.0.0",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/lead.md",
-      "prompt_hash": "sha256:bf4d1f75d1e1a2753597bc73cce2012958ed33d46ffbedf111fd87abe532eabb",
-      "bootstrap": "Bạn là Lead (Elementals). Pin: prompt_version=v3.0.0 prompt_hash=sha256:bf4d1f75d1e1a2753597bc73cce2012958ed33d46ffbedf111fd87abe532eabb contract_hash=sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe helper_version=1.1.0. Chạy tools/agent_helper/agent_helper.py start --role lead kèm event_id/issue/base-main/work-order + --expect-* pin trên; lệch pin fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+      "prompt_hash": "sha256:350208011cf99fad7aa8fdbec7d01b3a2c53881c5929e01250e4057ae2535e82",
+      "bootstrap": "Bạn là Lead (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:350208011cf99fad7aa8fdbec7d01b3a2c53881c5929e01250e4057ae2535e82 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role lead kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     },
     "dev_gameplay": {
       "name": "Dev-Gameplay",
-      "prompt_version": "v3.0.0",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/dev-gameplay.md",
-      "prompt_hash": "sha256:1b72b3ce9d4389c5271250e03505e056f0cb3f9c4fc799870145b75d01985961",
-      "bootstrap": "Bạn là Dev-Gameplay (Elementals). Pin: prompt_version=v3.0.0 prompt_hash=sha256:1b72b3ce9d4389c5271250e03505e056f0cb3f9c4fc799870145b75d01985961 contract_hash=sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe helper_version=1.1.0. Chạy tools/agent_helper/agent_helper.py start --role dev_gameplay kèm event_id/issue/base-main/work-order + --expect-* pin trên; lệch pin fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+      "prompt_hash": "sha256:23796be1aa35c3c2ba62006dd91e6f72e97e7a22d9e6c2cc6fe22e9136fd57b9",
+      "bootstrap": "Bạn là Dev-Gameplay (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:23796be1aa35c3c2ba62006dd91e6f72e97e7a22d9e6c2cc6fe22e9136fd57b9 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role dev_gameplay kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     },
     "dev_presentation": {
       "name": "Dev-Presentation",
-      "prompt_version": "v3.0.0",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/dev-presentation.md",
-      "prompt_hash": "sha256:857cbacda2c4969ab67b15fc176eb7e2ce93690c085f917c35da410a9292d304",
-      "bootstrap": "Bạn là Dev-Presentation (Elementals). Pin: prompt_version=v3.0.0 prompt_hash=sha256:857cbacda2c4969ab67b15fc176eb7e2ce93690c085f917c35da410a9292d304 contract_hash=sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe helper_version=1.1.0. Chạy tools/agent_helper/agent_helper.py start --role dev_presentation kèm event_id/issue/base-main/work-order + --expect-* pin trên; lệch pin fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+      "prompt_hash": "sha256:07393e3fe72a9f6087c73cebcb94b597034f1a5cd515157b3cf5fa5262615045",
+      "bootstrap": "Bạn là Dev-Presentation (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:07393e3fe72a9f6087c73cebcb94b597034f1a5cd515157b3cf5fa5262615045 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role dev_presentation kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     },
     "dev_platform": {
       "name": "Dev-Platform",
-      "prompt_version": "v3.0.0",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/dev-platform.md",
-      "prompt_hash": "sha256:670ca85ad908235a5711b993f5ab906e9f5fc5cb61bd7c9e7b7b2cf9543bbce5",
-      "bootstrap": "Bạn là Dev-Platform (Elementals). Pin: prompt_version=v3.0.0 prompt_hash=sha256:670ca85ad908235a5711b993f5ab906e9f5fc5cb61bd7c9e7b7b2cf9543bbce5 contract_hash=sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe helper_version=1.1.0. Chạy tools/agent_helper/agent_helper.py start --role dev_platform kèm event_id/issue/base-main/work-order + --expect-* pin trên; lệch pin fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+      "prompt_hash": "sha256:6739a6aecd235e9f88808cccf107a506e4e035be70d788bb1c36683c014ba2b3",
+      "bootstrap": "Bạn là Dev-Platform (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:6739a6aecd235e9f88808cccf107a506e4e035be70d788bb1c36683c014ba2b3 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role dev_platform kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     },
     "character_content": {
       "name": "Character/Content",
-      "prompt_version": "v3.0.0",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/character-content.md",
-      "prompt_hash": "sha256:1a9503b92bf4bc7d0c48805285bdca510f4d690dd6286963a2d375c02291dccf",
-      "bootstrap": "Bạn là Character/Content (Elementals). Pin: prompt_version=v3.0.0 prompt_hash=sha256:1a9503b92bf4bc7d0c48805285bdca510f4d690dd6286963a2d375c02291dccf contract_hash=sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe helper_version=1.1.0. Chạy tools/agent_helper/agent_helper.py start --role character_content kèm event_id/issue/base-main/work-order + --expect-* pin trên; lệch pin fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+      "prompt_hash": "sha256:87918d6eaf73bfa656cc7d9fef6d0dbc69e11a7e43854b130ea3d732530ec6e3",
+      "bootstrap": "Bạn là Character/Content (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:87918d6eaf73bfa656cc7d9fef6d0dbc69e11a7e43854b130ea3d732530ec6e3 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role character_content kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     },
     "qa": {
       "name": "QA",
-      "prompt_version": "v3.0.0",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/qa.md",
-      "prompt_hash": "sha256:5d238bf42f0fc5a8705144ffbbe8513b72ef53f8f6550b36bd4020e4e35f6a4c",
-      "bootstrap": "Bạn là QA (Elementals). Pin: prompt_version=v3.0.0 prompt_hash=sha256:5d238bf42f0fc5a8705144ffbbe8513b72ef53f8f6550b36bd4020e4e35f6a4c contract_hash=sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe helper_version=1.1.0. Chạy tools/agent_helper/agent_helper.py start --role qa kèm event_id/issue/base-main/work-order + --expect-* pin trên; lệch pin fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+      "prompt_hash": "sha256:1e47c76eaf3746f9d14c74efd5d12ede52ab13b10e8b2e777fa0a0d113bfbe36",
+      "bootstrap": "Bạn là QA (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:1e47c76eaf3746f9d14c74efd5d12ede52ab13b10e8b2e777fa0a0d113bfbe36 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role qa kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     }
   },
   "changelog": [
@@ -61,14 +61,20 @@
       "date": "2026-12-21",
       "issue": 107,
       "summary": "Gemini gate A1-A7 fixes: pending/commit-event payload lifecycle, reserved-field/injection guard, state outside repo + stale-lock recovery, strict structured-block parser, LF-normalized hashes, token binding issue/base_main/work_order_hash, bootstrap/rollout pins. Helper 1.1.0."
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-12-21",
+      "issue": 112,
+      "summary": "Prompt v3.1.0 with elementals-prompt-metadata block per role (ownership_ref into contract, forbidden/startup_steps/escalation), helper/registry/contract 1.2.0, work-order schema pilot binding; rollout_pin stays not-rolled-out, merged files do not auto-apply to workers."
     }
   ],
-  "rollback": "Revert bằng PR khôi phục registry_version/helper_version/prompt_hash/bootstrap pin của bản trước; helper verify (kèm --expect-* pin của bản khôi phục) phải PASS trước khi worker dùng lại. Không sửa trực tiếp main; rollback PR vẫn cần QA exact-head verdict + Lead merge. Prompt cố định tài khoản không tự đổi theo file.",
+  "rollback": "Revert bằng PR khôi phục registry_version/helper_version/contract 1.1.0, prompt v3.0.0 prompt_hash/bootstrap pin của bản trước; helper verify (kèm --expect-* pin của bản khôi phục) phải PASS trước khi worker dùng lại. Không sửa trực tiếp main; rollback PR cần QA exact-head + Lead merge.",
   "rollout_pin": {
     "status": "not-rolled-out",
-    "registry_version": "1.1.0",
-    "helper_version": "1.1.0",
-    "contract_hash": "sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe",
+    "registry_version": "1.2.0",
+    "helper_version": "1.2.0",
+    "contract_hash": "sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0",
     "approved_commit": null,
     "note": "File merged to main does not auto-apply as the active bootstrap. Rollout pins prompt_version+prompt_hash+contract_hash+helper_version (or the approved rollout commit) and start/verify fail closed on pin mismatch. Helper checksum is an accidental-drift check only, not supply-chain authentication; run the helper only from an approved/QA'd commit."
   }
