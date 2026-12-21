@@ -5,7 +5,14 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #127, ghi bền kết quả MuseKnock
+Cập nhật gần nhất: 2026-12-21 (Issue #132, fork B1 MuseKnock: Hào
+17:54 ngày 21/12/2026 chọn tạo fork B1 để deploy từng tài khoản,
+không dùng API token Cloudflare scope hẹp; fork
+`haohuynh463/museknock-elementals`, patch commit
+`f1d464452713d4ba33742dc78c2e047e4f793998` trên upstream pinned
+`bd3e360`, test 5/5, checksum mới ở mục MuseKnock dưới đây; rollout
+toàn đội chưa hoàn tất, QA #130 vẫn gated. Trước đó Issue #127, ghi
+bền kết quả MuseKnock
 M1-M5 PASS trên một worker Dev-Platform theo Issue #117 DONE comment
 7908234005 và QA #121 PASS comment 7908285601, kèm runbook/rollback;
 bổ sung D7: Hào quyết định lúc 17:12 ngày 21/12/2026 mở MuseKnock cho
@@ -482,6 +489,34 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   response, duplicate, wake thừa và số thẻ xác nhận Hào phải bấm.
   Trước bằng chứng rollout + đo, không tuyên bố đã rollout toàn đội,
   độ trễ hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở.
+- **Fork B1 MuseKnock (Issue #132; Hào chọn lúc 17:54 ngày
+  21/12/2026 tạo fork B1 để deploy từng tài khoản, không dùng API
+  token Cloudflare scope hẹp; Dev-Platform báo F1-F4 xong ở Issue
+  #129 comment 7909762704):** fork
+  `haohuynh463/museknock-elementals` (fork của Code-Hex/MuseKnock,
+  default branch `main`), patch commit
+  `f1d464452713d4ba33742dc78c2e047e4f793998` trên upstream pinned
+  `bd3e360` (`bd3e36081aa1ff5372550ea0bdf223e829e7b730`). Kiểm chứng
+  lại: `npm run check` PASS, test lọc vai + github 5/5 PASS, bundle
+  dry-run minify OK. Checksum mới: bundle sha256
+  `49eda5014d72b5b093545da5058c7befbc9760e0513d79eb2971a5640e076a87`,
+  patch sha256
+  `dd402d35d95aa2226f619f8c6de5827c7499c9470c536a71cec27d584529ef2f`
+  (khác checksum trước vì thêm vars wrangler + coi
+  `ELEMENTALS_ROLE_KEY` rỗng như chưa đặt; logic lọc không đổi).
+  Không secret/token/setup link trong fork. Runbook checklist một
+  đợt từng tài khoản ở `AGENTS.md`/`CONTRIBUTING.md`: mỗi tài khoản
+  Worker/destination/secret riêng, SDK token (`MUSE_SDK_TOKEN`) lấy
+  trong chính tài khoản đích, `ELEMENTALS_ROLE_KEY` đúng khóa vai
+  (Lead `l`, Dev-Gameplay `g`, Dev-Presentation `p`,
+  Character/Content `c`, QA `q`, Dev-Platform `t`), GitHub webhook
+  push-only/SSL on với secret riêng, giữ hook 60 giây/cron fallback.
+  Rollout toàn đội chưa hoàn tất: chưa deploy/pairing tài khoản đích
+  nào ngoài PoC Dev-Platform, không deploy trước xác nhận trực tiếp
+  của Hào trong chính tài khoản đó. QA measurement #130 vẫn gated
+  tới khi đủ 6 tài khoản ready, sau đó mới đo production ít nhất 20
+  assignment; trước bằng chứng đó không tuyên bố đã rollout toàn
+  đội, độ trễ hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở.
 - **Residual duplicate CLAIM phía QA #121:** duplicate CLAIM phía QA
   trong #121 nằm ngoài 5 trial #122-#126, là residual process issue,
   không làm sai verdict M5/QA #121 PASS. Hướng xử lý là helper/claim
@@ -895,6 +930,21 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   response, duplicate, wake thừa, số thẻ xác nhận Hào phải bấm);
   chưa tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút đã đạt
   hay cổng hạ tầng/game đã mở trước bằng chứng rollout + đo.
+- Fork B1 MuseKnock (Hào quyết định 17:54 ngày 21/12/2026, Issue
+  #132; bằng chứng Issue #129 comment 7909762704): tạo fork B1 để
+  deploy từng tài khoản, không dùng API token Cloudflare scope hẹp.
+  Fork `haohuynh463/museknock-elementals`, patch commit
+  `f1d464452713d4ba33742dc78c2e047e4f793998` trên upstream pinned
+  `bd3e360`, `npm run check` PASS, test lọc vai/github 5/5 PASS,
+  bundle sha256
+  `49eda5014d72b5b093545da5058c7befbc9760e0513d79eb2971a5640e076a87`,
+  patch sha256
+  `dd402d35d95aa2226f619f8c6de5827c7499c9470c536a71cec27d584529ef2f`.
+  Checklist một đợt từng tài khoản: Worker/destination/secret riêng,
+  SDK token trong chính tài khoản đích, `ELEMENTALS_ROLE_KEY` đúng
+  vai, webhook push-only/SSL on, giữ hook 60 giây/cron fallback.
+  Rollout toàn đội chưa hoàn tất; QA #130 gated tới đủ 6 tài khoản
+  ready rồi đo ít nhất 20 assignment production.
 - Chống tái phạm quyết định lâu dài (Issue #114): quyết định lâu dài
   Hào đã duyệt phải có Issue docs roadmap-first đúng ownership trong
   cùng lượt/đợt triển khai hoặc hoãn hợp lệ (Issue tracking ID + lý do
