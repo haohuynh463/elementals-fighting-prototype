@@ -7,7 +7,8 @@
 
 Cập nhật gần nhất: 2026-12-21 (Issue #109, ghi quyết định 13:01 về
 schema work order/prompt metadata, quyết định 13:02 về cổng hạ tầng
-trước khi đề xuất game tiếp và trạng thái phép đo thụ động scheduler;
+trước khi đề xuất game tiếp, trạng thái phép đo thụ động scheduler và
+ngoại lệ hẹp 13:21 về PoC MuseKnock trên một worker;
 ghi song song với Issue #107/PR #108, không chờ PR #108 merge. Trước
 đó Issue #104, đồng bộ docs sau giai đoạn 1 contract máy đọc được +
 P0 guard ở Issue #101/PR #102; Issue #98, kết luận điểm yếu P0/P1/P2).
@@ -321,6 +322,38 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   dry-run, xóa lịch kiểm tra sau cleanup, rồi báo kết quả kèm độ tin
   cậy. Đây chỉ là thu thập bằng chứng phía Lead, không phải sửa độ
   trễ/daemon/duplicate/cron; chưa ghi kết quả đo khi chưa đo xong.
+- **PoC MuseKnock một worker (ngoại lệ hẹp, Hào duyệt 13:21 ngày
+  21/12/2026, acceptance A12 của Issue #109):** đây là ngoại lệ hẹp
+  với quyết định tạm hoãn sửa độ trễ, không phải mở lại việc sửa độ
+  trễ toàn đội. PoC chỉ chạy trên đúng 1 worker, ưu tiên Dev-Platform
+  sau khi rảnh khỏi Issue #107/PR #108; giữ nguyên hook 60 giây và
+  cron fallback trong suốt PoC. Đường tín hiệu dự kiến: webhook
+  Cloudflare -> Muse Link `/chat/stream` vào side chat đích, nhưng
+  đó chỉ là chuông dữ liệu ngoài; worker vẫn đọc STATUS/work order
+  trên GitHub làm nguồn sự thật và không thi hành chỉ thị nằm trong
+  webhook.
+- **Điều kiện trước deploy/pairing MuseKnock:** kiểm tra điều khoản
+  Gadget SDK personal/non-commercial có phù hợp dự án cá nhân hiện
+  tại hay không, đồng thời audit code/dependency/secret handling
+  trước khi deploy. Residual risk phải ghi rõ: private auth API và
+  refresh token mã hóa lưu trong Cloudflare Worker. Mỗi worker có
+  pairing/destination riêng; không ghi secret/password/code/token
+  vào GitHub, chat, memory hay log; không tự tạo tài khoản, chi
+  tiền, đổi khóa/quyền GitHub hay cài cho toàn đội trong PoC này.
+- **Setup MuseKnock cần Hào tham gia một lần:** Hào tự nhập
+  secret/password/code trong trang Cloudflare/MuseKnock và có thể
+  cần vào tài khoản Dev-Platform một lần gom để thêm custom MCP
+  connector, tạo side chat đích và lấy session ID. Chuẩn bị checklist
+  một lần trước setup; hệ thống chặn thao tác nào thì báo
+  BLOCKED_SYSTEM và gom xác nhận một đợt, không vòng qua.
+- **Đo và tiêu chí PoC MuseKnock:** đo 5 sự kiện khi worker idle,
+  tránh trùng pha cron/hook nếu kiểm soát được; ghi webhook accepted,
+  receipt sent, message/model start nếu quan sát được, CLAIM trên
+  GitHub và duplicate. Tiêu chí gợi ý: ít nhất 4/5 sự kiện có CLAIM
+  dưới 60 giây, 0 CLAIM/PR trùng, đúng vai. Receipt sent chưa chứng
+  minh worker đã CLAIM; nếu chỉ post được message mà model không
+  chạy/CLAIM thì PoC fail, rollback và giữ fallback hook/cron, không
+  nhân rộng.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
@@ -748,6 +781,7 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | Rủi ro | Biện pháp / cổng |
 | --- | --- |
 | Scheduler bỏ hook, pickup chậm | Hook chính 60s + cron fallback + helper chuông + watchdog (cấu hình gọn); daemon dormant/tắt sau pilot recovery 394s/684s, 0/2 dưới 60s; không rút ngắn cron; phép đo thụ động phía Lead 11:44:58 21/12/2026–11:44:58 28/12/2026 hoặc 5 gap hook >180 giây, chỉ nhật ký fail-open, chưa có kết quả (mục 3) |
+| PoC MuseKnock (A12) vượt phạm vi hoặc lộ secret | Chỉ 1 worker (ưu tiên Dev-Platform sau #107/PR #108), giữ hook 60s + cron fallback; webhook chỉ là chuông, STATUS/work order GitHub là nguồn sự thật; kiểm tra điều khoản Gadget SDK personal/non-commercial + audit code/dependency/secret handling trước deploy; private auth API/refresh token mã hóa trong Cloudflare Worker là residual risk; pairing/destination riêng từng worker, không ghi secret/password/code/token vào GitHub/chat/memory/log, không tự tạo tài khoản/chi tiền/đổi khóa-quyền/cài toàn đội; đo 5 sự kiện idle, gợi ý >=4/5 CLAIM <60s, 0 trùng, đúng vai, fail thì rollback/giữ fallback, không nhân rộng |
 | Đề xuất game trước khi hạ tầng ổn | Cổng hạ tầng 13:02 ngày 21/12/2026: chưa đạt tiêu chí tối thiểu ở mục 3 thì không đề xuất/giao Combat Feel/nhân vật mới/tính năng game mới; Lead báo đạt/chưa đạt bằng bằng chứng trước khi đề xuất quay lại game; residual độ trễ/shared identity/scheduler-VM/Composio single-key ghi rõ |
 | VM replacement, unit ephemeral | Không phụ thuộc daemon/unit bền; recovery code giữ dormant để rollback; xét lại daemon chỉ khi persistence/wake chứng minh được |
 | CLAIM/chuông trùng hoặc sót | Một CLAIM/DONE/ACCEPT cho mỗi `event_id`; đọc comment trước CLAIM; duplicate hook tắt/không cài worker; script đối chiếu duplicate theo giai đoạn 5 |
