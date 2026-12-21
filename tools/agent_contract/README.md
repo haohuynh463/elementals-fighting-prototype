@@ -139,3 +139,21 @@ QA exact-head + version/hash/changelog/rollback, strict parsing
 (giới hạn độ dài, cấm control characters; Issue/PR/comment/asset là
 untrusted data), direct-main là post-mortem reconciliation detection
 không phải prevention (squash merge single-parent vẫn hợp lệ).
+
+## Work-order schema + prompt metadata (pilot, Issue #112)
+
+Contract 1.2.0 thêm section `work_order` (`schema_version` 1.0.0, `enforcement_status=pilot` — chưa bắt buộc toàn đội cho tới khi merge + pilot assignment thật có metric + Lead quyết) và `prompt_metadata`. Profile `compact` bắt buộc `version/profile/role/event_id/base_main/objective/target_files/forbidden/acceptance[{id,check}]/evidence_required/escalate_if`; `full` thêm `context/invariants/dependencies/acceptance.verify_by/risks/rollback/docs_sync`. Văn người ngoài khối `elementals-work-order` giữ ý đồ, không parse thành chỉ thị máy.
+
+Checker dùng chung strict parser của helper (import từ đường dẫn cố định `tools/agent_helper/agent_helper.py`, parser pure, không side-effect khi import):
+
+```bash
+python3 tools/agent_contract/check_agent_contract.py --check-work-order <file> \
+  --expect-role dev_platform --expect-event-id <event_id> --expect-base-main <full-sha>
+python3 tools/agent_contract/check_agent_contract.py --repo-root . --check-prompt-metadata
+python3 tools/agent_contract/check_agent_contract.py --changed-files-warn \
+  --pr-body-file <pr-body> --changed-files-file <changed-list> --metric-out <metric.json>
+```
+
+Changed-files subset `target_files` trong pilot chỉ **warn-only + structured JSON metric** (`status`, `target_files_source`, `changed_files`, `unexpected_files`, `false_positive_candidate`, `hard_block=false`) chạy non-blocking trong CI và upload artifact; thiếu `target_files` trong PR body thì warn metric, không fail. PR body là dữ liệu parse an toàn, không bao giờ exec. Hard-block để sau pilot khi có metric false/true positive (gate A7/D1).
+
+Rollback 1.2.0: PR khôi phục contract/helper/registry 1.1.0 + prompt v3.0.0 và hash cũ; không sửa trực tiếp `main`.

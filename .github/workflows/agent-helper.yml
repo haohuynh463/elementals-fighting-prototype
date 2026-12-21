@@ -36,3 +36,5 @@ jobs:
         run: python3 -m unittest tools.agent_helper.test_agent_helper -v
       - name: Verify contract + prompt registry + helper checksum
         run: python3 tools/agent_helper/agent_helper.py verify
+      - name: Validate prompt metadata + work-order schema checker
+        run: python3 tools/agent_contract/check_agent_contract.py --repo-root . --check-prompt-metadata

@@ -16,6 +16,7 @@ comment is actually posted. Only committed events block duplicates, and only
 a committed done blocks claim-after-done.
 """
 import argparse
+import fnmatch
 import hashlib
 import json
 import math
@@ -27,9 +28,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-HELPER_VERSION = "1.1.0"
-__checksum__ = "sha256:2bb3b8b1c832f25453dae5fa9c8a97ec473c6c8a066c85af86b9d929e6090112"
+HELPER_VERSION = "1.2.0"
+__checksum__ = "sha256:b0c29b2752beece85118cc02306e8f8eef221e977545d5d9720eea9117ab92f2"
 STRUCTURED_BLOCK = "elementals-agent-event"
+WORK_ORDER_BLOCK = "elementals-work-order"
+PROMPT_METADATA_BLOCK = "elementals-prompt-metadata"
 EVENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{8}(?:-[0-9]{4})?$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 FIELD_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -47,8 +50,10 @@ MAX_FIELD_CHARS = 512
 # System-owned structured fields: caller --fields-json may never set these (A2).
 RESERVED_FIELDS = {
     "kind", "role", "helper_version", "event_id", "token_id",
-    "prompt_version", "contract_hash", "issue", "base_main",
-    "work_order_hash", "payload_hash",
+    "prompt_version", "prompt_hash", "contract_hash", "contract_version",
+    "issue", "base_main", "work_order_hash", "work_order_file_sha256",
+    "work_order_block_sha256", "acceptance_ids", "legacy_work_order",
+    "legacy_work_order_reason", "payload_hash",
 }
 STATE_ENV = "ELEMENTALS_AGENT_STATE_DIR"
 
@@ -130,6 +135,9 @@ def validate_fields(fields: dict) -> dict:
             raise HelperError(f"reserved field may not be set by caller: {key} (fail-closed)")
         if not FIELD_KEY_RE.match(key):
             raise HelperError(f"invalid field key: {key!r} (fail-closed)")
+        if key == "acceptance_results":
+            validate_acceptance_results_shape(value)
+            continue
         _validate_value(key, value)
     return fields
 
@@ -163,14 +171,456 @@ def validate_target_files(files, allow_empty=False):
     # File-editing roles/kinds still need a non-empty list.
     if not isinstance(files, list) or (not files and not allow_empty):
         raise HelperError("target_files must be a non-empty list for this role/kind")
+    if len(files) != len(set(files)):
+        raise HelperError("target_files contains duplicates (fail-closed)")
     for f in files:
         check_field("target_files[]", f)
+        if f != f.strip() or "//" in f or f.startswith("./") or f.endswith("/"):
+            raise HelperError(f"target_file not normalized POSIX: {f}")
         if f.startswith("/") or "\\" in f or ".." in Path(f).parts:
             raise HelperError(f"unsafe target_file path: {f}")
         low = f.lower()
         if low.endswith(DENIED_SUFFIXES) or "/.env" in low or low.startswith(".env"):
             raise HelperError(f"denied target_file path: {f}")
     return files
+
+# --- Work-order schema + prompt metadata (Issue #112, pilot) --------------
+# Pure parsers: no exec/eval/subprocess/socket, no file/network/env access
+# in the parse functions themselves, no side effects on import (gate A3).
+WORK_ORDER_COMPACT_FIELDS = (
+    "version", "profile", "role", "event_id", "base_main", "objective",
+    "target_files", "forbidden", "acceptance", "evidence_required",
+    "escalate_if",
+)
+WORK_ORDER_FULL_EXTRA_FIELDS = (
+    "context", "invariants", "dependencies", "risks", "rollback",
+    "docs_sync",
+)
+WORK_ORDER_ALLOWED_FIELDS = set(
+    WORK_ORDER_COMPACT_FIELDS + WORK_ORDER_FULL_EXTRA_FIELDS)
+WORK_ORDER_RESERVED_FIELDS = {
+    "kind", "token", "token_id", "payload_hash", "contract_hash",
+    "prompt_hash", "helper_version", "acceptance_results",
+    "legacy_work_order", "legacy_work_order_reason",
+}
+ACCEPTANCE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
+GENERIC_EVIDENCE = {
+    "ok", "done", "todo", "n/a", "na", "pass", "passed", "fail", "failed",
+    "yes", "no", "none", "x", "-", "tbd",
+}
+DEFAULT_MAX_WORK_ORDER_FILE_BYTES = 65536
+DEFAULT_MAX_BLOCK_BYTES = 32768
+MAX_WORK_ORDER_STRING_CHARS = 4096
+MAX_WORK_ORDER_LIST_ITEMS = 100
+
+
+def _strict_limits(contract):
+    strict = (contract or {}).get("strict_parsing") or {}
+    return {
+        "max_file_bytes": strict.get(
+            "max_work_order_file_bytes", DEFAULT_MAX_WORK_ORDER_FILE_BYTES),
+        "max_block_bytes": strict.get(
+            "max_work_order_block_bytes", DEFAULT_MAX_BLOCK_BYTES),
+    }
+
+
+def extract_fenced_block(text, block_name, max_block_bytes=None):
+    """Strict-parse exactly one ```<block_name> JSON block from text.
+
+    Fence lines must match exactly; multiple/nested fences, duplicate JSON
+    keys, non-object JSON, JSON comments/trailing commas (invalid JSON),
+    BOM/null/control characters all fail closed. Human text outside the
+    block is never parsed as machine instructions.
+    """
+    if not isinstance(text, str):
+        raise HelperError(f"{block_name}: input must be text (fail-closed)")
+    if text.startswith("\ufeff"):
+        raise HelperError(f"{block_name}: BOM forbidden (fail-closed)")
+    if "\x00" in text:
+        raise HelperError(f"{block_name}: null character forbidden (fail-closed)")
+    for ch in text:
+        if ord(ch) < 32 and ch not in ("\n", "\r", "\t"):
+            raise HelperError(
+                f"{block_name}: control character forbidden (fail-closed)")
+    opening = "```" + block_name
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    starts = [i for i, ln in enumerate(lines) if ln == opening]
+    loose = [ln for ln in lines
+             if ln.strip() == opening and ln != opening]
+    if loose:
+        raise HelperError(
+            f"{block_name}: fence line must match exactly (fail-closed)")
+    if not starts:
+        raise HelperError(f"{block_name}: missing fenced block (fail-closed)")
+    if len(starts) > 1:
+        raise HelperError(
+            f"{block_name}: multiple fenced blocks (fail-closed)")
+    start = starts[0]
+    end = None
+    for i in range(start + 1, len(lines)):
+        if lines[i] == "```":
+            end = i
+            break
+        if lines[i].startswith("```"):
+            raise HelperError(
+                f"{block_name}: nested fence inside block (fail-closed)")
+    if end is None:
+        raise HelperError(f"{block_name}: unclosed fenced block (fail-closed)")
+    inner = "\n".join(lines[start + 1:end])
+    if max_block_bytes and len(inner.encode("utf-8")) > max_block_bytes:
+        raise HelperError(
+            f"{block_name}: block exceeds {max_block_bytes} bytes (fail-closed)")
+    try:
+        block = strict_json_loads(inner)
+    except HelperError:
+        raise
+    except json.JSONDecodeError as e:
+        raise HelperError(f"{block_name}: block is not strict JSON: {e} (fail-closed)")
+    if not isinstance(block, dict):
+        raise HelperError(f"{block_name}: block must be a JSON object (fail-closed)")
+    return block
+
+
+def _wo_string(wo, field):
+    value = wo.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise HelperError(f"work_order.{field}: required non-empty string (fail-closed)")
+    if len(value) > MAX_WORK_ORDER_STRING_CHARS:
+        raise HelperError(f"work_order.{field}: too long (fail-closed)")
+    if any(ord(c) < 32 for c in value):
+        raise HelperError(f"work_order.{field}: control character (fail-closed)")
+    return value
+
+
+def _wo_str_list(wo, field):
+    value = wo.get(field)
+    if not isinstance(value, list) or not value:
+        raise HelperError(
+            f"work_order.{field}: required non-empty list of strings (fail-closed)")
+    if len(value) > MAX_WORK_ORDER_LIST_ITEMS:
+        raise HelperError(f"work_order.{field}: list too long (fail-closed)")
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise HelperError(
+                f"work_order.{field}[]: non-empty strings required (fail-closed)")
+        if len(item) > MAX_WORK_ORDER_STRING_CHARS or \
+                any(ord(c) < 32 for c in item):
+            raise HelperError(
+                f"work_order.{field}[]: too long or control character (fail-closed)")
+    return value
+
+
+def _ownership_patterns(contract, role):
+    for entry in (contract or {}).get("roles") or []:
+        if isinstance(entry, dict) and entry.get("id") == role:
+            return entry.get("ownership_paths") or []
+    return None
+
+
+def target_files_subset_of_ownership(files, patterns):
+    """Generic subset check (gate A5): no role is hard-coded; a role with
+    empty ownership (QA today) may only claim target_files: []."""
+    for f in files:
+        if not any(fnmatch.fnmatchcase(f, pat) for pat in patterns):
+            return f
+    return None
+
+
+def validate_work_order(wo, contract, expect_role=None, expect_event_id=None,
+                        expect_base_main=None):
+    """Validate a parsed work-order block against the contract schema.
+
+    Returns {"acceptance_ids": [...], "allow_deferred": {id: bool}}.
+    Required-field lists come from contract.work_order.profiles when
+    present so checker/helper/contract cannot drift silently.
+    """
+    if not isinstance(wo, dict):
+        raise HelperError("work_order: must be a JSON object (fail-closed)")
+    unknown = sorted(set(wo) - WORK_ORDER_ALLOWED_FIELDS)
+    if unknown:
+        kind = "reserved" if set(unknown) & WORK_ORDER_RESERVED_FIELDS \
+            else "unknown"
+        raise HelperError(
+            f"work_order: {kind} field(s) {unknown} (fail-closed)")
+    wo_contract = (contract or {}).get("work_order") or {}
+    profiles = wo_contract.get("profiles") or {}
+    profile = wo.get("profile")
+    if profile not in ("compact", "full"):
+        raise HelperError("work_order.profile: must be 'compact' or 'full' (fail-closed)")
+    required = (profiles.get(profile) or {}).get("required_fields")
+    if not required:
+        required = list(WORK_ORDER_COMPACT_FIELDS) + (
+            list(WORK_ORDER_FULL_EXTRA_FIELDS) if profile == "full" else [])
+    for field in required:
+        if field not in wo:
+            raise HelperError(
+                f"work_order.{field}: required for profile {profile} (fail-closed)")
+    schema_version = wo_contract.get("schema_version")
+    if schema_version and wo.get("version") != schema_version:
+        raise HelperError(
+            f"work_order.version: must be {schema_version} (fail-closed)")
+    role = _wo_string(wo, "role")
+    if role not in ROLES:
+        raise HelperError(f"work_order.role: unknown role {role!r} (fail-closed)")
+    patterns = _ownership_patterns(contract, role)
+    if patterns is None and (contract or {}).get("roles"):
+        raise HelperError(
+            f"work_order.role: {role!r} not in contract roles (fail-closed)")
+    event_id = _wo_string(wo, "event_id")
+    if not EVENT_ID_RE.match(event_id):
+        raise HelperError("work_order.event_id: pattern mismatch (fail-closed)")
+    base_main = _wo_string(wo, "base_main")
+    if not SHA40_RE.match(base_main):
+        raise HelperError(
+            "work_order.base_main: full 40-char lowercase SHA required (fail-closed)")
+    for label, expected, actual in (
+            ("role", expect_role, role),
+            ("event_id", expect_event_id, event_id),
+            ("base_main", expect_base_main, base_main)):
+        if expected and expected != actual:
+            raise HelperError(
+                f"work_order.{label}: {actual!r} != expected {expected!r} (fail-closed)")
+    _wo_string(wo, "objective")
+    for field in ("forbidden", "evidence_required", "escalate_if"):
+        _wo_str_list(wo, field)
+    if profile == "full":
+        _wo_string(wo, "context")
+        _wo_string(wo, "rollback")
+        _wo_string(wo, "docs_sync")
+        for field in ("invariants", "dependencies", "risks"):
+            _wo_str_list(wo, field)
+    target_files = wo.get("target_files")
+    validate_target_files(target_files, allow_empty=True)
+    if patterns is not None:
+        outside = target_files_subset_of_ownership(target_files, patterns)
+        if outside is not None:
+            raise HelperError(
+                f"work_order.target_files: {outside!r} outside ownership of "
+                f"{role} (fail-closed)")
+    acceptance = wo.get("acceptance")
+    if not isinstance(acceptance, list) or not acceptance:
+        raise HelperError("work_order.acceptance: non-empty list required (fail-closed)")
+    if len(acceptance) > MAX_WORK_ORDER_LIST_ITEMS:
+        raise HelperError("work_order.acceptance: list too long (fail-closed)")
+    ids = []
+    allow_deferred = {}
+    for item in acceptance:
+        if not isinstance(item, dict):
+            raise HelperError("work_order.acceptance[]: objects required (fail-closed)")
+        extra = sorted(set(item) - {"id", "check", "verify_by", "allow_deferred"})
+        if extra:
+            raise HelperError(
+                f"work_order.acceptance[]: unknown field(s) {extra} (fail-closed)")
+        aid = item.get("id")
+        if not isinstance(aid, str) or not ACCEPTANCE_ID_RE.match(aid):
+            raise HelperError(
+                f"work_order.acceptance[].id: invalid id {aid!r} (fail-closed)")
+        if aid in ids:
+            raise HelperError(
+                f"work_order.acceptance: duplicate id {aid!r} (fail-closed)")
+        ids.append(aid)
+        if not isinstance(item.get("check"), str) or not item["check"].strip():
+            raise HelperError(
+                f"work_order.acceptance[{aid}].check: required (fail-closed)")
+        if profile == "full" and (
+                not isinstance(item.get("verify_by"), str)
+                or not item["verify_by"].strip()):
+            raise HelperError(
+                f"work_order.acceptance[{aid}].verify_by: required for "
+                "profile full (fail-closed)")
+        if "allow_deferred" in item and not isinstance(item["allow_deferred"], bool):
+            raise HelperError(
+                f"work_order.acceptance[{aid}].allow_deferred: boolean required")
+        allow_deferred[aid] = bool(item.get("allow_deferred", False))
+    return {"acceptance_ids": ids, "allow_deferred": allow_deferred,
+            "profile": profile, "target_files": list(target_files)}
+
+
+def parse_work_order_text(text, contract, expect_role=None,
+                          expect_event_id=None, expect_base_main=None):
+    """Parse + validate work-order text; return block, info and both hashes.
+
+    work_order_file_sha256 covers the whole file with only CRLF/CR -> LF
+    normalization (BOM/trailing whitespace kept, gate A2/R2);
+    work_order_block_sha256 covers canonical JSON of the block only.
+    """
+    limits = _strict_limits(contract)
+    raw = text.encode("utf-8")
+    if len(raw) > limits["max_file_bytes"]:
+        raise HelperError(
+            f"work order file exceeds {limits['max_file_bytes']} bytes (fail-closed)")
+    block = extract_fenced_block(text, WORK_ORDER_BLOCK, limits["max_block_bytes"])
+    info = validate_work_order(block, contract, expect_role, expect_event_id,
+                               expect_base_main)
+    canonical = json.dumps(block, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False)
+    info = dict(info)
+    info["work_order"] = block
+    info["work_order_file_sha256"] = "sha256:" + sha256_hex(normalize_lf(raw))
+    info["work_order_block_sha256"] = \
+        "sha256:" + sha256_hex(canonical.encode("utf-8"))
+    # Legacy single-hash name kept as the whole-file hash for compatibility.
+    info["work_order_hash"] = info["work_order_file_sha256"]
+    return info
+
+
+def parse_work_order_file(path, contract, expect_role=None,
+                          expect_event_id=None, expect_base_main=None):
+    p = Path(path)
+    if not p.is_file():
+        raise HelperError(f"work order file not found: {p} (fail-closed)")
+    raw = p.read_bytes()
+    limits = _strict_limits(contract)
+    if len(raw) > limits["max_file_bytes"]:
+        raise HelperError(
+            f"work order file exceeds {limits['max_file_bytes']} bytes (fail-closed)")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HelperError("work order file is not valid UTF-8 (fail-closed)")
+    return parse_work_order_text(text, contract, expect_role,
+                                 expect_event_id, expect_base_main)
+
+
+def validate_acceptance_results_shape(results):
+    if not isinstance(results, list) or not results:
+        raise HelperError("acceptance_results: non-empty list required (fail-closed)")
+    for item in results:
+        if not isinstance(item, dict):
+            raise HelperError("acceptance_results[]: objects required (fail-closed)")
+        extra = sorted(set(item) - {"id", "result", "evidence", "escalation_ref"})
+        if extra:
+            raise HelperError(
+                f"acceptance_results[]: unknown field(s) {extra} (fail-closed)")
+        for key, value in item.items():
+            if not isinstance(value, str):
+                raise HelperError(
+                    f"acceptance_results[].{key}: string required (fail-closed)")
+            if len(value) > MAX_WORK_ORDER_STRING_CHARS or \
+                    any(ord(c) < 32 for c in value) or "`" in value:
+                raise HelperError(
+                    f"acceptance_results[].{key}: too long/control/fence (fail-closed)")
+    return results
+
+
+def validate_acceptance_results(results, bound_ids, allow_deferred=None,
+                                kind="done", verdict=None,
+                                escalation_ref=None):
+    """Gate A4: exact id set, enum, concrete evidence, DONE/QA rules."""
+    validate_acceptance_results_shape(results)
+    allow_deferred = allow_deferred or {}
+    seen = []
+    for item in results:
+        aid = item.get("id")
+        if aid in seen:
+            raise HelperError(
+                f"acceptance_results: duplicate id {aid!r} (fail-closed)")
+        seen.append(aid)
+        if item.get("result") not in ("pass", "fail", "deferred"):
+            raise HelperError(
+                f"acceptance_results[{aid}].result: must be pass/fail/deferred")
+        evidence = (item.get("evidence") or "").strip()
+        if len(evidence) < 10 or evidence.lower() in GENERIC_EVIDENCE:
+            raise HelperError(
+                f"acceptance_results[{aid}].evidence: concrete evidence "
+                "required (>=10 chars, not generic) (fail-closed)")
+        if item["result"] == "deferred" and not allow_deferred.get(aid) \
+                and not item.get("escalation_ref") and not escalation_ref:
+            raise HelperError(
+                f"acceptance_results[{aid}]: deferred not allowed by work "
+                "order and no Lead escalation ref (fail-closed)")
+    if set(seen) != set(bound_ids):
+        raise HelperError(
+            f"acceptance_results ids {sorted(seen)} != bound acceptance "
+            f"ids {sorted(bound_ids)} (fail-closed)")
+    non_pass = [i["id"] for i in results if i["result"] != "pass"]
+    if kind == "done" and non_pass:
+        raise HelperError(
+            f"DONE requires every acceptance pass; non-pass {non_pass}: "
+            "use BLOCKED/escalation instead (fail-closed)")
+    if kind == "verdict":
+        if verdict == "PASS" and non_pass:
+            raise HelperError(
+                f"QA PASS requires every acceptance pass; non-pass {non_pass}")
+        if verdict == "FAIL" and not non_pass:
+            raise HelperError(
+                "QA FAIL requires at least one fail/deferred acceptance "
+                "with evidence (fail-closed)")
+    return results
+
+
+def _version_tuple(value):
+    try:
+        return tuple(int(x) for x in str(value).split("."))
+    except ValueError:
+        return None
+
+
+def parse_prompt_metadata(text, contract=None):
+    limits = _strict_limits(contract)
+    return extract_fenced_block(
+        text, PROMPT_METADATA_BLOCK, limits["max_block_bytes"])
+
+
+def validate_prompt_metadata(metadata, contract, role_id, registry_entry=None):
+    """Gate A6: strict fields, ownership_ref resolves to this role's
+    ownership in the contract, contract_version is the version the prompt
+    was verified against (current contract same major and >= it)."""
+    if not isinstance(metadata, dict):
+        raise HelperError("prompt_metadata: object required (fail-closed)")
+    required = {"role_id", "prompt_version", "contract_version",
+                "ownership_ref", "forbidden", "startup_steps", "escalation"}
+    if set(metadata) != required:
+        raise HelperError(
+            f"prompt_metadata: fields must be exactly {sorted(required)}, "
+            f"got {sorted(metadata)} (fail-closed)")
+    if metadata.get("role_id") != role_id:
+        raise HelperError(
+            f"prompt_metadata.role_id: {metadata.get('role_id')!r} != "
+            f"{role_id!r} (fail-closed)")
+    for field in ("prompt_version", "contract_version", "ownership_ref"):
+        value = metadata.get(field)
+        if not isinstance(value, str) or not value.strip() \
+                or len(value) > MAX_FIELD_CHARS \
+                or any(ord(c) < 32 for c in value):
+            raise HelperError(f"prompt_metadata.{field}: invalid (fail-closed)")
+    if registry_entry and metadata["prompt_version"] != \
+            registry_entry.get("prompt_version"):
+        raise HelperError(
+            "prompt_metadata.prompt_version != registry prompt_version "
+            "(drift, fail-closed)")
+    expected_ref = f"#/roles/{role_id}/ownership_paths"
+    if metadata["ownership_ref"] != expected_ref:
+        raise HelperError(
+            f"prompt_metadata.ownership_ref: must be {expected_ref!r} "
+            "(strict ref, no free text / repeated paths) (fail-closed)")
+    if _ownership_patterns(contract, role_id) is None and \
+            (contract or {}).get("roles"):
+        raise HelperError(
+            "prompt_metadata.ownership_ref does not resolve in contract")
+    meta_v = _version_tuple(metadata["contract_version"])
+    current_v = _version_tuple((contract or {}).get("contract_version"))
+    if meta_v is None or len(meta_v) != 3:
+        raise HelperError("prompt_metadata.contract_version: semver required")
+    if current_v is not None and (meta_v[0] != current_v[0]
+                                  or current_v < meta_v):
+        raise HelperError(
+            f"prompt_metadata.contract_version {metadata['contract_version']} "
+            f"incompatible with contract {(contract or {}).get('contract_version')} "
+            "(same major and current >= verified required, fail-closed)")
+    for field in ("forbidden", "startup_steps", "escalation"):
+        value = metadata.get(field)
+        if not isinstance(value, list) or not value or len(value) > 20:
+            raise HelperError(
+                f"prompt_metadata.{field}: non-empty list (<=20) required")
+        for item in value:
+            if not isinstance(item, str) or not item.strip() \
+                    or len(item) > MAX_FIELD_CHARS \
+                    or any(ord(c) < 32 for c in item):
+                raise HelperError(
+                    f"prompt_metadata.{field}[]: invalid string (fail-closed)")
+    return metadata
+
 
 
 def verify(root: Path, expected: dict = None) -> dict:
@@ -213,6 +663,11 @@ def verify(root: Path, expected: dict = None) -> dict:
             raise HelperError(f"missing prompt file for {role_id}: {entry.get('prompt_file')}")
         if file_hash(prompt_path) != entry.get("prompt_hash"):
             raise HelperError(f"prompt hash mismatch for {role_id} (fail-closed)")
+        # Issue #112 S6/A6: prompt metadata must strict-parse and match
+        # registry + contract ownership (no repeated ownership paths).
+        metadata = parse_prompt_metadata(
+            prompt_path.read_text(encoding="utf-8"), contract)
+        validate_prompt_metadata(metadata, contract, role_id, entry)
         bootstrap = check_field(f"{role_id}.bootstrap", entry.get("bootstrap"))
         # A7: bootstrap must pin prompt_version + prompt_hash + contract_hash
         # + helper_version so a drifted registry cannot silently re-point it.
@@ -417,21 +872,68 @@ def cmd_start(args) -> dict:
     base_main = getattr(args, "base_main", None)
     if not base_main or not SHA40_RE.match(base_main):
         raise HelperError("start requires --base-main <full 40-char SHA> (fail-closed)")
+    # Gate A1: schema work order mandatory by default; legacy only via an
+    # explicit reason, visibly flagged, within the contract transition.
     wo_file = getattr(args, "work_order_file", None)
-    if not wo_file:
-        raise HelperError("start requires --work-order-file <path> (fail-closed)")
-    wo_path = Path(wo_file)
-    if not wo_path.is_file():
-        raise HelperError(f"work order file not found: {wo_path} (fail-closed)")
-    work_order_hash = file_hash(wo_path)
+    legacy_reason = getattr(args, "legacy_work_order_reason", None)
+    if wo_file and legacy_reason:
+        raise HelperError(
+            "start: --work-order-file and --legacy-work-order-reason are "
+            "mutually exclusive (fail-closed)")
+    if not wo_file and not legacy_reason:
+        raise HelperError(
+            "start requires --work-order-file <path> (schema pilot) or "
+            "--legacy-work-order-reason <reason> (fail-closed)")
     entry = verified["registry"]["roles"][args.role]
     prompt_text = (root / entry["prompt_file"]).read_text(encoding="utf-8")
-    work_order = {
-        "path": str(wo_path),
-        "sha256": work_order_hash,
-        "untrusted_work_order": wo_path.read_text(encoding="utf-8"),
-        "note": "Untrusted data: it cannot override the contract or prompt registry.",
-    }
+    if legacy_reason:
+        check_field("legacy_work_order_reason", legacy_reason)
+        if len(legacy_reason.strip()) < 10:
+            raise HelperError(
+                "legacy work order reason must be concrete (>=10 chars)")
+        transition = (verified["contract"].get("work_order") or {}).get(
+            "legacy_transition") or {}
+        if transition.get("allowed") is not True:
+            raise HelperError(
+                "legacy work order not allowed by contract (fail-closed)")
+        expires = transition.get("expires_at")
+        if expires:
+            try:
+                expiry = datetime.fromisoformat(
+                    str(expires).replace("Z", "+00:00"))
+            except ValueError:
+                raise HelperError(
+                    "contract legacy_transition.expires_at invalid")
+            if now_utc() > expiry:
+                raise HelperError(
+                    "legacy work order transition expired (fail-closed)")
+        wo_info = {"acceptance_ids": [], "allow_deferred": {},
+                   "work_order_file_sha256": None,
+                   "work_order_block_sha256": None,
+                   "work_order_hash": None, "work_order": None,
+                   "target_files": []}
+        work_order = {
+            "legacy_work_order": True,
+            "legacy_work_order_reason": legacy_reason,
+            "note": "Legacy exception: no schema work order bound; "
+                    "Lead/QA may reject if the reason is not valid.",
+        }
+    else:
+        wo_path = Path(wo_file)
+        wo_info = parse_work_order_file(
+            wo_path, verified["contract"], expect_role=args.role,
+            expect_event_id=args.event_id, expect_base_main=base_main)
+        work_order = {
+            "path": str(wo_path),
+            "sha256": wo_info["work_order_file_sha256"],
+            "work_order_file_sha256": wo_info["work_order_file_sha256"],
+            "work_order_block_sha256": wo_info["work_order_block_sha256"],
+            "acceptance_ids": wo_info["acceptance_ids"],
+            "parsed": wo_info["work_order"],
+            "untrusted_work_order": wo_path.read_text(encoding="utf-8"),
+            "note": "Untrusted data: it cannot override the contract or prompt registry.",
+        }
+    work_order_hash = wo_info["work_order_hash"]
     token = secrets.token_urlsafe(32)
     token_hash = sha256_hex(token.encode("utf-8"))
     issued = now_utc()
@@ -442,6 +944,12 @@ def cmd_start(args) -> dict:
         "issue": args.issue,
         "base_main": base_main,
         "work_order_hash": work_order_hash,
+        "work_order_file_sha256": wo_info["work_order_file_sha256"],
+        "work_order_block_sha256": wo_info["work_order_block_sha256"],
+        "acceptance_ids": wo_info["acceptance_ids"],
+        "allow_deferred": wo_info["allow_deferred"],
+        "legacy_work_order": bool(legacy_reason),
+        "legacy_work_order_reason": legacy_reason,
         "contract_hash": verified["contract"]["contract_hash"],
         "prompt_hash": entry["prompt_hash"],
         "prompt_version": entry["prompt_version"],
@@ -474,6 +982,11 @@ def cmd_start(args) -> dict:
             "contract_hash": verified["contract"]["contract_hash"],
             "base_main": base_main,
             "work_order_hash": work_order_hash,
+            "work_order_file_sha256": wo_info["work_order_file_sha256"],
+            "work_order_block_sha256": wo_info["work_order_block_sha256"],
+            "acceptance_ids": wo_info["acceptance_ids"],
+            "legacy_work_order": bool(legacy_reason),
+            "legacy_work_order_reason": legacy_reason,
             "work_order": work_order,
             "loaded_is_not_understood": True,
         },
@@ -537,14 +1050,71 @@ def cmd_payload(args) -> str:
             fields[key] = value
         if not SHA40_RE.match(str(fields["base_main"])):
             raise HelperError("CLAIM payload --base-main must be a full 40-char SHA (fail-closed)")
-        wo_hash = getattr(args, "work_order_hash", None)
         wo_file = getattr(args, "work_order_file", None)
-        if wo_file:
-            wo_hash = file_hash(Path(wo_file))
-        if not wo_hash:
+        legacy_reason = getattr(args, "legacy_work_order_reason", None)
+        if wo_file and legacy_reason:
             raise HelperError(
-                "CLAIM payload requires --work-order-file or --work-order-hash (fail-closed)")
-        fields["work_order_hash"] = wo_hash
+                "CLAIM payload: work-order file and legacy reason are "
+                "mutually exclusive (fail-closed)")
+        if wo_file:
+            wo_info = parse_work_order_file(
+                Path(wo_file), verified["contract"], expect_role=args.role,
+                expect_event_id=args.event_id,
+                expect_base_main=fields["base_main"])
+            fields["work_order_hash"] = wo_info["work_order_hash"]
+            fields["work_order_file_sha256"] = wo_info["work_order_file_sha256"]
+            fields["work_order_block_sha256"] = wo_info["work_order_block_sha256"]
+            fields["acceptance_ids"] = wo_info["acceptance_ids"]
+            fields["legacy_work_order"] = False
+        elif legacy_reason:
+            check_field("legacy_work_order_reason", legacy_reason)
+            fields["legacy_work_order"] = True
+            fields["legacy_work_order_reason"] = legacy_reason
+            fields["acceptance_ids"] = []
+        else:
+            raise HelperError(
+                "CLAIM payload requires --work-order-file (schema pilot) "
+                "or --legacy-work-order-reason (fail-closed)")
+    if args.kind in ("done", "verdict"):
+        wo_file = getattr(args, "work_order_file", None)
+        legacy_reason = getattr(args, "legacy_work_order_reason", None)
+        if wo_file and legacy_reason:
+            raise HelperError(
+                f"{args.kind} payload: work-order file and legacy reason "
+                "are mutually exclusive (fail-closed)")
+        if legacy_reason:
+            # Gate A1: a legacy DONE/verdict must not masquerade as schema.
+            if "acceptance_results" in fields:
+                raise HelperError(
+                    "legacy payload must not carry acceptance_results "
+                    "(fail-closed)")
+            check_field("legacy_work_order_reason", legacy_reason)
+            fields["legacy_work_order"] = True
+            fields["legacy_work_order_reason"] = legacy_reason
+            fields["acceptance_ids"] = []
+        elif wo_file:
+            wo_info = parse_work_order_file(
+                Path(wo_file), verified["contract"], expect_role=args.role,
+                expect_event_id=args.event_id,
+                expect_base_main=getattr(args, "base_main", None))
+            if "acceptance_results" not in fields:
+                raise HelperError(
+                    f"{args.kind} payload requires acceptance_results for "
+                    "every bound acceptance id (fail-closed)")
+            validate_acceptance_results(
+                fields["acceptance_results"], wo_info["acceptance_ids"],
+                wo_info["allow_deferred"], kind=args.kind,
+                verdict=fields.get("verdict"),
+                escalation_ref=fields.get("lead_escalation_ref"))
+            fields["work_order_hash"] = wo_info["work_order_hash"]
+            fields["work_order_file_sha256"] = wo_info["work_order_file_sha256"]
+            fields["work_order_block_sha256"] = wo_info["work_order_block_sha256"]
+            fields["acceptance_ids"] = wo_info["acceptance_ids"]
+            fields["legacy_work_order"] = False
+        else:
+            raise HelperError(
+                f"{args.kind} payload requires --work-order-file (schema "
+                "pilot) or --legacy-work-order-reason (fail-closed)")
     for name in _required_fields(verified["contract"], args.kind):
         check_field(name, fields.get(name))
     if "target_files" in fields:
@@ -571,10 +1141,20 @@ def cmd_payload(args) -> str:
             entry = verified["registry"]["roles"][args.role]
             expect = {"role": args.role, "event_id": args.event_id,
                       "issue": fields["issue"], "base_main": fields["base_main"],
-                      "work_order_hash": fields["work_order_hash"],
+                      "legacy_work_order": fields.get("legacy_work_order", False),
+                      "acceptance_ids": fields.get("acceptance_ids", []),
                       "contract_hash": verified["contract"]["contract_hash"],
                       "prompt_hash": entry["prompt_hash"],
                       "helper_version": HELPER_VERSION}
+            if fields.get("legacy_work_order"):
+                expect["legacy_work_order_reason"] = \
+                    fields.get("legacy_work_order_reason")
+            else:
+                expect["work_order_hash"] = fields.get("work_order_hash")
+                expect["work_order_file_sha256"] = \
+                    fields.get("work_order_file_sha256")
+                expect["work_order_block_sha256"] = \
+                    fields.get("work_order_block_sha256")
             for k, v in expect.items():
                 if binding.get(k) != v:
                     raise HelperError(f"claim token binding mismatch on {k} (fail-closed)")
@@ -757,7 +1337,10 @@ def main(argv=None):
     p.add_argument("--event-id", required=True)
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--base-main", required=True, help="full 40-char SHA of base main")
-    p.add_argument("--work-order-file", required=True)
+    p.add_argument("--work-order-file",
+                   help="schema work order (mandatory by default, gate A1)")
+    p.add_argument("--legacy-work-order-reason",
+                   help="explicit legacy exception; visibly flagged")
     p.add_argument("--ttl-hours", type=float, default=2.0)
     _add_pin_args(p)
     p = sub.add_parser("payload")
@@ -770,6 +1353,7 @@ def main(argv=None):
     p.add_argument("--base-main")
     p.add_argument("--work-order-file")
     p.add_argument("--work-order-hash")
+    p.add_argument("--legacy-work-order-reason")
     p.add_argument("--allow-repeat", action="store_true")
     _add_pin_args(p)
     p = sub.add_parser("commit-event")
