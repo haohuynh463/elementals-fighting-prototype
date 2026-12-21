@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=infra-accel-platform-141-fix8-20261222-0340
-at=2026-12-22T03:40:43+07:00
+at=2026-12-22T04:28:18+07:00
