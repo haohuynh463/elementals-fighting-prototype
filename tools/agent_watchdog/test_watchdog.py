@@ -76,3 +76,32 @@ class Integration(unittest.TestCase):
                             "comment": 1, "head_sha": "abc"}]}
         kinds = {a["kind"] for a in scan_snapshot(snap, 10, set())}
         self.assertIn("missing_bell", kinds)
+
+
+class Runner(unittest.TestCase):
+    def test_claim_check_win_lose(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, claim_check
+        reader = FixtureReader(comments=[
+            {"id": 10, "issue": 141, "body": "CLAIM event_id: e1"},
+            {"id": 12, "issue": 141, "body": "CLAIM event_id: other"},
+        ])
+        self.assertEqual(claim_check(reader, issue=141, event_id="e1",
+                                     my_comment_id=10)["action"], "proceed")
+        self.assertEqual(claim_check(reader, issue=141, event_id="e1",
+                                     my_comment_id=99)["action"], "exit_silent")
+        self.assertEqual(claim_check(reader, issue=141, event_id="new")["action"], "claim")
+
+    def test_runner_missing_comment_and_pr_fork(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, run_watchdog
+        reader = FixtureReader(
+            status_body="agent-status: seq=184\nDev-Platform: state:assigned; event_id:e1\n",
+            comments=[{"id": 1, "issue": 141, "body": "DONE event_id:e1"}],
+            bells={}, prs=[{"number": 7, "head_sha": "abc", "comment": None, "bell": None}])
+        seen = set()
+        out = run_watchdog(reader, 1000, seen)
+        kinds = {a["kind"] for a in out["alerts"]}
+        self.assertEqual(out["seq"], 184)
+        self.assertIn("missing_bell", kinds)
+        self.assertIn("missing_comment", kinds)
+        out2 = run_watchdog(reader, 1010, seen)
+        self.assertEqual(out2["alerts"], [])
