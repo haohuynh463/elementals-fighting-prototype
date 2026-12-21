@@ -5,6 +5,8 @@
 - Issue: #
 - event_id:
 - target_files: <!-- đúng phạm vi đã CLAIM; file ngoài phạm vi phải có Lead mở rộng -->
+- work_order_profile: <!-- pilot schema Issue #109: full|compact|none; none nếu work order chưa có khối elementals-work-order -->
+- acceptance_ids: <!-- các acceptance id trong work order mà PR/DONE đối chiếu từng mục, ví dụ A1-A11; none nếu không có -->
 
 ## Docs-sync (bắt buộc, máy đọc được)
 
@@ -38,6 +40,7 @@ gemini_record: <bắt buộc khi triggered: gate/issue/pr/head_sha, trigger_reas
 - [ ] Ngoại lệ (nếu có): owner/lý do/`exception_expires_at`/người duyệt đã ghi, chưa quá hạn; không ngoại lệ cho secret/direct-main/head mismatch
 - [ ] Gemini Reviewer (nếu trigger): record đủ gate/issue/pr/head, account/model/fallback/confidence, Lead/owner accepted-rejected, pilot metrics; mặc định 1 vòng/cổng
 - [ ] Chuông/helper evidence khi Issue yêu cầu: bell claim/done commit + thời điểm, `wake_source`
+- [ ] Work order có acceptance list (pilot schema): DONE đối chiếu từng acceptance `id` với bằng chứng; changed files chỉ trong `target_files` đã CLAIM
 - [ ] Đổi giao diện/trình bày (nếu có): kèm ảnh chụp màn hình chọn nhân vật/trận đấu
 
 ## Kiểm chứng

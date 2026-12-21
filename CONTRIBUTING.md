@@ -25,6 +25,24 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
 6. Trước khi hết TTL phải comment tiến độ/heartbeat hoặc handoff; quá TTL
    không heartbeat, Lead trả việc về hàng đợi.
 
+## Schema work order và cổng hạ tầng (pilot, Issue #109)
+
+- Work order mới theo quyết định 13:01 ngày 21/12/2026 gồm văn người
+  ngắn (mục tiêu/lý do/cảm giác) + khối JSON `elementals-work-order`
+  máy kiểm tra; trường của bản rút gọn/bản đầy đủ, prompt metadata
+  (`role_id`/`prompt_version`/`contract_version`/`ownership_ref`/
+  `forbidden`/`startup_steps`/`escalation`) và thứ tự triển khai ghi
+  ở `docs/ROADMAP.md` mục 3. DONE/QA đối chiếu từng acceptance `id`
+  khi work order có acceptance list.
+- Schema đang ở pilot: contract 1.1.0 hiện hành vẫn là nguồn máy đọc
+  được duy nhất, file này không tạo luật mâu thuẫn contract. Chỉ bắt
+  buộc toàn đội sau PR contract/helper riêng (sau PR #108 merge) và
+  pilot assignment thật có bằng chứng.
+- Cổng hạ tầng 13:02 ngày 21/12/2026: hạ tầng chưa đạt cổng ổn định
+  trong roadmap thì không chủ động đề xuất/giao Combat Feel, nhân vật
+  mới hoặc tính năng game mới, trừ Hào tự yêu cầu hoặc sửa lỗi nghiêm
+  trọng.
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.1.0, `contract_hash`

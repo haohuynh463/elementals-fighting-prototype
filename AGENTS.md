@@ -82,6 +82,30 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   (rollback) mới fallback mapping built-in. Không hard-code mapping ở
   tài liệu này.
 
+## Schema work order, prompt metadata và cổng hạ tầng (pilot)
+
+- Quyết định 13:01 ngày 21/12/2026 (kế hoạch/cổng ở
+  `docs/ROADMAP.md` mục 3, Issue #109): work order mới gồm văn người
+  ngắn về mục tiêu/lý do/cảm giác + khối JSON `elementals-work-order`
+  máy kiểm tra (bản rút gọn cho việc nhỏ, bản đầy đủ cho
+  gameplay/kiến trúc/CI/asset-license/quy trình). Prompt từng AI giữ
+  Markdown có cấu trúc + prompt registry/contract JSON + bootstrap
+  ngắn; metadata máy kiểm tra gồm `role_id`, `prompt_version`,
+  `contract_version`, `ownership_ref`, `forbidden`, `startup_steps`,
+  `escalation`, tham chiếu ownership thay vì lặp ownership paths.
+  Không YAML/JSON hóa toàn bộ prompt/roadmap/`AGENTS.md`/
+  `CONTRIBUTING.md`/tài liệu thiết kế, không viết lại Issue cũ, không
+  ép comment thảo luận thành schema.
+- Trạng thái: schema là **pilot**; contract 1.1.0 hiện hành vẫn là
+  nguồn máy đọc được duy nhất. Implement schema/prompt metadata chỉ ở
+  PR contract/helper riêng sau khi PR #108 merge, pilot assignment
+  thật có metric rồi mới xét bắt buộc toàn đội; không tuyên bố
+  helper/CI gate của schema đã chạy khi chưa implement.
+- Cổng hạ tầng 13:02 ngày 21/12/2026: trước khi cổng ổn định trong
+  roadmap đạt và Lead báo đạt bằng bằng chứng, không chủ động đề
+  xuất/giao Combat Feel, nhân vật mới hoặc tính năng game mới; chỉ
+  hạ tầng/quy trình và sửa lỗi nghiêm trọng, trừ Hào tự yêu cầu.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
