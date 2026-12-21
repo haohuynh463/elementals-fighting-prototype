@@ -129,6 +129,41 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   xuất/giao Combat Feel, nhân vật mới hoặc tính năng game mới; chỉ
   hạ tầng/quy trình và sửa lỗi nghiêm trọng, trừ Hào tự yêu cầu.
 
+## Cổng quy trình máy ép ba lớp (Issue #140/#141)
+
+- Hào chốt 23:40 ngày 21/12/2026 ưu tiên sửa lỗi quy trình trước mở
+  rộng MuseKnock rollout/game; 01:16 ngày 22/12/2026 nhắc hạn chế
+  cho AI nhớ thông tin/quy trình, phần nào máy ép được thì máy ép.
+  Thứ tự: instrument/fix trước, pilot đo ít nhất 20 assignment
+  production sau; chưa đủ số đo thì không tuyên bố cổng đạt, không
+  mở rộng rollout/game.
+- Ba lớp ép: (1) Lead helper/watchdog phát hiện ACK/im lặng quá hạn
+  1–2 phút và đối chiếu CLAIM/DONE/PR/CI/QA; (2) lớp
+  worker helper/bootstrap canonical máy ép kiểm comment ngay trước
+  CLAIM,
+  atomic claim/lease/fence theo `event_id` (+ head SHA cho QA
+  verdict), lượt thua thoát im lặng, DONE ghi đúng
+  `duplicate_attempts`; prompt worker chỉ là bootstrap ngắn xác
+  định vai, đọc STATUS/work order/contract/prompt canonical mới
+  nhất, gọi helper `start`, báo version/hash đã nạp, không sửa
+  riêng prompt/lịch từng worker để chữa CLAIM trùng; (3) lớp
+  GitHub webhook/CI tự báo PR/CI/fork cho Lead kèm dedupe và CI
+  gate
+  exact-head chặn merge/đóng khi thiếu CLAIM/ACK/báo cáo/QA verdict
+  đúng head SHA.
+- ACK/CLAIM trong 60 giây từ signal, trễ hơn kèm
+  `LATE_PICKUP_REPORT`. Decision capture phải ghi quan hệ
+  supersedes để quyết định mới thay thế quyết định cũ một cách máy
+  đọc được. Trạng thái blocked phải heartbeat/recheck trước TTL,
+  không im lặng chờ, theo nguyên tắc không dựa trí nhớ AI cho các
+  bước cặp đôi
+  CLAIM/verdict/báo cáo/bell/decision ACK.
+- Queue/Durable Object/D1 chỉ xét khi số đo pilot chứng minh cơ
+  chế hiện tại không đủ. Tài liệu này giải thích cổng; schema máy
+  đọc được vẫn ở `docs/agents/contract.json`, thay đổi schema phải
+  qua PR contract đúng ownership + QA exact-head, không tự bump
+  contract bằng PR docs giải thích.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
