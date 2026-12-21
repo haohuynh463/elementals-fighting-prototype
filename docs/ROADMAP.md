@@ -5,14 +5,15 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #109, ghi quyết định 13:01 về
-schema work order/prompt metadata, quyết định 13:02 về cổng hạ tầng
-trước khi đề xuất game tiếp, trạng thái phép đo thụ động scheduler và
-ngoại lệ hẹp 13:21 về PoC MuseKnock trên một worker và trạng thái
-Cloudflare 13:34 (A12b);
-ghi song song với Issue #107/PR #108, không chờ PR #108 merge. Trước
-đó Issue #104, đồng bộ docs sau giai đoạn 1 contract máy đọc được +
-P0 guard ở Issue #101/PR #102; Issue #98, kết luận điểm yếu P0/P1/P2).
+Cập nhật gần nhất: 2026-12-21 (Issue #114, ghi nguyên tắc cân bằng
+tải nhẹ Hào đồng ý 14:24 và cơ chế chống tái phạm quyết định lâu dài
+chỉ nằm trong trí nhớ AI; đồng thời đồng bộ contract/helper/registry
+1.2.0 + prompt v3.1.0 đã merge qua PR #115 và trạng thái MuseKnock
+#117. Chưa coi nguyên tắc 14:24 là đã lưu bền cho tới khi PR của
+Issue #114 qua QA exact-head và merge `main` kèm SHA. Trước đó
+Issue #109, quyết định 13:01/13:02/13:21; Issue #104, đồng bộ docs
+sau giai đoạn 1 contract máy đọc được + P0 guard ở Issue #101/PR
+#102; Issue #98, kết luận điểm yếu P0/P1/P2).
 
 ## Mục tiêu
 
@@ -37,14 +38,48 @@ P0 guard ở Issue #101/PR #102; Issue #98, kết luận điểm yếu P0/P1/P2)
 - **Kế hoạch ghi vào roadmap trước:** kế hoạch hợp lý/đã duyệt phải ghi vào
   file này trước hoặc cùng đợt triển khai để tránh quên; không tích lũy kế
   hoạch trong ngữ cảnh AI rồi mới ghi sau.
+- **Cân bằng tải nhẹ (Hào đồng ý 14:24 ngày 21/12/2026, Issue #114):**
+  không đổi ownership lớn và không thêm vai dự phòng ngay. Dev-Platform
+  giữ lõi platform/tools/deploy/pairing/lỗi kỹ thuật và là worker duy
+  nhất thử nghiệm PoC wake MuseKnock trên một worker; Lead giữ
+  audit/checklist/Cloudflare/điều phối đo; QA đo độc lập;
+  Dev-Presentation giữ roadmap/runbook. Dev-Gameplay/Character/Content
+  không nhận việc hạ tầng chỉ để chia tải. Chỉ xét tách Platform vs
+  Tools/Automation hoặc vai dự phòng nếu Dev-Platform vẫn là nút thắt
+  qua nhiều đợt CI/helper/wake/deploy. Ownership chuyên môn được bảo
+  toàn; Lead chỉ gỡ hạ tầng/điều phối, không hấp thụ việc thường ngày.
+  MuseKnock không nhân rộng/bàn giao vận hành chính thức nếu chưa qua
+  gate đánh giá và quyết định mới của Hào.
+- **Chống tái phạm quyết định lâu dài chỉ nằm trong trí nhớ AI (siết
+  roadmap-first/docs-sync hiện có, không tạo quy trình song song):**
+  khi Hào duyệt kế hoạch/nguyên tắc phân công/quy trình lâu dài, Lead
+  ngay trong cùng lượt hoặc đợt triển khai phải tạo/cập nhật Issue docs
+  roadmap-first đúng ownership, hoặc ghi hoãn hợp lệ gồm Issue tracking
+  ID + lý do + mốc cụ thể dạng ngày hoặc milestone/điều kiện đóng kiểm
+  chứng được; không chấp nhận “đợt sau/khi rảnh”. Quá mốc thì Lead/QA
+  flag blocking-debt trong đợt liên quan. `MEMORY`/coordinator chỉ là
+  lớp tạm, không phải hoàn tất lưu bền; chỉ báo hoàn tất khi PR docs
+  qua QA exact-head và merge `main` kèm SHA. Đây là manual review/docs
+  gate, không phải enforcement tự động/CI tự chặn; kiểm chứng bằng
+  Issue docs ID/link hoặc PR docs trong cùng lượt/đợt triển khai.
+  QA/worker review phát hiện quyết định lâu dài đã duyệt nhưng chưa có
+  Issue docs/PR docs/mốc hoãn hợp lệ thì ghi finding/blocking-debt và
+  không PASS phần docs-sync của đợt liên quan cho tới khi Lead tạo
+  Issue hoặc ghi hoãn hợp lệ; không tự chuyển ownership. Phân tầng
+  nguồn sự thật: contract là SSOT schema/status/helper; file này giữ
+  quyết định/lịch/cổng/rủi ro; `AGENTS.md` giữ ownership/luật ngắn và
+  chỉ trỏ contract; `CONTRIBUTING.md` giữ checklist thao tác; STATUS
+  #15 chỉ là trạng thái hiện tại.
 - **Cấu hình gọn hiện hành (Hào duyệt 08:51 ngày 21/12/2026):** hook chính
   60s + cron fallback + helper chuông CLAIM/DONE/BLOCKED + watchdog. Daemon
   Dev-Platform dormant/tắt và không nhân rộng; duplicate hook phía Lead
   tắt, không cài duplicate hook cho worker. Không rút ngắn chu kỳ cron để
   che lỗi pickup và không khôi phục daemon/duplicate hook để che lỗi đó.
 - **Contract máy đọc được duy nhất:** `docs/agents/contract.json`
-  (hiện hành `contract_version` 1.1.0) là nguồn duy nhất cho quy trình
-  máy đọc được; `AGENTS.md`/`CONTRIBUTING.md` giải thích và chỉ về
+  (hiện hành `contract_version` 1.2.0, helper/registry 1.2.0, prompt
+  v3.1.0 cả 6 vai, đã merge qua PR #115 vào `main`
+  `f530b9898fabb863240457578a0d9dd608d45aaa`) là nguồn duy nhất cho quy
+  trình máy đọc được; `AGENTS.md`/`CONTRIBUTING.md` giải thích và chỉ về
   contract, file này giữ kế hoạch/cổng, STATUS #15 giữ hàng đợi. Script
   docs-sync đọc mapping từ contract; không hard-code mapping ở tài liệu
   giải thích.
@@ -52,10 +87,11 @@ P0 guard ở Issue #101/PR #102; Issue #98, kết luận điểm yếu P0/P1/P2)
   21/12/2026, pilot):** work order mới gồm văn người ngắn về mục
   tiêu/lý do/cảm giác + khối cấu trúc máy kiểm tra; prompt từng AI giữ
   Markdown có cấu trúc + prompt registry/contract JSON + bootstrap
-  ngắn, siết metadata máy kiểm tra. Chi tiết, thứ tự triển khai và
-  điều kiện bắt buộc toàn đội ở mục 3 dưới đây; schema là pilot cho
-  tới khi merge + assignment thật có metric, chưa tuyên bố bắt buộc
-  toàn đội và chưa thay contract 1.1.0 hiện hành.
+  ngắn, siết metadata máy kiểm tra. Schema đã implement trong contract
+  1.2.0 với `enforcement_status=pilot`; prompt registry ghi
+  `rollout_pin.status=not-rolled-out`, file merge không tự áp dụng vào
+  worker. Chưa tuyên bố bắt buộc toàn đội; chỉ xét bắt buộc sau pilot
+  assignment thật có metric và rollout riêng.
 - **Cổng hạ tầng trước game (quyết định 13:02 ngày 21/12/2026):** chỉ
   khi hạ tầng đủ ổn theo tiêu chí ở mục 3, do Lead đánh giá bằng bằng
   chứng, mới đề xuất làm game tiếp; trước cổng đó không chủ động đề
@@ -139,7 +175,7 @@ merge/đóng, rồi cập nhật trạng thái/cổng ở đây.
   (Issue #103, comment 7901444015), CI Agent Contract + Docs Sync +
   Headless Regression + Android CI success trên đúng head đó, Lead
   ACCEPT và merge `d37e64309bf5c9b61ee7fdedebe497e908822a21` vào `main`.
-  `docs/agents/contract.json` hiện hành `contract_version` 1.1.0,
+  `docs/agents/contract.json` lúc đó `contract_version` 1.1.0,
   `contract_hash`
   `sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe`
   (hash SHA-256 trên JSON chuẩn hóa loại trừ chính trường hash;
@@ -163,6 +199,14 @@ merge/đóng, rồi cập nhật trạng thái/cổng ở đây.
   contract/script/CI, Dev-Presentation docs sync, QA verdict độc lập.
   Rollback: PR khôi phục cặp version/hash cũ + QA exact-head + Lead
   merge; docs-sync fallback mapping built-in khi contract vắng.
+  Cập nhật hiện hành: contract/helper/registry đã lên 1.2.0 + prompt
+  v3.1.0 qua Issue #112/PR #115, merge `main`
+  `f530b9898fabb863240457578a0d9dd608d45aaa`;
+  `contract_hash`
+  `sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0`,
+  rollback về 1.1.0 trong contract. Schema
+  `enforcement_status=pilot`, rollout `not-rolled-out`; chưa bắt buộc
+  toàn đội.
 - **Giai đoạn 2 — Helper sự kiện canonical.** Trạng thái: chưa chạy. Nội
   dung: helper có version/checksum từ pilot Dev-Platform; rollout từng
   worker Gameplay/Presentation/Content/QA cho
@@ -209,7 +253,7 @@ merge/đóng, rồi cập nhật trạng thái/cổng ở đây.
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
   không CLAIM/ownership, không merge, không thay QA verdict. Bản máy
   đọc được ở `gemini_reviewer` trong `docs/agents/contract.json`
-  (1.1.0); `AGENTS.md`/`CONTRIBUTING.md` giải thích, PR template có
+  (hiện hành 1.2.0); `AGENTS.md`/`CONTRIBUTING.md` giải thích, PR template có
   trường ghi nhận.
 - Trigger: cổng kiến trúc/quy trình/thiết kế, đổi contract/prompt
   supply-chain, rủi ro ruleset/direct-main/danh tính dùng chung, chính
@@ -267,15 +311,14 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   trình: gồm mọi trường của bản rút gọn, thêm `context`,
   `invariants`, `dependencies`, `acceptance.verify_by` cho từng
   acceptance, `risks`, `rollback` và `docs_sync`.
-- **Kiểm tra bằng helper/contract (chưa implement trong assignment
-  docs này):** helper/contract kiểm tra thiếu trường bắt buộc,
+- **Kiểm tra bằng helper/contract (đã implement pilot ở contract/
+  helper 1.2.0, PR #115):** helper/contract kiểm tra thiếu trường bắt buộc,
   `event_id`/`base_main`/`role` hợp lệ, `target_files` thuộc
   ownership của vai và không tranh chấp, acceptance `id` trùng hoặc
   thiếu. DONE và QA đối chiếu từng acceptance `id` với bằng chứng,
-  không chỉ báo cáo chung. CI kiểm changed-files là tập con của
-  `target_files` chỉ khi đúng giai đoạn/ownership và đã đo false
-  positive; trước khi implement và đo, không tuyên bố CI gate này đã
-  chạy.
+  không chỉ báo cáo chung. CI changed-files hiện là warn-only metric
+  (`hard_block=false`), chưa hard-block; chỉ xét hard-block sau pilot
+  đo false positive.
 - **Prompt từng AI (13:01):** giữ Markdown có cấu trúc cho phần giải
   thích, cộng prompt registry/contract JSON và bootstrap ngắn trỏ về
   registry/contract; siết metadata máy kiểm tra gồm `role_id`,
@@ -285,14 +328,16 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   nhiều nơi gây drift. Không chuyển toàn bộ prompt/roadmap/
   `AGENTS.md`/`CONTRIBUTING.md`/tài liệu thiết kế thành YAML/JSON,
   không viết lại Issue cũ và không ép comment thảo luận thành schema.
-- **Thứ tự triển khai:** PR #108 (helper/prompt registry/task-start)
-  qua Gemini Reviewer gate, QA exact-head và merge trước; sau đó mới
-  mở PR contract/helper riêng cho schema work order + prompt
-  metadata. Tiếp theo là pilot trên assignment thật, đo vòng sửa do
-  hiểu sai, số câu hỏi lại, token/work order nếu đo được và tỉ lệ
-  DONE/QA đối chiếu đủ acceptance `id`. Chỉ bắt buộc toàn đội sau khi
-  PR schema merge + pilot có bằng chứng; trước mốc đó schema là
-  pilot, không tuyên bố enforcement chưa implement.
+- **Thứ tự triển khai/trạng thái:** PR #108 đã merge; PR contract/
+  helper riêng cho schema work order + prompt metadata là Issue
+  #112/PR #115, đã QA PASS/merge `main`
+  `f530b9898fabb863240457578a0d9dd608d45aaa` với contract/helper/
+  registry 1.2.0 + prompt v3.1.0, `enforcement_status=pilot`,
+  `rollout_pin.status=not-rolled-out`. Tiếp theo là pilot trên
+  assignment thật và rollout riêng, đo vòng sửa do hiểu sai, số câu
+  hỏi lại, token/work order nếu đo được và tỉ lệ DONE/QA đối chiếu đủ
+  acceptance `id`. Chỉ bắt buộc toàn đội sau pilot có bằng chứng;
+  file merge không tự áp dụng prompt/luật mới vào worker.
 - **Cổng hạ tầng (13:02):** trước khi hạ tầng đạt cổng ổn định do
   Lead đánh giá bằng bằng chứng, không chủ động đề xuất/giao Combat
   Feel, nhân vật mới hoặc tính năng game mới; chỉ làm hạ tầng/quy
@@ -300,11 +345,12 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   cầu. Khi báo mốc cổng, Lead phải nêu rõ đạt/chưa đạt từng tiêu chí
   rồi mới đề xuất quay lại game.
 - **Tiêu chí ổn định tối thiểu của cổng:** PR #108 đã merge; schema
-  work order + prompt metadata đã merge và pilot trên assignment
-  thật; helper/bootstrap đã rollout hoặc có kế hoạch xác nhận gom rõ
-  ràng; đối chiếu trạng thái/CI/QA hoạt động; lỗi quy trình trong
-  pilot không còn lỗi nghiêm trọng lặp lại. Thiếu một tiêu chí thì
-  cổng chưa đạt, dù các tiêu chí còn lại đã xong.
+  work order + prompt metadata đã merge (PR #115) nhưng còn pilot/
+  `not-rolled-out`, cần pilot trên assignment thật; helper/bootstrap
+  đã rollout hoặc có kế hoạch xác nhận gom rõ ràng; đối chiếu trạng
+  thái/CI/QA hoạt động; lỗi quy trình trong pilot không còn lỗi
+  nghiêm trọng lặp lại. Thiếu một tiêu chí thì cổng chưa đạt, dù các
+  tiêu chí còn lại đã xong.
 - **Residual risk của cổng:** độ trễ hai chiều chưa dưới 1 phút,
   shared GitHub identity chưa xác thực được vai và chưa có prevention
   tuyệt đối, scheduler/VM replacement có thể làm hook/cron/helper
@@ -371,6 +417,17 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   không đổi: không ngắt PR #108/Issue #109; audit điều khoản/secret
   handling trước deploy; chỉ khi Dev-Platform rảnh và Lead chốt thứ
   tự schema/PoC mới giao work order PoC riêng.
+- **Trạng thái MuseKnock hiện hành (Issue #117, snapshot 15:27 ngày
+  21/12/2026 theo STATUS #15 seq=132 và #117 comment 7905696870 lúc
+  15:04):** work order PoC đã giao Dev-Platform; Hào đã xác nhận
+  execution lúc 15:03 ngày 21/12/2026. Blocker hiện tại là Cloudflare
+  connector trong tài khoản Dev-Platform chưa connected, chờ Hào kết
+  nối Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy
+  sau execution-risk notice; chưa deploy, chưa pairing, chưa
+  secret/webhook, chưa đo. Không ghi PoC là đang chạy/đã nhân rộng;
+  Dev-Platform vẫn là worker duy nhất của PoC một worker. Trạng thái
+  này là snapshot có mốc, phải đối chiếu STATUS #15/Issue #117 mới
+  nhất trước khi hành động.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
@@ -692,13 +749,21 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   1.1.0 qua PR #105, đã merge vào `main`
   `6608c2f7802744831bd92dcfbee7e101db3dffae`.
 - Issue #107/PR #108 (Dev-Platform, helper/prompt registry/task-start)
-  đang qua Gemini Reviewer gate; Issue #109 (Dev-Presentation) ghi
-  quyết định 13:01/13:02 và phép đo thụ động scheduler vào roadmap
-  song song, không chờ PR #108 merge và không tranh `target_files`.
-  Schema work order + prompt metadata chỉ implement ở PR
-  contract/helper riêng sau khi PR #108 merge, rồi pilot assignment
-  thật trước khi bắt buộc toàn đội. Cổng hạ tầng chưa đạt: chưa đề
-  xuất Combat Feel/nhân vật mới/tính năng game mới.
+  và Issue #112/PR #115 (contract/helper/registry 1.2.0 + prompt
+  v3.1.0, schema `enforcement_status=pilot`, rollout
+  `not-rolled-out`) đã merge; merge PR #115 là `main`
+  `f530b9898fabb863240457578a0d9dd608d45aaa`. Issue #109 ghi quyết định
+  13:01/13:02 và phép đo thụ động scheduler. Issue #114 ghi nguyên tắc
+  cân bằng tải nhẹ 14:24 + chống tái phạm quyết định lâu dài và đồng
+  bộ trạng thái 1.2.0/#117 vào 3 file docs; chưa lưu bền cho tới QA
+  exact-head + merge SHA của PR #114. MuseKnock #117 đã giao
+  Dev-Platform (snapshot 15:27 ngày 21/12/2026): Hào đã xác nhận
+  execution 15:03 ngày 21/12/2026; blocker hiện tại là Cloudflare
+  connector trong Dev-Platform chưa connected, chờ Hào kết nối
+  Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy sau
+  execution-risk notice; chưa deploy/pairing/secret/webhook/đo. Cổng
+  hạ tầng chưa đạt: chưa đề xuất Combat
+  Feel/nhân vật mới/tính năng game mới.
 - Issue #98 đã ghi kết luận nghiên cứu điểm yếu P0/P1/P2 vào mục 3;
   Issue #94/PR #95 đã merge; Issue #89 đã đóng completed (daemon
   dormant/tắt); Issue #90/PR #91 đã merge (CI docs-sync).
@@ -729,11 +794,31 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
 - Docs-sync CI/script: PR body đúng một dòng `docs_sync: updated` hoặc
   `docs_sync: not_required` kèm `docs_sync_reason:` cụ thể; script đối
   chiếu mapping changed files, CI FAIL khi thiếu field/reason/tài liệu.
-- Contract máy đọc được duy nhất `docs/agents/contract.json` (1.1.0,
-  Issue #101/PR #102); AGENTS/CONTRIBUTING giải thích và chỉ về
-  contract; QA exact-head + exception expiry fail-closed; đổi
-  prompt/contract phải qua PR/QA/version/hash/changelog/rollback;
-  direct-main mới là evaluate/detection, chưa đổi ruleset thật.
+- Contract máy đọc được duy nhất `docs/agents/contract.json` (hiện
+  hành 1.2.0, Issue #112/PR #115; nền 1.1.0 ở Issue #101/PR #102);
+  AGENTS/CONTRIBUTING giải thích và chỉ về contract; QA exact-head +
+  exception expiry fail-closed; đổi prompt/contract phải qua
+  PR/QA/version/hash/changelog/rollback; direct-main mới là
+  evaluate/detection, chưa đổi ruleset thật. Helper/registry 1.2.0 +
+  prompt v3.1.0, schema `enforcement_status=pilot`, rollout
+  `not-rolled-out`, chưa bắt buộc toàn đội.
+- Cân bằng tải nhẹ (Hào đồng ý 14:24 ngày 21/12/2026, Issue #114):
+  không đổi ownership lớn/thêm vai dự phòng ngay; Dev-Platform giữ lõi
+  platform/tools/deploy/pairing/lỗi kỹ thuật và là worker duy nhất thử
+  PoC MuseKnock một worker; Lead audit/checklist/Cloudflare/điều phối
+  đo; QA đo độc lập; Dev-Presentation roadmap/runbook;
+  Dev-Gameplay/Character/Content không nhận việc hạ tầng chỉ để chia
+  tải; chỉ xét tách Platform vs Tools/Automation hoặc vai dự phòng
+  nếu Dev-Platform vẫn là nút thắt qua nhiều đợt CI/helper/wake/
+  deploy.
+- Chống tái phạm quyết định lâu dài (Issue #114): quyết định lâu dài
+  Hào đã duyệt phải có Issue docs roadmap-first đúng ownership trong
+  cùng lượt/đợt triển khai hoặc hoãn hợp lệ (Issue tracking ID + lý do
+  + mốc ngày/milestone/điều kiện đóng kiểm chứng được); quá mốc flag
+  blocking-debt; `MEMORY`/coordinator chỉ là lớp tạm; chỉ hoàn tất lưu
+  bền khi PR docs QA exact-head PASS + merge `main` kèm SHA. Manual
+  review/docs gate, không enforcement tự động; QA/worker không PASS
+  docs-sync của đợt liên quan khi thiếu Issue/PR docs hoặc hoãn hợp lệ.
 - Gemini Reviewer pilot do Lead vận hành theo `gemini_reviewer` trong
   contract: trigger rõ, 1 vòng/cổng mặc định, record + pilot metrics
   bắt buộc khi trigger, không thay QA verdict; phần chất lượng thảo
@@ -742,8 +827,10 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   21/12/2026): work order văn người ngắn + khối JSON
   `elementals-work-order` máy kiểm tra, bản rút gọn/bản đầy đủ theo
   mục 3; prompt giữ Markdown có cấu trúc + registry/contract JSON +
-  bootstrap ngắn với metadata máy kiểm tra; pilot trước, chỉ bắt buộc
-  toàn đội sau merge + pilot có bằng chứng. Không YAML/JSON hóa toàn
+  bootstrap ngắn với metadata máy kiểm tra; đã implement pilot ở
+  contract/helper/registry 1.2.0 + prompt v3.1.0 (PR #115),
+  `enforcement_status=pilot`, rollout `not-rolled-out`; chỉ bắt buộc
+  toàn đội sau pilot/rollout có bằng chứng. Không YAML/JSON hóa toàn
   bộ tài liệu, không viết lại Issue cũ.
 - Cổng hạ tầng trước game (Hào chốt 13:02 ngày 21/12/2026): hạ tầng
   chưa đạt cổng ổn định ở mục 3 thì không chủ động đề xuất/giao
@@ -804,7 +891,8 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | CLAIM/chuông trùng hoặc sót | Một CLAIM/DONE/ACCEPT cho mỗi `event_id`; đọc comment trước CLAIM; duplicate hook tắt/không cài worker; script đối chiếu duplicate theo giai đoạn 5 |
 | Helper lỗi một nửa | Helper chuông là đường mặc định; rollout helper canonical từng worker ở giai đoạn 2, không nhân daemon |
 | Tài liệu lệch trạng thái | Kế hoạch ghi roadmap trước/cùng đợt; docs-sync CI/script FAIL khi thiếu `docs_sync:`/reason/tài liệu tương ứng; QA verdict độc lập về nội dung |
-| AI quên/bỏ qua contract | Contract 1.1.0 + checker/CI agent-contract đã có (giai đoạn 1); context pack + task-start checklist + contract/prompt version/hash trong CLAIM thuộc giai đoạn 2/6 chưa chạy; script đối chiếu và merge gate fail-closed |
+| AI quên/bỏ qua contract | Contract/helper/registry 1.2.0 + prompt v3.1.0 + checker/CI agent-contract đã merge (PR #115), schema `enforcement_status=pilot`, rollout `not-rolled-out`; context pack + task-start checklist + contract/prompt version/hash trong CLAIM thuộc giai đoạn 2/6 chưa rollout toàn đội; script đối chiếu và merge gate fail-closed |
+| Quyết định lâu dài chỉ nằm trong trí nhớ AI/MEMORY | Roadmap-first/docs-sync hiện có được siết ở Issue #114: Lead tạo/cập nhật Issue docs đúng ownership trong cùng lượt/đợt triển khai hoặc hoãn hợp lệ (Issue tracking ID + lý do + mốc kiểm chứng được), quá mốc flag blocking-debt, QA/worker không PASS docs-sync đợt liên quan khi thiếu; `MEMORY`/coordinator chỉ là lớp tạm, chỉ hoàn tất khi PR docs QA exact-head PASS + merge `main` kèm SHA. Manual review/docs gate, không tuyên bố enforcement tự động/CI tự chặn |
 | Hào thành nút thắt | Lead-only, Hào không chuyển lời/test bắt buộc; chỉ quyết định hướng lớn/ngoại lệ; xác nhận trực tiếp gom một đợt khi thật cần |
 | Direct-main/bypass dưới danh tính dùng chung | Giai đoạn 1 đã encode evaluate/detection + fixture, chưa đổi ruleset/branch protection thật và không khẳng định chặn owner/shared credential; reconciliation phát hiện, fail-closed merge tiếp theo, incident + revert/fix PR (P0, Issue #98/#101) |
 | Composio single-key/single dependency | Wrapper bounded retry/backoff+jitter/circuit breaker/idempotency/durable outbox; cấm fallback native/interactive approval; Composio down thì pause fail-closed (P1, Issue #98) |

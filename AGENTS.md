@@ -26,6 +26,26 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 - **Kế hoạch ghi vào roadmap trước:** kế hoạch hợp lý/đã duyệt phải ghi vào
   `docs/ROADMAP.md` trước hoặc cùng đợt triển khai để tránh quên; không tích
   lũy kế hoạch trong ngữ cảnh AI rồi mới ghi sau.
+- **Lưu bền quyết định lâu dài (Issue #114):** phân tầng nguồn sự thật —
+  contract là SSOT schema/status/helper; `docs/ROADMAP.md` giữ quyết
+  định/lịch/cổng/rủi ro; file này giữ ownership/luật ngắn và chỉ trỏ
+  contract, không định nghĩa lại schema; `CONTRIBUTING.md` giữ checklist
+  thao tác; STATUS #15 chỉ là trạng thái hiện tại. Khi Hào duyệt kế
+  hoạch/nguyên tắc phân công/quy trình lâu dài, Lead ngay trong cùng lượt
+  hoặc đợt triển khai tạo/cập nhật Issue docs roadmap-first đúng
+  ownership, hoặc ghi hoãn hợp lệ gồm Issue tracking ID + lý do + mốc
+  ngày/milestone/điều kiện đóng kiểm chứng được (không “đợt sau/khi
+  rảnh”); quá mốc thì Lead/QA flag blocking-debt trong đợt liên quan.
+  `MEMORY`/coordinator chỉ là lớp tạm, không phải hoàn tất lưu bền; chỉ
+  báo hoàn tất khi PR docs qua QA exact-head và merge `main` kèm SHA.
+  Đây là manual review/docs gate, không enforcement tự động/CI tự chặn;
+  kiểm chứng bằng Issue docs ID/link hoặc PR docs trong cùng lượt/đợt
+  triển khai. QA/worker review phát hiện quyết định lâu dài đã duyệt
+  nhưng chưa có Issue docs/PR docs/mốc hoãn hợp lệ thì ghi
+  finding/blocking-debt và không PASS phần docs-sync của đợt liên quan
+  cho tới khi Lead tạo Issue hoặc ghi hoãn hợp lệ; không tự chuyển
+  ownership. Đây là siết roadmap-first/docs-sync hiện có, không quy
+  trình song song.
 - **Docs-sync gate (CI/script):** thay đổi lớn về quy trình/kiến trúc/kế
   hoạch chưa coi là hoàn tất nếu chưa cập nhật tài liệu tương ứng hoặc ghi
   rõ không cần. PR body bắt buộc đúng một dòng máy đọc được
@@ -43,14 +63,15 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 
 ## Contract máy đọc được (giai đoạn 1)
 
-- Hiện hành trên `main`: `contract_version` 1.1.0, `contract_hash`
-  `sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe`
-  (Issue #101, PR #102, QA PASS exact-head, merge
-  `d37e64309bf5c9b61ee7fdedebe497e908822a21`). Hash là SHA-256 trên JSON
-  chuẩn hóa (sort_keys, separators gọn, UTF-8) loại trừ chính trường
+- Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
+  `sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0`
+  (Issue #112, PR #115, QA PASS exact-head, merge
+  `f530b9898fabb863240457578a0d9dd608d45aaa`; helper/registry 1.2.0,
+  prompt v3.1.0 cả 6 vai). Hash là SHA-256 trên JSON chuẩn hóa
+  (sort_keys, separators gọn, UTF-8) loại trừ chính trường
   `contract_hash`; thuật toán, `changelog` và `rollback` nằm trong
-  contract. Rollback hiện ghi previous 1.0.0 /
-  `sha256:818abcda0a00abfbe0d574965e85e34c50ee2c9916ac366896ccd8e4a2baecfd`,
+  contract. Rollback hiện về 1.1.0 /
+  `sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe`,
   quay lại bằng PR khôi phục cặp version/hash cũ, vẫn cần QA exact-head
   và Lead merge; không sửa contract trực tiếp trên `main`. Cách chạy
   checker/bump version ở `tools/agent_contract/README.md`.
@@ -96,11 +117,13 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   Không YAML/JSON hóa toàn bộ prompt/roadmap/`AGENTS.md`/
   `CONTRIBUTING.md`/tài liệu thiết kế, không viết lại Issue cũ, không
   ép comment thảo luận thành schema.
-- Trạng thái: schema là **pilot**; contract 1.1.0 hiện hành vẫn là
-  nguồn máy đọc được duy nhất. Implement schema/prompt metadata chỉ ở
-  PR contract/helper riêng sau khi PR #108 merge, pilot assignment
-  thật có metric rồi mới xét bắt buộc toàn đội; không tuyên bố
-  helper/CI gate của schema đã chạy khi chưa implement.
+- Trạng thái: schema đã implement trong contract/helper/registry 1.2.0
+  + prompt v3.1.0 (Issue #112/PR #115 merge `main`
+  `f530b9898fabb863240457578a0d9dd608d45aaa`) với
+  `enforcement_status=pilot` và `rollout_pin.status=not-rolled-out`;
+  file merge không tự áp dụng vào worker. Pilot assignment thật có
+  metric và rollout riêng rồi mới xét bắt buộc toàn đội; CI
+  changed-files là warn-only metric, chưa hard-block.
 - Cổng hạ tầng 13:02 ngày 21/12/2026: trước khi cổng ổn định trong
   roadmap đạt và Lead báo đạt bằng bằng chứng, không chủ động đề
   xuất/giao Combat Feel, nhân vật mới hoặc tính năng game mới; chỉ
@@ -152,11 +175,28 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 - **Dev-Gameplay:** gameplay/combat/AI kịch bản/cân bằng.
 - **Dev-Presentation:** UI/HUD/menu, nút cảm ứng, VFX/camera presentation,
   camera shake ở lớp trình bày, rà soát/đồng bộ tài liệu.
-- **Dev-Platform:** CI/artifact/helper/signal/recovery. Cấu hình hiện hành
-  (21/12/2026) là hook chính 60s + cron fallback + helper chuông
-  CLAIM/DONE/BLOCKED + watchdog; daemon Dev-Platform dormant/tắt, duplicate
-  hook phía Lead tắt và không cài duplicate hook cho worker (xem
+- **Dev-Platform:** CI/artifact/helper/signal/recovery; giữ lõi
+  platform/tools/deploy/pairing/lỗi kỹ thuật và là worker duy nhất thử
+  nghiệm PoC wake MuseKnock trên một worker (Issue #117, snapshot
+  15:27 ngày 21/12/2026 theo STATUS #15 seq=132: Hào đã xác nhận
+  execution lúc 15:03 ngày 21/12/2026; blocker hiện tại là Cloudflare
+  connector trong tài khoản Dev-Platform chưa connected, chờ Hào kết
+  nối Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy
+  sau execution-risk notice; chưa deploy/pairing/secret/webhook/đo;
+  không nhân rộng/bàn giao vận hành chính thức nếu chưa qua gate đánh
+  giá và quyết định mới của Hào). Cấu hình hiện hành (21/12/2026)
+  là hook chính 60s + cron fallback + helper chuông CLAIM/DONE/BLOCKED
+  + watchdog; daemon Dev-Platform dormant/tắt, duplicate hook phía
+  Lead tắt và không cài duplicate hook cho worker (xem
   `docs/ROADMAP.md`).
+- **Cân bằng tải nhẹ (Hào đồng ý 14:24 ngày 21/12/2026, Issue #114):**
+  không đổi ownership lớn/thêm vai dự phòng ngay. Lead giữ audit/
+  checklist/Cloudflare/điều phối đo; QA đo độc lập; Dev-Presentation
+  giữ roadmap/runbook; Dev-Gameplay/Character/Content không nhận việc
+  hạ tầng chỉ để chia tải. Chỉ xét tách Platform vs Tools/Automation
+  hoặc vai dự phòng nếu Dev-Platform vẫn là nút thắt qua nhiều đợt
+  CI/helper/wake/deploy. Ownership chuyên môn được bảo toàn; Lead chỉ
+  gỡ hạ tầng/điều phối.
 - **Character/Content:** nhân vật, roster, asset, license/credit facts.
 - **QA:** kiểm thử độc lập, regression, verdict đạt/không đạt đúng exact
   head SHA; quét đối chiếu Issue/PR theo nhịp Lead chốt.

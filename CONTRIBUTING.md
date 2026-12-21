@@ -34,10 +34,14 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
   `forbidden`/`startup_steps`/`escalation`) và thứ tự triển khai ghi
   ở `docs/ROADMAP.md` mục 3. DONE/QA đối chiếu từng acceptance `id`
   khi work order có acceptance list.
-- Schema đang ở pilot: contract 1.1.0 hiện hành vẫn là nguồn máy đọc
-  được duy nhất, file này không tạo luật mâu thuẫn contract. Chỉ bắt
-  buộc toàn đội sau PR contract/helper riêng (sau PR #108 merge) và
-  pilot assignment thật có bằng chứng.
+- Schema đã implement pilot trong contract/helper/registry 1.2.0 +
+  prompt v3.1.0 (Issue #112/PR #115 merge `main`
+  `f530b9898fabb863240457578a0d9dd608d45aaa`),
+  `enforcement_status=pilot`, `rollout_pin.status=not-rolled-out`;
+  file merge không tự áp dụng vào worker, file này không tạo luật mâu
+  thuẫn contract. Chỉ bắt buộc toàn đội sau pilot assignment thật có
+  bằng chứng và rollout riêng; CI changed-files là warn-only metric,
+  chưa hard-block.
 - Cổng hạ tầng 13:02 ngày 21/12/2026: hạ tầng chưa đạt cổng ổn định
   trong roadmap thì không chủ động đề xuất/giao Combat Feel, nhân vật
   mới hoặc tính năng game mới, trừ Hào tự yêu cầu hoặc sửa lỗi nghiêm
@@ -45,13 +49,14 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
 
 ## Contract máy đọc được (giai đoạn 1)
 
-- Hiện hành trên `main`: `contract_version` 1.1.0, `contract_hash`
-  `sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe`
-  (Issue #101, PR #102 head `9123832e5e3a51c2e6ff28c8e3e18ffd2d759f3b`,
+- Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
+  `sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0`
+  (Issue #112, PR #115 head `b22ecab6dbfc35b510cbedecccaf0e090509cadb`,
   QA PASS exact-head, merge
-  `d37e64309bf5c9b61ee7fdedebe497e908822a21`). Hash, thuật toán chuẩn
-  hóa, `changelog` và `rollback` (previous 1.0.0 /
-  `sha256:818abcda0a00abfbe0d574965e85e34c50ee2c9916ac366896ccd8e4a2baecfd`,
+  `f530b9898fabb863240457578a0d9dd608d45aaa`; helper/registry 1.2.0,
+  prompt v3.1.0). Hash, thuật toán chuẩn hóa, `changelog` và
+  `rollback` (về 1.1.0 /
+  `sha256:f432769dfc54c0538ff9f26384e7e2023bd9456937f53059f94528f3865d4abe`,
   quay lại bằng PR khôi phục cặp version/hash cũ + QA exact-head + Lead
   merge) nằm trong contract; hướng dẫn chạy checker/bump version ở
   `tools/agent_contract/README.md`. Không sửa contract trực tiếp trên
@@ -171,6 +176,19 @@ Contract CI/script (Issue #90, PR #91; mapping máy đọc được ở
 - [ ] Phân vai tài liệu: STATUS #15 = hiện tại, `docs/ROADMAP.md` = kế
       hoạch, `AGENTS.md`/`CONTRIBUTING.md` = giải thích luật,
       `docs/agents/contract.json` = nguồn máy đọc được duy nhất.
+- [ ] Lưu bền quyết định lâu dài (Issue #114): khi Hào duyệt kế hoạch/
+      nguyên tắc phân công/quy trình lâu dài, Lead trong cùng lượt/đợt
+      triển khai tạo/cập nhật Issue docs roadmap-first đúng ownership
+      hoặc ghi hoãn hợp lệ (Issue tracking ID + lý do + mốc ngày/
+      milestone/điều kiện đóng kiểm chứng được); quá mốc flag
+      blocking-debt. `MEMORY`/coordinator chỉ là lớp tạm; chưa QA
+      exact-head PASS + merge `main` kèm SHA thì chưa báo hoàn tất lưu
+      bền. Manual review/docs gate, không enforcement tự động; QA/
+      worker không PASS docs-sync đợt liên quan khi thiếu Issue/PR docs
+      hoặc hoãn hợp lệ. Cân bằng tải nhẹ 14:24 ngày 21/12/2026: không
+      đổi ownership lớn/thêm vai dự phòng ngay, Dev-Gameplay/Character/
+      Content không nhận việc hạ tầng chỉ để chia tải (chi tiết
+      `docs/ROADMAP.md`/`AGENTS.md`).
 
 ## Blocked / handoff
 
