@@ -115,14 +115,17 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
   boundary. Docs/checklist only: chất lượng thảo luận và Gemini có
   thật sự được hỏi hay không cần Lead record; không tuyên bố ép tự động.
 
-## MuseKnock runbook (PoC PASS + rollout D7 + fork B1, Issue #127/#132)
+## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token, Issue #127/#132)
 
 Kết quả/giai đoạn/cổng ở `docs/ROADMAP.md` (M1-M5 PASS một worker
 Dev-Platform, Issue #117 DONE comment 7908234005, QA #121 PASS
 comment 7908285601, 5 trial #122-#126; Hào quyết định 17:12 ngày
-21/12/2026 mở MuseKnock cho toàn đội, D7; Hào chọn lúc 17:54 ngày
-21/12/2026 tạo fork B1 để deploy từng tài khoản, không dùng API
-token Cloudflare scope hẹp, Issue #132); mục này chỉ là checklist
+21/12/2026 mở MuseKnock cho toàn đội, D7; Issue #132: quyết định
+mới nhất 18:08 ngày 21/12/2026 của Hào là đường deploy chính
+Wrangler/Cloudflare API bằng API token scope hẹp
+`Workers Scripts Edit` qua secure entry từng tài khoản đích, quyết
+định fork/deploy thủ công 17:54 ngày 21/12/2026 chỉ còn là lịch sử
+đã superseded); mục này chỉ là checklist
 thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai.
 
 - [ ] Webhook chỉ là chuông: khi wake, đọc STATUS #15 + work order
@@ -153,21 +156,33 @@ thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai
       tiền. Personal/non-commercial, private API có thể đổi/dừng;
       rollback/pause bằng pause source/delete webhook, giữ hook 60
       giây/cron fallback.
-- [ ] Fork B1: deploy từ fork `haohuynh463/museknock-elementals`,
-      patch commit `f1d464452713d4ba33742dc78c2e047e4f793998` trên
-      upstream pinned `bd3e360`, test lọc vai/github 5/5 PASS, bundle
-      sha256
+- [ ] Fork B1 + API token (D6-D11): đường deploy chính là
+      Wrangler/Cloudflare API bằng API token scope hẹp
+      `Workers Scripts Edit`, nhập qua secure entry trong từng tài
+      khoản đích (Hào quyết định 18:08 ngày 21/12/2026). Quyết định
+      17:54 ngày 21/12/2026 tạo fork B1/deploy thủ công, không dùng
+      API token scope hẹp, chỉ còn là lịch sử đã superseded. Fork
+      `haohuynh463/museknock-elementals` vẫn là nguồn patch/bundle có
+      checksum: patch commit
+      `f1d464452713d4ba33742dc78c2e047e4f793998` trên upstream pinned
+      `bd3e360`, test lọc vai/github 5/5 PASS, bundle sha256
       `49eda5014d72b5b093545da5058c7befbc9760e0513d79eb2971a5640e076a87`,
       patch sha256
       `dd402d35d95aa2226f619f8c6de5827c7499c9470c536a71cec27d584529ef2f`
-      (bằng chứng Issue #129 comment 7909762704).
-      Không dùng API token Cloudflare scope hẹp cho đường deploy
-      này; không ghi
+      (bằng chứng Issue #129 comment 7909762704). Không ghi
       secret/token/setup link vào fork/GitHub/chat/memory/log.
+- [ ] Runbook token: token riêng từng tài khoản, quyền tối thiểu
+      `Workers Scripts Edit`, không Full access; không gửi/lưu token
+      qua chat/GitHub/memory/log, chỉ secure entry trong tài khoản
+      đích; hạn dùng ngắn nhất khả thi; thu hồi/xóa sau khi ready là
+      mặc định hoặc ghi rõ vòng đời/xoay vòng, thu hồi ngay khi nghi
+      lộ. `Workers Scripts Edit` không đủ quyền thì BLOCKED_SYSTEM,
+      không tự mở rộng quyền.
 - [ ] Checklist một đợt từng tài khoản (Lead `l`, Dev-Gameplay `g`,
-      Dev-Presentation `p`, Character/Content `c`, QA `q`,
-      Dev-Platform `t` redeploy nếu cần): xác nhận trực tiếp của Hào
-      trong chính tài khoản đích trước deploy/pairing; mỗi tài khoản
+      Dev-Presentation `p`, Character/Content `c`, QA `q`, redeploy
+      Dev-Platform `t` nếu cần): xác nhận execution của Hào trong
+      chính tài khoản đích trước deploy/pairing; secure entry token
+      riêng; Wrangler/API deploy bundle từ fork; mỗi tài khoản
       Worker/destination/secret riêng; Worker name theo vai,
       `ELEMENTALS_ROLE_KEY` đúng khóa vai, `CIRCUIT_BREAKER` mặc
       định; secret qua form bảo mật (`MCP_ADMIN_TOKEN`,
@@ -175,17 +190,19 @@ thao tác hiện hành, không chép lại bảng trial thành nguồn thứ hai
       tài khoản đích; `GITHUB_WEBHOOK_SECRET` riêng thêm ở Worker
       settings sau deploy); MCP connector/destination đúng vai +
       pairing trong tài khoản đó; GitHub webhook push-only/SSL on
-      với secret riêng; giữ hook 60 giây/cron fallback. Sau mỗi tài
-      khoản kiểm chứng ready/destination/test, đúng vai/sai vai,
-      duplicate, pause/rollback, breaker remaining.
-- [ ] Rollout toàn đội chưa hoàn tất; QA measurement #130 gated tới
-      đủ 6 tài khoản ready, sau đó đo production ít nhất 20
-      assignment: pickup, Lead response, duplicate, wake thừa, số
-      thẻ xác nhận Hào phải bấm. Trước bằng chứng rollout + đo,
-      không tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút
-      đã đạt hay cổng hạ tầng/game đã mở. Duplicate CLAIM phía QA
-      #121 là residual ngoài trial, xử lý bằng helper/claim gate +
-      dedupe `event_id`, không tự chuyển ownership.
+      với secret riêng; giữ hook 60 giây/cron fallback, webhook chỉ
+      là chuông, STATUS/Issue/PR là nguồn sự thật. Sau mỗi tài khoản
+      kiểm chứng ready/destination/test, đúng vai/sai vai,
+      duplicate, pause/rollback, breaker remaining; thu hồi token.
+- [ ] Rollout toàn đội chưa hoàn tất, không tuyên bố rollout xong;
+      QA measurement #130 gated tới đủ 6 tài khoản ready, sau đó đo
+      production ít nhất 20 assignment: pickup, Lead response,
+      duplicate, wake thừa, số thẻ xác nhận Hào phải bấm. Trước bằng
+      chứng rollout + đo, không tuyên bố đã rollout toàn đội, độ trễ
+      hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở. Duplicate
+      CLAIM phía QA #121 là residual ngoài trial, xử lý bằng
+      helper/claim gate + dedupe `event_id`, không tự chuyển
+      ownership.
 
 ## Branch, PR, CI, QA, merge
 
