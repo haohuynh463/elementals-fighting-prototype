@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=101
 event_id=stage1-agent-contract-platform-20261221-1028
-at=2026-12-21T10:53:04+07:00
+at=2026-12-21T10:57:51+07:00
