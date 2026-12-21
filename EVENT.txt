@@ -1,5 +1,5 @@
 role=platform
-event=needs-help
-issue=129
-event_id=museknock-platform-a6-20261221-2106
-at=2026-12-21T21:06:14+07:00
+event=claim
+issue=138
+event_id=museknock-lead-anti-echo-patch-v2-platform-20261221-2102
+at=2026-12-21T21:06:34+07:00
