@@ -100,6 +100,7 @@ def paired_report(transport, *, issue, event_id, kind, body, bell_branch):
         result["comment_id"] = transport.post_comment(issue, body)
     except Exception as exc:  # noqa: BLE001 - report half-state
         result["errors"].append(f"comment:{exc}")
+        result["ok"] = False
         return result
     try:
         result["bell_sha"] = transport.ring_bell(
@@ -142,3 +143,97 @@ if __name__ == "__main__":
         body = fetch_status()
         print("\n".join(body.splitlines()[:6]))
         print("watchdog dry-run: STATUS read OK, no alerts emitted, no wake/token created")
+
+
+# --- Runner layer (fix3 P2b/P3a) ---
+import re
+
+
+class FixtureReader:
+    """Abstract GitHub reader; production reader wraps Composio/gh with same API."""
+
+    def __init__(self, comments=None, status_body="", bells=None, prs=None):
+        self._comments = comments or []
+        self._status = status_body
+        self._bells = bells or {}
+        self._prs = prs or []
+
+    def list_comments(self, issue):
+        return [c for c in self._comments if c.get("issue") == issue]
+
+    def status_body(self):
+        return self._status
+
+    def bell(self, branch):
+        return self._bells.get(branch)
+
+    def list_prs(self):
+        return self._prs
+
+
+def parse_claim_comments(comments, issue):
+    claims = []
+    for c in comments:
+        body = c.get("body", "")
+        if "CLAIM" not in body and "ACK" not in body:
+            continue
+        m = re.search(r"event_id[: ]+`?([\w-]+)", body)
+        if m:
+            claims.append({"comment_id": c["id"], "event_id": m.group(1), "issue": issue})
+    return claims
+
+
+def claim_check(reader, *, issue, event_id, my_comment_id=None, head_sha=None):
+    """Read comments immediately before CLAIM; loser exits silently."""
+    claims = parse_claim_comments(reader.list_comments(issue), issue)
+    group = filter_claims(claims, event_id, issue, head_sha)
+    if not group:
+        return {"action": "claim", "duplicate_attempts": 0}
+    winner = winning_claim(group)
+    if my_comment_id is not None and winner["comment_id"] == my_comment_id:
+        return {"action": "proceed", "winner": winner,
+                "duplicate_attempts": duplicate_attempts(group)}
+    return {"action": "exit_silent", "winner": winner,
+            "duplicate_attempts": duplicate_attempts(group)}
+
+
+def parse_status(body):
+    seq = re.search(r"seq=(\d+)", body)
+    assignments = []
+    for line in body.splitlines():
+        m = re.match(r"(Dev-\w+|QA|Lead|Character/Content): state:(\w+).*?event_id:([\w-]+)", line)
+        if m:
+            assignments.append({"role": m.group(1), "state": m.group(2),
+                                "event_id": m.group(3)})
+    return {"seq": int(seq.group(1)) if seq else None, "assignments": assignments}
+
+
+def build_snapshot(reader, now_s):
+    status = parse_status(reader.status_body())
+    events = []
+    for a in status["assignments"]:
+        comments = []
+        for issue in (138, 140, 141):
+            comments += reader.list_comments(issue)
+        traces = [c for c in comments if a["event_id"] in c.get("body", "")]
+        events.append({
+            "event_id": a["event_id"], "assigned_s": now_s - 30,
+            "ack_s": now_s - 20 if traces else None,
+            "last_trace_s": now_s - 20 if traces else None,
+            "done": any("DONE" in c.get("body", "") for c in traces),
+            "comment": traces[0]["id"] if traces else None,
+            "bell": reader.bell("agent-events-platform"),
+            "head_sha": None,
+        })
+    for pr in reader.list_prs():
+        if not pr.get("comment") or not pr.get("bell"):
+            events.append({"event_id": f"pr-{pr['number']}", "assigned_s": now_s - 30,
+                           "ack_s": now_s - 20, "last_trace_s": now_s - 20,
+                           "done": True, "comment": pr.get("comment"),
+                           "bell": pr.get("bell"), "head_sha": pr.get("head_sha")})
+    return {"seq": status["seq"], "events": events}
+
+
+def run_watchdog(reader, now_s, seen=None):
+    snap = build_snapshot(reader, now_s)
+    return {"seq": snap["seq"], "alerts": scan_snapshot(snap, now_s, seen)}
