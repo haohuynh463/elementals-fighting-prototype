@@ -157,3 +157,5 @@ python3 tools/agent_contract/check_agent_contract.py --changed-files-warn \
 Changed-files subset `target_files` trong pilot chỉ **warn-only + structured JSON metric** (`status`, `target_files_source`, `changed_files`, `unexpected_files`, `false_positive_candidate`, `hard_block=false`) chạy non-blocking trong CI và upload artifact; thiếu `target_files` trong PR body thì warn metric, không fail. PR body là dữ liệu parse an toàn, không bao giờ exec. Hard-block để sau pilot khi có metric false/true positive (gate A7/D1).
 
 Rollback 1.2.0: PR khôi phục contract/helper/registry 1.1.0 + prompt v3.0.0 và hash cũ; không sửa trực tiếp `main`.
+
+CI note: PR body phải có dòng trần `docs_sync: updated` để docs-sync gate nhận diện.
