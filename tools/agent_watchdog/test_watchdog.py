@@ -176,3 +176,31 @@ class Fix6(unittest.TestCase):
         reader2 = FixtureReader(status_body=body, comments=[], bells={},
                                 prs=[{"number": 142, "head_sha": "abc"}])
         self.assertEqual(run_watchdog(reader2, 9999999999, set())["alerts"], [])
+
+
+class Fix7(unittest.TestCase):
+    def test_wrong_role_done_claim_ignored(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, claim_check, run_watchdog
+        body = ("updated: 2026-12-22T03:08:23+07:00\nagent-status: seq=191\n"
+                "QA: state:assigned; assigned:#141; event_id:e7\n")
+        comments = [
+            {"id": 1, "issue": 141, "created_at": "2026-12-22T03:09:00+07:00",
+             "body": "[Dev-Platform] DONE event_id:e7"},
+            {"id": 2, "issue": 141, "created_at": "2026-12-22T03:09:10+07:00",
+             "body": "[Dev-Platform] CLAIM event_id:e7 head: fc98a7f"},
+        ]
+        reader = FixtureReader(status_body=body, comments=comments, bells={})
+        out = run_watchdog(reader, 9999999999, set())
+        self.assertIn("ack_overdue", {a["kind"] for a in out["alerts"]})
+        self.assertEqual(claim_check(reader, issue=141, event_id="e7",
+                                     head_sha="fc98a7f", expected_role="QA")["action"],
+                         "claim")
+
+    def test_verified_done_no_silent(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, run_watchdog
+        body = "updated: 2026-12-22T03:08:23+07:00\nagent-status: seq=1\n"
+        reader = FixtureReader(status_body=body, comments=[], bells={},
+                               prs=[{"number": 142, "head_sha": "abc",
+                                     "comment": 123, "bell": "sha",
+                                     "verified_done": True}])
+        self.assertEqual(run_watchdog(reader, 9999999999, set())["alerts"], [])
