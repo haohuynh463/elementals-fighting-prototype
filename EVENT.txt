@@ -1,5 +1,5 @@
 role=platform
-event=done
-issue=86
-event_id=daemon-recovery-pilot-platform-r2-20261221
-at=2026-12-21T04:18:47+07:00
+event=claim
+issue=89
+event_id=lean-config-platform-disable-daemon-20261221-0851
+at=2026-12-21T08:58:10+07:00
