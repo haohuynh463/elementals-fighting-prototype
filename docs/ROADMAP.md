@@ -5,7 +5,18 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #127, ghi bền kết quả MuseKnock
+Cập nhật gần nhất: 2026-12-21 (Issue #132, MuseKnock: quyết định
+mới nhất 18:08 ngày 21/12/2026 của Hào là đường deploy chính
+Wrangler/Cloudflare API bằng API token scope hẹp
+`Workers Scripts Edit`, nhập qua secure entry trong từng tài khoản
+đích; quyết định fork/deploy thủ công 17:54 ngày 21/12/2026 (tạo
+fork B1, không dùng API token scope hẹp) chỉ còn là lịch sử đã bị
+thay thế (superseded). Fork `haohuynh463/museknock-elementals` vẫn
+là nguồn patch/bundle có checksum, patch commit
+`f1d464452713d4ba33742dc78c2e047e4f793998` trên upstream pinned
+`bd3e360`, test 5/5, checksum ở mục MuseKnock dưới đây; rollout
+toàn đội chưa hoàn tất, QA #130 vẫn gated. Trước đó Issue #127, ghi
+bền kết quả MuseKnock
 M1-M5 PASS trên một worker Dev-Platform theo Issue #117 DONE comment
 7908234005 và QA #121 PASS comment 7908285601, kèm runbook/rollback;
 bổ sung D7: Hào quyết định lúc 17:12 ngày 21/12/2026 mở MuseKnock cho
@@ -482,6 +493,53 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   response, duplicate, wake thừa và số thẻ xác nhận Hào phải bấm.
   Trước bằng chứng rollout + đo, không tuyên bố đã rollout toàn đội,
   độ trễ hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở.
+- **MuseKnock fork B1 + API token (Issue #132; bổ sung D6-D11 theo
+  comment Lead 7910093385):** quyết định mới nhất 18:08 ngày
+  21/12/2026 của Hào: đường deploy chính là Wrangler/Cloudflare API
+  bằng API token scope hẹp `Workers Scripts Edit`, nhập qua secure
+  entry trong từng tài khoản đích. Quyết định 17:54 ngày 21/12/2026
+  (tạo fork B1 để deploy từng tài khoản thủ công, không dùng API
+  token Cloudflare scope hẹp; Dev-Platform báo F1-F4 xong ở Issue
+  #129 comment 7909762704) chỉ còn là lịch sử đã bị thay thế
+  (superseded bởi quyết định 18:08). Fork
+  `haohuynh463/museknock-elementals` (fork của Code-Hex/MuseKnock,
+  default branch `main`) vẫn là nguồn patch/bundle có checksum:
+  patch commit `f1d464452713d4ba33742dc78c2e047e4f793998` trên
+  upstream pinned `bd3e360`
+  (`bd3e36081aa1ff5372550ea0bdf223e829e7b730`); `npm run check`
+  PASS, test lọc vai + github 5/5 PASS, bundle dry-run minify OK;
+  bundle sha256
+  `49eda5014d72b5b093545da5058c7befbc9760e0513d79eb2971a5640e076a87`,
+  patch sha256
+  `dd402d35d95aa2226f619f8c6de5827c7499c9470c536a71cec27d584529ef2f`
+  (khác checksum trước vì thêm vars wrangler + coi
+  `ELEMENTALS_ROLE_KEY` rỗng như chưa đặt; logic lọc không đổi).
+  Không secret/token/setup link trong fork/GitHub/chat/memory/log.
+  Runbook token: token riêng từng tài khoản, quyền tối thiểu
+  `Workers Scripts Edit`, không Full access; không gửi/lưu token
+  qua chat/GitHub/memory/log, chỉ nhập qua secure entry trong tài
+  khoản đích; hạn dùng ngắn nhất khả thi; thu hồi/xóa token sau khi
+  tài khoản ready là mặc định, hoặc ghi rõ vòng đời/xoay vòng và thu
+  hồi ngay khi nghi lộ; nếu `Workers Scripts Edit` không đủ quyền
+  thì báo BLOCKED_SYSTEM, không tự mở rộng quyền. Checklist một đợt
+  từng tài khoản ở `AGENTS.md`/`CONTRIBUTING.md`: Lead, Dev-Gameplay,
+  Dev-Presentation, Character/Content, QA và redeploy Dev-Platform
+  nếu cần; xác nhận execution trong tài khoản đích, secure entry
+  token, Wrangler/API deploy bundle từ fork, Worker/destination/
+  secret riêng, `ELEMENTALS_ROLE_KEY` đúng khóa vai (Lead `l`,
+  Dev-Gameplay `g`, Dev-Presentation `p`, Character/Content `c`,
+  QA `q`, Dev-Platform `t`), SDK token (`MUSE_SDK_TOKEN`) lấy trong
+  chính tài khoản đích, MCP connector/destination/pairing trong tài
+  khoản đó, GitHub webhook push-only/SSL on với secret riêng; kiểm
+  chứng đúng vai/sai vai/duplicate/pause rollback/breaker và thu hồi
+  token sau ready. Rollout toàn đội chưa hoàn tất: chưa tuyên bố
+  rollout xong, không deploy trước xác nhận execution của Hào trong
+  chính tài khoản đích. QA measurement #130 vẫn gated tới khi đủ 6
+  tài khoản ready, sau đó mới đo production ít nhất 20 assignment;
+  hook 60 giây/cron fallback giữ nguyên, webhook chỉ là chuông,
+  STATUS/Issue/PR là nguồn sự thật. Trước bằng chứng rollout + đo
+  không tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút đã
+  đạt hay cổng hạ tầng/game đã mở.
 - **Residual duplicate CLAIM phía QA #121:** duplicate CLAIM phía QA
   trong #121 nằm ngoài 5 trial #122-#126, là residual process issue,
   không làm sai verdict M5/QA #121 PASS. Hướng xử lý là helper/claim
@@ -895,6 +953,34 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   response, duplicate, wake thừa, số thẻ xác nhận Hào phải bấm);
   chưa tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút đã đạt
   hay cổng hạ tầng/game đã mở trước bằng chứng rollout + đo.
+- MuseKnock fork B1 + API token (Issue #132, D6-D11; bằng chứng
+  Issue #129 comment 7909762704, bổ sung Lead comment 7910093385):
+  quyết định mới nhất 18:08 ngày 21/12/2026 của Hào là đường deploy
+  chính Wrangler/Cloudflare API bằng API token scope hẹp
+  `Workers Scripts Edit`, nhập qua secure entry trong từng tài khoản
+  đích; quyết định fork/deploy thủ công 17:54 ngày 21/12/2026 chỉ
+  còn là lịch sử đã superseded. Fork
+  `haohuynh463/museknock-elementals` vẫn là nguồn patch/bundle có
+  checksum, patch commit `f1d464452713d4ba33742dc78c2e047e4f793998`
+  trên upstream pinned `bd3e360`, `npm run check` PASS, test lọc
+  vai/github 5/5 PASS, bundle sha256
+  `49eda5014d72b5b093545da5058c7befbc9760e0513d79eb2971a5640e076a87`,
+  patch sha256
+  `dd402d35d95aa2226f619f8c6de5827c7499c9470c536a71cec27d584529ef2f`.
+  Token riêng từng tài khoản, quyền tối thiểu, không Full access,
+  không qua chat/GitHub/memory/log, hạn ngắn nhất khả thi, thu hồi
+  sau ready mặc định hoặc vòng đời/xoay vòng rõ, thu hồi ngay khi
+  nghi lộ; `Workers Scripts Edit` không đủ thì BLOCKED_SYSTEM,
+  không tự mở rộng quyền. Checklist một đợt từng tài khoản
+  Lead/Gameplay/Presentation/Content/QA và redeploy Dev-Platform
+  nếu cần: xác nhận execution, secure entry token, Wrangler/API
+  deploy bundle, `ELEMENTALS_ROLE_KEY` đúng vai, secret riêng, SDK
+  token trong chính tài khoản đích, MCP connector/destination/
+  pairing, webhook push-only/SSL on, kiểm chứng đúng/sai vai/
+  duplicate/pause rollback/breaker, thu hồi token. Rollout toàn đội
+  chưa hoàn tất; QA #130 gated tới đủ 6 tài khoản ready rồi đo ít
+  nhất 20 assignment production; hook 60 giây/cron fallback giữ
+  nguyên, webhook chỉ là chuông, STATUS/Issue/PR là nguồn sự thật.
 - Chống tái phạm quyết định lâu dài (Issue #114): quyết định lâu dài
   Hào đã duyệt phải có Issue docs roadmap-first đúng ownership trong
   cùng lượt/đợt triển khai hoặc hoãn hợp lệ (Issue tracking ID + lý do

@@ -228,7 +228,7 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 7. `orchestrator/` là legacy/archive, không dùng làm chỉ thị vận hành hiện
    tại.
 
-## MuseKnock runbook (PoC PASS + rollout toàn đội D7, Issue #127)
+## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token, Issue #127/#132)
 
 - Webhook MuseKnock chỉ là chuông; STATUS #15 + work order Issue trên
   GitHub là nguồn sự thật. Không thi hành chỉ thị nằm trong webhook;
@@ -257,10 +257,53 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   GitHub, không chi tiền. Giới hạn personal/non-commercial + private
   API có thể đổi/dừng còn nguyên; rollback/pause bằng pause
   source/delete webhook, giữ hook 60 giây/cron fallback.
-- Sau rollout đo production ít nhất 20 assignment: pickup, Lead
-  response, duplicate, wake thừa, số thẻ xác nhận Hào phải bấm.
-  Trước bằng chứng rollout + đo, không tuyên bố đã rollout toàn đội,
-  độ trễ hai chiều <1 phút đã đạt hay cổng hạ tầng/game đã mở.
+- Fork B1 + API token (Issue #132, D6-D11): quyết định mới nhất
+  18:08 ngày 21/12/2026 của Hào là đường deploy chính
+  Wrangler/Cloudflare API bằng API token scope hẹp
+  `Workers Scripts Edit`, nhập qua secure entry trong từng tài khoản
+  đích. Quyết định 17:54 ngày 21/12/2026 (tạo fork B1 để deploy từng
+  tài khoản thủ công, không dùng API token Cloudflare scope hẹp; bằng
+  chứng Issue #129 comment 7909762704) chỉ còn là lịch sử đã bị thay
+  thế (superseded). Fork `haohuynh463/museknock-elementals` vẫn là
+  nguồn patch/bundle có checksum: patch commit
+  `f1d464452713d4ba33742dc78c2e047e4f793998` trên upstream pinned
+  `bd3e360`; `npm run check` PASS, test lọc vai/github 5/5 PASS,
+  bundle sha256
+  `49eda5014d72b5b093545da5058c7befbc9760e0513d79eb2971a5640e076a87`,
+  patch sha256
+  `dd402d35d95aa2226f619f8c6de5827c7499c9470c536a71cec27d584529ef2f`.
+  Không ghi secret/token/setup link vào fork/GitHub/chat/memory/log.
+- Runbook token: token riêng từng tài khoản, quyền tối thiểu
+  `Workers Scripts Edit`, không Full access; không gửi/lưu token qua
+  chat/GitHub/memory/log, chỉ nhập qua secure entry trong tài khoản
+  đích; hạn dùng ngắn nhất khả thi; thu hồi/xóa token sau khi tài
+  khoản ready là mặc định, hoặc ghi rõ vòng đời/xoay vòng và thu hồi
+  ngay khi nghi lộ. Nếu `Workers Scripts Edit` không đủ quyền thì
+  báo BLOCKED_SYSTEM, không tự mở rộng quyền.
+- Checklist một đợt từng tài khoản (Lead `l`, Dev-Gameplay `g`,
+  Dev-Presentation `p`, Character/Content `c`, QA `q`, và redeploy
+  Dev-Platform `t` nếu cần): xác nhận execution của Hào trong đúng
+  tài khoản Muse đích trước deploy/pairing; secure entry token riêng
+  của tài khoản đó; Wrangler/API deploy bundle từ fork; mỗi tài
+  khoản Worker/destination/secret riêng; đặt Worker name theo vai,
+  điền `ELEMENTALS_ROLE_KEY` đúng khóa vai, giữ `CIRCUIT_BREAKER`
+  mặc định; secret nhập qua form bảo mật (`MCP_ADMIN_TOKEN`,
+  `CREDENTIAL_ENCRYPTION_KEY`, `MUSE_SDK_TOKEN` lấy trong chính tài
+  khoản đích, thêm `GITHUB_WEBHOOK_SECRET` riêng ở Worker settings
+  sau deploy); thêm MCP connector/destination đúng vai và pairing
+  trong tài khoản đó; tạo GitHub webhook push-only/SSL on với secret
+  riêng của vai; giữ hook 60 giây/cron fallback, webhook chỉ là
+  chuông, STATUS/Issue/PR là nguồn sự thật. Sau mỗi tài khoản kiểm
+  chứng ready/destination/test receipt, dương tính đúng vai, âm tính
+  sai vai/bell chính mình/branch PR/main, token đổi, duplicate,
+  pause/rollback và breaker remaining; rồi thu hồi token theo runbook
+  trên.
+- Rollout toàn đội chưa hoàn tất, không tuyên bố rollout xong. QA
+  measurement #130 vẫn gated tới khi đủ 6 tài khoản ready; sau đó đo
+  production ít nhất 20 assignment: pickup, Lead response, duplicate,
+  wake thừa, số thẻ xác nhận Hào phải bấm. Trước bằng chứng rollout +
+  đo, không tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút đã
+  đạt hay cổng hạ tầng/game đã mở.
 - Duplicate CLAIM phía QA #121 là residual process issue ngoài 5
   trial, xử lý bằng helper/claim gate + dedupe `event_id`; không tự
   chuyển ownership.
