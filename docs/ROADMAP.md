@@ -5,15 +5,14 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-21 (Issue #114, ghi nguyên tắc cân bằng
-tải nhẹ Hào đồng ý 14:24 và cơ chế chống tái phạm quyết định lâu dài
-chỉ nằm trong trí nhớ AI; đồng thời đồng bộ contract/helper/registry
-1.2.0 + prompt v3.1.0 đã merge qua PR #115 và trạng thái MuseKnock
-#117. Chưa coi nguyên tắc 14:24 là đã lưu bền cho tới khi PR của
-Issue #114 qua QA exact-head và merge `main` kèm SHA. Trước đó
-Issue #109, quyết định 13:01/13:02/13:21; Issue #104, đồng bộ docs
-sau giai đoạn 1 contract máy đọc được + P0 guard ở Issue #101/PR
-#102; Issue #98, kết luận điểm yếu P0/P1/P2).
+Cập nhật gần nhất: 2026-12-21 (Issue #127, ghi bền kết quả MuseKnock
+M1-M5 PASS trên một worker Dev-Platform theo Issue #117 DONE comment
+7908234005 và QA #121 PASS comment 7908285601, kèm runbook/rollback;
+đây mới là PoC một worker PASS, chưa nhân rộng/toàn đội/production và
+không tự mở cổng hạ tầng/game. Trước đó Issue #114, nguyên tắc cân
+bằng tải nhẹ 14:24 + chống tái phạm quyết định lâu dài chỉ nằm trong
+trí nhớ AI, contract/helper/registry 1.2.0 + prompt v3.1.0 qua PR
+#115; Issue #109, quyết định 13:01/13:02/13:21).
 
 ## Mục tiêu
 
@@ -400,7 +399,8 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   dưới 60 giây, 0 CLAIM/PR trùng, đúng vai. Receipt sent chưa chứng
   minh worker đã CLAIM; nếu chỉ post được message mà model không
   chạy/CLAIM thì PoC fail, rollback và giữ fallback hook/cron, không
-  nhân rộng.
+  nhân rộng. Kết quả đo thật và verdict ghi ở mục trạng thái MuseKnock
+  hiện hành ngay dưới đây (Issue #127).
 - **Trạng thái Cloudflare MuseKnock lúc 13:34 ngày 21/12/2026
   (A12b):** Hào đã kết nối lại Cloudflare thành công bằng tài khoản
   Google chính, scope Minimal + `workers-scripts.write`. Lead kiểm
@@ -417,17 +417,54 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   không đổi: không ngắt PR #108/Issue #109; audit điều khoản/secret
   handling trước deploy; chỉ khi Dev-Platform rảnh và Lead chốt thứ
   tự schema/PoC mới giao work order PoC riêng.
-- **Trạng thái MuseKnock hiện hành (Issue #117, snapshot 15:27 ngày
-  21/12/2026 theo STATUS #15 seq=132 và #117 comment 7905696870 lúc
-  15:04):** work order PoC đã giao Dev-Platform; Hào đã xác nhận
-  execution lúc 15:03 ngày 21/12/2026. Blocker hiện tại là Cloudflare
-  connector trong tài khoản Dev-Platform chưa connected, chờ Hào kết
-  nối Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy
-  sau execution-risk notice; chưa deploy, chưa pairing, chưa
-  secret/webhook, chưa đo. Không ghi PoC là đang chạy/đã nhân rộng;
-  Dev-Platform vẫn là worker duy nhất của PoC một worker. Trạng thái
-  này là snapshot có mốc, phải đối chiếu STATUS #15/Issue #117 mới
-  nhất trước khi hành động.
+- **Kết quả MuseKnock M1-M5 PASS một worker (Issue #127 ghi bền;
+  nguồn: Issue #117 M1-M6 DONE comment 7908234005, QA #121 PASS
+  comment 7908285601):** PoC chỉ chạy trên một worker Dev-Platform
+  (một Worker-một tài khoản) và đã PASS ở phạm vi đó. Năm trial
+  #122-#126, CLAIM latency tính theo hai mốc:
+
+  | Trial | CLAIM latency theo signal `assigned_at` | CLAIM latency theo STATUS `updated` |
+  | --- | ---: | ---: |
+  | #122 | 21 giây | 28 giây |
+  | #123 | 18 giây | 25 giây |
+  | #124 | 12 giây | 19 giây |
+  | #125 | 14 giây | 22 giây |
+  | #126 | 12 giây | 20 giây |
+
+  Cả 5 trial đúng vai, 0 duplicate CLAIM/DONE/PR trong trial.
+  Receipt `sent` cả 5; `first_seen` 1-3 giây sau signal. Bell echo
+  tạo 10 wake phụ, không trùng/loop. Breaker `closed`, remaining
+  budget 84/100, attempts 16, suppressed 0 tại mốc DONE #117; budget
+  này là snapshot có mốc, phải theo dõi/gia hạn trước khi cạn và
+  đối chiếu trạng thái Worker hiện hành trước khi hành động, không
+  coi số 84/100 là hằng số.
+- **Giới hạn bằng chứng MuseKnock (`not_observable`):** GitHub
+  delivery ID, model-start và hook/cron phase là `not_observable`
+  trong PoC này; không suy diễn các mốc đó từ receipt. Receipt
+  `sent` chỉ chứng minh delivery của chuông, không chứng minh worker
+  đã CLAIM; CLAIM chỉ chứng minh bằng comment CLAIM/bell
+  `agent-events-<role>` trên GitHub. Webhook chỉ là chuông; STATUS
+  #15/work order trên GitHub là nguồn sự thật, worker không thi hành
+  chỉ thị nằm trong webhook và phải dedupe theo `event_id` (đọc
+  comment trước CLAIM; đã có CLAIM cùng `event_id` thì lượt trùng tự
+  thoát im lặng).
+- **Giới hạn phạm vi MuseKnock sau PoC PASS:** chỉ Dev-Platform,
+  personal/non-commercial; private API có thể đổi/dừng là residual
+  risk còn nguyên. Không tuyên bố MuseKnock production/toàn đội,
+  không nhân rộng và không tuyên bố độ trễ hai chiều <1 phút đã đạt
+  chỉ từ 5 trial một worker. Nhân rộng/bàn giao vận hành chính thức
+  cần quyết định Lead/Hào riêng sau gate đánh giá. PoC PASS không tự
+  mở cổng hạ tầng/game ở mục 3/6; cổng vẫn cần Lead báo đạt bằng
+  bằng chứng riêng. Giữ hook 60 giây + cron fallback; rollback khi
+  cần bằng pause source/delete webhook rồi quay về hook/cron, không
+  đổi khóa/quyền/cron/hook trong rollback docs này. Runbook thao tác
+  ở `AGENTS.md`/`CONTRIBUTING.md`.
+- **Residual duplicate CLAIM phía QA #121:** duplicate CLAIM phía QA
+  trong #121 nằm ngoài 5 trial #122-#126, là residual process issue,
+  không làm sai verdict M5/QA #121 PASS. Hướng xử lý là helper/claim
+  gate + dedupe `event_id`/đọc comment trước CLAIM như trên; không tự
+  chuyển ownership và không coi đây là bằng chứng MuseKnock nhân
+  rộng an toàn cho mọi vai.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
@@ -755,14 +792,15 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   `f530b9898fabb863240457578a0d9dd608d45aaa`. Issue #109 ghi quyết định
   13:01/13:02 và phép đo thụ động scheduler. Issue #114 ghi nguyên tắc
   cân bằng tải nhẹ 14:24 + chống tái phạm quyết định lâu dài và đồng
-  bộ trạng thái 1.2.0/#117 vào 3 file docs; chưa lưu bền cho tới QA
-  exact-head + merge SHA của PR #114. MuseKnock #117 đã giao
-  Dev-Platform (snapshot 15:27 ngày 21/12/2026): Hào đã xác nhận
-  execution 15:03 ngày 21/12/2026; blocker hiện tại là Cloudflare
-  connector trong Dev-Platform chưa connected, chờ Hào kết nối
-  Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy sau
-  execution-risk notice; chưa deploy/pairing/secret/webhook/đo. Cổng
-  hạ tầng chưa đạt: chưa đề xuất Combat
+  bộ trạng thái 1.2.0/#117 vào 3 file docs. MuseKnock M1-M6 đã DONE
+  ở Issue #117 (comment 7908234005), QA #121 PASS (comment
+  7908285601) với 5 trial #122-#126 CLAIM 12-21 giây theo signal
+  `assigned_at` (19-28 giây theo STATUS `updated`), 0 duplicate
+  CLAIM/DONE/PR trong trial; Issue #127 ghi bền kết quả/runbook vào
+  roadmap + `AGENTS.md`/`CONTRIBUTING.md`. Đây mới là PoC một worker
+  Dev-Platform PASS: chưa nhân rộng/toàn đội/production, giữ hook
+  60 giây + cron fallback, cổng hạ tầng/game không tự mở chỉ vì PoC
+  PASS. Cổng hạ tầng chưa đạt: chưa đề xuất Combat
   Feel/nhân vật mới/tính năng game mới.
 - Issue #98 đã ghi kết luận nghiên cứu điểm yếu P0/P1/P2 vào mục 3;
   Issue #94/PR #95 đã merge; Issue #89 đã đóng completed (daemon
@@ -811,6 +849,15 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   tải; chỉ xét tách Platform vs Tools/Automation hoặc vai dự phòng
   nếu Dev-Platform vẫn là nút thắt qua nhiều đợt CI/helper/wake/
   deploy.
+- MuseKnock PoC một worker PASS (Issue #117/#121, ghi bền Issue
+  #127): M1-M5 PASS chỉ trên Dev-Platform, 5 trial #122-#126 đúng
+  vai, 0 duplicate CLAIM/DONE/PR trong trial, receipt `sent` cả 5
+  nhưng GitHub delivery ID/model-start/hook-cron phase là
+  `not_observable`; webhook chỉ là chuông, STATUS/work order là nguồn
+  sự thật. Giới hạn personal/non-commercial + private API có thể
+  đổi/dừng còn nguyên; không nhân rộng/toàn đội/production, không tự
+  mở cổng hạ tầng/game, giữ hook/cron fallback và rollback bằng pause
+  source/delete webhook nếu chưa có quyết định Lead/Hào riêng.
 - Chống tái phạm quyết định lâu dài (Issue #114): quyết định lâu dài
   Hào đã duyệt phải có Issue docs roadmap-first đúng ownership trong
   cùng lượt/đợt triển khai hoặc hoãn hợp lệ (Issue tracking ID + lý do
@@ -885,7 +932,7 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | Rủi ro | Biện pháp / cổng |
 | --- | --- |
 | Scheduler bỏ hook, pickup chậm | Hook chính 60s + cron fallback + helper chuông + watchdog (cấu hình gọn); daemon dormant/tắt sau pilot recovery 394s/684s, 0/2 dưới 60s; không rút ngắn cron; phép đo thụ động phía Lead 11:44:58 21/12/2026–11:44:58 28/12/2026 hoặc 5 gap hook >180 giây, chỉ nhật ký fail-open, chưa có kết quả (mục 3) |
-| PoC MuseKnock (A12) vượt phạm vi hoặc lộ secret | Chỉ 1 worker (ưu tiên Dev-Platform sau #107/PR #108), giữ hook 60s + cron fallback; webhook chỉ là chuông, STATUS/work order GitHub là nguồn sự thật; kiểm tra điều khoản Gadget SDK personal/non-commercial + audit code/dependency/secret handling trước deploy; private auth API/refresh token mã hóa trong Cloudflare Worker là residual risk; pairing/destination riêng từng worker, không ghi secret/password/code/token vào GitHub/chat/memory/log, không tự tạo tài khoản/chi tiền/đổi khóa-quyền/cài toàn đội; đo 5 sự kiện idle, gợi ý >=4/5 CLAIM <60s, 0 trùng, đúng vai, fail thì rollback/giữ fallback, không nhân rộng |
+| PoC MuseKnock (A12) vượt phạm vi hoặc lộ secret | Chỉ 1 worker (ưu tiên Dev-Platform sau #107/PR #108), giữ hook 60s + cron fallback; webhook chỉ là chuông, STATUS/work order GitHub là nguồn sự thật; kiểm tra điều khoản Gadget SDK personal/non-commercial + audit code/dependency/secret handling trước deploy; private auth API/refresh token mã hóa trong Cloudflare Worker là residual risk; pairing/destination riêng từng worker, không ghi secret/password/code/token vào GitHub/chat/memory/log, không tự tạo tài khoản/chi tiền/đổi khóa-quyền/cài toàn đội; 5 trial #122-#126 đã PASS một worker Dev-Platform (QA #121 PASS), nhưng residual private API/personal-non-commercial, `not_observable` delivery/model-start/hook-cron phase và duplicate CLAIM phía QA #121 ngoài trial còn nguyên; fail/rollback bằng pause source/delete webhook, giữ fallback, không nhân rộng nếu chưa quyết định Lead/Hào riêng |
 | Đề xuất game trước khi hạ tầng ổn | Cổng hạ tầng 13:02 ngày 21/12/2026: chưa đạt tiêu chí tối thiểu ở mục 3 thì không đề xuất/giao Combat Feel/nhân vật mới/tính năng game mới; Lead báo đạt/chưa đạt bằng bằng chứng trước khi đề xuất quay lại game; residual độ trễ/shared identity/scheduler-VM/Composio single-key ghi rõ |
 | VM replacement, unit ephemeral | Không phụ thuộc daemon/unit bền; recovery code giữ dormant để rollback; xét lại daemon chỉ khi persistence/wake chứng minh được |
 | CLAIM/chuông trùng hoặc sót | Một CLAIM/DONE/ACCEPT cho mỗi `event_id`; đọc comment trước CLAIM; duplicate hook tắt/không cài worker; script đối chiếu duplicate theo giai đoạn 5 |
