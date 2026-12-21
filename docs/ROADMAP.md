@@ -417,11 +417,17 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   không đổi: không ngắt PR #108/Issue #109; audit điều khoản/secret
   handling trước deploy; chỉ khi Dev-Platform rảnh và Lead chốt thứ
   tự schema/PoC mới giao work order PoC riêng.
-- **Trạng thái MuseKnock hiện hành (Issue #117):** work order PoC đã
-  giao Dev-Platform và đang `BLOCKED_SYSTEM` chờ Hào execution/
-  checklist; chưa deploy, chưa pairing, chưa đo. Không ghi PoC là
-  đang chạy/đã nhân rộng; Dev-Platform vẫn là worker duy nhất của
-  PoC một worker.
+- **Trạng thái MuseKnock hiện hành (Issue #117, snapshot 15:27 ngày
+  21/12/2026 theo STATUS #15 seq=132 và #117 comment 7905696870 lúc
+  15:04):** work order PoC đã giao Dev-Platform; Hào đã xác nhận
+  execution lúc 15:03 ngày 21/12/2026. Blocker hiện tại là Cloudflare
+  connector trong tài khoản Dev-Platform chưa connected, chờ Hào kết
+  nối Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy
+  sau execution-risk notice; chưa deploy, chưa pairing, chưa
+  secret/webhook, chưa đo. Không ghi PoC là đang chạy/đã nhân rộng;
+  Dev-Platform vẫn là worker duy nhất của PoC một worker. Trạng thái
+  này là snapshot có mốc, phải đối chiếu STATUS #15/Issue #117 mới
+  nhất trước khi hành động.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
@@ -751,8 +757,12 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
   cân bằng tải nhẹ 14:24 + chống tái phạm quyết định lâu dài và đồng
   bộ trạng thái 1.2.0/#117 vào 3 file docs; chưa lưu bền cho tới QA
   exact-head + merge SHA của PR #114. MuseKnock #117 đã giao
-  Dev-Platform, đang `BLOCKED_SYSTEM` chờ Hào execution/checklist,
-  chưa deploy/pairing/đo. Cổng hạ tầng chưa đạt: chưa đề xuất Combat
+  Dev-Platform (snapshot 15:27 ngày 21/12/2026): Hào đã xác nhận
+  execution 15:03 ngày 21/12/2026; blocker hiện tại là Cloudflare
+  connector trong Dev-Platform chưa connected, chờ Hào kết nối
+  Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy sau
+  execution-risk notice; chưa deploy/pairing/secret/webhook/đo. Cổng
+  hạ tầng chưa đạt: chưa đề xuất Combat
   Feel/nhân vật mới/tính năng game mới.
 - Issue #98 đã ghi kết luận nghiên cứu điểm yếu P0/P1/P2 vào mục 3;
   Issue #94/PR #95 đã merge; Issue #89 đã đóng completed (daemon

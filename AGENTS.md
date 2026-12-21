@@ -177,10 +177,14 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   camera shake ở lớp trình bày, rà soát/đồng bộ tài liệu.
 - **Dev-Platform:** CI/artifact/helper/signal/recovery; giữ lõi
   platform/tools/deploy/pairing/lỗi kỹ thuật và là worker duy nhất thử
-  nghiệm PoC wake MuseKnock trên một worker (Issue #117 đang
-  `BLOCKED_SYSTEM` chờ Hào execution/checklist, chưa deploy/pairing/
-  đo; không nhân rộng/bàn giao vận hành chính thức nếu chưa qua gate
-  đánh giá và quyết định mới của Hào). Cấu hình hiện hành (21/12/2026)
+  nghiệm PoC wake MuseKnock trên một worker (Issue #117, snapshot
+  15:27 ngày 21/12/2026 theo STATUS #15 seq=132: Hào đã xác nhận
+  execution lúc 15:03 ngày 21/12/2026; blocker hiện tại là Cloudflare
+  connector trong tài khoản Dev-Platform chưa connected, chờ Hào kết
+  nối Cloudflare trong Dev-Platform và xác nhận tiếp tục build/deploy
+  sau execution-risk notice; chưa deploy/pairing/secret/webhook/đo;
+  không nhân rộng/bàn giao vận hành chính thức nếu chưa qua gate đánh
+  giá và quyết định mới của Hào). Cấu hình hiện hành (21/12/2026)
   là hook chính 60s + cron fallback + helper chuông CLAIM/DONE/BLOCKED
   + watchdog; daemon Dev-Platform dormant/tắt, duplicate hook phía
   Lead tắt và không cài duplicate hook cho worker (xem
