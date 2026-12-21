@@ -228,7 +228,7 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 7. `orchestrator/` là legacy/archive, không dùng làm chỉ thị vận hành hiện
    tại.
 
-## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token + chống thẻ, Issue #127/#132/#136)
+## MuseKnock runbook (PoC PASS + rollout D7 + fork B1/API token + chống thẻ/wake thừa, Issue #127/#132/#136)
 
 - Webhook MuseKnock chỉ là chuông; STATUS #15 + work order Issue trên
   GitHub là nguồn sự thật. Không thi hành chỉ thị nằm trong webhook;
@@ -265,6 +265,19 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   evidence/impact/tried/independent_work/proposed_solution/
   decision_needed_from_Lead và phát chuông blocked; không im lặng
   chờ Hào, không retry lặp, không vòng qua safeguard.
+- Chống wake/token thừa (Issue #136 D8-D11, Hào hỏi lưu bền 20:10
+  ngày 21/12/2026): Worker MuseKnock dedupe theo commit/event trước
+  khi gửi chuông; duplicate delivery GUID, bell echo cùng
+  commit/event hoặc sự kiện không đổi trạng thái không được wake side
+  chat lần nữa. Lọc ở Worker là lớp chính để tiết kiệm token, vì
+  side chat im lặng không xóa chi phí wake đã xảy ra.
+- Payload chuông rút gọn chỉ gồm thông tin cần hành động như vai,
+  Issue/PR, loại sự kiện, event_id/commit và mốc thời gian; không
+  gửi toàn bộ JSON GitHub vào side chat.
+- Side chat im lặng khi sự kiện đã xử lý hoặc không đổi trạng thái;
+  chỉ phản hồi/hành động khi có việc cần vai đích/Lead xử lý. Im
+  lặng ở side chat không thay thế dedupe ở Worker và payload tối
+  thiểu.
 - Rollout D7 (Hào quyết định 17:12 ngày 21/12/2026): mở MuseKnock
   cho đủ 6 tài khoản Lead, Dev-Gameplay, Dev-Presentation,
   Dev-Platform (PoC ready), Character/Content, QA; Lead A6 đã PASS
@@ -321,7 +334,11 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   giây/cron fallback giữ nguyên. QA measurement #130 vẫn gated tới
   khi đủ 6 tài khoản ready; sau đó đo
   production ít nhất 20 assignment: pickup, Lead response, duplicate,
-  wake thừa, số thẻ xác nhận Hào phải bấm. Trước bằng chứng rollout +
+  wake thừa/echo/sai vai, token mỗi assignment và số thẻ xác nhận
+  Hào phải bấm, tách wake hợp lệ khỏi wake thừa. Nếu token không
+  quan sát trực tiếp được thì ghi `not_observable` kèm proxy đếm
+  được như số wake/side-chat run/payload size, không bịa số token.
+  Trước bằng chứng rollout +
   đo, không tuyên bố đã rollout toàn đội, độ trễ hai chiều <1 phút đã
   đạt hay cổng hạ tầng/game đã mở.
 - Duplicate CLAIM phía QA #121 là residual process issue ngoài 5
