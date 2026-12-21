@@ -37,3 +37,42 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Integration(unittest.TestCase):
+    def test_filter_by_event_issue_head(self):
+        from tools.agent_watchdog.watchdog import claim_outcome, distinguishing_token
+        claims = [
+            {"comment_id": 1, "event_id": "other", "issue": 141},
+            {"comment_id": 2, "event_id": "e", "issue": 999},
+            {"comment_id": 5, "event_id": "e", "issue": 141, "head_sha": "abc"},
+            {"comment_id": 7, "event_id": "e", "issue": 141, "head_sha": "abc"},
+        ]
+        out = claim_outcome(claims, "e", 141, 5, head_sha="abc")
+        self.assertTrue(out["i_win"])
+        self.assertEqual(out["duplicate_attempts"], 1)
+        self.assertNotEqual(distinguishing_token(138, 2), distinguishing_token(138, 3))
+
+    def test_paired_report_partial_failure_visible(self):
+        from tools.agent_watchdog.watchdog import paired_report
+
+        class T:
+            def post_comment(self, issue, body):
+                return 42
+
+            def ring_bell(self, branch, content):
+                raise RuntimeError("bell down")
+
+        r = paired_report(T(), issue=141, event_id="e", kind="done",
+                          body="x", bell_branch="agent-events-platform")
+        self.assertEqual(r["comment_id"], 42)
+        self.assertIsNone(r["bell_sha"])
+        self.assertTrue(r["errors"])
+
+    def test_scan_missing_bell_comment(self):
+        from tools.agent_watchdog.watchdog import scan_snapshot
+        snap = {"events": [{"event_id": "e", "assigned_s": 0, "ack_s": 5,
+                            "last_trace_s": 5, "done": True, "bell": None,
+                            "comment": 1, "head_sha": "abc"}]}
+        kinds = {a["kind"] for a in scan_snapshot(snap, 10, set())}
+        self.assertIn("missing_bell", kinds)
