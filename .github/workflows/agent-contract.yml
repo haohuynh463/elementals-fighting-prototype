@@ -1,0 +1,37 @@
+name: Agent Contract
+
+# Stage 1 (Issue #101): validate docs/agents/contract.json, the single
+# machine-readable source for roles/ownership, thresholds, templates,
+# docs-sync mapping, QA exact-head, exception expiry, supply-chain and
+# direct-main detection criteria. Also runs the docs-sync suite, which
+# proves its mapping is read from the contract (no drift vs fallback).
+# pull_request and push to main; minimal permissions, no secret.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate agent contract
+        run: python3 tools/agent_contract/check_agent_contract.py --repo-root .
+
+      - name: Run agent-contract unit tests
+        run: python3 -m unittest discover -s tools/agent_contract -p 'test_*.py' -v
+
+      - name: Run docs-sync unit tests (contract mapping source)
+        run: python3 -m unittest discover -s tools/docs_sync -p 'test_*.py' -v

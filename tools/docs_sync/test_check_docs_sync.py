@@ -199,5 +199,88 @@ class CliTest(unittest.TestCase):
         self.assertIn("docs/BALANCE.md", proc.stdout)
 
 
+
+
+class ContractMappingSourceTest(unittest.TestCase):
+    """Stage 1 (Issue #101): mapping comes from docs/agents/contract.json."""
+
+    REPO_ROOT = os.path.normpath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    )
+    CONTRACT = os.path.join(REPO_ROOT, "docs", "agents", "contract.json")
+
+    def test_contract_mapping_matches_fallback_no_drift(self):
+        import json
+        with open(self.CONTRACT, encoding="utf-8") as fh:
+            contract = json.load(fh)
+        config = gate.config_from_contract(contract)
+        self.assertEqual(config["rules"], gate.RULES)
+        self.assertEqual(config["doc_patterns"], gate.DOC_PATTERNS)
+        self.assertEqual(config["min_reason_chars"], gate.MIN_REASON_CHARS)
+        self.assertEqual(config["min_reason_words"], gate.MIN_REASON_WORDS)
+
+    def test_evaluate_reports_contract_as_mapping_source(self):
+        result = gate.evaluate(["scripts/main.gd", "README.md"], UPDATED)
+        self.assertTrue(result.ok, msg=result.errors)
+        self.assertTrue(
+            result.mapping_source.startswith("contract:"),
+            msg=result.mapping_source,
+        )
+
+    def test_custom_contract_mapping_is_used(self):
+        # A contract whose gameplay group requires ROSTER.md instead of
+        # README.md proves evaluate() reads the contract, not the table.
+        import json
+        with open(self.CONTRACT, encoding="utf-8") as fh:
+            contract = json.load(fh)
+        for rule in contract["docs_sync"]["rules"]:
+            if rule["name"] == "gameplay":
+                rule["doc_requirements"] = [["ROSTER.md"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "contract.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(contract, fh)
+            fail = gate.evaluate(
+                ["scripts/main.gd", "README.md"], UPDATED,
+                contract_path=path,
+            )
+            ok = gate.evaluate(
+                ["scripts/main.gd", "ROSTER.md"], UPDATED,
+                contract_path=path,
+            )
+        self.assertFalse(fail.ok)
+        self.assertTrue(any("ROSTER.md" in e for e in fail.errors),
+                        msg=fail.errors)
+        self.assertTrue(ok.ok, msg=ok.errors)
+
+    def test_malformed_contract_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "contract.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            result = gate.evaluate(
+                ["README.md"], UPDATED, contract_path=path)
+        self.assertFalse(result.ok)
+        self.assertTrue(
+            any("failing closed" in e for e in result.errors),
+            msg=result.errors,
+        )
+
+    def test_missing_explicit_contract_fails_closed(self):
+        result = gate.evaluate(
+            ["README.md"], UPDATED,
+            contract_path="/nonexistent/contract.json",
+        )
+        self.assertFalse(result.ok)
+
+    def test_no_contract_fallback_still_passes_old_cases(self):
+        result = gate.evaluate(
+            ["scripts/main.gd"], UPDATED, use_contract=False)
+        self.assertFalse(result.ok)
+        result = gate.evaluate(
+            ["scripts/main.gd", "README.md"], UPDATED, use_contract=False)
+        self.assertTrue(result.ok, msg=result.errors)
+        self.assertIn("fallback", result.mapping_source)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
