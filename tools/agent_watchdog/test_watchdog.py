@@ -204,3 +204,81 @@ class Fix7(unittest.TestCase):
                                      "comment": 123, "bell": "sha",
                                      "verified_done": True}])
         self.assertEqual(run_watchdog(reader, 9999999999, set())["alerts"], [])
+
+
+class Fix8(unittest.TestCase):
+    def _qa_reader(self, bell_text):
+        from tools.agent_watchdog.watchdog import FixtureReader
+        body = ("updated: 2026-12-22T03:26:39+07:00\nagent-status: seq=193\n"
+                "QA: state:assigned; assigned:#141; event_id:e8\n")
+        comments = [
+            {"id": 7925627450, "issue": 141, "created_at": "2026-12-22T03:30:10+07:00",
+             "body": "[QA] CLAIM event_id: e8"},
+            {"id": 7925745482, "issue": 141, "created_at": "2026-12-22T03:34:33+07:00",
+             "body": "[QA] FAIL event_id: e8"},
+        ]
+        return FixtureReader(status_body=body, comments=comments,
+                             bells={"agent-events-qa": bell_text})
+
+    def test_qa_verdict_bell_real_shape(self):
+        from tools.agent_watchdog.watchdog import run_watchdog
+        bell = ("role=qa\nevent=verdict\nissue=141\npr=142\nevent_id=e8\n"
+                "comment=7925745482\nhead_sha=46acd18\nverdict=FAIL\n"
+                "at=2026-12-22T03:34:33+07:00\n")
+        self.assertEqual(run_watchdog(self._qa_reader(bell), 9999999999, set())["alerts"], [])
+
+    def test_platform_done_bell_real_shape(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, run_watchdog
+        body = ("updated: 2026-12-22T03:18:00+07:00\nagent-status: seq=192\n"
+                "Dev-Platform: state:assigned; assigned:#141; event_id:e8p\n")
+        comments = [{"id": 20, "issue": 141, "created_at": "2026-12-22T03:21:05+07:00",
+                     "body": "[Dev-Platform] DONE event_id:e8p"}]
+        bell = "role=platform\nevent=done\nissue=141\nevent_id=e8p\nat=2026-12-22T03:21:02+07:00\n"
+        reader = FixtureReader(status_body=body, comments=comments,
+                               bells={"agent-events-platform": bell})
+        self.assertEqual(run_watchdog(reader, 9999999999, set())["alerts"], [])
+
+    def test_bell_wrong_event_or_comment_still_missing(self):
+        from tools.agent_watchdog.watchdog import run_watchdog
+        for bell in (
+            "role=qa\nevent=verdict\nissue=141\nevent_id=other\ncomment=7925745482\n",
+            "role=qa\nevent=verdict\nissue=141\nevent_id=e8\ncomment=999\n",
+            "role=qa\nevent=claim\nissue=141\nevent_id=e8\ncomment=7925745482\n",
+        ):
+            alerts = run_watchdog(self._qa_reader(bell), 9999999999, set())["alerts"]
+            missing = [a for a in alerts if a["kind"] == "missing_bell"]
+            self.assertEqual(len(missing), 1, bell)
+            self.assertEqual(missing[0]["trace_comment_ids"],
+                             [7925627450, 7925745482])
+
+    def test_missing_alerts_carry_trace_source(self):
+        from tools.agent_watchdog.watchdog import FixtureReader, run_watchdog, scan_snapshot
+        body = "updated: 2026-12-22T03:26:39+07:00\nagent-status: seq=1\n"
+        # PR verified_done, thiếu bell còn comment id
+        reader = FixtureReader(status_body=body, comments=[], bells={},
+                               prs=[{"number": 142, "head_sha": "abc",
+                                     "comment": 123, "bell": None,
+                                     "verified_done": True}])
+        alerts = run_watchdog(reader, 9999999999, set())["alerts"]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["kind"], "missing_bell")
+        self.assertEqual(alerts[0]["trace_comment_ids"], [123])
+        self.assertEqual(alerts[0]["comment"], 123)
+        # PR verified_done, thiếu comment còn bell sha
+        reader2 = FixtureReader(status_body=body, comments=[], bells={},
+                                prs=[{"number": 142, "head_sha": "abc",
+                                      "comment": None, "bell": "bellsha",
+                                      "verified_done": True}])
+        alerts2 = run_watchdog(reader2, 9999999999, set())["alerts"]
+        self.assertEqual(len(alerts2), 1)
+        self.assertEqual(alerts2[0]["kind"], "missing_comment")
+        self.assertEqual(alerts2[0]["bell"], "bellsha")
+        self.assertEqual(alerts2[0]["trace_comment_ids"], [])
+        # Assignment done thiếu bell còn trace
+        snap = {"events": [{"event_id": "e", "assigned_s": 0, "ack_s": 5,
+                            "last_trace_s": 5, "done": True, "bell": None,
+                            "comment": 20, "head_sha": None,
+                            "trace_comment_ids": [20]}]}
+        alerts3 = scan_snapshot(snap, 10, set())
+        self.assertEqual(alerts3[0]["kind"], "missing_bell")
+        self.assertEqual(alerts3[0]["trace_comment_ids"], [20])
