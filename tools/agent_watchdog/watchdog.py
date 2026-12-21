@@ -126,13 +126,19 @@ def scan_snapshot(snapshot, now_s, seen=None):
     alerts = watchdog_alerts(snapshot.get("events", []), now_s, seen)
     seen = seen if seen is not None else set()
     for e in snapshot.get("events", []):
+        trace_ids = e.get("trace_comment_ids")
+        if trace_ids is None:
+            trace_ids = [e["comment"]] if e.get("comment") else []
         for kind, present in (("missing_bell", e.get("bell")), ("missing_comment", e.get("comment"))):
             if e.get("done") and not present:
                 key = (e["event_id"], kind, e.get("head_sha"))
                 if key not in seen:
                     seen.add(key)
                     alerts.append({"event_id": e["event_id"], "kind": kind,
-                                   "head_sha": e.get("head_sha")})
+                                   "head_sha": e.get("head_sha"),
+                                   "trace_comment_ids": list(trace_ids),
+                                   "bell": e.get("bell"),
+                                   "comment": e.get("comment")})
     return alerts
 
 
@@ -243,6 +249,37 @@ def _ts(iso):
         return None
 
 
+def _parse_bell(bell_text):
+    """EVENT.txt is key=value lines (role/event/issue/event_id/comment/...)."""
+    fields = {}
+    for line in (bell_text or "").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            fields[key.strip()] = value.strip()
+    return fields
+
+
+def _bell_ok(bell_text, event_id, trace_ids):
+    """Terminal bell: platform rings event=done, QA rings event=verdict
+    (with verdict=FAIL/PASS, comment id, head_sha). Both count when the
+    event_id matches exactly; a comment field, when present, must point
+    at a real trace comment. Platform bells carry no comment field."""
+    fields = _parse_bell(bell_text)
+    if fields.get("event") not in ("done", "verdict"):
+        return False
+    if fields.get("event_id") != event_id:
+        return False
+    comment = fields.get("comment")
+    if comment:
+        try:
+            comment_id = int(comment)
+        except ValueError:
+            return False
+        if comment_id not in trace_ids:
+            return False
+    return True
+
+
 def build_snapshot(reader, now_s):
     status = parse_status(reader.status_body())
     assigned_s = _ts(status.get("updated")) or now_s
@@ -255,7 +292,7 @@ def build_snapshot(reader, now_s):
         trace_ts = [t for t in (_ts(c.get("created_at")) for c in traces) if t]
         slug = ROLE_SLUG.get(a["role"], a["role"].lower())
         bell_text = reader.bell(f"agent-events-{slug}") or ""
-        bell_ok = a["event_id"] in bell_text and "event=done" in bell_text
+        bell_ok = _bell_ok(bell_text, a["event_id"], [c["id"] for c in traces])
         events.append({
             "event_id": a["event_id"], "assigned_s": assigned_s,
             "ack_s": min(trace_ts) if trace_ts else None,
@@ -270,10 +307,14 @@ def build_snapshot(reader, now_s):
         # Only alert for PRs with verified trace fields; unverified PRs are
         # not synthetic done events (no false missing/silent alerts).
         if pr.get("verified_done"):
+            trace_ids = pr.get("trace_comment_ids")
+            if trace_ids is None:
+                trace_ids = [pr["comment"]] if pr.get("comment") else []
             events.append({"event_id": f"pr-{pr['number']}", "assigned_s": assigned_s,
                            "ack_s": assigned_s, "last_trace_s": assigned_s,
                            "done": True, "comment": pr.get("comment"),
-                           "bell": pr.get("bell"), "head_sha": pr.get("head_sha")})
+                           "bell": pr.get("bell"), "head_sha": pr.get("head_sha"),
+                           "trace_comment_ids": list(trace_ids)})
     return {"seq": status["seq"], "events": events}
 
 
