@@ -1,6 +1,8 @@
 role=qa
-event=a6-test
-issue=129
-event_id=lead-museknock-a6-agent-events-20261221
+event=claim
+issue=136
+pr=137
+event_id=qa-pr137-dc6bba2-20261221-2113
+head=dc6bba2ac82187aec767e5ec330772509a366e71
 verdict=none
-updated=2026-12-21T19:38:12+07:00
+updated=2026-12-21T21:19:24+07:00
