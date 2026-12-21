@@ -1,5 +1,5 @@
 role=platform
-event=blocked
-issue=117
-event_id=museknock-poc-platform-20261221-after112
-at=2026-12-21T14:59:48+07:00
+event=claim
+issue=122
+event_id=museknock-m5-trial1-platform-20261221-1630
+at=2026-12-21T16:34:50+07:00
