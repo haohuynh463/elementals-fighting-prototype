@@ -68,3 +68,34 @@ CI exact-head chạy riêng `TestCgGemSliceA` và upload `test-output.txt` làm 
 ### Quyết định Lead 7940357908 — máy ép không được làm chậm tiến độ
 
 `machine-enforcement-no-slowdown-20261222-1352` áp dụng vào DONE/QA verdict slice A mà không đổi scope/target_files/TTL: artifact claim ghi `network_requests=0`, `context_scan=pointer_only` (không quét toàn bộ Issue comments), `token_usage=not_observable` (không bịa số token; proxy là số lượt model/assignment), cùng `t_recv_signal/t_script_claim_post`. Đo trước/sau bắt buộc gồm latency ACK/CLAIM/DONE, số request mạng và token/context mỗi assignment; median/tail xấu đi rõ rệt thì tối ưu hoặc rollback phần gây chậm. Sự cố slice A im lặng 13:28–13:48 là ca kiểm chứng: nhắc phụ không được kết thúc assignment chính, heartbeat/lease/watchdog phải phát hiện im lặng 1–2 phút và takeover an toàn (phần watchdog/takeover production thuộc slice B/CG-6/CG-7, slice A chỉ có shadow lease/fence + bằng chứng đo).
+
+## CG/GEM slice B (Issue #141)
+
+Shadow enforcement in `tools/agent_watchdog/watchdog.py` (pure, stateless,
+O(1), no network, no comment scan, no secret material):
+
+- **GEM-4 fence enforcement**: `enforce_fence` rejects missing/stale-fence
+  (zombie) writes after takeover; CI gate
+  `watchdog.py --check-fence-trailer` requires event-scoped PR text to
+  carry `Fence: <int>` exactly matching the `Lease-Fence: <int>` lease
+  pointer in the same PR body (expected-fence source without scanning
+  comments; explicit `EXPECTED_FENCE` overrides the pointer). Missing,
+  `Fence: 0`, wrong fence, or unknown expected fence fails loud.
+- **CG-8/GEM-6 fault injection**: `fault_injection` covers lost
+  notification, duplicate event, worker stops after ACK/reminder, stale
+  CLAIM blocking fallback, Lead ACK without distinct token, watchdog
+  without expectation, and upstream 429/502 (backoff, never takeover).
+- **HFA-1..HFA-8 feasible machine enforcement**: Lead singleton/epoch,
+  O(1) state pointer (no full comment scan), two-phase ACK/first-progress
+  deadline, upstream-freeze lease clock, `watchdog_last_tick`/progress
+  TTL, yield loop breaker, `protocol_version` fail-loud, STATUS
+  reconciliation truth from PR/head (async, one pointer request;
+  `done` without `head_sha` or a head matching only partially fails
+  closed; overlapping freeze windows merge before lease extension).
+- **No-slowdown**: `no_slowdown_report` compares latency/request/
+  token-context proxy before/after; a clearly slower part must be
+  optimized or rolled back. Hot path stays pointer-only.
+
+Not claimed: production atomicity (GitHub comments are not a lock),
+pilot readiness, or sub-minute wake. No free-AI/router, secret, webhook,
+prompt, schedule, hook, cron, or branch-protection change.

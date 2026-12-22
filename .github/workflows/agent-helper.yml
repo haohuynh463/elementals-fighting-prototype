@@ -48,6 +48,22 @@ jobs:
       - name: CG/GEM slice A fixtures
         shell: bash
         run: set -o pipefail; python3 -m unittest tools.agent_helper.test_agent_helper.TestCgGemSliceA -v 2>&1 | tee -a test-output.txt
+      # Issue #141 slice B: GEM-4 fence + CG-8/GEM-6 fault injection +
+      # HFA-1..8 + no-slowdown fixtures exact-head; pipefail as above.
+      - name: CG/GEM slice B fixtures
+        shell: bash
+        run: set -o pipefail; python3 -m unittest tools.agent_watchdog.test_watchdog.TestCgGemSliceB -v 2>&1 | tee -a test-output.txt
+      # GEM-4: event-scoped PR text must carry `Fence: <int>` matching
+      # the `Lease-Fence: <int>` lease pointer in the same PR body
+      # (expected-fence source without scanning comments). Missing,
+      # zero, wrong, or unknown-expected fence fails loud (exit 1);
+      # QA FAIL PR #152 comment 7944078277. The Lease-Fence pointer
+      # must be in the PR body before pushing the head commit.
+      - name: Fence trailer gate (GEM-4)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 tools/agent_watchdog/watchdog.py --check-fence-trailer
       - name: Self-checking tests (discover)
         shell: bash
         run: set -o pipefail; python3 -m unittest discover -s tests/self_checking -p 'test_*.py' -v 2>&1 | tee -a test-output.txt

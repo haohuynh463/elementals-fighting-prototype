@@ -415,3 +415,178 @@ class WatchdogRuntimeWD(unittest.TestCase):
             "comment_id": 45, "bell_sha": "z", "fence": 2, "trace_key": "d2"})
         self.assertTrue(res3["accepted"])
         self.assertEqual(out["state"], "done")
+
+
+class TestCgGemSliceB(unittest.TestCase):
+    """Issue #141 slice B: GEM-4, CG-8/GEM-6, HFA-1..8, no-slowdown."""
+
+    def test_gem4_missing_and_zombie_fence_rejected(self):
+        from tools.agent_watchdog.watchdog import enforce_fence
+        cur = {"assignment_key": "a1", "fence": 2}
+        self.assertEqual(enforce_fence({"assignment_key": "a1"}, cur)["reason"],
+                         "missing_fence")
+        zombie = enforce_fence({"assignment_key": "a1", "fence": 1}, cur)
+        self.assertFalse(zombie["accepted"])
+        self.assertEqual(zombie["reason"], "stale_fence_zombie_write")
+        self.assertTrue(enforce_fence(
+            {"assignment_key": "a1", "fence": 2}, cur)["accepted"])
+        self.assertFalse(enforce_fence(
+            {"assignment_key": "other", "fence": 2}, cur)["accepted"])
+
+    def test_gem4_fence_trailer_ci_gate(self):
+        from tools.agent_watchdog.watchdog import check_fence_trailer_text
+        self.assertFalse(check_fence_trailer_text(
+            "event_id: cg-gem-helper-slice-b")["ok"])
+        self.assertFalse(check_fence_trailer_text(
+            "event_id: x\nFence: 1", expected_fence=2)["ok"])
+        self.assertTrue(check_fence_trailer_text(
+            "event_id: x\nFence: 2", expected_fence=2)["ok"])
+        self.assertTrue(check_fence_trailer_text("docs only")["ok"])
+        # QA FAIL PR #152 (7944078277): wrong/zero/unknown-expected fence
+        # must fail loud exactly as CI runs it (no EXPECTED_FENCE env).
+        unknown = check_fence_trailer_text("event_id: x\nFence: 999")
+        self.assertFalse(unknown["ok"])
+        self.assertEqual(unknown["reason"], "expected_fence_unknown")
+        zero = check_fence_trailer_text(
+            "event_id: x\nFence: 0\nLease-Fence: 1")
+        self.assertFalse(zero["ok"])
+        self.assertEqual(zero["reason"], "invalid_fence_trailer")
+        wrong = check_fence_trailer_text(
+            "event_id: x\nFence: 999\nLease-Fence: 1")
+        self.assertFalse(wrong["ok"])
+        self.assertEqual(wrong["reason"], "wrong_fence_trailer")
+        self.assertTrue(check_fence_trailer_text(
+            "event_id: x\nFence: 1\nLease-Fence: 1")["ok"])
+
+    def test_gem4_fence_trailer_cli_exit_codes(self):
+        # CI-level: same CLI/env the workflow step runs.
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        script = Path(__file__).with_name("watchdog.py")
+        cases = [
+            ("event_id: x", 1),                              # missing
+            ("event_id: x\nFence: 999", 1),                  # unknown exp.
+            ("event_id: x\nFence: 0\nLease-Fence: 1", 1),    # zero
+            ("event_id: x\nFence: 999\nLease-Fence: 1", 1),  # wrong
+            ("event_id: x\nFence: 1\nLease-Fence: 1", 0),    # exact
+        ]
+        for body, want in cases:
+            env = {k: v for k, v in os.environ.items()
+                   if k != "EXPECTED_FENCE"}
+            env["PR_BODY"] = body
+            out = subprocess.run(
+                [sys.executable, str(script), "--check-fence-trailer"],
+                env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, want, body + out.stdout)
+
+    def test_cg8_gem6_fault_injection_all_scenarios(self):
+        from tools.agent_watchdog.watchdog import fault_injection, FAULT_SCENARIOS
+        ctx = {"seen_keys": ["d1"], "delivery_key": "d1", "ack_s": 5,
+               "first_progress_s": None, "last_tick_s": 0,
+               "last_progress_s": 0, "now_s": 5000,
+               "token_before": 16141, "token_after": 16141}
+        for name in FAULT_SCENARIOS:
+            out = fault_injection(name, ctx)
+            self.assertTrue(out["recovered"], name)
+        self.assertFalse(fault_injection(
+            "upstream_429_502_takeover_storm", ctx)["takeover_allowed"])
+        self.assertEqual(fault_injection(
+            "lead_ack_no_distinct_token", ctx)["action"],
+            "self_recheck_claimed_issue")
+        self.assertFalse(fault_injection("bogus", ctx)["recovered"])
+
+    def test_hfa1_singleton_epoch(self):
+        from tools.agent_watchdog.watchdog import singleton_epoch_check
+        out = singleton_epoch_check([
+            {"role": "Lead", "epoch": 1}, {"role": "Lead", "epoch": 2}])
+        self.assertTrue(out["ok"]); self.assertEqual(out["stale_epochs"], [1])
+        self.assertFalse(singleton_epoch_check([
+            {"role": "Lead", "epoch": 2},
+            {"role": "Lead", "epoch": 2}])["ok"])
+
+    def test_hfa2_pointer_o1_no_scan(self):
+        from tools.agent_watchdog.watchdog import resolve_state_pointer
+        out = resolve_state_pointer({
+            "assignment_key": "a1", "event_id": "e1",
+            "work_order_comment_id": 1, "protocol_version": "cg-gem/1"})
+        self.assertTrue(out["ok"])
+        self.assertEqual((out["requests"], out["comment_scan"]), (0, "none"))
+        self.assertFalse(resolve_state_pointer({"assignment_key": "a1"})["ok"])
+
+    def test_hfa3_two_phase_ack_progress_deadline(self):
+        from tools.agent_watchdog.watchdog import two_phase_ack
+        self.assertTrue(two_phase_ack(10, 120)["ok"])
+        self.assertEqual(two_phase_ack(10, None)["reason"],
+                         "first_progress_deadline_missed")
+        self.assertEqual(two_phase_ack(None, 10)["reason"],
+                         "ack_deadline_missed")
+
+    def test_hfa4_freeze_pauses_lease_clock(self):
+        from tools.agent_watchdog.watchdog import freeze_adjusted_lease
+        out = freeze_adjusted_lease(1000, [(100, 400), (500, 560)])
+        self.assertEqual(out, {"lease_until_s": 1360,
+                               "freeze_extension_s": 360})
+        # Overlapping windows merge first: 400, not 600 (QA PR #152).
+        overlap = freeze_adjusted_lease(1000, [(100, 400), (200, 500)])
+        self.assertEqual(overlap, {"lease_until_s": 1400,
+                                   "freeze_extension_s": 400})
+
+    def test_hfa5_tick_and_progress_ttl(self):
+        from tools.agent_watchdog.watchdog import progress_ttl_status
+        self.assertTrue(progress_ttl_status(990, 900, 1000)["ok"])
+        self.assertEqual(progress_ttl_status(0, 900, 1000)["reason"],
+                         "watchdog_tick_stale")
+        self.assertEqual(progress_ttl_status(4990, 0, 5000)["reason"],
+                         "progress_stale_suspected_stall")
+
+    def test_hfa6_yield_loop_breaker(self):
+        from tools.agent_watchdog.watchdog import yield_loop_breaker
+        self.assertTrue(yield_loop_breaker([{"age_s": 1}])["ok"])
+        out = yield_loop_breaker([{"age_s": 1}] * 3)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["action"], "escalate_to_lead")
+
+    def test_hfa7_protocol_version_fail_loud(self):
+        from tools.agent_watchdog.watchdog import check_protocol_version
+        self.assertTrue(check_protocol_version("cg-gem/1")["ok"])
+        out = check_protocol_version("cg-gem/99")
+        self.assertFalse(out["ok"]); self.assertEqual(out["action"], "fail_loud")
+        self.assertFalse(check_protocol_version(None)["ok"])
+
+    def test_hfa8_status_reconciliation_from_pr_head(self):
+        from tools.agent_watchdog.watchdog import status_reconciliation
+        pr = {"number": 150, "head_sha": "f337ac7827"}
+        self.assertTrue(status_reconciliation(
+            {"state": "done", "head_sha": "f337ac7"}, pr)["ok"])
+        self.assertFalse(status_reconciliation(
+            {"state": "done", "head_sha": "deadbee"}, pr)["ok"])
+        self.assertFalse(status_reconciliation({"state": "done"}, None)["ok"])
+        # QA FAIL PR #152: done without head, and head matching only the
+        # first 7 chars then diverging, must both fail closed.
+        missing = status_reconciliation({"state": "done"}, pr)
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["reason"], "status_done_missing_head_sha")
+        partial = status_reconciliation(
+            {"state": "done", "head_sha": "f337ac7XXXX"},
+            {"number": 152, "head_sha": "f337ac7827"})
+        self.assertFalse(partial["ok"])
+        self.assertEqual(partial["reason"], "status_head_mismatch")
+
+    def test_no_slowdown_gate_and_artifact(self):
+        from tools.agent_watchdog.watchdog import (
+            no_slowdown_report, slice_b_artifact)
+        before = {"latency_ms_median": 0.212, "requests": 0}
+        after = {"latency_ms_median": 0.220, "requests": 0,
+                 "context_scan": "pointer_only",
+                 "token_usage": "not_observable"}
+        self.assertTrue(no_slowdown_report(before, after)["ok"])
+        slow = dict(after, latency_ms_median=2.0, requests=5)
+        out = no_slowdown_report(before, slow)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["action"], "optimize_or_rollback_slow_part")
+        art = slice_b_artifact()
+        self.assertEqual(art["network_requests"], 0)
+        self.assertEqual(art["comment_scan"], "none")
+        self.assertEqual(len(art["fault_scenarios"]), 7)
