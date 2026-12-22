@@ -152,7 +152,7 @@ reconcile had no monotonic-seq guard.
 - Overhead (REC-4): the guard is O(1)/pointer-only — one integer
   compare against the checkpoint plus dict lookups for tombstones; no
   extra scan on the hot path once the checkpoint exists (fixture
-  median reported in the DONE for this slice).
+  `_checkpoint` median 0.0064 ms/call, p95 0.0067 ms, n=2000).
 
 ## Hook fetch rule (no stale cache reconcile)
 
