@@ -460,3 +460,45 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# --- Atomic PR creation dedupe + reward/penalty window (23:19-23:24) ---
+# Incident 22/12/2026 23:24+07: two parallel runs opened PR #160 and
+# #161 for the same event_id. Lead kept #161 canonical and closed #160.
+# Machine enforcement: the first PR registered for an event wins; a
+# second PR creation attempt for the same event is blocked and recorded
+# as a duplicate penalty incident instead of opening another PR.
+REWARD_WINDOW = {"start": "2026-12-22T23:19:00+07:00",
+                 "end": "2026-12-23T17:00:00+07:00",
+                 "clean": True, "incidents": []}
+
+
+def guard_pr_creation(reg: dict, *, event_id: str, pr_number: int,
+                      head: str, now: int) -> dict:
+    """Exactly one canonical PR per event_id; second attempt is blocked."""
+    started = time.perf_counter()
+    prs = reg.setdefault("prs", {})
+    existing = prs.get(event_id)
+    if existing and existing["pr_number"] != pr_number:
+        record_incident(reg, kind="duplicate_ping_claim_pr",
+                        event_id=event_id, now=now,
+                        detail=f"second PR #{pr_number} blocked; canonical "
+                               f"PR #{existing['pr_number']} head "
+                               f"{existing['head']}")
+        _metric(reg, started=started)
+        return {"result": "blocked_duplicate_pr",
+                "canonical_pr": existing["pr_number"],
+                "canonical_head": existing["head"]}
+    prs[event_id] = {"pr_number": pr_number, "head": head, "at": now}
+    _metric(reg, started=started)
+    return {"result": "canonical_pr", "pr_number": pr_number, "head": head}
+
+
+def reward_window_status(reg: dict) -> dict:
+    """Reward window telemetry: never claim reward with open incidents."""
+    window = dict(REWARD_WINDOW)
+    incidents = [i for i in reg.get("incidents", []) if i.get("penalty")]
+    window["incidents"] = incidents
+    window["clean"] = not incidents
+    window["reward_claimable"] = window["clean"]
+    return window

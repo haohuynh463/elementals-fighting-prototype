@@ -248,3 +248,11 @@ traces), `execution_lease.py --checksum` (deployed-copy sync check for
 `overhead()`. Not yet claimed: coordinator wiring into the deployed
 Lead hook and pilot >= 20 — that follows QA verdict exact-head, merge,
 and deployed-copy sync with checksum.
+
+Atomic PR dedupe + reward window: `guard_pr_creation` registers exactly
+one canonical PR per `event_id`; a second PR attempt for the same event
+is blocked and recorded as a duplicate penalty incident (replay:
+PR #160/#161, 22/12/2026 23:24+07 — Lead kept #161, closed #160).
+`reward_window_status` records the 23:19+07 22/12 → 17:00+07 23/12
+reward/penalty window; reward is never claimable while a penalty
+incident is open, and that window is no longer clean after #160/#161.

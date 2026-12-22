@@ -206,3 +206,35 @@ class TestOverheadAndScenarios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAtomicPrDedupeAndRewardWindow(unittest.TestCase):
+    def test_second_pr_same_event_blocked_160_161_replay(self):
+        reg = el.new_registry()
+        first = el.guard_pr_creation(reg, event_id="e", pr_number=161,
+                                     head="770a850", now=0)
+        second = el.guard_pr_creation(reg, event_id="e", pr_number=160,
+                                      head="aa3cb79", now=1)
+        self.assertEqual(first["result"], "canonical_pr")
+        self.assertEqual(second["result"], "blocked_duplicate_pr")
+        self.assertEqual(second["canonical_pr"], 161)
+        self.assertEqual(reg["pilot"]["status"], "FAIL")
+
+    def test_same_pr_reregister_is_idempotent(self):
+        reg = el.new_registry()
+        el.guard_pr_creation(reg, event_id="e", pr_number=161,
+                             head="770a850", now=0)
+        out = el.guard_pr_creation(reg, event_id="e", pr_number=161,
+                                   head="770a850", now=1)
+        self.assertEqual(out["result"], "canonical_pr")
+        self.assertEqual(reg["pilot"]["status"], "running")
+
+    def test_reward_window_not_clean_after_penalty_incident(self):
+        reg = el.new_registry()
+        self.assertTrue(el.reward_window_status(reg)["reward_claimable"])
+        el.record_incident(reg, kind="duplicate_ping_claim_pr",
+                           event_id="e", now=0, detail="PR #160/#161")
+        status = el.reward_window_status(reg)
+        self.assertFalse(status["clean"])
+        self.assertFalse(status["reward_claimable"])
+        self.assertEqual(status["end"], "2026-12-23T17:00:00+07:00")
