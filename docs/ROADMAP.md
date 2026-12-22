@@ -1331,6 +1331,68 @@ luận tuyệt đối cũ theo phạm vi rộng, không phải giấy phép tri�
   external reviewer/telemetry/playtest gate; không tuyên bố CI phán
   đoán game feel.
 
+### H3L — Tái cơ cấu helper 3 lớp (`helper-restructure-3layer-20261222-1032`)
+
+Decision `helper-restructure-3layer-20261222-1032` (Hào đồng ý
+10:32+07 ngày 22/12/2026; Lead comment 7935873705 trên Issue #141).
+Mục này là nơi duy nhất giữ kiến trúc/acceptance/gate H3L
+(H3L-7, DOCS-ONE-PLACE); `AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật
+ngắn + pointer về mục này, contract/registry giữ schema/version.
+Trạng thái tại cổng mở docs slice: PR #145 QA PASS exact-head
+`24fa880` và PR #146 QA PASS exact-head `8aad665` đã được Lead
+squash-merge bằng sha guard, `main` =
+`fc6e4c9389822dd0b751beaf9ae579c396888705` (Lead 7937057518);
+QA pre-review matrix H3L + watchdog đã DONE tại 7937105168 và được
+Lead ACCEPT tại 7937213038 (STATUS seq=225), đồng thời freeze
+watchdog runtime Dev-Platform với target_files không chồng docs
+H3L-7 này; Lead xác nhận Dev-Presentation tiếp tục docs slice,
+không CLAIM lại. Chưa
+tuyên bố helper 3 lớp đã rollout/ổn: core, rollout, loại bỏ legacy
+và pilot vẫn theo cổng dưới đây, và docs slice này chỉ lưu bền sau
+QA PASS exact-head + Lead merge `main` kèm SHA.
+
+Kiến trúc đích bắt buộc:
+
+1. **Lõi helper dùng chung toàn đội (canonical core):** một
+   entrypoint duy nhất cho contract/schema, task-start/version-hash,
+   start/claim/ack/heartbeat/report/done/blocked/pr, `docs_sync`,
+   chống CLAIM/DONE/PR/bell trùng, paired report+bell, decision
+   supersedes/ACK và evidence/acceptance mapping. Không tạo helper
+   riêng từng worker cho các bước cặp đôi này.
+2. **Cấu hình theo vai (role config):** chỉ dữ liệu cấu hình gồm
+   role key/tên ký, prompt canonical pointer/version,
+   ownership/target-file policy, lịch/hook hiện hành, mã lọc chuông
+   và destination pointer không secret. Cấu hình không chứa logic
+   CLAIM/DONE/PR riêng; đổi vai là đổi config, không đổi core.
+3. **Secret/destination/pairing riêng từng tài khoản:** MuseKnock
+   Worker/destination/secret/pairing tách theo tài khoản, không dùng
+   chung secret và không ghi secret vào repo/chat/log/memory. Lớp
+   này chỉ wake/định tuyến; GitHub STATUS/Issue/PR vẫn là nguồn sự
+   thật, chuông chỉ là tín hiệu.
+
+| ID | Acceptance | Owner / cổng / trạng thái |
+| --- | --- | --- |
+| H3L-1 | Inventory/map hiện trạng helper/bootstrap/hook/watchdog/daemon/bell/CI theo 3 lớp, owner, trạng thái rollout, đường tắt còn tồn tại; mỗi mục có bằng chứng file/PR/comment, mục không chứng minh được ghi `unknown`, không suy đoán | Dev-Platform core slice sau Lead freeze target_files; QA matrix 7937105168 đã liệt kê đường hiện có trên `main` `fc6e4c9` (`tools/agent_helper/`, `tools/agent_contract/`, `tools/agent_watchdog/`, `tools/self_checking/`, `docs/agents/contract.json`, `docs/agents/prompt-registry.json`) làm đầu vào, chưa phải inventory DONE |
+| H3L-2 | Canonical core một entrypoint start/claim/ack/heartbeat/report/done/blocked/pr; test cùng core với ít nhất hai role config khác nhau đúng ký/token/bell, không lẫn vai; ca âm: swap config, config chứa logic riêng, token/bell rò chéo, thiếu role key | Dev-Platform; freeze watchdog runtime 7937213038 đã khóa target_files code/CI không chồng docs này, core H3L đầy đủ vẫn theo work order/freeze riêng của Lead |
+| H3L-3 | `docs_sync` máy ép ở đầu: helper tạo/cập nhật PR tự suy changed files, tự điền `docs_sync: updated\|not_required` + reason/map tài liệu theo contract; thiếu/không khớp chặn DONE/PR-ready trước CI. Ca âm bắt buộc: thiếu dòng, reason rỗng, changed file cần docs nhưng khai `not_required`, PR body cũ/head mới lệch, rename file docs, changed file ngoài map | Dev-Platform core + QA verdict exact-head; ca âm phải bị chặn kèm log rõ acceptance ID |
+| H3L-4 | Không đi tắt ngoài helper: CLAIM/DONE/PR/bell thủ công thiếu task-start token/version-hash/paired bell/acceptance map/`docs_sync` phải bị helper/CI/watchdog phát hiện và chặn nghiệm thu/merge; duplicate MuseKnock+hook+cron cùng event chỉ một lượt thắng, lượt thua không tạo PR/comment/bell thừa; replay event đã DONE bị chặn | Dev-Platform core + CI/watchdog; lease/heartbeat/grace/fence/takeover WD-7 (Lead 7937057518) là đầu vào bắt buộc của CLAIM/takeover trong core, matrix chi tiết ở QA 7937105168 |
+| H3L-5 | Rollout lõi chung cả đội: checklist/version/hash/rollback cho Lead + 5 worker, bằng chứng từng tài khoản đã nạp đúng core/config; không tự sửa prompt/lịch/hook/tên worker như điều kiện thường, hệ thống bắt xác nhận trực tiếp thì gom một đợt ngoại lệ cho Hào | Chỉ sau core QA PASS exact-head + Lead merge; chưa rollout, thiếu 1/6 bằng chứng thì không tuyên bố rollout |
+| H3L-6 | Loại bỏ helper/daemon pilot riêng còn sót chỉ sau inventory + chứng minh core thay thế + QA verdict; xóa/tắt từng nhóm có rollback, giữ hook 60 giây/cron fallback (CRON-FLOOR) và branch chuông đang dùng tới gate riêng; không xóa dữ liệu/branch trong assignment này | Gate riêng sau H3L-1/H3L-2/H3L-5; chưa tắt/xóa legacy |
+| H3L-7 | Docs một nơi: roadmap giữ kiến trúc 3 lớp/kế hoạch/gate; AGENTS/CONTRIBUTING chỉ luật ngắn + pointer; contract/registry giữ schema/version; không chép toàn văn ba nơi, pointer không gãy | Dev-Presentation docs slice này, đúng `docs/ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`; chỉ lưu bền sau QA PASS exact-head + merge `main` + SHA |
+| H3L-8 | Pilot production ít nhất 20 assignment đo bypass bị chặn, duplicate, thiếu bell/DONE/`docs_sync`, ACK/pickup/Lead response và số thẻ Hào phải bấm, đối chiếu STATUS/Issue/PR thật không chỉ bell; chưa đủ 20 thì không tuyên bố helper đã rõ/ổn | Toàn đội sau rollout H3L-5; chưa pilot |
+
+Thứ tự cổng: QA matrix (DONE 7937105168, Lead ACCEPT/freeze
+watchdog runtime 7937213038) -> Lead freeze exact target_files
+không chồng PR mở cho từng slice -> Dev-Platform CLAIM/core kèm
+negative fixtures H3L-2..H3L-4 và map acceptance -> test/evidence
+-> QA verdict độc lập exact-head -> Lead merge -> rollout H3L-5
+-> loại bỏ legacy H3L-6 từng nhóm có rollback -> pilot H3L-8.
+Dev-Presentation docs H3L-7 chạy song song vì không chồng
+target_files với core; Dev-Gameplay/Character/Content chỉ tham gia
+rollout/pilot khi Lead giao token riêng sau core/QA gate. Watchdog
+runtime WD-1..WD-7 là assignment riêng của Dev-Platform/QA trên
+Issue #141, không gộp ownership vào docs slice này.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã

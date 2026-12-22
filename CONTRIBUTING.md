@@ -141,6 +141,22 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       quyền/chi tiền/rollout, hook/cron fallback giữ nguyên, gate
       chi tiết ở `docs/ROADMAP.md` mục POC2/POC3.
 
+- [ ] Tái cơ cấu helper 3 lớp (Issue #141,
+      `helper-restructure-3layer-20261222-1032`): đọc kiến
+      trúc/acceptance H3L-1..H3L-8 + gate ở `docs/ROADMAP.md` mục
+      H3L (một nơi một luật; checklist này không chép lại). Một
+      canonical core cho start/claim/ack/heartbeat/report/done/
+      blocked/pr, vai chỉ là config không chứa logic riêng,
+      secret/destination/pairing tách từng tài khoản; PR qua
+      helper phải có `docs_sync: updated|not_required` + reason/map
+      suy từ changed files, thiếu/không khớp thì chặn trước
+      DONE/PR-ready; không CLAIM/DONE/PR/bell thủ công đi tắt
+      ngoài helper, duplicate MuseKnock+hook+cron chỉ một lượt
+      thắng; không tắt/xóa legacy/hook 60 giây/cron fallback trước
+      gate H3L-6, rollout đủ bằng chứng Lead + 5 worker và pilot
+      ít nhất 20 assignment (H3L-8) mới tuyên bố đạt; docs H3L chỉ
+      lưu bền sau QA PASS exact-head + Lead merge `main` kèm SHA.
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`

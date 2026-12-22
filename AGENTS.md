@@ -224,6 +224,24 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   hook/cron fallback giữ nguyên; gate/acceptance chi tiết chỉ ở
   `docs/ROADMAP.md` mục POC2/POC3.
 
+- Tái cơ cấu helper 3 lớp (Issue #141, decision
+  `helper-restructure-3layer-20261222-1032`): kiến trúc/acceptance
+  H3L-1..H3L-8 và gate chỉ ở `docs/ROADMAP.md` mục H3L; file này
+  không chép lại. Luật ngắn: một canonical core dùng chung cho
+  start/claim/ack/heartbeat/report/done/blocked/pr + `docs_sync` +
+  chống trùng/paired bell, vai chỉ là config không chứa logic
+  CLAIM/DONE/PR riêng, secret/destination/pairing tách từng tài
+  khoản và không vào repo/chat/log; không đi tắt ngoài helper
+  (thiếu task-start token/version-hash/paired bell/acceptance
+  map/`docs_sync` thì không nghiệm thu), duplicate ba nguồn wake
+  chỉ một lượt thắng và lượt thua không tạo artifact thừa; không
+  tắt/xóa helper/daemon legacy, hook 60 giây hay cron fallback
+  trước gate H3L-6, không tự sửa prompt/lịch/hook worker như điều
+  kiện rollout thường (ngoại lệ xác nhận gom một đợt cho Hào);
+  chưa pilot ít nhất 20 assignment (H3L-8) thì không tuyên bố
+  helper đã rõ/ổn, và docs H3L chỉ lưu bền sau QA PASS exact-head
+  + Lead merge `main` kèm SHA.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
