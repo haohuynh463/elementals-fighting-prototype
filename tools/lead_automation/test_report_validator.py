@@ -198,6 +198,26 @@ class TestP3DuplicatePr(unittest.TestCase):
         self.assertEqual(computed["pr_numbers"], [162])
         self.assertEqual(computed["duplicate_attempts"], 0)
 
+    def test_pr_comment_mentioning_qa_pass_is_pr_not_verdict(self):
+        # Regression from the real PR #162 report comment shape.
+        evidence = ev([
+            {"id": 1, "created_at_epoch": 0,
+             "body": "[Lead] ASSIGN event_id: `e1` correction "
+                     "không đủ, merge PR #161"},
+            {"id": 2, "created_at_epoch": 30,
+             "body": "[Dev-Platform] CLAIM nhận Issue #141 "
+                     "event_id: `e1`"},
+            {"id": 3, "created_at_epoch": 100,
+             "body": "[Dev-Platform] PR — event_id: `e1` "
+                     "https://github.com/x/y/pull/162 QA verdict "
+                     "độc lập, Lead merge nếu PASS"},
+        ])
+        self.assertEqual([e["kind"] for e in evidence],
+                         ["assign", "claim", "pr"])
+        computed = rv.compute_duplicates(evidence)
+        self.assertEqual(computed["canonical_pr"], 162)
+        self.assertEqual(computed["duplicate_attempts"], 0)
+
     def test_dry_run_replay_rejects_and_keeps_fail(self):
         out = rv.dry_run_replay()
         self.assertFalse(

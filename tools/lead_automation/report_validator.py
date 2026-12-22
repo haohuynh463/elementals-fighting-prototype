@@ -59,6 +59,18 @@ def classify(body: str) -> str:
     """Marker classification; order matters (DUPLICATE before CLAIM)."""
     text = body or ""
     upper = text.upper()
+    first = text.lstrip().splitlines()[0].upper() if text.strip() else ""
+    # First-line marker wins: a PR comment mentioning a future QA
+    # verdict/PASS is still a PR report, and a Lead ASSIGN discussing
+    # corrections is still an assign (both seen on Issue #141).
+    if "DUPLICATE_NOTE" in first or "WITHDRAW" in first:
+        return "duplicate_note"
+    if re.search(r"\bASSIGN\b", first) and "[LEAD]" in first:
+        return "assign"
+    if "CORRECTION" in first:
+        return "correction"
+    if re.search(r"^\[.*\]\s*PR\b", first):
+        return "pr"
     if "DUPLICATE_NOTE" in upper or "WITHDRAW" in upper:
         return "duplicate_note"
     if "CORRECTION" in upper:
