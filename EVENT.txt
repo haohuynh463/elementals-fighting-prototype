@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-a5-supplement-pr164-20261223-0333
-at=2026-12-23T03:47:40+07:00
+at=2026-12-23T04:11:18+07:00
