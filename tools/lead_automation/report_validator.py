@@ -71,6 +71,12 @@ def classify(body: str) -> str:
         return "correction"
     if re.search(r"^\[.*\]\s*PR\b", first):
         return "pr"
+    if re.search(r"^\[.*\]\s*PING\b", first):
+        return "ping"
+    if "CHECKPOINT" in first:
+        return "checkpoint"
+    if "CONSOLIDATION" in first:
+        return "consolidation"
     if "DUPLICATE_NOTE" in upper or "WITHDRAW" in upper:
         return "duplicate_note"
     if "CORRECTION" in upper:

@@ -218,6 +218,22 @@ class TestP3DuplicatePr(unittest.TestCase):
         self.assertEqual(computed["canonical_pr"], 162)
         self.assertEqual(computed["duplicate_attempts"], 0)
 
+    def test_first_line_markers_beat_body_mentions(self):
+        evidence = ev([
+            {"id": 1, "created_at_epoch": 0,
+             "body": "[Lead] CONSOLIDATION event_id: `e1` "
+                     "correction không đóng incident"},
+            {"id": 2, "created_at_epoch": 10,
+             "body": "[Lead] PING event_id: `e1` correction"},
+            {"id": 3, "created_at_epoch": 20,
+             "body": "[Dev-Platform] CHECKPOINT event_id: `e1` "
+                     "QA verdict PASS correction"},
+        ])
+        self.assertEqual([e["kind"] for e in evidence],
+                         ["consolidation", "ping", "checkpoint"])
+        self.assertEqual(
+            rv.compute_duplicates(evidence)["duplicate_attempts"], 0)
+
     def test_dry_run_replay_rejects_and_keeps_fail(self):
         out = rv.dry_run_replay()
         self.assertFalse(
