@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Dev-Platform CLAIM/DONE/BLOCKED + event-bell helper (Issue #75 pilot,
-canonical source in repo since Issue #141 helper-pagination fix).
+"""Dev-Platform CLAIM/DONE/BLOCKED + event-bell helper (Issue #75 pilot).
 
 Single enforced path for worker lifecycle reports:
   read comments -> dedupe by event_id -> post comment -> ring bell
@@ -14,6 +13,8 @@ import argparse, base64, fcntl, json, os, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
 VERSION = "1.1.0"
+RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
+PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
 ROLE, BELL_BRANCH = "platform", "agent-events-platform"
 CLIENT = os.path.expanduser("~/workspace/custom-connectors/custom.composio/bin/client.py")
@@ -25,15 +26,6 @@ ACTIONS = {  # action -> (comment marker, bell event)
     "pr": ("PR", "pr"),
 }
 VN = timezone(timedelta(hours=7))
-# HP-1 (Issue #141): dedupe never scans the whole thread from page 1.
-# It reads a bounded `since` window: at most DEDUPE_MAX_PAGES pages of
-# DEDUPE_PER_PAGE comments, independent of total thread length. Verify
-# reads the single comment by id. Local state records are checked first,
-# so a duplicate older than the window is still blocked on any machine
-# that already recorded it (see README for the residual limit).
-DEDUPE_WINDOW_HOURS = 6
-DEDUPE_PER_PAGE = 20
-DEDUPE_MAX_PAGES = 10
 
 def now_vn():
     return datetime.now(VN).isoformat(timespec="seconds")
@@ -45,9 +37,9 @@ class HelperError(Exception):
 class ComposioBackend:
     """Real GitHub via Composio MCP helper subprocess."""
     def __init__(self):
-        self.request_count = 0
+        self.requests = 0
     def _call(self, tools):
-        self.request_count += len(tools)
+        self.requests += len(tools)
         payload = {"tools": tools, "sync_response_to_workbench": False}
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump(payload, f); path = f.name
@@ -72,28 +64,29 @@ class ComposioBackend:
             results.append(resp.get("data"))
         return results
 
-    def list_comments_since(self, issue, since_iso, per_page=DEDUPE_PER_PAGE,
-                            max_pages=DEDUPE_MAX_PAGES):
-        """Bounded dedupe window (HP-1): `since` filter, at most max_pages
-        requests regardless of thread length. Fail closed (HelperError,
-        caller must not post) if the window still has more pages than the
-        cap or Composio returns truncated data_preview (handled in _call),
-        instead of deduping on partial data."""
+    def list_recent_comments(self, issue, window=RECENT_WINDOW):
+        # HP-1 (Issue #141): never scan the whole thread. One request for
+        # the comment count, then only the tail pages covering `window`
+        # comments: O(window/PAGE_SIZE) requests, constant in thread size.
+        # Truncation (data_preview) or API error raises in _call, so the
+        # caller fails closed and posts nothing.
+        (info,) = self._call([{"tool_slug": "GITHUB_GET_AN_ISSUE", "arguments": {
+            "owner": OWNER, "repo": REPO, "issue_number": issue}}])
+        total = int(info.get("comments") or 0)
+        if total == 0:
+            return []
+        last_page = (total + PAGE_SIZE - 1) // PAGE_SIZE
+        first_page = max(1, last_page - (window + PAGE_SIZE - 1) // PAGE_SIZE + 1)
         comments = []
-        for page in range(1, max_pages + 1):
+        for page in range(first_page, last_page + 1):
             (data,) = self._call([{"tool_slug": "GITHUB_LIST_ISSUE_COMMENTS", "arguments": {
                 "owner": OWNER, "repo": REPO, "issue_number": issue,
-                "per_page": per_page, "page": page, "since": since_iso}}])
+                "per_page": PAGE_SIZE, "page": page}}])
             batch = data.get("comments") or [] if isinstance(data, dict) else data or []
             comments.extend(batch)
-            if len(batch) < per_page:
-                return comments
-        raise HelperError(
-            f"dedupe window since={since_iso} exceeds cap "
-            f"{max_pages} pages x {per_page}; refusing to post on partial "
-            "dedupe data (narrow --since or raise --dedupe-max-pages)")
+        return comments[-window:]
 
-    def get_comment(self, comment_id):
+    def get_comment(self, issue, comment_id):
         (data,) = self._call([{"tool_slug": "GITHUB_GET_AN_ISSUE_COMMENT", "arguments": {
             "owner": OWNER, "repo": REPO, "comment_id": comment_id}}])
         return data
@@ -126,11 +119,10 @@ class ComposioBackend:
 
 class MockBackend:
     """File-backed fake GitHub for dry tests / failure injection. No network."""
-    def __init__(self, state_dir, fail_bell_once=False, fail_dedupe_truncated=False):
+    def __init__(self, state_dir, fail_bell_once=False):
+        self.requests = 0
         self.path = os.path.join(state_dir, "mock-github.json")
         self.fail_bell_once = fail_bell_once
-        self.fail_dedupe_truncated = fail_dedupe_truncated
-        self.request_count = 0
         if not os.path.exists(self.path):
             self._save({"comments": [], "bell_text": "", "bell_sha": "mock0",
                         "bell_message": "", "next_id": 9000000001, "bell_calls": 0})
@@ -138,47 +130,29 @@ class MockBackend:
         return json.load(open(self.path))
     def _save(self, d):
         json.dump(d, open(self.path, "w"), indent=1)
-    def list_comments_since(self, issue, since_iso, per_page=DEDUPE_PER_PAGE,
-                            max_pages=DEDUPE_MAX_PAGES):
-        # Same bounded contract as ComposioBackend; counts one request
-        # per page so tests can prove the constant bound (HP-2).
-        if self.fail_dedupe_truncated:
-            self.request_count += 1
-            raise HelperError("mock injected truncated data_preview; "
-                              "refusing to dedupe/verify on partial data")
-        rows = [c for c in self._load()["comments"]
-                if c["issue"] == issue and (c.get("created_at") or "") >= since_iso]
-        comments = []
-        for page in range(max_pages):
-            self.request_count += 1
-            batch = rows[page * per_page:(page + 1) * per_page]
-            comments.extend(batch)
-            if len(batch) < per_page:
-                return comments
-        raise HelperError(
-            f"dedupe window since={since_iso} exceeds cap "
-            f"{max_pages} pages x {per_page}; refusing to post on partial "
-            "dedupe data (narrow --since or raise --dedupe-max-pages)")
-    def get_comment(self, comment_id):
-        self.request_count += 1
+    def list_recent_comments(self, issue, window=RECENT_WINDOW):
+        self.requests += 1 + (min(window, len(self._load()["comments"])) + PAGE_SIZE - 1) // PAGE_SIZE
+        return [c for c in self._load()["comments"] if c["issue"] == issue][-window:]
+    def get_comment(self, issue, comment_id):
+        self.requests += 1
         for c in self._load()["comments"]:
             if c["id"] == comment_id:
                 return c
-        raise HelperError(f"mock comment {comment_id} not found")
+        raise HelperError(f"comment {comment_id} not found")
     def post_comment(self, issue, body):
-        self.request_count += 1
+        self.requests += 1
         d = self._load(); cid = d["next_id"]; d["next_id"] += 1
         c = {"id": cid, "issue": issue, "body": body, "created_at": now_vn(),
              "html_url": f"mock://issue/{issue}#comment-{cid}"}
         d["comments"].append(c); self._save(d)
         return {"id": cid, "created_at": c["created_at"], "html_url": c["html_url"]}
     def get_bell(self):
-        self.request_count += 2  # branch + content, mirroring ComposioBackend
+        self.requests += 2
         d = self._load()
         return {"text": d["bell_text"], "file_sha": "mockfile", "head_sha": d["bell_sha"],
                 "head_message": d["bell_message"], "head_time": now_vn()}
     def ring_bell(self, text, message, file_sha):
-        self.request_count += 1
+        self.requests += 1
         d = self._load(); d["bell_calls"] += 1
         if self.fail_bell_once and d["bell_calls"] == 1:
             self._save(d); raise HelperError("mock injected bell failure")
@@ -244,9 +218,7 @@ def run(args):
 
     if args.dry_run:
         result.update(status="dry-run",
-                      plan=[f"bounded dedupe window issue #{args.issue} "
-                            f"(since, max {args.dedupe_max_pages} pages x "
-                            f"{args.dedupe_per_page}, state-first)",
+                      plan=[f"list recent {RECENT_WINDOW} comments issue #{args.issue} (tail window, HP-1)",
                             f"dedupe marker '[Dev-Platform] {marker}' + event_id",
                             "post comment (skip if exists)",
                             f"ring bell {BELL_BRANCH} EVENT.txt event={bell_event} "
@@ -259,23 +231,15 @@ def run(args):
     if f"[Dev-Platform] {marker}" not in body or args.event_id not in body:
         raise HelperError(f"body must contain '[Dev-Platform] {marker}' and event_id {args.event_id}")
 
-    backend = (MockBackend(args.state_dir, args.mock_fail_bell_once,
-                           args.mock_fail_dedupe_truncated)
-               if args.mock else ComposioBackend())
+    backend = MockBackend(args.state_dir, args.mock_fail_bell_once) if args.mock else ComposioBackend()
     phases = {}
     def phase(name, fn):
-        # HP-2: per-phase request count + wall time in result/log.
-        t0, r0 = time.monotonic(), backend.request_count
-        try:
-            return fn()
-        finally:
-            phases[name] = {"requests": backend.request_count - r0,
-                            "ms": round((time.monotonic() - t0) * 1000, 1)}
-            result["phases"] = phases
-    since_iso = args.since or (datetime.now(timezone.utc)
-                               - timedelta(hours=args.dedupe_window_hours)
-                               ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    result["dedupe_since"] = since_iso
+        t0, r0 = time.monotonic(), backend.requests
+        out = fn()
+        phases[name] = {"ms": round((time.monotonic() - t0) * 1000),
+                        "requests": backend.requests - r0}
+        result["phases"] = phases
+        return out
 
     # Serialize concurrent runs: loser waits, then sees winner's state/comment.
     lock_f = open(store.lock_path, "w")
@@ -297,21 +261,33 @@ def run(args):
             result["bell_claim_sha"] = claim["bell_sha"]
             result["claim_comment_id"] = claim.get("comment_id")
 
-        # 1) comment (idempotent). HP-1: local state first (blocks a
-        # duplicate older than the dedupe window on this machine), then
-        # a bounded `since` window -- never a whole-thread scan.
-        if args.action == "claim":
-            done_rec = state["records"].get(f"{args.event_id}:done", {})
-            if done_rec.get("comment_id"):
-                result.update(status="already-done", duplicate=True,
-                              done_comment_id=done_rec["comment_id"],
-                              reason="DONE already recorded in local state for "
-                                     "this event_id; no claim comment/bell posted")
-                store.log({**result, "step": "claim-after-done-blocked"})
-                print(json.dumps(result, ensure_ascii=False, indent=1))
-                return 0
-        comments = phase("dedupe", lambda: backend.list_comments_since(
-            args.issue, since_iso, args.dedupe_per_page, args.dedupe_max_pages))
+        # 1) comment (idempotent). HP-1: dedupe reads only the tail
+        # window; an older duplicate outside the window is still caught
+        # by (a) local state comment_id and (b) the bell EVENT.txt check
+        # below. Truncation/API error raises before any post (fail-closed).
+        comments = phase("dedupe", lambda: backend.list_recent_comments(args.issue))
+        bell_pre = phase("bell_precheck", backend.get_bell)
+        cur_pre = parse_bell(bell_pre["text"])
+        if args.action == "claim" and cur_pre.get("event") == "done" \
+                and cur_pre.get("issue") == str(args.issue) \
+                and cur_pre.get("event_id") == args.event_id:
+            result.update(status="already-done", duplicate=True,
+                          reason="bell EVENT.txt already done for this event_id; "
+                                 "no claim comment/bell posted")
+            store.log({**result, "step": "claim-after-done-bell-blocked"})
+            print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
+        if (cur_pre.get("event") == bell_event and cur_pre.get("issue") == str(args.issue)
+                and cur_pre.get("event_id") == args.event_id
+                and not find_existing(comments, marker, args.event_id)
+                and not rec.get("comment_id")):
+            # Bell already rung for this milestone but the comment is
+            # outside the tail window and unknown to local state: posting
+            # again could duplicate. Fail closed (HP-2 negative case).
+            result.update(status="blocked-outside-window", duplicate=True,
+                          reason="bell already at this milestone; comment outside "
+                                 "recent window and no local state; refusing to post")
+            store.log({**result, "step": "outside-window-fail-closed"})
+            print(json.dumps(result, ensure_ascii=False, indent=1)); return 5
         if args.action == "claim":
             done_hits = find_existing(comments, "DONE", args.event_id)
             if done_hits:
@@ -345,7 +321,7 @@ def run(args):
             store.log({**result, "step": "comment-posted"})
 
         # 2) bell (idempotent; repairs comment-without-bell on rerun)
-        bell = phase("bell", lambda: backend.get_bell())
+        bell = bell_pre
         cur = parse_bell(bell["text"])
         if (cur.get("event") == bell_event and cur.get("issue") == str(args.issue)
                 and cur.get("event_id") == args.event_id
@@ -356,8 +332,7 @@ def run(args):
             text = (f"role={ROLE}\nevent={bell_event}\nissue={args.issue}\n"
                     f"event_id={args.event_id}\nat={now_vn()}\n")
             try:
-                rung = phase("bell_ring", lambda: backend.ring_bell(
-                    text, bell_message, bell["file_sha"]))
+                rung = phase("bell", lambda: backend.ring_bell(text, bell_message, bell["file_sha"]))
             except Exception as e:
                 rec = {**state["records"].get(key, {}), "comment_id": result["comment_id"],
                        "status": "bell-pending", "last_error": str(e)[:300]}
@@ -370,17 +345,16 @@ def run(args):
             result.update(bell_sha=rung["sha"], bell_time=rung["time"], bell_source="rung")
             store.log({**result, "step": "bell-rung"})
 
-        # 3) verify both sides. HP-1: comment verify is one get-by-id
-        # request, not another thread scan.
-        verified = phase("verify", lambda: backend.get_comment(result["comment_id"]))
-        assert verified and verified.get("id") == result["comment_id"], \
-            "comment verify failed"
-        bell = backend.get_bell(); cur = parse_bell(bell["text"])
+        # 3) verify both sides: single-comment fetch by id (HP-1), not a
+        # thread scan; bell re-read.
+        verified = phase("verify_comment",
+                         lambda: backend.get_comment(args.issue, result["comment_id"]))
+        assert verified and verified.get("id") == result["comment_id"], "comment verify failed"
+        bell = phase("verify_bell", backend.get_bell); cur = parse_bell(bell["text"])
         assert cur.get("event") == bell_event and cur.get("event_id") == args.event_id, \
             f"bell verify failed: {cur}"
         assert bell["head_message"] == bell_message, f"bell message mismatch: {bell['head_message']}"
-        result.update(bell_sha=bell["head_sha"], bell_time=bell["head_time"], status="complete",
-                      total_requests=backend.request_count)
+        result.update(bell_sha=bell["head_sha"], bell_time=bell["head_time"], status="complete")
 
         state["records"][key] = {**state["records"].get(key, {}),
                                  "comment_id": result["comment_id"],
@@ -405,14 +379,6 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--mock", action="store_true", help="file-backed fake GitHub, no network")
     p.add_argument("--mock-fail-bell-once", action="store_true")
-    p.add_argument("--mock-fail-dedupe-truncated", action="store_true",
-                   help="mock only: dedupe read returns truncated data (fail-closed test)")
-    p.add_argument("--since", help="dedupe window start ISO8601 UTC "
-                   "(default: now - --dedupe-window-hours); pass the assignment "
-                   "time to cover an older event")
-    p.add_argument("--dedupe-window-hours", type=float, default=DEDUPE_WINDOW_HOURS)
-    p.add_argument("--dedupe-per-page", type=int, default=DEDUPE_PER_PAGE)
-    p.add_argument("--dedupe-max-pages", type=int, default=DEDUPE_MAX_PAGES)
     p.add_argument("--allow-bootstrap", action="store_true",
                    help="done only: claim predates helper (logged)")
     args = p.parse_args()
