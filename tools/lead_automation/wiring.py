@@ -207,6 +207,51 @@ def assign_with_lease(reg: dict, *, event_id: str, role: str, issue: int,
             "overhead": overhead_for_event(reg, event_id)}
 
 
+def amend_with_lease(reg: dict, *, event_id: str, now: int,
+                     writers: dict | None = None) -> dict:
+    """SR-2: amendment for an existing event never re-arms ACK.
+
+    After CLAIM/checkpoint the ack expectation is satisfied; after
+    DONE/verdict the event is tombstoned. An amendment may still run
+    its comment/status/signal writers, but it must not reset the ack
+    deadline/satisfied flag or resurrect expectations -- that was a
+    false-overdue / watchdog-blindness source. Unknown events are
+    rejected: an amendment is not an assign.
+    """
+    lease = reg.get("leases", {}).get(event_id)
+    traced = [t for t in reg.get("traces", [])
+              if t.get("event_id") == event_id
+              and t.get("kind") in ("claim", "checkpoint", "pr",
+                                    "pr_push", "done", "verdict")]
+    if lease is None and event_id not in reg.get("tombstones", {}):
+        return {"result": "unknown_event", "event_id": event_id,
+                "ack_rearmed": False, "writers_run": []}
+    state = lease["state"] if lease is not None else "done"
+    ack_before = [(e["deadline"], e.get("satisfied"))
+                  for e in reg.get("expectations", [])
+                  if e["event_id"] == event_id and e["kind"] == "ack"]
+    writers_run: list[str] = []
+    for step in ("comment", "status", "signal"):
+        fn = (writers or {}).get(step)
+        if fn is None:
+            continue
+        try:
+            fn()
+        except Exception as exc:
+            return {"result": "amend_failed_ack_not_rearmed",
+                    "event_id": event_id, "state": state,
+                    "failed_step": step, "error": repr(exc)[:300],
+                    "ack_rearmed": False, "writers_run": writers_run}
+        writers_run.append(step)
+    ack_after = [(e["deadline"], e.get("satisfied"))
+                 for e in reg.get("expectations", [])
+                 if e["event_id"] == event_id and e["kind"] == "ack"]
+    assert ack_after == ack_before  # amendment never touches ACK
+    return {"result": "amended_no_ack_rearm", "event_id": event_id,
+            "state": state, "traced_kinds": [t["kind"] for t in traced],
+            "ack_rearmed": False, "writers_run": writers_run}
+
+
 def ingest_trace(reg: dict, *, event_id: str, kind: str, now: int,
                  worker: str | None = None,
                  generation: int | None = None,
@@ -353,7 +398,22 @@ def reconcile_wiring(reg: dict, *, status_seq: int | None,
     Assign-source expectations are never cleared on mere absence from
     STATUS; only reconcile-source expectations auto-clear.
     """
+    # SR-1: known max is a floor from every durable source, never
+    # only the cached counter -- a registry restored/reset beside
+    # newer expectations/tombstones must still fence stale bodies
+    # (seq=352/353 deleting seq=354 expectations, 23/12/2026).
     known_max = reg.get("known_max_seq")
+    for exp in reg.get("expectations", []):
+        value = exp.get("status_seq")
+        if isinstance(value, int) and (known_max is None
+                                       or value > known_max):
+            known_max = value
+    for value in reg.get("tombstones", {}).values():
+        if isinstance(value, int) and (known_max is None
+                                       or value > known_max):
+            known_max = value
+    if known_max is not None:
+        reg["known_max_seq"] = known_max
     if status_seq is None or (known_max is not None
                               and status_seq < known_max):
         return {"result": "skipped_stale_status_seq", "seq": status_seq,
@@ -379,7 +439,12 @@ def reconcile_wiring(reg: dict, *, status_seq: int | None,
     for exp in reg["expectations"]:
         if exp["event_id"] in active_events:
             keep.append(exp)
-        elif exp.get("source") == "reconcile-status":
+        elif exp.get("source") == "reconcile-status" and (
+                not isinstance(exp.get("status_seq"), int)
+                or status_seq > exp["status_seq"]):
+            # SR-1: absence at/below the seq that saw it active is
+            # not proof of finishing; only a fresher seq clears (and
+            # tombstones) a reconcile-source expectation.
             cleared.append(exp["event_id"])
             reg.setdefault("tombstones", {})[exp["event_id"]] = status_seq
         else:
@@ -479,6 +544,32 @@ def dry_run_scenarios() -> dict:
                  worker="qa")
     out["verdict_ingested_no_false_alert"] = watchdog_evaluate(
         reg, now=100000)
+    # SR-3 replay 02:02-02:12+07 23/12/2026: checkpoint/known seq
+    # lagged behind a seq=354 assignment; stale seq=352/353 bodies
+    # deleted its expectation and recreated a DONE event. With the
+    # SR-1 floor derivation both stale passes are no-ops and the
+    # fresh seq=355 body still reconciles.
+    reg = new_wiring_registry()
+    assign_with_lease(reg, event_id="platform-354", role="platform",
+                      issue=141, now=0, status_seq=354)
+    reg["tombstones"]["presentation-done"] = 353
+    reg["known_max_seq"] = 352  # lagging checkpoint (the bug shape)
+    stale352 = reconcile_wiring(
+        reg, status_seq=352,
+        active_events={"presentation-done": {"role": "presentation",
+                                             "issue": 141}}, now=10)
+    stale353 = reconcile_wiring(reg, status_seq=353,
+                                active_events={}, now=20)
+    fresh355 = reconcile_wiring(
+        reg, status_seq=355,
+        active_events={"platform-354": {"role": "platform",
+                                        "issue": 141},
+                       "qa-355": {"role": "qa", "issue": 141}}, now=30)
+    out["stale_reconcile_seq352_353_vs_354"] = {
+        "stale352": stale352, "stale353": stale353,
+        "fresh355_created": fresh355["created"],
+        "expectations_kept": sorted(
+            e["event_id"] for e in reg["expectations"])}
     # W5: unplanned card op blocked before it runs.
     reg = new_wiring_registry()
     assign_with_lease(reg, event_id="e-card", role="platform",

@@ -157,18 +157,25 @@ def _checkpoint(data: dict) -> dict:
                          raw["completed_events"].items()
                          if isinstance(v, int) or v is None}
         if isinstance(raw.get("max_status_seq"), int):
-            # Hot path (REC-4): a valid checkpoint is authoritative --
-            # O(1), no expectation scan. Even if a legacy writer left
-            # a newer assign expectation beside an older checkpoint,
-            # retention (_assign_proven_finished requires body seq >
-            # assign seq) and tombstones still block deletion/recreate.
-            return {"max_status_seq": raw["max_status_seq"],
-                    "completed_events": completed}
+            max_seq = raw["max_status_seq"]
+    # SR-1 (incident 02:02-02:12+07 23/12/2026, seq=352/353 vs assign
+    # seq=354): the checkpoint is a floor, never a ceiling. A writer
+    # that armed an expectation at a newer seq beside an older
+    # checkpoint (or a registry restored/reset around it) must still
+    # fence stale reconcile: known max is the max of checkpoint,
+    # every expectation assign/status-seen seq, and tombstone seqs.
+    # The registry is small (one entry per active event/kind), so
+    # this scan is bounded; correctness beats the old O(1) hot path
+    # that let seq=353 reconcile delete seq=354 expectations and
+    # recreate an already-DONE event.
     for exp in data.get("expectations", []):
         for field in ("assign_status_seq", "status_seen_seq"):
             value = exp.get(field)
             if isinstance(value, int) and (max_seq is None or value > max_seq):
                 max_seq = value
+    for value in completed.values():
+        if isinstance(value, int) and (max_seq is None or value > max_seq):
+            max_seq = value
     return {"max_status_seq": max_seq, "completed_events": completed}
 
 
@@ -417,20 +424,25 @@ def reconcile(body: str, *, now: int | None = None,
                             info["last_trace"]).timestamp())
                     except Exception:
                         pass
-                upsert_expectation(
+                exp = upsert_expectation(
                     data, event_id=event_id, role=role,
                     issue=info["issue"] or 0, kind="heartbeat",
                     threshold_s=heartbeat_threshold_s,
                     last_trace_epoch=last_trace, source="reconcile-status",
                     next_step="auto-created by reconcile: verify GitHub, "
                               "ping distinct token and report Hao if silent")
+                # SR-1: record the seq that proved this event active,
+                # so a later body at/below it cannot clear the
+                # expectation merely by omitting the event.
+                exp["status_seen_seq"] = st["seq"]
+                exp["assign_phase"] = "status_seen_in_reconcile"
                 created.append(event_id)
         changed = bool(created)
         # Seeing an assign event active in STATUS proves it reached
         # STATUS; record that so a later fresher terminal STATUS can
         # clear it even if the assign died at the signal step.
         for exp in data["expectations"]:
-            if (exp.get("source") == "assign"
+            if (exp.get("source") in ("assign", "reconcile-status")
                     and exp.get("event_id") in active_events
                     and st.get("seq") is not None):
                 if exp.get("assign_phase") not in STATUS_REACHED_PHASES:
@@ -448,7 +460,22 @@ def reconcile(body: str, *, now: int | None = None,
                 continue
             sources = {e.get("source") for e in exps}
             if sources == {"reconcile-status"}:
-                cleared.append(event_id)
+                # SR-1: absence alone at/below the seq that last saw
+                # the event active proves nothing (stale/truncated
+                # body). Clear only on a strictly fresher seq, or
+                # positive proof in this body: the role is terminal
+                # or active on a different event.
+                seen = [e.get("status_seen_seq") or e.get("assign_status_seq")
+                        for e in exps]
+                seen_max = max([s for s in seen if isinstance(s, int)],
+                               default=None)
+                info = st["roles"].get(exps[0].get("role")) or {}
+                positive = bool(
+                    TERMINAL_STATE_RE.search(info.get("line") or "")
+                    or (info.get("active") and info.get("event_id")
+                        and info.get("event_id") != event_id))
+                if positive or seen_max is None or st["seq"] > seen_max:
+                    cleared.append(event_id)
             elif sources <= PROTECTED_SOURCES | {"reconcile-status"} and all(
                     e.get("source") == "reconcile-status"
                     or _assign_proven_finished(e, st) for e in exps):
@@ -729,6 +756,37 @@ def find_duplicate_assign(*, role, issue, event_id, work_key, head, st,
     return None
 
 
+TRACED_STATE_RE = re.compile(
+    r"state:(claimed|working|long-running|checkpoint|done|completed|"
+    r"closed)", re.I)
+
+
+def _amendment_trace_state(data: dict, st: dict, role: str,
+                           event_id: str) -> str | None:
+    """SR-2: trace already landed for this event, if STATUS proves it.
+
+    An amendment/ping reusing the event_id after CLAIM, checkpoint or
+    DONE must not re-arm the ACK expectation (fresh ack deadline =
+    false overdue alert + watchdog blindness about the real trace).
+    STATUS is the proof available here: the role line still naming
+    this event in a claimed/working/done state, or a tombstone plus
+    a terminal role line (DONE). Merely assigned, or tombstoned with
+    the role assigned again, is a genuine re-arm (REC-3) and returns
+    None.
+    """
+    info = st["roles"].get(role) or {}
+    line = info.get("line") or ""
+    if info.get("event_id") == event_id:
+        m = TRACED_STATE_RE.search(line)
+        if m:
+            return m.group(1).lower()
+    checkpoint = _checkpoint(data)
+    if event_id in checkpoint["completed_events"] \
+            and TERMINAL_STATE_RE.search(line):
+        return "done"
+    return None
+
+
 def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
            comment_body, status_lines, open_pr_count, coord=None,
            dry_run=False, work_key=None, head=None) -> dict:
@@ -845,6 +903,10 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             audit("assign_cleared_stale_work_key", event_id=event_id,
                   role=role, issue=issue, work_key=eff_work_key,
                   cleared_event_ids=stale_events)
+        # SR-2: amendment after CLAIM/checkpoint/DONE never re-arms
+        # ACK (and after DONE re-arms nothing, tombstone kept).
+        trace_state = _amendment_trace_state(data, st, role, event_id)
+        ack_rearmed = trace_state is None
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
         for exp_kind, exp_threshold, exp_next in (
@@ -857,6 +919,10 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 (kind, threshold_s,
                  f"{kind} for {event_id}; if silent ping distinct token "
                  "and report Hao")):
+            if trace_state in ("done", "completed", "closed"):
+                break  # DONE: amendment re-arms no expectation at all
+            if exp_kind == "ack" and not ack_rearmed:
+                continue  # CLAIM/checkpoint already satisfied ACK
             upsert_expectation(
                 data, event_id=event_id, role=role, issue=issue,
                 kind=exp_kind, threshold_s=exp_threshold,
@@ -867,7 +933,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         # (an explicit assign/ping is the only way a tombstoned event
         # becomes active again), before any GitHub write.
         checkpoint = _checkpoint(data)
-        checkpoint["completed_events"].pop(event_id, None)
+        if trace_state not in ("done", "completed", "closed"):
+            checkpoint["completed_events"].pop(event_id, None)
         if checkpoint["max_status_seq"] is None \
                 or seq > checkpoint["max_status_seq"]:
             checkpoint["max_status_seq"] = seq
@@ -881,6 +948,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
               phase="expectations_written", timings_ms=dict(timings))
         if dry_run:
             return {"seq": seq, "token": token, "dry_run": True,
+                    "ack_rearmed": ack_rearmed,
+                    "amendment_trace_state": trace_state,
                     "work_key": eff_work_key,
                     "timings_ms": timings,
                     "expectations": [e for e in data["expectations"]
@@ -934,6 +1003,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                   error=repr(e)[:500], timings_ms=dict(timings))
             raise
         return {"seq": seq, "token": token, "comment_id": comment_id,
+                "ack_rearmed": ack_rearmed,
+                "amendment_trace_state": trace_state,
                 "signal_sha": sha, "event_id": event_id,
                 "work_key": eff_work_key,
                 "phase": phase, "timings_ms": timings}

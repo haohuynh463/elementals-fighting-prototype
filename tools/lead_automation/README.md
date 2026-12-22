@@ -327,3 +327,36 @@ those follow QA verdict exact-head, Lead merge, checksum-verified
 sync, and measured pilot. The 22/12 23:19 → 23/12 17:00+07 reward
 window is not clean (duplicate PR #160/#161) and reward is not
 claimable.
+
+Stale-reconcile fix SR-1..SR-4 (event
+`platform-fix-stale-reconcile-20261223-0210`, replay 02:02–02:12+07
+23/12/2026: stale seq=352/353 reconcile deleted expectations of the
+seq=353/354 assignments and recreated a DONE event):
+
+- SR-1: known-max seq is a floor derived from every durable source —
+  checkpoint, each expectation's `assign_status_seq`/
+  `status_seen_seq` (wiring: `status_seq`), and tombstone seqs —
+  never only the cached checkpoint/counter, so a lagging checkpoint
+  beside newer expectations still fences stale bodies. The guard is
+  persisted in the registry (`reconcile_checkpoint`, survives
+  restart). Reconcile-created expectations record `status_seen_seq`;
+  a reconcile-source expectation clears only on a strictly fresher
+  seq or positive terminal/different-event proof, never on mere
+  absence at/below the seq that last saw it active.
+- SR-2: amendment never re-arms ACK after CLAIM/checkpoint/DONE.
+  Wiring: `amend_with_lease` runs writers but leaves ack
+  deadline/satisfied untouched and resurrects nothing after DONE.
+  Lead automation: `assign` reusing an event_id whose STATUS line
+  proves claimed/working/done skips the ack upsert
+  (`ack_rearmed: false`); after DONE it re-arms no expectation and
+  keeps the tombstone. A merely-assigned event still re-arms (REC-3).
+- SR-3: fault-injection replays seq=352→353→354/355 in
+  `test_lead_automation.py` / `test_wiring.py` and
+  `wiring.py --dry-run` (`stale_reconcile_seq352_353_vs_354`); a
+  fresh valid seq still creates/clears correctly.
+- SR-4: deployed-copy sync stays Lead-side after QA PASS exact-head
+  + merge: copy exactly the canonical files, verify with
+  `wiring.py --checksum` / `verify_manifest()` dry-run (writes
+  nothing, no wake), and only then declare deployed. Dev-Platform
+  cannot read the Lead deployed copy, so no sync is claimed here
+  without Lead's hash evidence.

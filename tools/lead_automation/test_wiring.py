@@ -359,5 +359,77 @@ class TestQaFailPr162F1PrPushTrace(unittest.TestCase):
         self.assertEqual(watch["alerts"], [])
 
 
+
+
+class TestSrStaleReconcileAmendment(unittest.TestCase):
+    """SR-1..SR-3 replay 02:02-02:12+07 23/12/2026 (Issue #141)."""
+
+    def test_sr1_lagging_known_max_cannot_delete_seq354(self):
+        reg, _ = assigned(event="platform-354", seq=354, now=0)
+        reg["tombstones"]["presentation-done"] = 353
+        reg["known_max_seq"] = 352  # lagging checkpoint: the bug shape
+        for seq, active in (
+                (352, {"presentation-done": {"role": "presentation",
+                                             "issue": 141}}),
+                (353, {})):
+            out = wiring.reconcile_wiring(
+                reg, status_seq=seq, active_events=active, now=10)
+            self.assertEqual(out["result"], "skipped_stale_status_seq")
+            self.assertEqual(out["created"], [])
+            self.assertEqual(out["cleared"], [])
+            self.assertEqual(out["known_max_seq"], 354)
+        self.assertEqual(
+            sorted(e["kind"] for e in reg["expectations"]),
+            ["ack", "heartbeat"])
+        # Fresh seq still reconciles: new event created, DONE event
+        # never recreated, assign-source expectation retained.
+        out = wiring.reconcile_wiring(
+            reg, status_seq=355,
+            active_events={
+                "platform-354": {"role": "platform", "issue": 141},
+                "presentation-done": {"role": "presentation",
+                                      "issue": 141},
+                "qa-355": {"role": "qa", "issue": 141}}, now=20)
+        self.assertEqual(out["created"], ["qa-355"])
+        self.assertEqual(out["cleared"], [])
+
+    def test_sr1_equal_seq_absence_does_not_clear_reconcile_source(self):
+        reg = wiring.new_wiring_registry()
+        wiring.reconcile_wiring(
+            reg, status_seq=353,
+            active_events={"qa-353": {"role": "qa", "issue": 141}},
+            now=0)
+        out = wiring.reconcile_wiring(reg, status_seq=353,
+                                      active_events={}, now=10)
+        self.assertEqual(out["cleared"], [])
+        self.assertEqual(len(reg["expectations"]), 1)
+        out = wiring.reconcile_wiring(reg, status_seq=354,
+                                      active_events={}, now=20)
+        self.assertEqual(out["cleared"], ["qa-353"])
+
+    def test_sr2_amendment_after_claim_checkpoint_done_no_ack_rearm(self):
+        reg, _ = assigned(event="e", seq=354, now=0)
+        wiring.ingest_trace(reg, event_id="e", kind="claim", now=10,
+                            worker="w1")
+        ack = [e for e in reg["expectations"] if e["kind"] == "ack"][0]
+        self.assertTrue(ack["satisfied"])
+        deadline = ack["deadline"]
+        out = wiring.amend_with_lease(reg, event_id="e", now=20)
+        self.assertEqual(out["result"], "amended_no_ack_rearm")
+        self.assertFalse(out["ack_rearmed"])
+        ack = [e for e in reg["expectations"] if e["kind"] == "ack"][0]
+        self.assertEqual((ack["deadline"], ack["satisfied"]),
+                         (deadline, True))
+        wiring.ingest_trace(reg, event_id="e", kind="done", now=30,
+                            worker="w1")
+        self.assertEqual(reg["expectations"], [])
+        out = wiring.amend_with_lease(reg, event_id="e", now=40)
+        self.assertEqual(out["result"], "amended_no_ack_rearm")
+        self.assertEqual(reg["expectations"], [])  # nothing resurrected
+        self.assertIn("e", reg["tombstones"])
+        out = wiring.amend_with_lease(reg, event_id="nope", now=50)
+        self.assertEqual(out["result"], "unknown_event")
+
+
 if __name__ == "__main__":
     unittest.main()
