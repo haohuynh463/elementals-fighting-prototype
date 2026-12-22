@@ -8,7 +8,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lead-watchdog"))
+for _candidate in (Path(__file__).resolve().parent.parent / "lead-watchdog",
+                   Path(__file__).resolve().parent.parent / "agent_watchdog"):
+    if (_candidate / "watchdog.py").exists():
+        sys.path.insert(0, str(_candidate))
 import lead_automation as la
 import watchdog
 
