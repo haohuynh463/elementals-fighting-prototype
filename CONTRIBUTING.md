@@ -494,6 +494,30 @@ Contract CI/script (Issue #90, PR #91; mapping máy đọc được ở
       Content không nhận việc hạ tầng chỉ để chia tải (chi tiết
       `docs/ROADMAP.md`/`AGENTS.md`).
 
+## Card-zero + breaker (checklist, Issue #141)
+
+Chi tiết quyết định + acceptance CARD-1..3/BRK-1..2/PILOT ở
+`docs/ROADMAP.md` mục "Card-zero + breaker MuseKnock"
+(`presentation-card-zero-breaker-docs-20261222-2146`); luật ngắn ở
+`AGENTS.md`. Checklist trước deploy/cleanup/reset:
+
+- [ ] Đường đi là GitHub Actions/CI hoặc đúng một thao tác Lead
+      đã chuẩn bị; không Cloudflare execute/public upload/KV
+      tạm/Worker tạm từ worker cron.
+- [ ] Thẻ dự kiến khai báo trước: setup một lần (nếu có) tách
+      khỏi vận hành thường; mục tiêu `card_count_routine=0`.
+- [ ] Helper heartbeat/`BLOCKED_SYSTEM` trong 60 giây trước thao
+      tác có nguy cơ thẻ; thẻ pending/denied/expired báo ngay
+      trên Issue kèm owner + bước tiếp theo, không im lặng.
+- [ ] Breaker: snapshot generation/remaining/sourceAttempts/
+      receipt trước-sau; cảnh báo trước cap; reset/rearm một
+      thao tác đã chuẩn bị, không secret thủ công lặp lại.
+- [ ] Controlled signal sau reset có receipt send/destination +
+      ACK đúng vai; duplicate GUID/signal idempotent.
+- [ ] Pilot 20 chỉ đếm sau CARD/BRK PASS exact-head; ghi
+      `detector`, số thẻ, duplicate CLAIM, recovery time vào
+      evidence manifest; Hào phát hiện trước = FAIL, đếm lại từ 0.
+
 ## Blocked / handoff
 
 - Bị chặn thì comment ngay trên Issue việc, ký tên vai, gồm evidence,
