@@ -401,7 +401,8 @@ def simulate(events: list[dict]) -> dict:
             out = checkpoint(reg, event_id=ev["event_id"],
                              generation=ev["generation"],
                              progress_hash=ev.get("progress_hash", ""),
-                             evidence=ev.get("evidence", ""), now=now)
+                             evidence=ev.get("evidence", ""), now=now,
+                             worker=ev.get("worker"))
         elif op == "heartbeat":
             out = heartbeat(reg, event_id=ev["event_id"],
                             generation=ev["generation"], now=now)
@@ -473,7 +474,8 @@ def main() -> int:
     here = Path(__file__).resolve().parent
     if args.checksum:
         files = [here / n for n in ("lead_automation.py", "watchdog.py",
-                                    "execution_lease.py")]
+                                    "execution_lease.py", "wiring.py",
+                                    "report_validator.py")]
         print(json.dumps(checksum_files(files), indent=2))
         return 0
     if args.dry_run:
