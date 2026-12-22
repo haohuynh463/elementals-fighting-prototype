@@ -158,8 +158,11 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   không im lặng chờ, theo nguyên tắc không dựa trí nhớ AI cho các
   bước cặp đôi
   CLAIM/verdict/báo cáo/bell/decision ACK.
-- Queue/Durable Object/D1 chỉ xét khi số đo pilot chứng minh cơ
-  chế hiện tại không đủ. Tài liệu này giải thích cổng; schema máy
+- Queue/Durable Object/D1 lớn chỉ xét khi số đo pilot chứng minh cơ
+  chế hiện tại không đủ; ngoại lệ hẹp là PoC 3 Durable Object
+  coordinator shadow/non-production đã duyệt 09:39 ngày 22/12/2026
+  (`POC3-D1`..`POC3-D7` ở `docs/ROADMAP.md` mục POC2/POC3), không
+  cutover. Tài liệu này giải thích cổng; schema máy
   đọc được vẫn ở `docs/agents/contract.json`, thay đổi schema phải
   qua PR contract đúng ownership + QA exact-head, không tự bump
   contract bằng PR docs giải thích.
@@ -183,8 +186,10 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   `github-account-split-deferred-20261222-0859`,
   `PLAN17-SUPPLEMENT-20261222-0907`,
   `research-scope-correction-20261222-0914`,
-  `plan-traceability-correction-20261222-0918`): chi tiết
+  `plan-traceability-correction-20261222-0918`,
+  `poc-muse-network-do-coordinator-20261222-0939`): chi tiết
   PLAN17-ROADMAP (5 giai đoạn/17 bước), PLAN-TRACE-1,
+  POC2/POC3 (`POC2-N1`..`POC2-N6`, `POC3-D1`..`POC3-D7`),
   PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
   CRON-FLOOR, DOCS-ONE-PLACE, RESEARCH-SCOPE-1 và
   RCHK-1..RCHK-10 chỉ ở
@@ -208,7 +213,15 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   trigger QA verdict/merge, QA kiểm bảng map exact-head (CI xanh
   không thay đối chiếu nội dung), thiếu/sai thứ tự một bước là
   FAIL; chỉ tuyên bố đã note/lưu bền sau QA PASS exact-head + Lead
-  merge `main` + SHA merge.
+  merge `main` + SHA merge. PoC 2 Muse Network một worker
+  Dev-Platform và PoC 3 Durable Object coordinator shadow là PoC có
+  kiểm soát sau QA pre-review + Lead freeze matrix (PoC 2 còn cần
+  Hào kết nối/xác nhận một đợt, hiện chưa có connection nên chưa
+  trial): payload chỉ pointer tối thiểu, không secret/private
+  context, không cutover production/đổi secret-quyền/chi tiền/
+  rollout/game mới, GitHub STATUS/Issue là nguồn sự thật và
+  hook/cron fallback giữ nguyên; gate/acceptance chi tiết chỉ ở
+  `docs/ROADMAP.md` mục POC2/POC3.
 
 ## Gemini Reviewer pilot
 

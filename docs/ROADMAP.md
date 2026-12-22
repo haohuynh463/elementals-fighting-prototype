@@ -979,8 +979,11 @@ Decision `missing-plan-and-deferred-gates-20261222-0855` (Hào duyệt
 08:55 ngày 22/12/2026), amendment
 `github-account-split-deferred-20261222-0859` (08:59 cùng ngày),
 `PLAN17-SUPPLEMENT-20261222-0907`,
-`research-scope-correction-20261222-0914` và
-`plan-traceability-correction-20261222-0918`. Lượt
+`research-scope-correction-20261222-0914`,
+`plan-traceability-correction-20261222-0918` và
+`poc-muse-network-do-coordinator-20261222-0939` (Hào duyệt PoC
+phương án 2/3 lúc 09:39 ngày 22/12/2026; Lead comment 7934686280,
+work order Dev-Presentation 7934688998). Lượt
 này chỉ ghi kế hoạch/cổng vào roadmap; không tự thành việc đang chạy,
 không code hạ tầng, không đổi khóa/quyền và không chồng Phase A
 `self-checking-pipeline-platform-20261222-0844` của Dev-Platform.
@@ -1005,8 +1008,8 @@ ngay.
 | Bước | Nội dung | Owner | Cổng/phụ thuộc/trạng thái/pointer |
 | --- | --- | --- | --- |
 | **Giai đoạn 1 — máy ép ba lớp + wiring** | | | |
-| 1 | Acceptance matrix/test khó + QA pre-review | Lead/QA freeze, owner chạy negative cases | Đang ở Phase A Issue #141 (`self-checking-pipeline-platform-20261222-0844`); chưa code trước freeze; R1-R5 chống vòng QA FAIL |
-| 2 | Instrument timestamp + atomic claim + helper report/bell/ACK/heartbeat | Dev-Platform | Sau bước 1 freeze; chống CLAIM trùng/decision capture Issue #141 |
+| 1 | Acceptance matrix/test khó + QA pre-review | Lead/QA freeze, owner chạy negative cases | Đang ở Phase A Issue #141 (`self-checking-pipeline-platform-20261222-0844`); chưa code trước freeze; R1-R5 chống vòng QA FAIL; matrix gồm pre-review PoC 2/3 (`POC2-N1`..`POC2-N6`, `POC3-D1`..`POC3-D7`) trước trial/code |
+| 2 | Instrument timestamp + atomic claim + helper report/bell/ACK/heartbeat | Dev-Platform | Sau bước 1 freeze; chống CLAIM trùng/decision capture Issue #141; PoC 3 Durable Object coordinator chỉ shadow/non-production sau QA pre-review + Lead freeze matrix, không cutover (chi tiết `POC3-D1`..`POC3-D7` dưới đây) |
 | 3 | Helper Lead assign/accept/close/next-action | Dev-Platform, Lead dùng | Sau bước 2; pointer PPLAN-2 |
 | 4 | Lead wiring watchdog production | Lead + Dev-Platform | Sau bước 2-3; giữ hook 60 giây + cron fallback (CRON-FLOOR) |
 | 5 | QA verdict exact-head + merge | QA verdict độc lập, Lead merge | Cổng khép giai đoạn 1; không tự merge/verdict; FAIL >2 vòng áp R4 |
@@ -1015,7 +1018,7 @@ ngay.
 | 7 | Đo pickup/Lead response/duplicate/wake thừa/QA FAIL/thẻ xác nhận/schema-prompt metadata/Gemini Reviewer/tải Dev-Platform | Lead/QA tổng hợp số đo | Trong pilot bước 6; pointer PPLAN-1/PPLAN-4/PPLAN-5 |
 | 8 | Đóng phép đo scheduler 28/12 hoặc dừng sớm | Lead/Dev-Platform | 11:44:58 ngày 28/12/2026 hoặc đủ 5 khoảng trống hook >180 giây; pointer PPLAN-6 |
 | **Giai đoạn 3 — MuseKnock toàn đội** | | | |
-| 9 | A6/cutover Dev-Platform, một phiên xác nhận gom | Dev-Platform + Hào xác nhận gom một đợt | Sau số đo giai đoạn 2 đủ tin cậy; giữ rollback tới A6 PASS |
+| 9 | A6/cutover Dev-Platform, một phiên xác nhận gom | Dev-Platform + Hào xác nhận gom một đợt | Sau số đo giai đoạn 2 đủ tin cậy; giữ rollback tới A6 PASS; PoC 2 Muse Network một worker Dev-Platform so trực tiếp MuseKnock cùng vai `t` chỉ trial sau khi Hào kết nối/xác nhận một đợt (hiện chưa có connection, chưa trial; chi tiết `POC2-N1`..`POC2-N6` dưới đây), kết quả PoC là đầu vào gate trước rollout bước 10, không tự cutover |
 | 10 | Rollout MuseKnock Dev-Gameplay/Dev-Presentation/Character/Content/QA | Dev-Platform hỗ trợ, từng tài khoản xác nhận gom | Sau bước 9; giữ hook/cron fallback; không nhân daemon |
 | 11 | QA #130 đo ít nhất 20 assignment khi đủ 6/6 ready | QA | Chỉ khi đủ 6/6 tài khoản ready; trước đó QA #130 gated |
 | **Giai đoạn 4 — bền vững + cổng hoãn + cleanup** | | | |
@@ -1085,6 +1088,97 @@ hàng đó và pointer PPLAN/DGATE/Issue đi kèm):
 | Giai đoạn 5, bước 16 | `PLAN17-S5-16` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 16 | QA/Dev-Gameplay/Dev-Presentation; chỉ sau cổng hạ tầng/milestone, pointer PPLAN-10 |
 | Giai đoạn 5, bước 17 | `PLAN17-S5-17` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 17 | Hào quyết định, Lead giao sau; DEFERRED-REOPEN, chưa triển khai |
 
+### POC2/POC3 — PoC Muse Network + Durable Object coordinator (shadow)
+
+Decision `poc-muse-network-do-coordinator-20261222-0939` (Hào duyệt
+09:39 ngày 22/12/2026: "Duyệt PoC phương án 2 và 3"; Lead comment
+7934686280 trên Issue #141). Phạm vi là PoC có kiểm soát: không
+cutover production, không đổi secret/quyền, không chi tiền, không
+rollout/game mới. Xếp thứ tự không chồng Phase A: Dev-Platform hoàn
+tất `MATRIX_READY` Phase A trước; QA pre-review acceptance matrix
+PoC 2/3 và Lead freeze trước trial/code; GitHub STATUS/Issue vẫn là
+nguồn sự thật, hook Atom 60 giây + cron fallback giữ nguyên trong
+suốt PoC. Chỉ tuyên bố đã lưu bền sau QA PASS exact-head + Lead
+merge `main` + SHA merge (PLAN-TRACE-1).
+
+**PoC 2 — Muse Network, một worker Dev-Platform** (gắn PLAN17 bước
+1 pre-review và bước 9 trial/gate trước rollout bước 10). Mục tiêu
+so trực tiếp MuseKnock cùng vai `t`. Payload chỉ pointer tối thiểu:
+`assignment_id`, Issue/event, token phân biệt, thời gian; không
+secret/private context.
+
+- **POC2-N1:** xác minh kết nối đúng tài khoản Dev-Platform của Hào,
+  `worker_tasks` khả dụng, identity không mơ hồ.
+- **POC2-N2:** standing sharing rule chỉ cho pointer assignment; đo
+  số thẻ Hào phải bấm lúc setup và vận hành thường.
+- **POC2-N3:** tối thiểu 5 trial hợp lệ; timestamp signal tạo →
+  Lead connection xử lý → sharing review → worker nhận → ACK/CLAIM;
+  báo median/tail/max.
+- **POC2-N4:** cùng assignment qua Muse Network + MuseKnock +
+  hook/cron chỉ một CLAIM thắng; `duplicate_attempts` ghi thật.
+- **POC2-N5:** negative fixtures: sai vai, assignment
+  stale/superseded, draft bị giữ, mất connection, payload thiếu
+  `assignment_id`; không CLAIM sai/không lộ context.
+- **POC2-N6:** token/quota hai phía nếu quan sát được; không quan
+  sát được ghi `not_observable` + proxy số lượt model, không bịa.
+- **Gate ứng viên PoC 2:** kết nối được trong một đợt setup gom;
+  sau standing rule 0 thẻ vận hành thường; median signal→CLAIM
+  ≤60 giây, max trial ≤180 giây, duplicate CLAIM=0. Loại/hoãn nếu
+  identity mơ hồ, thẻ lặp, median >180 giây hoặc sharing review
+  chặn pointer hợp lệ.
+- **Trạng thái/điểm chặn:** kiểm tra Lead 09:40 ngày 22/12/2026 chưa
+  có Muse Network connection nào trong tài khoản Lead; PoC chưa
+  chạy. Cần một đợt Hào kết nối/xác nhận Dev-Platform trước trial;
+  không giả vờ đã trial khi chưa có connection, không tự tạo
+  connection/đổi quyền.
+
+**PoC 3 — Durable Object coordinator + MuseKnock, shadow** (gắn
+PLAN17 bước 1 pre-review và bước 2 atomic claim; Dev-Platform
+owner). Chỉ shadow/non-production sau QA pre-review + Lead freeze
+matrix; GitHub + hook/cron fallback giữ nguyên. Đây là ngoại lệ
+hẹp so với mục "Queue + Durable Object + D1 lớn" ở
+DEFERRED-REOPEN: PoC shadow không mở kiến trúc lớn và không
+cutover.
+
+- **POC3-D1:** `assignment_id` + atomic lease/fencing; concurrent
+  claim chỉ một winner.
+- **POC3-D2:** ACK/CLAIM idempotent khi replay cùng
+  event/assignment; stale fence bị từ chối.
+- **POC3-D3:** alarm/watchdog phát hiện ACK/heartbeat trễ trong mục
+  tiêu 60–120 giây, re-bell có dedupe/rate limit.
+- **POC3-D4:** timestamp từng đoạn GitHub → coordinator →
+  MuseKnock → destination → ACK/CLAIM; đoạn không có nguồn ghi
+  `unknown`.
+- **POC3-D5:** partial failure GitHub/coordinator/MuseKnock/hook;
+  assignment không mất, fallback reconciliation từ GitHub.
+- **POC3-D6:** wrong-role, expired lease, duplicate delivery,
+  coordinator unavailable; không wake/CLAIM sai.
+- **POC3-D7:** rollback/disable shadow không ảnh hưởng production;
+  không secret/quyền/chi phí mới nếu chưa có quyết định riêng.
+- **Gate PoC 3:** toàn bộ negative fixtures đạt, một winner trong
+  concurrent test, alarm đúng ngưỡng, QA verdict exact-head. Chưa
+  cutover chỉ từ PoC shadow; cutover cần quyết định riêng sau bằng
+  chứng.
+
+**Thước đo chung PoC 2/3:** so Muse Network, MuseKnock, hook Atom
+60 giây và cron fallback bằng signal→ACK/CLAIM median/tail/max,
+duplicate/wake thừa/sai vai, số thẻ Hào phải bấm, số lượt
+model/token nếu quan sát được, setup/reauth và fallback khi đường
+chính lỗi. Baseline MuseKnock Dev-Platform: PoC CLAIM 12–21 giây;
+production signal→ACK median 21 giây, 53,3% dưới 60 giây, max 443
+giây.
+
+Bảng map PLAN-TRACE cho decision PoC (decision → acceptance ID →
+vị trí diff → owner/cổng/trạng thái):
+
+| Acceptance ID | Vị trí trong diff | Owner/cổng-phụ thuộc/trạng thái |
+| --- | --- | --- |
+| `POC2-N1`..`POC2-N6` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 2; PLAN17 hàng 1 (pre-review) và hàng 9 (trial/gate) | Dev-Platform trial một worker sau QA pre-review + Lead freeze + Hào kết nối một đợt; hiện blocked chưa có connection, chưa trial |
+| Gate ứng viên/loại-hoãn PoC 2 | `docs/ROADMAP.md` mục POC2/POC3, bullet Gate ứng viên PoC 2 | Lead/QA đánh giá bằng số đo POC2-N3/N4; không tự cutover/rollout bước 10 |
+| `POC3-D1`..`POC3-D7` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 3; PLAN17 hàng 1 (pre-review) và hàng 2 (atomic claim) | Dev-Platform owner shadow sau `MATRIX_READY` + QA pre-review + Lead freeze; không code trước freeze |
+| Gate PoC 3 + thước đo chung | `docs/ROADMAP.md` mục POC2/POC3, bullet Gate PoC 3 và Thước đo chung | QA verdict exact-head độc lập; cutover cần quyết định riêng, hook/cron fallback giữ nguyên |
+| Luật ngắn/pointer PoC 2/3 | `AGENTS.md` và `CONTRIBUTING.md` bullet kế hoạch phần còn thiếu | Một nơi một luật (DOCS-ONE-PLACE); chi tiết chỉ ở mục này |
+
 ### PPLAN — phần còn thiếu đưa vào kế hoạch
 
 - **PPLAN-1 Pilot schema/prompt metadata:** gắn vào pilot ít nhất 20
@@ -1150,7 +1244,10 @@ hàng đó và pointer PPLAN/DGATE/Issue đi kèm):
 - ChatGPT cố vấn chính thức/Antigravity: mở lại khi Gemini Reviewer
   không đáp ứng chất lượng/quota hoặc Hào chốt thêm cố vấn.
 - Queue + Durable Object + D1 lớn: mở lại khi instrument/atomic claim
-  tối thiểu chứng minh INBOX hiện có không đủ.
+  tối thiểu chứng minh INBOX hiện có không đủ. Ngoại lệ hẹp đã duyệt
+  09:39 ngày 22/12/2026: PoC 3 Durable Object coordinator chỉ
+  shadow/non-production theo `POC3-D1`..`POC3-D7` ở mục POC2/POC3
+  trên; PoC shadow không mở kiến trúc lớn, không cutover.
 - Nhân vật thứ tư: mở lại sau cổng hạ tầng và Hào chốt riêng.
 - Reinforcement learning: mở lại khi Hào đổi quyết định; hiện giữ AI
   kịch bản/game feel.
