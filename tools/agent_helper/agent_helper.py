@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HELPER_VERSION = "1.2.0"
-__checksum__ = "sha256:b0c29b2752beece85118cc02306e8f8eef221e977545d5d9720eea9117ab92f2"
+__checksum__ = "sha256:29ebdc536cc665571308109b25519af539e8afcccaf44e4b3b4791ef64e4c71a"
 STRUCTURED_BLOCK = "elementals-agent-event"
 WORK_ORDER_BLOCK = "elementals-work-order"
 PROMPT_METADATA_BLOCK = "elementals-prompt-metadata"
@@ -1314,6 +1314,511 @@ def cmd_bell(args) -> dict:
             "commit_message": f"agent-event {bell} {args.event} issue-{args.issue}"}
 
 
+# --- CG/GEM helper slice A (Issue #141): shadow logic only ---
+# This section is deterministic and local/shadow: it does not post to
+# GitHub, does not treat a GitHub comment as an atomic lock, and does not
+# claim production atomicity or pilot readiness. A future coordinator
+# cutover needs its own Lead freeze + QA verdict (slice B / PoC3 shadow).
+CG_SHADOW_SCHEMA = "elementals-cg-shadow/1"
+CG_TIMESTAMP_STAGES = (
+    "push_commit_at", "github_delivery_at", "worker_received_at",
+    "enqueued_at", "destination_accepted_at", "model_started_at",
+    "ack_at", "claim_at", "report_at", "lead_report_received_at",
+    "lead_action_at",
+)
+CG_YIELD_CODES = {
+    "ERR_SCOPE_MISMATCH", "ERR_SUPERSEDED", "ERR_DEPENDENCY_MISSING",
+    "ERR_STALE_POINTER", "ERR_WRONG_ROLE", "ERR_CONTEXT_INVALID",
+}
+_SECRET_KEY_RE = re.compile(
+    r"(secret|password|passwd|authorization|signature|api[_-]?key|"
+    r"access[_-]?token|bearer)", re.IGNORECASE)
+_SECRET_VALUE_RE = re.compile(
+    r"(bearer\s+\S+|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|"
+    r"x-hub-signature|-----BEGIN [A-Z ]*PRIVATE KEY-----)", re.IGNORECASE)
+_CORE_PATH_PREFIXES = ("tools/agent_helper/", "tools/agent_watchdog/",
+                       "tools/self_checking/", "docs/agents/",
+                       ".github/workflows/")
+
+
+def _canonical_json(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+
+
+def _cg_hash(label, value) -> str:
+    return "sha256:" + sha256_hex(
+        (label + "\n" + _canonical_json(value)).encode("utf-8"))
+
+
+def _require_nonempty_str(name, value):
+    if not isinstance(value, str) or not value.strip():
+        raise HelperError(f"{name} must be a non-empty string (fail-closed)")
+    if any(ord(c) < 32 for c in value):
+        raise HelperError(f"{name} contains control characters (fail-closed)")
+    return value
+
+
+def _parse_iso_utc(name, value):
+    """Parse an ISO timestamp; naive values are rejected, never guessed."""
+    if value in (None, "unknown", "not_observable"):
+        return None
+    if not isinstance(value, str):
+        raise HelperError(f"{name} must be ISO-8601 or unknown/not_observable")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise HelperError(f"{name} is not valid ISO-8601: {value}")
+    if parsed.tzinfo is None:
+        raise HelperError(f"{name} must carry a timezone (fail-closed)")
+    return parsed.astimezone(timezone.utc)
+
+
+def _iso_utc(value):
+    if value is None:
+        return "unknown"
+    if isinstance(value, str):
+        parsed = _parse_iso_utc("timestamp", value)
+        return parsed.isoformat().replace("+00:00", "Z") if parsed else value
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def cg_delivery_key(source, delivery_id, after_sha=None):
+    """CG-2: one key per transport delivery; never the role token."""
+    _require_nonempty_str("source", source)
+    _require_nonempty_str("delivery_id", str(delivery_id))
+    return _cg_hash("delivery", {"source": source,
+                                  "delivery_id": str(delivery_id),
+                                  "after_sha": after_sha or "unknown"})
+
+
+def cg_assignment_key(issue, event_id, assignment_id):
+    """CG-2: stable across redeliveries/token replays of one assignment."""
+    if not isinstance(issue, int) or issue <= 0:
+        raise HelperError("issue must be a positive integer")
+    _require_nonempty_str("event_id", event_id)
+    _require_nonempty_str("assignment_id", assignment_id)
+    return _cg_hash("assignment", {"issue": issue, "event_id": event_id,
+                                    "assignment_id": assignment_id})
+
+
+def cg_claim_key(assignment_key, lease_generation):
+    """CG-2/CG-5: claim identity = assignment + lease generation/fence."""
+    _require_nonempty_str("assignment_key", assignment_key)
+    if not isinstance(lease_generation, int) or lease_generation < 1:
+        raise HelperError("lease_generation must be an integer >= 1")
+    return _cg_hash("claim", {"assignment_key": assignment_key,
+                               "lease_generation": lease_generation})
+
+
+def cg_scan_no_secrets(value, path="$"):
+    """CG-3: suppression/artifact logs must never carry secrets/signatures."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if _SECRET_KEY_RE.search(str(key)):
+                raise HelperError(f"secret-like key in log at {path}.{key}")
+            cg_scan_no_secrets(item, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            cg_scan_no_secrets(item, f"{path}[{i}]")
+    elif isinstance(value, str) and _SECRET_VALUE_RE.search(value):
+        raise HelperError(f"secret-like value in log at {path}")
+    return True
+
+
+def cg_timestamp_chain(observed=None):
+    """CG-3: every stage present; unobserved stays unknown, never inferred."""
+    observed = observed or {}
+    unknown_stages = set(observed) - set(CG_TIMESTAMP_STAGES)
+    if unknown_stages:
+        raise HelperError(f"unknown timestamp stage(s): {sorted(unknown_stages)}")
+    chain = {}
+    for stage in CG_TIMESTAMP_STAGES:
+        value = observed.get(stage, "unknown")
+        chain[stage] = _iso_utc(value) if value not in (
+            None, "unknown", "not_observable") else (value or "unknown")
+    return chain
+
+
+def cg_suppression_log(*, correlation_id, assignment_key, claim_key=None,
+                       filter_pass, dedupe_key, dedupe_result,
+                       suppression_reason=None, timestamps=None):
+    if dedupe_result not in ("new", "duplicate", "suppressed", "rejected"):
+        raise HelperError(f"invalid dedupe_result: {dedupe_result}")
+    if not filter_pass and not suppression_reason:
+        raise HelperError("suppressed event requires suppression_reason")
+    entry = {
+        "schema": CG_SHADOW_SCHEMA,
+        "correlation_id": _require_nonempty_str("correlation_id", correlation_id),
+        "assignment_key": assignment_key,
+        "claim_key": claim_key,
+        "filter_pass": bool(filter_pass),
+        "dedupe_key": _require_nonempty_str("dedupe_key", dedupe_key),
+        "dedupe_result": dedupe_result,
+        "suppression_reason": suppression_reason,
+        "timestamps_utc": cg_timestamp_chain(timestamps),
+        "verdict": "pass" if filter_pass else "suppressed",
+        "reason": suppression_reason or "filter_pass",
+    }
+    cg_scan_no_secrets(entry)
+    return entry
+
+
+def cg_pointer_hash(pointer):
+    body = {k: v for k, v in pointer.items() if k != "pointer_hash"}
+    return _cg_hash("pointer", body)
+
+
+def cg_make_pointer(*, correlation_id, assignment_key, assignment_id,
+                    generation, role, work_order_comment_id, target_files,
+                    ttl_deadline, work_order_rev,
+                    latest_instruction_comment_id, state="open",
+                    role_token_label=None):
+    pointer = {
+        "schema": CG_SHADOW_SCHEMA,
+        "correlation_id": correlation_id,
+        "assignment_key": assignment_key,
+        "assignment_id": assignment_id,
+        "generation": generation,
+        "role": role,
+        "work_order_comment_id": work_order_comment_id,
+        "target_files": list(target_files),
+        "ttl_deadline": ttl_deadline,
+        "work_order_rev": work_order_rev,
+        "latest_instruction_comment_id": latest_instruction_comment_id,
+        "state": state,
+        # Label only (e.g. t=15141): routing hint, never a dedupe key.
+        "role_token_label": role_token_label,
+    }
+    pointer["pointer_hash"] = cg_pointer_hash(pointer)
+    return pointer
+
+
+def cg_validate_pointer(pointer, *, expect_role, expect_generation=None,
+                        expect_assignment_key=None, now=None):
+    """CG-4/GEM-3: reject before CLAIM; no deep-context read happens here."""
+    if not isinstance(pointer, dict):
+        raise HelperError("pointer must be an object")
+    if pointer.get("schema") != CG_SHADOW_SCHEMA:
+        raise HelperError("pointer schema mismatch (reject before CLAIM)")
+    for field in ("correlation_id", "assignment_key", "assignment_id", "role"):
+        _require_nonempty_str(field, pointer.get(field))
+    if pointer["role"] not in ROLES:
+        raise HelperError(f"unknown pointer role: {pointer['role']}")
+    if pointer["role"] != expect_role:
+        raise HelperError("pointer role mismatch (reject before CLAIM)")
+    generation = pointer.get("generation")
+    if not isinstance(generation, int) or generation < 1:
+        raise HelperError("pointer generation must be an integer >= 1")
+    if expect_generation is not None and generation != expect_generation:
+        raise HelperError("pointer generation mismatch (reject before CLAIM)")
+    if (expect_assignment_key is not None
+            and pointer["assignment_key"] != expect_assignment_key):
+        raise HelperError("pointer assignment mismatch (reject before CLAIM)")
+    if pointer.get("state") != "open":
+        raise HelperError("pointer assignment is not open (reject before CLAIM)")
+    if not isinstance(pointer.get("work_order_comment_id"), int):
+        raise HelperError("work_order_comment_id must be an integer")
+    if not isinstance(pointer.get("latest_instruction_comment_id"), int):
+        raise HelperError("latest_instruction_comment_id must be an integer")
+    if not isinstance(pointer.get("work_order_rev"), int) \
+            or pointer["work_order_rev"] < 1:
+        raise HelperError("work_order_rev must be an integer >= 1")
+    validate_target_files(pointer.get("target_files"),
+                          allow_empty=(expect_role == "qa"))
+    ttl = _parse_iso_utc("ttl_deadline", pointer.get("ttl_deadline"))
+    if ttl is None:
+        raise HelperError("ttl_deadline must be a concrete timestamp")
+    if now is not None and ttl <= _parse_iso_utc("now", now):
+        raise HelperError("pointer TTL already expired (reject before CLAIM)")
+    if pointer.get("pointer_hash") != cg_pointer_hash(pointer):
+        raise HelperError("pointer hash mismatch (reject before CLAIM)")
+    cg_scan_no_secrets(pointer)
+    return pointer
+
+
+def cg_artifact(*, acceptance_ids, correlation_id, assignment_key,
+                claim_key=None, verdict, reason, timestamps=None, **extra):
+    artifact = {
+        "schema": CG_SHADOW_SCHEMA,
+        "acceptance_ids": list(acceptance_ids),
+        "correlation_id": correlation_id,
+        "assignment_key": assignment_key,
+        "claim_key": claim_key,
+        "timestamps_utc": cg_timestamp_chain(timestamps),
+        "verdict": verdict,
+        "reason": reason,
+        "shadow_only": True,
+        "production_atomicity_claimed": False,
+    }
+    artifact.update(extra)
+    cg_scan_no_secrets(artifact)
+    return artifact
+
+
+class ShadowCoordinator:
+    """CG-5 shadow lease/fence logic (single-process model for tests).
+
+    Models the coordinator contract so QA can verify semantics before any
+    cutover. It is not a distributed lock and GitHub comments are not
+    treated as one.
+    """
+
+    def __init__(self):
+        self.deliveries = {}
+        self.assignments = {}
+        self.dual_claim_rejection_count = 0
+        self.stale_write_rejection_count = 0
+        self.unclaim_count = 0
+        self.event_order = []
+
+    def ingest_delivery(self, *, delivery_key, assignment_key,
+                        correlation_id, timestamps=None):
+        duplicate = delivery_key in self.deliveries
+        if not duplicate:
+            self.deliveries[delivery_key] = assignment_key
+            self.assignments.setdefault(assignment_key, {
+                "state": "open", "generation": 0, "lease": None,
+                "work_order_rev": None, "scope_hash": None,
+                "latest_instruction_comment_id": None})
+        return cg_suppression_log(
+            correlation_id=correlation_id, assignment_key=assignment_key,
+            filter_pass=not duplicate, dedupe_key=delivery_key,
+            dedupe_result="duplicate" if duplicate else "new",
+            suppression_reason="duplicate_delivery" if duplicate else None,
+            timestamps=timestamps)
+
+    def _assignment(self, assignment_key):
+        return self.assignments.setdefault(assignment_key, {
+            "state": "open", "generation": 0, "lease": None,
+            "work_order_rev": None, "scope_hash": None,
+            "latest_instruction_comment_id": None})
+
+    def claim(self, pointer, *, worker_id, now, lease_seconds=120,
+              grace_seconds=60, t_recv_signal=None):
+        """CG-4/CG-5/GEM-1: validate pointer, claim, then ACK (in order)."""
+        _require_nonempty_str("worker_id", worker_id)
+        now_dt = _parse_iso_utc("now", now)
+        cg_validate_pointer(pointer, expect_role=pointer.get("role"), now=now)
+        rec = self._assignment(pointer["assignment_key"])
+        # GEM-3: a known newer rev makes an old pointer stale pre-claim.
+        if rec["work_order_rev"] is not None \
+                and pointer["work_order_rev"] < rec["work_order_rev"]:
+            raise HelperError("stale work_order_rev pointer (reject/yield)")
+        lease = rec["lease"]
+        if lease and lease["state"] == "active":
+            expires = _parse_iso_utc("lease_until", lease["lease_until"])
+            if now_dt <= expires + timedelta(seconds=grace_seconds):
+                self.dual_claim_rejection_count += 1
+                return cg_artifact(
+                    acceptance_ids=["CG-4", "CG-5", "GEM-1"],
+                    correlation_id=pointer["correlation_id"],
+                    assignment_key=pointer["assignment_key"],
+                    claim_key=lease["claim_key"], verdict="rejected",
+                    reason="dual_claim_active_lease",
+                    timestamps={"claim_at": now},
+                    dual_claim_rejection_count=self.dual_claim_rejection_count,
+                    event_order=list(self.event_order))
+        generation = rec["generation"] + 1
+        claim_key = cg_claim_key(pointer["assignment_key"], generation)
+        fence = generation
+        rec.update({"state": "claimed", "generation": generation,
+                    "work_order_rev": pointer["work_order_rev"],
+                    "latest_instruction_comment_id":
+                        pointer["latest_instruction_comment_id"],
+                    "lease": {
+                        "state": "active", "worker_id": worker_id,
+                        "claim_key": claim_key, "fence": fence,
+                        "lease_until": _iso_utc(
+                            now_dt + timedelta(seconds=lease_seconds)),
+                        "role": pointer["role"]}})
+        # ACK-first ordering evidence: pointer -> claim -> ack, all before
+        # any deep-context load (context_ready stays unknown until marked).
+        self.event_order.extend(["pointer", "claim", "ack"])
+        return cg_artifact(
+            acceptance_ids=["CG-2", "CG-3", "CG-4", "CG-5", "GEM-1", "GEM-3"],
+            correlation_id=pointer["correlation_id"],
+            assignment_key=pointer["assignment_key"], claim_key=claim_key,
+            verdict="pass", reason="shadow_claim_ack",
+            timestamps={"ack_at": now, "claim_at": now},
+            fence=fence, lease_generation=generation,
+            lease_until=rec["lease"]["lease_until"],
+            work_order_rev=pointer["work_order_rev"],
+            latest_instruction_comment_id=pointer["latest_instruction_comment_id"],
+            event_order=list(self.event_order),
+            dual_claim_rejection_count=self.dual_claim_rejection_count,
+            deterministic={"llm_inference_used": False,
+                           "t_recv_signal": _iso_utc(t_recv_signal)
+                           if t_recv_signal else "not_observable",
+                           "t_recv_signal_reason": None if t_recv_signal
+                           else "caller_did_not_observe_signal",
+                           "t_script_claim_post": _iso_utc(now),
+                           "t_llm_start": "not_observable",
+                           "t_first_code_action": "not_observable"})
+
+    def authorize_write(self, *, assignment_key, claim_key, fence, now,
+                        correlation_id="write-check"):
+        rec = self._assignment(assignment_key)
+        lease = rec["lease"]
+        ok = bool(lease and lease["state"] == "active"
+                  and lease["claim_key"] == claim_key
+                  and lease["fence"] == fence
+                  and _parse_iso_utc("now", now)
+                  <= _parse_iso_utc("lease_until", lease["lease_until"]))
+        if not ok:
+            self.stale_write_rejection_count += 1
+        return cg_artifact(
+            acceptance_ids=["CG-5", "GEM-2"], correlation_id=correlation_id,
+            assignment_key=assignment_key, claim_key=claim_key,
+            verdict="pass" if ok else "rejected",
+            reason="active_fence" if ok else "stale_or_inactive_fence",
+            timestamps={"report_at": now}, fence=fence,
+            stale_write_rejection_count=self.stale_write_rejection_count)
+
+    def yield_claim(self, *, assignment_key, claim_key, fence, error_code,
+                    now, correlation_id="yield"):
+        """GEM-2: coded YIELD/UNCLAIM releases the lease for reclaim."""
+        if error_code not in CG_YIELD_CODES:
+            raise HelperError(f"unknown yield error_code: {error_code}")
+        rec = self._assignment(assignment_key)
+        lease = rec["lease"]
+        if not lease or lease["state"] != "active" \
+                or lease["claim_key"] != claim_key or lease["fence"] != fence:
+            raise HelperError("yield by stale/inactive fence (rejected)")
+        lease["state"] = "yielded"
+        rec["state"] = "open"
+        self.unclaim_count += 1
+        self.event_order.append("yield")
+        return cg_artifact(
+            acceptance_ids=["GEM-2"], correlation_id=correlation_id,
+            assignment_key=assignment_key, claim_key=claim_key,
+            verdict="pass", reason=error_code, timestamps={"report_at": now},
+            error_code=error_code, lease_released=True,
+            unclaim_count=self.unclaim_count,
+            dual_claim_rejection_count=self.dual_claim_rejection_count)
+
+    def update_work_order(self, *, assignment_key, work_order_rev,
+                          latest_instruction_comment_id, scope_hash,
+                          correlation_id="work-order-rev"):
+        """GEM-3: rev is monotonic; scope change without rev bump is caught."""
+        rec = self._assignment(assignment_key)
+        _require_nonempty_str("scope_hash", scope_hash)
+        if rec["work_order_rev"] is not None:
+            if work_order_rev < rec["work_order_rev"]:
+                raise HelperError("work_order_rev went backwards (rejected)")
+            if work_order_rev == rec["work_order_rev"] \
+                    and rec["scope_hash"] not in (None, scope_hash):
+                raise HelperError(
+                    "scope changed without work_order_rev bump "
+                    "(hash/rev mismatch)")
+            if latest_instruction_comment_id \
+                    < (rec["latest_instruction_comment_id"] or 0):
+                raise HelperError("latest_instruction_comment_id went backwards")
+        rec.update({"work_order_rev": work_order_rev, "scope_hash": scope_hash,
+                    "latest_instruction_comment_id":
+                        latest_instruction_comment_id})
+        return cg_artifact(
+            acceptance_ids=["GEM-3"], correlation_id=correlation_id,
+            assignment_key=assignment_key, verdict="pass",
+            reason="work_order_rev_recorded", work_order_rev=work_order_rev,
+            latest_instruction_comment_id=latest_instruction_comment_id,
+            scope_hash=scope_hash)
+
+
+def cg_state_key(contract_hash, prompt_registry_hash, base_repo_sha,
+                 work_order_rev_hash):
+    """GEM-5 quad-hash StateKey."""
+    for name, value in (("contract_hash", contract_hash),
+                        ("prompt_registry_hash", prompt_registry_hash),
+                        ("base_repo_sha", base_repo_sha),
+                        ("work_order_rev_hash", work_order_rev_hash)):
+        _require_nonempty_str(name, value)
+    return _cg_hash("state-key", {
+        "contract_hash": contract_hash,
+        "prompt_registry_hash": prompt_registry_hash,
+        "base_repo_sha": base_repo_sha,
+        "work_order_rev_hash": work_order_rev_hash})
+
+
+def cg_evaluate_cache(cached, current, *, drift_commits, target_files,
+                      check_ok=True, correlation_id="cache-check"):
+    """GEM-5 thresholds exactly as QA froze them.
+
+    contract/prompt/work-order hash change -> invalidate; base drift
+    touching target_files/core -> reload; independent content drift
+    <=2 commits -> hit, >=3 or failed check -> full reload.
+    """
+    for label, bundle in (("cached", cached), ("current", current)):
+        for field in ("contract_hash", "prompt_registry_hash",
+                      "base_repo_sha", "work_order_rev_hash"):
+            _require_nonempty_str(f"{label}.{field}", bundle.get(field))
+    if not isinstance(drift_commits, list):
+        raise HelperError("drift_commits must be a list of path lists")
+    thresholds = {"independent_drift_max_commits": 2,
+                  "full_reload_at_commits": 3}
+    reason = None
+    if cached["contract_hash"] != current["contract_hash"]:
+        reason = "contract_hash_changed"
+    elif cached["prompt_registry_hash"] != current["prompt_registry_hash"]:
+        reason = "prompt_registry_hash_changed"
+    elif cached["work_order_rev_hash"] != current["work_order_rev_hash"]:
+        reason = "work_order_rev_hash_changed"
+    elif not check_ok:
+        reason = "status_check_failed"
+    else:
+        touched = [p for commit in drift_commits for p in commit]
+        if any(p in target_files or p.startswith(_CORE_PATH_PREFIXES)
+               for p in touched):
+            reason = "base_drift_touches_target_or_core"
+        elif len(drift_commits) >= 3:
+            reason = "independent_drift_at_least_3_commits"
+    hit = reason is None
+    return cg_artifact(
+        acceptance_ids=["GEM-5"], correlation_id=correlation_id,
+        assignment_key=current.get("assignment_key", "not_applicable"),
+        verdict="pass" if hit else "invalidate",
+        reason=reason or "cache_hit_within_thresholds",
+        cache_hit=hit, drift_commit_count=len(drift_commits),
+        thresholds=thresholds,
+        cached_state_key=cg_state_key(cached["contract_hash"],
+                                      cached["prompt_registry_hash"],
+                                      cached["base_repo_sha"],
+                                      cached["work_order_rev_hash"]),
+        current_state_key=cg_state_key(current["contract_hash"],
+                                       current["prompt_registry_hash"],
+                                       current["base_repo_sha"],
+                                       current["work_order_rev_hash"]))
+
+
+def cmd_cg_shadow(args) -> dict:
+    """Deterministic slice-A evaluation from a JSON file (no LLM, no I/O
+    beyond reading the input file). Operations: claim, cache."""
+    payload = load_json(Path(args.input_file))
+    operation = payload.get("operation")
+    if operation == "claim":
+        pointer = payload["pointer"]
+        cg_validate_pointer(pointer, expect_role=args.role,
+                            expect_generation=payload.get("expect_generation"),
+                            now=payload["now"])
+        coord = ShadowCoordinator()
+        delivery = coord.ingest_delivery(
+            delivery_key=payload["delivery_key"],
+            assignment_key=pointer["assignment_key"],
+            correlation_id=pointer["correlation_id"],
+            timestamps=payload.get("timestamps"))
+        result = coord.claim(pointer, worker_id=args.worker_id,
+                             now=payload["now"],
+                             t_recv_signal=payload.get("t_recv_signal"))
+        result["suppression_log"] = delivery
+        return result
+    if operation == "cache":
+        return cg_evaluate_cache(payload["cached"], payload["current"],
+                                 drift_commits=payload["drift_commits"],
+                                 target_files=payload["target_files"],
+                                 check_ok=payload.get("check_ok", True))
+    raise HelperError(f"unknown cg-shadow operation: {operation}")
+
+
 def _add_pin_args(parser):
     parser.add_argument("--expect-contract-hash")
     parser.add_argument("--expect-helper-version")
@@ -1369,6 +1874,10 @@ def main(argv=None):
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--event-id", required=True)
     p.add_argument("--updated", required=True)
+    p = sub.add_parser("cg-shadow")
+    p.add_argument("--input-file", required=True)
+    p.add_argument("--role", default="dev_platform")
+    p.add_argument("--worker-id", default="shadow-worker")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "verify":
@@ -1387,6 +1896,8 @@ def main(argv=None):
             result = parse_comment(Path(args.file).read_text(encoding="utf-8"))
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["valid"] else 1
+        elif args.cmd == "cg-shadow":
+            print(json.dumps(cmd_cg_shadow(args), ensure_ascii=False, indent=1))
         elif args.cmd == "bell-payload":
             print(json.dumps(cmd_bell(args), ensure_ascii=False, indent=1))
     except HelperError as e:

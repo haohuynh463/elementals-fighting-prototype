@@ -43,6 +43,11 @@ jobs:
         run: set -o pipefail; python3 -m unittest tools.agent_helper.test_agent_helper tools.agent_watchdog.test_watchdog -v 2>&1 | tee test-output.txt
       # WD-5: discover self-checking suite exact-head; pipefail so a
       # failing test cannot be masked by tee (incident #138).
+      # Issue #141 slice A: CG-2/3/4/5-shadow + GEM-1/2/3/5 fixtures
+      # (incl. negative cases) must run exact-head; pipefail as above.
+      - name: CG/GEM slice A fixtures
+        shell: bash
+        run: set -o pipefail; python3 -m unittest tools.agent_helper.test_agent_helper.TestCgGemSliceA -v 2>&1 | tee -a test-output.txt
       - name: Self-checking tests (discover)
         shell: bash
         run: set -o pipefail; python3 -m unittest discover -s tests/self_checking -p 'test_*.py' -v 2>&1 | tee -a test-output.txt
@@ -50,3 +55,10 @@ jobs:
         run: python3 tools/agent_helper/agent_helper.py verify
       - name: Validate prompt metadata + work-order schema checker
         run: python3 tools/agent_contract/check_agent_contract.py --repo-root . --check-prompt-metadata
+      - name: Upload test output artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-helper-test-output
+          path: test-output.txt
+          if-no-files-found: ignore

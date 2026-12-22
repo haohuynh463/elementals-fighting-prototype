@@ -743,6 +743,235 @@ class TestIssue112WorkOrderSchema(Fixture):
             self.assertNotIn(banned, parser_section)
 
 
+class TestCgGemSliceA(unittest.TestCase):
+    """Issue #141 slice A: CG-2/3/4/5-shadow, GEM-1/2/3/5 fixtures."""
+
+    NOW = "2026-12-22T07:00:00Z"
+
+    def pointer(self, assignment="assign-1", event="cg-test-20261222-1301",
+                **over):
+        kw = dict(
+            correlation_id="corr-1",
+            assignment_key=h.cg_assignment_key(141, event, assignment),
+            assignment_id=assignment, generation=1, role="dev_platform",
+            work_order_comment_id=7939306622,
+            target_files=["tools/agent_helper/agent_helper.py"],
+            ttl_deadline="2026-12-23T12:00:00+07:00", work_order_rev=1,
+            latest_instruction_comment_id=7939306622, state="open",
+            role_token_label="t=15141")
+        kw.update(over)
+        return h.cg_make_pointer(**kw)
+
+    def assert_artifact(self, art, acceptance):
+        for field in ("correlation_id", "assignment_key", "claim_key",
+                      "timestamps_utc", "verdict", "reason"):
+            self.assertIn(field, art)
+        self.assertTrue(set(acceptance) <= set(art["acceptance_ids"]))
+        self.assertTrue(art["shadow_only"])
+        self.assertFalse(art["production_atomicity_claimed"])
+        json.dumps(art)  # machine-checkable JSON
+
+    # CG-2
+    def test_cg2_three_keys_separate_same_token_not_merged(self):
+        p1, p2 = self.pointer(), self.pointer(
+            assignment="assign-2", event="cg-test-20261222-1302")
+        self.assertEqual(p1["role_token_label"], p2["role_token_label"])
+        self.assertNotEqual(p1["assignment_key"], p2["assignment_key"])
+        d1 = h.cg_delivery_key("github", "3860991304718614528", "177d963")
+        d2 = h.cg_delivery_key("github", "3860991304718614529", "177d963")
+        self.assertNotEqual(d1, d2)
+        self.assertNotIn(d1, (p1["assignment_key"],))
+        c1 = h.cg_claim_key(p1["assignment_key"], 1)
+        c2 = h.cg_claim_key(p1["assignment_key"], 2)
+        self.assertNotEqual(c1, c2)
+        coord = h.ShadowCoordinator()
+        first = coord.ingest_delivery(delivery_key=d1,
+                                      assignment_key=p1["assignment_key"],
+                                      correlation_id="corr-1")
+        replay = coord.ingest_delivery(delivery_key=d1,
+                                       assignment_key=p1["assignment_key"],
+                                       correlation_id="corr-1")
+        other = coord.ingest_delivery(delivery_key=d2,
+                                      assignment_key=p2["assignment_key"],
+                                      correlation_id="corr-2")
+        self.assertEqual(first["dedupe_result"], "new")
+        self.assertEqual(replay["dedupe_result"], "duplicate")
+        self.assertFalse(replay["filter_pass"])
+        self.assertEqual(other["dedupe_result"], "new")
+        self.assertEqual(len(coord.assignments), 2)
+
+    # CG-3
+    def test_cg3_timestamp_chain_unknown_and_secret_scan(self):
+        chain = h.cg_timestamp_chain(
+            {"push_commit_at": "2026-12-22T04:36:19Z",
+             "github_delivery_at": "2026-12-22T04:36:21.237Z",
+             "destination_accepted_at": "not_observable"})
+        self.assertEqual(set(chain), set(h.CG_TIMESTAMP_STAGES))
+        self.assertEqual(chain["worker_received_at"], "unknown")
+        self.assertEqual(chain["destination_accepted_at"], "not_observable")
+        log = h.cg_suppression_log(
+            correlation_id="corr-1", assignment_key="a", filter_pass=False,
+            dedupe_key="d", dedupe_result="suppressed",
+            suppression_reason="duplicate_delivery",
+            timestamps={"push_commit_at": "2026-12-22T04:36:19Z"})
+        for field in ("filter_pass", "dedupe_key", "dedupe_result",
+                      "suppression_reason"):
+            self.assertIn(field, log)
+        with self.assertRaises(h.HelperError):
+            h.cg_scan_no_secrets({"authorization": "Bearer abcdefghij"})
+        with self.assertRaises(h.HelperError):
+            h.cg_scan_no_secrets({"note": "ghp_" + "a" * 30})
+        with self.assertRaises(h.HelperError):
+            h.cg_timestamp_chain({"invented_stage": self.NOW})
+
+    # CG-4 + GEM-1
+    def test_cg4_ack_first_order_and_gem1_deterministic(self):
+        coord = h.ShadowCoordinator()
+        art = coord.claim(self.pointer(), worker_id="w1", now=self.NOW,
+                          t_recv_signal="2026-12-22T06:59:55Z")
+        self.assert_artifact(art, ["CG-4", "GEM-1"])
+        self.assertEqual(art["event_order"], ["pointer", "claim", "ack"])
+        self.assertEqual(art["verdict"], "pass")
+        self.assertFalse(art["deterministic"]["llm_inference_used"])
+        self.assertEqual(art["deterministic"]["t_script_claim_post"], self.NOW)
+        self.assertEqual(art["deterministic"]["t_llm_start"], "not_observable")
+
+    def test_cg4_negative_pointers_rejected_before_claim(self):
+        good = self.pointer()
+        for mutate, kwargs in (
+                ({"role": "qa"}, {}),
+                ({"generation": 2}, {"expect_generation": 1}),
+                ({"state": "closed"}, {}),
+                ({"ttl_deadline": "2026-12-22T06:00:00Z"}, {})):
+            bad = dict(good); bad.update(mutate)
+            bad["pointer_hash"] = h.cg_pointer_hash(bad)
+            with self.assertRaises(h.HelperError):
+                h.cg_validate_pointer(bad, expect_role="dev_platform",
+                                      now=self.NOW, **kwargs)
+        tampered = dict(good); tampered["target_files"] = ["docs/ROADMAP.md"]
+        with self.assertRaises(h.HelperError):  # hash no longer matches
+            h.cg_validate_pointer(tampered, expect_role="dev_platform",
+                                  now=self.NOW)
+
+    # CG-5 shadow + GEM-2
+    def test_cg5_dual_claim_one_winner_stale_write_rejected(self):
+        coord = h.ShadowCoordinator()
+        p = self.pointer()
+        winner = coord.claim(p, worker_id="w1", now=self.NOW)
+        loser = coord.claim(p, worker_id="w2", now=self.NOW)
+        self.assertEqual(winner["verdict"], "pass")
+        self.assertEqual(loser["verdict"], "rejected")
+        self.assertEqual(loser["dual_claim_rejection_count"], 1)
+        # Takeover only after lease+grace; then old fence writes rejected.
+        later = "2026-12-22T07:10:00Z"  # lease 120s + grace 60s passed
+        takeover = coord.claim(p, worker_id="w2", now=later)
+        self.assertEqual(takeover["verdict"], "pass")
+        self.assertEqual(takeover["fence"], winner["fence"] + 1)
+        stale = coord.authorize_write(
+            assignment_key=p["assignment_key"], claim_key=winner["claim_key"],
+            fence=winner["fence"], now=later)
+        fresh = coord.authorize_write(
+            assignment_key=p["assignment_key"], claim_key=takeover["claim_key"],
+            fence=takeover["fence"], now=later)
+        self.assertEqual(stale["verdict"], "rejected")
+        self.assertEqual(fresh["verdict"], "pass")
+
+    def test_gem2_yield_releases_lease_old_fence_rejected_reclaim(self):
+        coord = h.ShadowCoordinator()
+        p = self.pointer()
+        first = coord.claim(p, worker_id="w1", now=self.NOW)
+        with self.assertRaises(h.HelperError):
+            coord.yield_claim(assignment_key=p["assignment_key"],
+                              claim_key=first["claim_key"],
+                              fence=first["fence"], error_code="ERR_NOPE",
+                              now=self.NOW)
+        yielded = coord.yield_claim(
+            assignment_key=p["assignment_key"], claim_key=first["claim_key"],
+            fence=first["fence"], error_code="ERR_SCOPE_MISMATCH",
+            now=self.NOW)
+        self.assert_artifact(yielded, ["GEM-2"])
+        self.assertTrue(yielded["lease_released"])
+        stale = coord.authorize_write(
+            assignment_key=p["assignment_key"], claim_key=first["claim_key"],
+            fence=first["fence"], now=self.NOW)
+        self.assertEqual(stale["verdict"], "rejected")
+        reclaim = coord.claim(p, worker_id="w2", now=self.NOW)
+        self.assertEqual(reclaim["verdict"], "pass")
+        self.assertEqual(reclaim["fence"], first["fence"] + 1)
+
+    # GEM-3
+    def test_gem3_rev_monotonic_scope_without_bump_detected(self):
+        coord = h.ShadowCoordinator()
+        p = self.pointer()
+        coord.update_work_order(
+            assignment_key=p["assignment_key"], work_order_rev=1,
+            latest_instruction_comment_id=100, scope_hash="sha256:aaa")
+        with self.assertRaises(h.HelperError):  # scope changed, rev same
+            coord.update_work_order(
+                assignment_key=p["assignment_key"], work_order_rev=1,
+                latest_instruction_comment_id=101, scope_hash="sha256:bbb")
+        art = coord.update_work_order(
+            assignment_key=p["assignment_key"], work_order_rev=2,
+            latest_instruction_comment_id=101, scope_hash="sha256:bbb")
+        self.assert_artifact(art, ["GEM-3"])
+        with self.assertRaises(h.HelperError):  # rev backwards
+            coord.update_work_order(
+                assignment_key=p["assignment_key"], work_order_rev=1,
+                latest_instruction_comment_id=102, scope_hash="sha256:bbb")
+        with self.assertRaises(h.HelperError):  # stale pointer rev=1 < 2
+            coord.claim(p, worker_id="w1", now=self.NOW)
+
+    # GEM-5
+    def test_gem5_quad_hash_threshold_table(self):
+        base = {"contract_hash": "sha256:c1",
+                "prompt_registry_hash": "sha256:p1",
+                "base_repo_sha": "a" * 40, "work_order_rev_hash": "sha256:w1"}
+        targets = ["tools/agent_helper/agent_helper.py"]
+        def ev(current=None, drift=(), check_ok=True):
+            return h.cg_evaluate_cache(base, current or dict(base),
+                                       drift_commits=list(drift),
+                                       target_files=targets,
+                                       check_ok=check_ok)
+        self.assertTrue(ev()["cache_hit"])
+        self.assertTrue(ev(drift=[["README.md"], ["ROSTER.md"]])["cache_hit"])
+        three = ev(drift=[["README.md"], ["ROSTER.md"], ["CREDITS.md"]])
+        self.assertFalse(three["cache_hit"])
+        self.assertEqual(three["reason"],
+                         "independent_drift_at_least_3_commits")
+        touched = ev(drift=[["tools/agent_helper/agent_helper.py"]])
+        self.assertEqual(touched["reason"],
+                         "base_drift_touches_target_or_core")
+        core = ev(drift=[["docs/agents/contract.json"]])
+        self.assertFalse(core["cache_hit"])
+        for field, reason in (
+                ("contract_hash", "contract_hash_changed"),
+                ("prompt_registry_hash", "prompt_registry_hash_changed"),
+                ("work_order_rev_hash", "work_order_rev_hash_changed")):
+            changed = dict(base); changed[field] = "sha256:changed"
+            art = ev(current=changed)
+            self.assertFalse(art["cache_hit"], field)
+            self.assertEqual(art["reason"], reason)
+            self.assertNotEqual(art["cached_state_key"],
+                                art["current_state_key"])
+        self.assertEqual(ev(check_ok=False)["reason"], "status_check_failed")
+        self.assertEqual(ev()["thresholds"]["independent_drift_max_commits"], 2)
+
+    def test_cg_shadow_cli_claim_artifact(self):
+        p = self.pointer()
+        payload = {"operation": "claim", "pointer": p, "now": self.NOW,
+                   "delivery_key": h.cg_delivery_key("github", "d-1"),
+                   "t_recv_signal": "2026-12-22T06:59:55Z"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.json"
+            path.write_text(json.dumps(payload))
+            art = h.cmd_cg_shadow(SimpleNamespace(
+                input_file=str(path), role="dev_platform", worker_id="w1"))
+        self.assert_artifact(art, ["CG-2", "CG-3", "CG-4", "CG-5",
+                                   "GEM-1", "GEM-3"])
+        self.assertEqual(art["suppression_log"]["dedupe_result"], "new")
+
+
+
 class TestRealRepo(unittest.TestCase):
     def test_real_registry_verifies_if_present(self):
         root = Path(__file__).resolve().parents[2]
