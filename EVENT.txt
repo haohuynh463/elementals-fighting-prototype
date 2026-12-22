@@ -1,5 +1,5 @@
 role=platform
-event=blocked
+event=claim
 issue=141
-event_id=platform-breaker-cleanup-controlled-signal-20261222-2114
-at=2026-12-22T22:06:11+07:00
+event_id=platform-card-zero-breaker-fix-20261222-2210
+at=2026-12-22T22:21:08+07:00
