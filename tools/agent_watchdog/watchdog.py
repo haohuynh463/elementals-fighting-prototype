@@ -623,18 +623,53 @@ def enforce_fence(write, current):
     return {"accepted": True, "reason": "fence_current", "action": "write"}
 
 
+def parse_expected_fence_trailer(text):
+    """GEM-4: lease pointer `Lease-Fence: <int>` (or `Expected-Fence:`).
+
+    This is the feasible expected-fence source for the CI gate: the
+    assignment/CLAIM lease fence copied into the PR text as a pointer,
+    so CI never scans comments. An explicit EXPECTED_FENCE env/argument
+    (when a caller has the lease) takes precedence over the pointer.
+    """
+    import re as _re
+    m = _re.search(r"(?im)^(?:Lease-Fence|Expected-Fence):\s*(\d+)\s*$",
+                   text or "")
+    return int(m.group(1)) if m else None
+
+
 def check_fence_trailer_text(text, expected_fence=None):
-    """GEM-4 CI gate: event-scoped PR/commit text must carry a valid fence."""
+    """GEM-4 CI gate: event-scoped PR/commit text must carry a valid fence.
+
+    Fail-loud rules (QA FAIL PR #152, comment 7944078277): missing fence,
+    `Fence: 0`, wrong fence vs the lease pointer, and event-scoped text
+    whose expected fence cannot be determined (no EXPECTED_FENCE and no
+    Lease-Fence pointer) all fail; only an exact fence match passes.
+    """
     body = text or ""
     if "event_id" not in body and "cg-gem" not in body:
         return {"ok": True, "reason": "not_event_scoped"}
     fence = parse_fence_trailer(body)
     if fence is None:
-        return {"ok": False, "reason": "missing_fence_trailer"}
-    if expected_fence is not None and fence != int(expected_fence):
+        return {"ok": False, "reason": "missing_fence_trailer",
+                "action": "fail_loud"}
+    if fence <= 0:
+        return {"ok": False, "reason": "invalid_fence_trailer",
+                "fence": fence, "action": "fail_loud"}
+    expected = (int(expected_fence) if expected_fence is not None
+                else parse_expected_fence_trailer(body))
+    if expected is None:
+        return {"ok": False, "reason": "expected_fence_unknown",
+                "fence": fence, "action": "fail_loud"}
+    if expected <= 0:
+        return {"ok": False, "reason": "invalid_expected_fence",
+                "fence": fence, "expected_fence": expected,
+                "action": "fail_loud"}
+    if fence != expected:
         return {"ok": False, "reason": "wrong_fence_trailer",
-                "fence": fence, "expected_fence": int(expected_fence)}
-    return {"ok": True, "reason": "fence_trailer_ok", "fence": fence}
+                "fence": fence, "expected_fence": expected,
+                "action": "fail_loud"}
+    return {"ok": True, "reason": "fence_trailer_ok", "fence": fence,
+            "expected_fence": expected}
 
 
 def singleton_epoch_check(claims):
@@ -680,9 +715,21 @@ def two_phase_ack(ack_s, first_progress_s, ack_deadline_s=60,
 
 
 def freeze_adjusted_lease(lease_until_s, freeze_windows):
-    """HFA-4: upstream freeze pauses the lease clock (no false takeover)."""
-    extension = sum(max(0, int(end) - int(start))
-                    for start, end in freeze_windows)
+    """HFA-4: upstream freeze pauses the lease clock (no false takeover).
+
+    Overlapping/touching windows are merged before summing so the same
+    frozen span is never counted twice (QA FAIL PR #152: [(100,400),
+    (200,500)] must extend by 400, not 600).
+    """
+    windows = sorted((int(start), int(end)) for start, end in freeze_windows
+                     if int(end) > int(start))
+    merged = []
+    for start, end in windows:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    extension = sum(end - start for start, end in merged)
     return {"lease_until_s": int(lease_until_s) + extension,
             "freeze_extension_s": extension}
 
@@ -714,16 +761,31 @@ def yield_loop_breaker(yields, window_s=3600, max_yields=3):
 
 
 def status_reconciliation(status_line, pr):
-    """HFA-8: STATUS truth reconciled from PR/head, async, one pointer."""
+    """HFA-8: STATUS truth reconciled from PR/head, async, one pointer.
+
+    Fail-closed (QA FAIL PR #152): a STATUS `done` claim without a
+    head_sha cannot be reconciled and is not ok; a declared head must
+    match the PR head over its full declared length (at least 7 chars),
+    so a head that only shares the first 7 chars then diverges fails.
+    """
+    base = {"requests": 1, "async": True, "truth_source": "pr_head",
+            "pr_number": (pr or {}).get("number")}
     if not pr:
-        return {"ok": status_line.get("state") != "done",
-                "reason": "no_pr_status_must_not_claim_done",
-                "requests": 1, "async": True}
-    head_ok = (status_line.get("head_sha", "")[:7] ==
-               pr.get("head_sha", "")[:7]) if status_line.get("head_sha") else True
-    return {"ok": bool(head_ok), "requests": 1, "async": True,
-            "reason": "status_matches_pr_head" if head_ok else "status_head_mismatch",
-            "truth_source": "pr_head", "pr_number": pr.get("number")}
+        return {**base, "ok": status_line.get("state") != "done",
+                "reason": "no_pr_status_must_not_claim_done"}
+    status_head = (status_line.get("head_sha") or "").strip().lower()
+    pr_head = (pr.get("head_sha") or "").strip().lower()
+    if not status_head:
+        if status_line.get("state") == "done":
+            return {**base, "ok": False,
+                    "reason": "status_done_missing_head_sha"}
+        return {**base, "ok": True,
+                "reason": "status_not_done_no_head_to_reconcile"}
+    if not pr_head:
+        return {**base, "ok": False, "reason": "pr_head_missing"}
+    if len(status_head) < 7 or not pr_head.startswith(status_head):
+        return {**base, "ok": False, "reason": "status_head_mismatch"}
+    return {**base, "ok": True, "reason": "status_matches_pr_head"}
 
 
 FAULT_SCENARIOS = (
