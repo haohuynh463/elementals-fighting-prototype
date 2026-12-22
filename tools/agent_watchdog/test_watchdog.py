@@ -282,3 +282,136 @@ class Fix8(unittest.TestCase):
         alerts3 = scan_snapshot(snap, 10, set())
         self.assertEqual(alerts3[0]["kind"], "missing_bell")
         self.assertEqual(alerts3[0]["trace_comment_ids"], [20])
+
+
+class WatchdogRuntimeWD(unittest.TestCase):
+    """WD-1..WD-7 matrix (QA 7937105168), incl. negative fixtures."""
+
+    def _exp(self, at=1000):
+        from tools.agent_watchdog.watchdog import expectation_from_assignment
+        return expectation_from_assignment(
+            {"event_id": "e1", "role": "QA", "issue": 141}, at)
+
+    def test_wd1_expectation_and_supersede_clear(self):
+        from tools.agent_watchdog.watchdog import apply_decision
+        exp = self._exp()
+        self.assertEqual(exp["ack_deadline_s"], 1060)
+        self.assertEqual(exp["heartbeat_deadline_s"], 1120)
+        out = apply_decision([exp], {"supersedes": "e1", "assignment": {
+            "event_id": "e2", "role": "QA", "issue": 141}}, 2000)
+        self.assertEqual([e["event_id"] for e in out], ["e2"])
+        self.assertEqual(out[0]["ack_deadline_s"], 2060)
+        self.assertEqual(apply_decision(out, {"clear": "e2"}, 2100), [])
+
+    def test_wd2_trace_partial_failure_no_double_reset(self):
+        from tools.agent_watchdog.watchdog import ingest_trace
+        exp, res = ingest_trace(self._exp(), {
+            "event_id": "e1", "role": "QA", "kind": "heartbeat", "at_s": 1100,
+            "comment_id": 55, "bell_sha": None, "trace_key": "hb1"})
+        self.assertTrue(res["accepted"])
+        self.assertEqual(res["missing"], ["bell"])
+        self.assertEqual(exp["heartbeat_deadline_s"], 1220)
+        exp2, res2 = ingest_trace(exp, {
+            "event_id": "e1", "role": "QA", "kind": "heartbeat", "at_s": 1150,
+            "comment_id": 55, "bell_sha": "abc", "trace_key": "hb1"})
+        self.assertEqual(res2["reason"], "duplicate_trace")
+        self.assertEqual(exp2["heartbeat_deadline_s"], 1220)
+        # bell-only blocked trace is ingested, deadline kept
+        exp3, res3 = ingest_trace(exp, {
+            "event_id": "e1", "role": "QA", "kind": "blocked", "at_s": 1180,
+            "comment_id": None, "bell_sha": "def", "trace_key": "bl1"})
+        self.assertTrue(res3["accepted"])
+        self.assertEqual(exp3["state"], "blocked")
+        self.assertEqual(exp3["heartbeat_deadline_s"], 1300)
+
+    def test_wd3_two_confirmations_dedupe_by_deadline(self):
+        from tools.agent_watchdog.watchdog import (
+            evaluate_expectations, ingest_trace)
+        exp = self._exp()
+        alerts, state = evaluate_expectations([exp], 1200)
+        self.assertEqual(alerts, [])  # one late poll never wakes
+        alerts, state = evaluate_expectations([exp], 1260, state)
+        self.assertEqual({a["kind"] for a in alerts},
+                         {"ack_overdue", "silent_unknown"})
+        alerts, state = evaluate_expectations([exp], 1320, state)
+        self.assertEqual(alerts, [])  # same deadline deduped
+        # trace resets -> new deadline can alert again after two polls
+        exp, _ = ingest_trace(exp, {
+            "event_id": "e1", "role": "QA", "kind": "ack", "at_s": 1330,
+            "comment_id": 56, "bell_sha": "ghi", "trace_key": "ack1"})
+        alerts, state = evaluate_expectations([exp], 1500, state)
+        self.assertEqual(alerts, [])
+        alerts, state = evaluate_expectations([exp], 1560, state)
+        self.assertEqual([a["kind"] for a in alerts], ["silent_unknown"])
+        self.assertEqual(alerts[0]["dedupe_key"], "e1:silent_unknown:1450")
+
+    def test_wd3_wrong_role_stale_echo_no_reset(self):
+        from tools.agent_watchdog.watchdog import ingest_trace
+        exp = self._exp()
+        for trace, reason in (
+                ({"event_id": "e1", "role": "Dev-Platform", "kind": "done",
+                  "at_s": 1100, "comment_id": 1, "bell_sha": "x"}, "wrong_role"),
+                ({"event_id": "old", "role": "QA", "kind": "heartbeat",
+                  "at_s": 1100, "comment_id": 2, "bell_sha": "x"}, "stale_event"),
+                ({"event_id": "e1", "role": "Lead", "kind": "ping",
+                  "at_s": 1100, "comment_id": 3, "bell_sha": "x",
+                  "watchdog": True}, "watchdog_echo")):
+            out, res = ingest_trace(exp, trace)
+            self.assertEqual(res["reason"], reason)
+            self.assertEqual(out["heartbeat_deadline_s"], 1120)
+            self.assertEqual(out["state"], "assigned")
+
+    def test_wd4_rollback_keeps_hook_and_cron(self):
+        from tools.agent_watchdog.watchdog import rollback_plan
+        plan = rollback_plan()
+        self.assertEqual(plan["mode"], "hook-60s+cron-fallback")
+        self.assertFalse(plan["prompt_change"] or plan["schedule_change"]
+                         or plan["worker_hook_change"])
+
+    def test_wd6_pilot_gate_needs_20(self):
+        from tools.agent_watchdog.watchdog import pilot_gate
+        rec = [{"detection_latency_s": 90, "duplicate_attempts": 0}
+               for _ in range(19)]
+        self.assertFalse(pilot_gate(rec)["claim_allowed"])
+        rec.append({"detection_latency_s": 90, "duplicate_attempts": 1})
+        gate = pilot_gate(rec)
+        self.assertTrue(gate["claim_allowed"])
+        self.assertEqual(gate["duplicate_attempts"], 1)
+        rec[0]["false_wake"] = True
+        self.assertFalse(pilot_gate(rec)["claim_allowed"])
+
+    def test_wd7_lease_grace_fence_takeover(self):
+        from tools.agent_watchdog.watchdog import (
+            ingest_trace, lease_status, takeover)
+        exp = self._exp()  # lease_until 1120
+        exp, _ = ingest_trace(exp, {
+            "event_id": "e1", "role": "QA", "kind": "claim", "at_s": 1010,
+            "comment_id": 42, "bell_sha": "x", "trace_key": "c1"})
+        self.assertEqual(exp["lease_until_s"], 1130)
+        self.assertEqual(lease_status(exp, 1130), "active")
+        # heartbeat extends lease
+        exp, _ = ingest_trace(exp, {
+            "event_id": "e1", "role": "QA", "kind": "heartbeat", "at_s": 1120,
+            "comment_id": 43, "bell_sha": "y", "trace_key": "h1"})
+        self.assertEqual(exp["lease_until_s"], 1240)
+        # grace + small clock skew: no early takeover
+        self.assertEqual(lease_status(exp, 1240 + 60 + 5, 2), "grace")
+        self.assertEqual(lease_status(exp, 1400, 1), "grace_unconfirmed")
+        new, res = takeover(exp, 1400, confirmations=2, duplicate_attempts=1)
+        self.assertTrue(res["accepted"])
+        self.assertEqual(new["fence"], 2)
+        self.assertEqual(res["previous_claim"], 42)
+        self.assertEqual(res["duplicate_attempts"], 1)
+        # stale fence DONE rejected, old worker exits silently
+        out, res2 = ingest_trace(new, {
+            "event_id": "e1", "role": "QA", "kind": "done", "at_s": 1410,
+            "comment_id": 44, "bell_sha": "z", "fence": 1, "trace_key": "d1"})
+        self.assertEqual(res2["reason"], "stale_fence")
+        self.assertEqual(res2["action"], "exit_silent")
+        self.assertEqual(out["state"], "assigned")
+        # newest fence DONE accepted
+        out, res3 = ingest_trace(new, {
+            "event_id": "e1", "role": "QA", "kind": "done", "at_s": 1420,
+            "comment_id": 45, "bell_sha": "z", "fence": 2, "trace_key": "d2"})
+        self.assertTrue(res3["accepted"])
+        self.assertEqual(out["state"], "done")
