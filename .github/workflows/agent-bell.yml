@@ -1,7 +1,5 @@
 name: Agent Bell
 
-# Issue #141 HP-4: exact-head tests for the canonical bell helper
-# (bounded dedupe/verify, HP-1/HP-2). Mock-only, no GitHub writes.
 on:
   pull_request:
     paths:
@@ -29,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Agent bell helper mock tests
+      - name: Agent bell helper tests (mock, long-thread HP-1/HP-2)
         shell: bash
         run: set -o pipefail; python3 tools/agent_bell/test_agent_bell.py 2>&1 | tee test-output.txt
       - name: Upload test output artifact
