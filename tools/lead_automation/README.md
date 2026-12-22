@@ -75,6 +75,17 @@ the work, not the attempt:
   unblocks a duplicate.
 - Guard overhead is measured as `timings_ms.guard_ms` in every assign
   result/audit (fixture median ~0.004 ms/call, n=2000).
+- Fail-loud inputs (QA FAIL round 1 PR #156), all validated before any
+  expectation/GitHub write: a STATUS body that does not parse as
+  STATUS (`valid_status_body`: seq + a role line) aborts the assign
+  with an `assign_failed_before_expectations` audit
+  (`reason: body_not_valid_status`) instead of assigning blind when
+  the registry is also lost/corrupt; `--head` must match
+  `^[0-9a-fA-F]{7,40}$` (anything else raises like an invalid
+  work-key, so a head can never inject a fake STATUS role line or
+  false-block via a 1-char prefix match); and `status_lines` must
+  contain the assigned role's own line (`<Label>: ...`) so
+  work_key/head are always appended for the STATUS-only dedupe.
 
 ## Retention rule (PR #153 QA matrix)
 
@@ -138,7 +149,11 @@ STATUS-active work-key/head duplicates return `duplicate_existing`
 without touching expectations, terminal-fresh reuse + different
 work-key + same-event ping are not blocked, and a fixture replaying
 the 17:17–17:20 duplicate-assignment incident yields exactly one
-assignment with no second comment/STATUS/signal. Test names carry
+assignment with no second comment/STATUS/signal, plus the QA FAIL
+round 1 PR #156 cases: garbage/truncated STATUS (empty or corrupt
+registry) fails loud with zero writes and the registry untouched,
+injection/short/non-hex heads are rejected before any write, and a
+missing role line in `status_lines` is rejected. Test names carry
 their matrix ID.
 
 Not yet claimed: production gate. Requires pilot >= 20 assignments

@@ -492,6 +492,28 @@ def _mark_assign_phase(event_id: str, phase: str, *,
 
 
 WORK_KEY_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+HEAD_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def validate_head(head):
+    """Return the stripped head SHA, or None; raise on anything else.
+
+    QA FAIL round 1 PR #156: an unvalidated --head was appended raw to
+    the STATUS role line, so a head containing "; work_key:..." or a
+    newline injected a fake role line and broke IDEM-2 parsing for
+    later assigns; a 1-char head also false-blocked legacy assigns via
+    prefix match. Validate before any expectation/GitHub write, exactly
+    like an invalid work_key.
+    """
+    if head is None:
+        return None
+    value = str(head).strip()
+    if not value:
+        return None
+    if not HEAD_RE.match(value):
+        raise ValueError(
+            f"head must match {HEAD_RE.pattern}: {head!r}")
+    return value
 
 
 def effective_work_key(*, role, issue, kind, work_key=None, head=None) -> str:
@@ -505,6 +527,7 @@ def effective_work_key(*, role, issue, kind, work_key=None, head=None) -> str:
     different work-key (IDEM-3) -- that is a deliberate Lead decision,
     never an accident of a fresh event_id.
     """
+    head = validate_head(head)
     if work_key:
         key = str(work_key).strip()
         if not WORK_KEY_RE.match(key):
@@ -513,7 +536,7 @@ def effective_work_key(*, role, issue, kind, work_key=None, head=None) -> str:
         return key
     key = f"{role}:{int(issue)}:{kind}"
     if head:
-        key += f":{str(head).strip()}"
+        key += f":{head}"
     return key
 
 
@@ -611,6 +634,18 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
     timings: dict[str, int] = {}
     t_start = time.perf_counter()
     with Locked(blocking=True):
+        # Input validation before any expectation/GitHub write: an
+        # invalid head must never reach the STATUS line (injection /
+        # false prefix-match), and status_lines must carry this role's
+        # own line or work_key/head cannot be appended for IDEM-2.
+        head = validate_head(head)
+        label = ROLE_LABEL[role]
+        role_line = (status_lines or {}).get(label)
+        if not isinstance(role_line, str) \
+                or not role_line.startswith(label + ":"):
+            raise ValueError(
+                f"status_lines must contain a {label!r} line starting "
+                f"with {label + ':'!r}")
         try:
             body = coord.status_body()
         except Exception as e:
@@ -619,6 +654,19 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             audit("assign_failed_before_expectations", event_id=event_id,
                   role=role, issue=issue, error=repr(e)[:500])
             raise
+        if not valid_status_body(body):
+            # QA FAIL round 1 PR #156: a garbage/truncated STATUS body
+            # (registry lost/corrupt at the same time) left the guard
+            # with no source of truth, yet assign still wrote comment/
+            # STATUS/signal -- recreating the duplicate-assign path.
+            # Fail loud + audit before any expectation/write, exactly
+            # like a STATUS read exception (fail toward alerting).
+            audit("assign_failed_before_expectations", event_id=event_id,
+                  role=role, issue=issue, reason="body_not_valid_status",
+                  body_len=len(body) if isinstance(body, str) else None)
+            raise ValueError(
+                "STATUS body is not a valid STATUS (seq + role line); "
+                "refusing to assign blind")
         st = parse_status(body)
         seq = (st["seq"] or coord.current_seq(body)) + 1
         key = ROLE_KEY[role]
@@ -718,8 +766,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             # so a later assign (even with a lost registry) can dedupe
             # against STATUS alone (IDEM-2). Copy: never mutate caller.
             lines = dict(status_lines or {})
-            label = ROLE_LABEL[role]
-            if label in lines and "work_key:" not in str(lines[label]):
+            if "work_key:" not in str(lines[label]):
                 suffix = f"; work_key:{eff_work_key}"
                 if head and "head:" not in str(lines[label]):
                     suffix += f"; head:{head}"

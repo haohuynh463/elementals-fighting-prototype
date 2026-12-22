@@ -191,7 +191,9 @@ class LeadAutomationTest(unittest.TestCase):
         result = la.assign(
             role="platform", issue=141, event_id="evt-1", kind="done",
             threshold_s=600, ack_threshold_s=60, comment_body="work",
-            status_lines={"Dev-Platform": "x", "Lead": "y"},
+            status_lines={"Dev-Platform": "Dev-Platform: state:assigned; "
+                              "assigned:#141; event_id:evt-1",
+                              "Lead": "y"},
             open_pr_count=0, coord=coord)
         self.assertEqual(result["token"], 16142)  # prev 16141 + 1, distinct
         kinds = {e["kind"] for e in la.load_registry()["expectations"]}
@@ -207,7 +209,8 @@ class LeadAutomationTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             la.assign(role="qa", issue=141, event_id="evt-2", kind="verdict",
                       threshold_s=600, ack_threshold_s=60, comment_body="v",
-                      status_lines={"QA": "x", "Lead": "y"},
+                      status_lines={"QA": "QA: state:assigned; assigned:#141; "
+                                    "event_id:evt-2", "Lead": "y"},
                       open_pr_count=1, coord=coord)
         kinds = {e["kind"] for e in la.load_registry()["expectations"]
                  if e["event_id"] == "evt-2"}
@@ -762,6 +765,85 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertEqual(events, {"qa-reverdict2-pr153-c49c8e3-20261222"})
         self.assertGreaterEqual(second["timings_ms"]["guard_ms"], 0)
         self.assertLess(second["timings_ms"]["guard_ms"], 1000)
+
+
+    # -- QA FAIL round 1 PR #156: blind assign / head injection -------
+    def test_qafail1_garbage_or_truncated_status_assign_fails_loud(self):
+        # STATUS body rác/cụt + registry rỗng: guard không còn nguồn
+        # sự thật nào; assign phải fail loud + audit trước mọi
+        # expectation/write, 0 comment/STATUS/signal.
+        bodies = ("garbage not a status",
+                  "updated: 2026-12-22T18:00:00+07:00\nmain: abc\n",
+                  "agent-status: seq=999 g=0 p=0 t=0 q=0 c=0 l=0\n",
+                  "Dev-Platform: state:idle; assigned:none\n", "")
+        for body in bodies:
+            with self.subTest(body=body[:30]):
+                coord = FakeCoord(body=body)
+                with self.assertRaises(ValueError):
+                    self.do_assign(coord, event_id="evt-blind",
+                                   work_key="wk-blind")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(la.load_registry()["expectations"], [])
+                fails = [r for r in self.audit_records()
+                         if r["event"] == "assign_failed_before_expectations"
+                         and r.get("reason") == "body_not_valid_status"]
+                self.assertTrue(fails)
+
+    def test_qafail1_garbage_status_corrupt_registry_untouched(self):
+        # Registry hỏng đồng thời STATUS cụt: không ghi đè registry,
+        # không write nào; file registry nguyên vẹn từng byte.
+        la.EXPECTATIONS.write_text("{corrupt json", encoding="utf-8")
+        coord = FakeCoord(body="garbage not a status")
+        with self.assertRaises(ValueError):
+            self.do_assign(coord, event_id="evt-blind2", work_key="wk-2")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(la.EXPECTATIONS.read_text(encoding="utf-8"),
+                         "{corrupt json")
+
+    def test_qafail1_invalid_head_rejected_before_any_write(self):
+        # Head inject STATUS line / ngắn / không hex: raise như invalid
+        # work_key, trước mọi write, kể cả khi work_key explicit.
+        bad_heads = ("1de4aea; work_key:evil",
+                     "1de4aea\nQA: state:idle; assigned:none",
+                     "1", "abc12", "zzzzzzz", "1de4aea;head:evil",
+                     "g" * 41, "1de4ae a")
+        for head in bad_heads:
+            with self.subTest(head=head):
+                coord = FakeCoord(body=OLD_STATUS)
+                with self.assertRaises(ValueError):
+                    self.do_assign(coord, event_id="evt-head",
+                                   work_key="wk-head", head=head)
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(la.load_registry()["expectations"], [])
+        # Head hợp lệ 7..40 hex vẫn đi qua bình thường.
+        coord = FakeCoord(body=OLD_STATUS)
+        ok = self.do_assign(coord, event_id="evt-head-ok",
+                            work_key="wk-head-ok", head="1de4aea")
+        self.assertNotIn("duplicate_existing", ok)
+        self.assertEqual([c[0] for c in coord.calls],
+                         ["comment", "status", "signal"])
+
+    def test_qafail1_status_lines_missing_role_line_rejected(self):
+        # Residual: status_lines thiếu dòng của role thì work_key/head
+        # không append được vào STATUS (mất IDEM-2 khi registry mất);
+        # enforce label trước mọi write.
+        coord = FakeCoord(body=OLD_STATUS)
+        with self.assertRaises(ValueError):
+            la.assign(role="platform", issue=141, event_id="evt-nolabel",
+                      kind="done", threshold_s=600, ack_threshold_s=60,
+                      comment_body="work",
+                      status_lines={"Lead": "Lead: state:production"},
+                      open_pr_count=0, coord=coord, work_key="wk-nolabel")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(la.load_registry()["expectations"], [])
+        with self.assertRaises(ValueError):
+            la.assign(role="platform", issue=141, event_id="evt-nolabel2",
+                      kind="done", threshold_s=600, ack_threshold_s=60,
+                      comment_body="work",
+                      status_lines={"Dev-Platform": "x", "Lead": "y"},
+                      open_pr_count=0, coord=coord, work_key="wk-nolabel2")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(la.load_registry()["expectations"], [])
 
     # -- overhead + docs (F5 / Hao speed criterion) -------------------
     def test_assign_reports_measured_overhead_timings(self):
