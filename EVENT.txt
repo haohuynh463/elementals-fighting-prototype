@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
-event_id=self-checking-pipeline-platform-20261222-0844
-at=2026-12-22T10:19:48+07:00
+event_id=phase-a-freeze-slice1-20261222-1012
+at=2026-12-22T10:25:23+07:00
