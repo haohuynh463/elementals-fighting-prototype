@@ -1,7 +1,6 @@
 role: presentation
-event: done
+event: claim
 issue: 141
-pr: 144
-event_id: qa-fail-loop-docs-presentation-20261222-0806
-head_sha: afb24b5badbe0c7a00d50899f15f5ee043bfe5c5
-at: 2026-12-22T08:37:14+07:00
+event_id: missing-plan-docs-presentation-20261222-0855
+comment: 7933878635
+at: 2026-12-22T09:05:45+07:00
