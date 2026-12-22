@@ -310,6 +310,23 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   kèm SHA.
 
 
+- Chống quên + AI ngoài + tham vấn worker (Issue #155, event
+  `presentation-anti-forget-ai-external-docs-20261222-1756`):
+  chi tiết AF-1..AF-6 chỉ ở `docs/ROADMAP.md` mục Chống quên +
+  AI ngoài + tham vấn worker; file này không chép lại. Luật
+  ngắn: việc có nguy cơ bị quên và quên làm giảm hiệu suất phải
+  note truy xuất được cùng lượt/đợt, không tự nhớ; bộ nhớ AI chỉ
+  pointer; chỉ tuyên bố lưu bền khi có link/ID/SHA. Nguyên tắc
+  lâu dài ở docs trên `main`, nhiệm vụ ở Issue/PR riêng, đề xuất
+  chưa duyệt ghi `PROPOSED`/`APPROVED_DEFERRED`. AI ngoài pool
+  tổng 18 tài khoản (6 ChatGPT + 6 Claude + 6 Gemini; phần đưa
+  thêm 5 + 6 + 6 = 17, cộng 1 ChatGPT đã có) Lead toàn quyền sử
+  dụng theo AF-3..AF-5, là cố vấn không thay QA/ownership,
+  không chi tiền/secret/giả danh/vi phạm điều khoản. Tham vấn
+  worker dạng nhẹ `APPROVED_DEFERRED` tới sau cổng
+  coordinator/mô phỏng anti-stall.
+
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:

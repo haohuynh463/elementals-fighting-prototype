@@ -210,6 +210,20 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       pilot ít nhất 20 assignment + merge `main` kèm SHA.
 
 
+- [ ] Chống quên + AI ngoài + tham vấn worker (Issue #155,
+      event `presentation-anti-forget-ai-external-docs-20261222-1756`):
+      đọc AF-1..AF-6 ở `docs/ROADMAP.md` mục Chống quên + AI
+      ngoài + tham vấn worker (một nơi một luật; checklist này
+      không chép lại). Quyết định/quyền/điều kiện dùng công
+      cụ/AI ngoài/kế hoạch/ngoại lệ/trạng thái tài khoản/bài học
+      lỗi ghi truy xuất được cùng lượt/đợt; chỉ tuyên bố lưu bền
+      khi có link/ID/SHA. AI ngoài do Lead toàn quyền phân bổ
+      theo AF-4/AF-5, không thay QA verdict, không
+      secret/chi tiền/giả danh. Đề xuất cải tiến gắn cuối
+      DONE/báo cáo; tham vấn worker `APPROVED_DEFERRED` chưa
+      triển khai trước cổng coordinator/mô phỏng anti-stall.
+
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
