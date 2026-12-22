@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 141
 pr: 154
 event_id: lead-automation-roadmap-docs-20261222-1546
 head_sha: 37088c52070ae3694c22168ca84f4c3d639f1781
-at: 2026-12-22T15:53:46+07:00
+at: 2026-12-22T15:58:10+07:00
