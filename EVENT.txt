@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=museknock-diagnosis-poc2-connection-20261222-1148
-at=2026-12-22T12:44:08+07:00
+event_id=museknock-poc2-gate-prep-20261222-1246
+at=2026-12-22T12:54:59+07:00
