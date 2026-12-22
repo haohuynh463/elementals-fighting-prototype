@@ -1,7 +1,7 @@
 role: presentation
-event: done
+event: claim
 issue: 141
 pr: 145
 event_id: missing-plan-docs-presentation-20261222-0855
-head_sha: cb2b62dde97617e38985fab85ab2e32c08f364fa
-at: 2026-12-22T09:11:05+07:00
+amendment: PLAN17-SUPPLEMENT-20261222-0907+research-scope-correction-20261222-0914
+at: 2026-12-22T09:18:25+07:00
