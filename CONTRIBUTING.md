@@ -107,6 +107,17 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       exact-head + Lead merge `main` kèm SHA thì chưa tuyên bố
       lưu bền.
 
+- [ ] Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141): đọc
+      PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
+      CRON-FLOOR, DOCS-ONE-PLACE ở `docs/ROADMAP.md` (một nơi một
+      luật; checklist này không chép kế hoạch). Không tự triển khai
+      mục PPLAN/DGATE khi chưa có work order riêng và trigger/cổng
+      chưa đạt; tách tài khoản GitHub hoãn
+      (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, DGATE-2 đã gỡ, không
+      assessment hiện tại, chỉ Hào mở lại); không rút ngắn cron;
+      không tự bật branch protection/ruleset, thêm Event Bus/vai dự
+      phòng hay đổi khóa/quyền ngoài cổng roadmap.
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
