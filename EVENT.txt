@@ -1,8 +1,10 @@
 role=qa
-event=done
+event=verdict
 issue=141
-event_id=cg-matrix-poc2-gate-qa-20261222-1255
-comment=7939128317
-verdict=MATRIX_READY_PILOT_NOT_READY
+pr=150
+event_id=qa-pr150-slice-a-verdict-20261222-1410
+exact_head=f337ac7827cbf8cc3311df08b0eae5a374f7ad2a
+claim_comment=7940952075
+verdict=PASS
 duplicate_attempts=0
-at=2026-12-22T06:01:42Z
+at=2026-12-22T07:18:20Z
