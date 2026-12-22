@@ -76,8 +76,11 @@ O(1), no network, no comment scan, no secret material):
 
 - **GEM-4 fence enforcement**: `enforce_fence` rejects missing/stale-fence
   (zombie) writes after takeover; CI gate
-  `watchdog.py --check-fence-trailer` blocks event-scoped PR text without a
-  valid `Fence: <int>` trailer.
+  `watchdog.py --check-fence-trailer` requires event-scoped PR text to
+  carry `Fence: <int>` exactly matching the `Lease-Fence: <int>` lease
+  pointer in the same PR body (expected-fence source without scanning
+  comments; explicit `EXPECTED_FENCE` overrides the pointer). Missing,
+  `Fence: 0`, wrong fence, or unknown expected fence fails loud.
 - **CG-8/GEM-6 fault injection**: `fault_injection` covers lost
   notification, duplicate event, worker stops after ACK/reminder, stale
   CLAIM blocking fallback, Lead ACK without distinct token, watchdog
@@ -86,7 +89,9 @@ O(1), no network, no comment scan, no secret material):
   O(1) state pointer (no full comment scan), two-phase ACK/first-progress
   deadline, upstream-freeze lease clock, `watchdog_last_tick`/progress
   TTL, yield loop breaker, `protocol_version` fail-loud, STATUS
-  reconciliation truth from PR/head (async, one pointer request).
+  reconciliation truth from PR/head (async, one pointer request;
+  `done` without `head_sha` or a head matching only partially fails
+  closed; overlapping freeze windows merge before lease extension).
 - **No-slowdown**: `no_slowdown_report` compares latency/request/
   token-context proxy before/after; a clearly slower part must be
   optimized or rolled back. Hot path stays pointer-only.
