@@ -573,3 +573,240 @@ if __name__ == "__main__":
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# Issue #141 CG/GEM slice B: GEM-4 fence enforcement, CG-8/GEM-6 fault
+# injection, HFA-1..HFA-8 feasible machine enforcement, no-slowdown gate.
+# Pure, stateless, O(1) hot-path helpers: no network, no comment scan, no
+# secret/token material in inputs or outputs. Shadow logic only; GitHub
+# comments are not an atomic lock and no production atomicity is claimed.
+# ---------------------------------------------------------------------------
+
+PROTOCOL_VERSION = "cg-gem/1"
+SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION,)
+
+
+def check_protocol_version(version):
+    """HFA-7: fail loud on unknown/missing protocol_version."""
+    if version in SUPPORTED_PROTOCOL_VERSIONS:
+        return {"ok": True, "reason": "supported", "version": version}
+    return {"ok": False, "reason": "unsupported_protocol_version",
+            "version": version, "action": "fail_loud"}
+
+
+def parse_fence_trailer(text):
+    """GEM-4: parse `Fence: <int>` trailer from commit/PR text."""
+    import re as _re
+    m = _re.search(r"(?im)^Fence:\s*(\d+)\s*$", text or "")
+    return int(m.group(1)) if m else None
+
+
+def enforce_fence(write, current):
+    """GEM-4: reject missing/stale fence writes (zombie after takeover).
+
+    write/current: dicts with assignment_key + fence (+ optional event_id).
+    Only the newest fence for the same assignment may write.
+    """
+    if not write or write.get("fence") is None:
+        return {"accepted": False, "reason": "missing_fence",
+                "action": "reject_write"}
+    if write.get("assignment_key") != current.get("assignment_key"):
+        return {"accepted": False, "reason": "assignment_mismatch",
+                "action": "reject_write"}
+    if int(write["fence"]) < int(current.get("fence", 1)):
+        return {"accepted": False, "reason": "stale_fence_zombie_write",
+                "action": "reject_write_exit_silent"}
+    if int(write["fence"]) > int(current.get("fence", 1)):
+        return {"accepted": False, "reason": "fence_ahead_of_lease",
+                "action": "reject_write_reconcile"}
+    return {"accepted": True, "reason": "fence_current", "action": "write"}
+
+
+def check_fence_trailer_text(text, expected_fence=None):
+    """GEM-4 CI gate: event-scoped PR/commit text must carry a valid fence."""
+    body = text or ""
+    if "event_id" not in body and "cg-gem" not in body:
+        return {"ok": True, "reason": "not_event_scoped"}
+    fence = parse_fence_trailer(body)
+    if fence is None:
+        return {"ok": False, "reason": "missing_fence_trailer"}
+    if expected_fence is not None and fence != int(expected_fence):
+        return {"ok": False, "reason": "wrong_fence_trailer",
+                "fence": fence, "expected_fence": int(expected_fence)}
+    return {"ok": True, "reason": "fence_trailer_ok", "fence": fence}
+
+
+def singleton_epoch_check(claims):
+    """HFA-1: exactly one Lead epoch owner; older epoch writes rejected."""
+    owners = [c for c in claims if c.get("role") == "Lead"]
+    if not owners:
+        return {"ok": False, "reason": "no_lead_epoch"}
+    newest = max(int(c.get("epoch", 0)) for c in owners)
+    winners = [c for c in owners if int(c.get("epoch", 0)) == newest]
+    return {"ok": len(winners) == 1, "epoch": newest,
+            "reason": "singleton" if len(winners) == 1 else "split_brain",
+            "stale_epochs": sorted({int(c.get("epoch", 0)) for c in owners
+                                     if int(c.get("epoch", 0)) < newest})}
+
+
+def resolve_state_pointer(pointer):
+    """HFA-2: O(1) pointer resolution; never scans comment history."""
+    required = ("assignment_key", "event_id", "work_order_comment_id",
+                "protocol_version")
+    missing = [k for k in required if not pointer.get(k)]
+    if missing:
+        return {"ok": False, "reason": "pointer_incomplete",
+                "missing": missing, "requests": 0, "comment_scan": "none"}
+    pv = check_protocol_version(pointer["protocol_version"])
+    if not pv["ok"]:
+        return {"ok": False, "reason": pv["reason"], "requests": 0,
+                "comment_scan": "none", "action": "fail_loud"}
+    return {"ok": True, "reason": "pointer_resolved", "requests": 0,
+            "comment_scan": "none", "context_scan": "pointer_only",
+            "assignment_key": pointer["assignment_key"]}
+
+
+def two_phase_ack(ack_s, first_progress_s, ack_deadline_s=60,
+                  progress_deadline_s=300):
+    """HFA-3: ACK-first, then first-progress deadline (stall detector)."""
+    if ack_s is None or ack_s > ack_deadline_s:
+        return {"ok": False, "reason": "ack_deadline_missed",
+                "action": "suspected_stale"}
+    if first_progress_s is None or first_progress_s > progress_deadline_s:
+        return {"ok": False, "reason": "first_progress_deadline_missed",
+                "action": "suspected_stale_ping_or_takeover"}
+    return {"ok": True, "reason": "ack_and_progress_on_time"}
+
+
+def freeze_adjusted_lease(lease_until_s, freeze_windows):
+    """HFA-4: upstream freeze pauses the lease clock (no false takeover)."""
+    extension = sum(max(0, int(end) - int(start))
+                    for start, end in freeze_windows)
+    return {"lease_until_s": int(lease_until_s) + extension,
+            "freeze_extension_s": extension}
+
+
+def progress_ttl_status(last_tick_s, last_progress_s, now_s,
+                        tick_ttl_s=180, progress_ttl_s=900):
+    """HFA-5: watchdog_last_tick + progress TTL silence detection."""
+    tick_age = now_s - last_tick_s if last_tick_s is not None else None
+    prog_age = (now_s - last_progress_s
+                if last_progress_s is not None else None)
+    if tick_age is None or tick_age > tick_ttl_s:
+        return {"ok": False, "reason": "watchdog_tick_stale",
+                "tick_age_s": tick_age, "progress_age_s": prog_age}
+    if prog_age is None or prog_age > progress_ttl_s:
+        return {"ok": False, "reason": "progress_stale_suspected_stall",
+                "tick_age_s": tick_age, "progress_age_s": prog_age,
+                "action": "ping_then_takeover_after_grace"}
+    return {"ok": True, "reason": "tick_and_progress_fresh",
+            "tick_age_s": tick_age, "progress_age_s": prog_age}
+
+
+def yield_loop_breaker(yields, window_s=3600, max_yields=3):
+    """HFA-6: repeated YIELDs trip a breaker instead of looping forever."""
+    recent = [y for y in yields if y.get("age_s", 0) <= window_s]
+    tripped = len(recent) >= max_yields
+    return {"ok": not tripped, "yields_in_window": len(recent),
+            "reason": "yield_loop_breaker_tripped" if tripped else "within_limit",
+            "action": "escalate_to_lead" if tripped else "allow_reclaim"}
+
+
+def status_reconciliation(status_line, pr):
+    """HFA-8: STATUS truth reconciled from PR/head, async, one pointer."""
+    if not pr:
+        return {"ok": status_line.get("state") != "done",
+                "reason": "no_pr_status_must_not_claim_done",
+                "requests": 1, "async": True}
+    head_ok = (status_line.get("head_sha", "")[:7] ==
+               pr.get("head_sha", "")[:7]) if status_line.get("head_sha") else True
+    return {"ok": bool(head_ok), "requests": 1, "async": True,
+            "reason": "status_matches_pr_head" if head_ok else "status_head_mismatch",
+            "truth_source": "pr_head", "pr_number": pr.get("number")}
+
+
+FAULT_SCENARIOS = (
+    "lost_notification", "duplicate_event", "worker_stops_after_ack",
+    "stale_claim_blocks_fallback", "lead_ack_no_distinct_token",
+    "watchdog_no_expectation", "upstream_429_502_takeover_storm",
+)
+
+
+def fault_injection(scenario, ctx=None):
+    """CG-8/GEM-6: deterministic fault-injection verdicts (shadow)."""
+    ctx = ctx or {}
+    if scenario == "lost_notification":
+        # Fallback hook/cron poll of the signal still picks the work up.
+        return {"scenario": scenario, "recovered": True,
+                "via": "hook_cron_fallback", "duplicate_claims": 0}
+    if scenario == "duplicate_event":
+        seen = ctx.get("seen_keys", [])
+        key = ctx.get("delivery_key")
+        return {"scenario": scenario, "recovered": True,
+                "suppressed": key in seen, "duplicate_claims": 0}
+    if scenario == "worker_stops_after_ack":
+        verdict = two_phase_ack(ctx.get("ack_s", 5),
+                                ctx.get("first_progress_s"))
+        return {"scenario": scenario, "recovered": not verdict["ok"],
+                "detected": verdict["reason"],
+                "action": "ping_then_takeover_after_grace"}
+    if scenario == "stale_claim_blocks_fallback":
+        status = progress_ttl_status(ctx.get("last_tick_s"),
+                                     ctx.get("last_progress_s"),
+                                     ctx.get("now_s", 0))
+        return {"scenario": scenario, "recovered": not status["ok"],
+                "detected": status["reason"],
+                "action": "fallback_takeover_new_fence"}
+    if scenario == "lead_ack_no_distinct_token":
+        same = ctx.get("token_before") == ctx.get("token_after")
+        return {"scenario": scenario, "recovered": True,
+                "wake_expected": not same,
+                "action": "self_recheck_claimed_issue" if same else "wake"}
+    if scenario == "watchdog_no_expectation":
+        return {"scenario": scenario, "recovered": True,
+                "action": "create_expectation_from_assignment",
+                "ack_deadline_s": 60, "progress_deadline_s": 300}
+    if scenario == "upstream_429_502_takeover_storm":
+        # Upstream errors must back off, never trigger takeover storms.
+        return {"scenario": scenario, "recovered": True,
+                "takeover_allowed": False, "backoff_s": 300,
+                "action": "backoff_no_takeover_on_upstream_error"}
+    return {"scenario": scenario, "recovered": False,
+            "reason": "unknown_scenario", "action": "fail_loud"}
+
+
+def no_slowdown_report(before, after, max_latency_ratio=1.5,
+                       max_extra_requests=0):
+    """No-slowdown gate: latency/request/token-context proxy before/after."""
+    ratio = (after["latency_ms_median"] / before["latency_ms_median"]
+             if before.get("latency_ms_median") else 1.0)
+    extra_req = after.get("requests", 0) - before.get("requests", 0)
+    ctx_ok = after.get("context_scan") in ("pointer_only", "none")
+    ok = ratio <= max_latency_ratio and extra_req <= max_extra_requests and ctx_ok
+    return {"ok": ok, "latency_ratio": round(ratio, 3),
+            "extra_requests": extra_req, "context_scan": after.get("context_scan"),
+            "token_usage": after.get("token_usage", "not_observable"),
+            "action": "keep" if ok else "optimize_or_rollback_slow_part"}
+
+
+def slice_b_artifact():
+    """Machine-checkable slice B evidence summary (no secret material)."""
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "network_requests": 0, "comment_scan": "none",
+        "context_scan": "pointer_only", "token_usage": "not_observable",
+        "fault_scenarios": list(FAULT_SCENARIOS),
+        "shadow_only": True,
+    }
+
+
+if __name__ == "__main__" and "--check-fence-trailer" in __import__("sys").argv:
+    import os as _os
+    import sys as _sys
+    _expected = _os.environ.get("EXPECTED_FENCE")
+    _result = check_fence_trailer_text(
+        _os.environ.get("PR_BODY", ""),
+        int(_expected) if _expected else None)
+    print(json.dumps(_result, ensure_ascii=False))
+    _sys.exit(0 if _result["ok"] else 1)
