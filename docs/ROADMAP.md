@@ -1393,6 +1393,82 @@ rollout/pilot khi Lead giao token riêng sau core/QA gate. Watchdog
 runtime WD-1..WD-7 là assignment riêng của Dev-Platform/QA trên
 Issue #141, không gộp ownership vào docs slice này.
 
+
+### CG/GEM — Wake/claim/watchdog: amendment ChatGPT + Gemini (`chatgpt-amendment-presentation-docs-20261222-1157`)
+
+Decision `chatgpt-architecture-amendment-20261222-1157` (Lead
+comment 7937800331 trên Issue #141, từ file cố vấn ngoài Hào gửi;
+Lead đã đối chiếu bằng chứng GitHub và chỉ khóa phần chấp nhận
+thành acceptance, không coi mọi khẳng định của cố vấn là sự thật
+đã kiểm chứng) và Gemini reviewer `gemini-helper-bootstrap-3min-20261222-1204`
+(Lead comment 7937954583). Audit/assignment 7938028919 giao
+Dev-Presentation docs slice này sau khi PR #147 QA PASS exact-head
+`7715b3a` (7937785632) và merge vào `main`
+`4ea58ddd831f4fcb151c55b34c71f5603eb798a3`; PR #148 watchdog
+runtime là assignment riêng Dev-Platform/QA, không chồng
+target_files. Mục này là nơi duy nhất giữ kiến trúc/acceptance/gate
+CG/GEM (DOCS-ONE-PLACE); `AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật
+ngắn + pointer về mục này. Chưa tuyên bố production
+coordinator/cutover: coordinator hiện chỉ Durable Object **shadow**
+PoC3 theo gate đã duyệt, watchdog production độc lập/cutover
+wake-claim/rollout toàn đội cần QA verdict, pilot evidence và Lead
+freeze riêng; đổi khóa/quyền/chi tiền/phát hành vẫn hỏi Hào. Docs
+slice này chỉ lưu bền sau QA PASS exact-head + Lead merge `main`
+kèm SHA.
+
+| ID | Acceptance | Owner / cổng / trạng thái |
+| --- | --- | --- |
+| CG-1 | At-least-once wake, single-owner execution: không theo đuổi exactly-once notification; wake/notification được phép mất, trùng hoặc đến muộn, hệ thống bảo toàn assignment bằng reconciliation và chỉ một lease hợp lệ sở hữu execution tại một thời điểm. Notification/STATUS/chuông chỉ là tín hiệu/pointer; GitHub STATUS/Issue/PR/CI là nguồn sự thật về assignment, nội dung, bằng chứng, kết quả. Coordinator/watchdog nếu có chỉ là lớp kỹ thuật claim/lease/recovery, không thành nguồn sự thật thứ hai; mọi lệch GitHub ↔ coordinator phải reconciliation và ghi evidence | Kiến trúc đích toàn đội; QA matrix + Dev-Platform shadow theo hàng đợi dưới đây, chưa production |
+| CG-2 | Correlation ID + tách khóa dedupe: mỗi assignment có `correlation_id` ổn định xuyên GitHub → webhook → Worker → queue/destination → model → ACK/CLAIM/report → Lead action. Tách tối thiểu `delivery_key = github_delivery_id`, `assignment_key = issue_number + assignment_generation` (kèm event/assignment ID canonical), `claim_key = assignment_key + lease_generation/fence`; không dùng token vai làm khóa duy nhất. Notification trùng không tạo assignment mới; token đổi/replay vẫn trỏ đúng assignment còn hiệu lực | Dev-Platform schema/instrumentation sau QA matrix + Lead freeze; QA matrix khóa ca trùng delivery/token |
+| CG-3 | Timestamp chain + log suppression: ghi timestamp UTC + correlation ID tại từng ranh giới quan sát được (`push_commit_at`, `github_delivery_at/id`, `worker_received_at`, signature/filter/dedupe result + reason, `enqueued_at`, `delivery_started_at`, `destination_accepted_at`/receipt, `model_started_at`, `first_tool_call_at`, `ack_at`, `claim_at`, heartbeat, report, `lead_report_received_at`, `lead_action_at`); đoạn không quan sát được ghi `unknown`, không suy diễn nguyên nhân; `sent` không đồng nghĩa model started/ACK/CLAIM. Log cả event bị filter/dedupe/suppress kèm `filter_pass`, `dedupe_key`, `dedupe_result`, `suppression_reason`, destination/receipt/error code; không log secret/token/credential/verification code. Chẩn đoán s225 và lần mất/trễ sau khoanh theo chuỗi này; test delivery độc lập tách khỏi test GitHub → Worker → destination khi gate cho phép | Dev-Platform instrumentation + QA matrix; chẩn đoán MuseKnock/PoC2 giữ hàng đợi riêng sau PR #148 |
+| CG-4 | ACK-first pointer, nạp ngữ cảnh sau: pointer tối thiểu gồm schema, correlation/assignment ID, generation, role, Issue/work-order comment ID, target files, TTL/deadline, contract/work-order/repo/context-manifest hash khi có. Thứ tự chuẩn: wake → đọc pointer → kiểm role/generation/assignment active → atomic claim → ACK → nạp đúng work order/context cần thiết → execute → heartbeat/report. Worker không phải phân trang toàn bộ comments để chống trùng trước CLAIM. Cache theo hash chỉ chứng minh thành phần tương ứng không đổi, không chứng minh toàn repo không đổi | Helper core H3L + Dev-Platform; bổ sung GEM-1/GEM-3/GEM-5 dưới đây |
+| CG-5 | Atomic claim/lease/fencing tại mọi write: atomic claim, lease expiry và fencing generation đi cùng nhau; chỉ kiểm lease lúc bắt đầu là chưa đủ, helper/coordinator kiểm fence tại mọi write ảnh hưởng trạng thái assignment/kết quả, stale fence bị từ chối. GitHub Issue comment không có transaction/compare-and-swap nên không giả định comment là distributed lock nguyên tử. Coordinator transactional hiện chỉ Durable Object shadow PoC3 đã duyệt, sau matrix/QA pre-review/Lead freeze hiện hành; không tự mở production coordinator, không cutover, không đổi secret/quyền/chi tiền ngoài gate đã duyệt | Dev-Platform shadow sau QA matrix/freeze; bổ sung fence CI gate GEM-4 |
+| CG-6 | Stale claim, `SUSPECTED_STALE`, reconciliation: CLAIM cũ không chứng minh worker còn sống/đang chạy/đã xong, chỉ ngăn takeover trong lease còn hiệu lực. State tối thiểu phân biệt `PENDING/DISPATCHED/ACKNOWLEDGED/CLAIMED/RUNNING/SUSPECTED_STALE/REASSIGNABLE/COMPLETED/FAILED/CANCELLED` hoặc mapping tương đương đã freeze; không chuyển thẳng mất heartbeat thành FAILED. Assignment nhiều PR/acceptance giữ tiến độ từng phần, một PR PASS không tự đóng assignment còn phần RUNNING; takeover chỉ tiếp quản phần còn thiếu khi an toàn. Reconciliation định kỳ/sự kiện phát hiện assignment PENDING chưa ACK, STATUS không đổi nhưng assignment còn thiếu, coordinator lệch GitHub; replay pointer idempotent, không tạo assignment mới. Watchdog action idempotent theo `assignment_id + lease_generation + action_type`, không tạo takeover trùng khi chạy lại | Watchdog/reconciliation + QA matrix; WD-1..WD-7 PR #148 là slice riêng đang QA verdict |
+| CG-7 | Watchdog/coordinator độc lập khỏi Lead: mục tiêu dài hạn watchdog/reconciliation chạy độc lập khỏi model Lead, không phụ thuộc Lead cron 15 phút, không cần model cho kiểm tra lease/heartbeat/recovery xác định. Hiện tại chỉ Lead-local watchdog đã cài + Durable Object shadow PoC3/gate hiện hành; production coordinator/watchdog độc lập, cutover wake/claim và rollout toàn đội cần QA verdict, pilot evidence và Lead freeze riêng. Giữ MuseKnock + hook/cron fallback trong lúc đo; không rút ngắn cron, không nhân daemon/scheduler trùng chỉ để hy vọng một cái đúng giờ | Gate riêng sau shadow + pilot; chưa cutover |
+| CG-8 | Fault-injection 8 ca bắt buộc trong QA matrix/test: (1) mất webhook trước Worker → reconciliation phát hiện/replay; (2) webhook tới Worker nhưng notification mất trước destination → assignment không mất; (3) notification/delivery trùng → không assignment/CLAIM/PR trùng; (4) worker chết sau CLAIM, mất heartbeat → `SUSPECTED_STALE` → lease hết hạn → takeover phần còn thiếu; (5) worker cũ quay lại bằng fence cũ → mọi write stale bị từ chối; (6) worker report thành công nhưng Lead mất wake → reconciliation/Lead received/action vẫn truy được; (7) assignment nhiều PR hoàn thành một phần → phần PASS giữ nguyên, phần còn lại tiếp quản; (8) STATUS/token không đổi nhưng assignment chưa ACK/DONE → reconciliation vẫn phát hiện, không thoát sớm vô hạn. Mỗi ca map acceptance ID → fixture/test → evidence → owner; ca âm/adversarial chốt trước code theo quy tắc chống QA FAIL lặp | QA matrix queued `chatgpt-amendment-qa-matrix-20261222-1157` sau verdict PR #148, gồm cả ca GEM-6 |
+| CG-9 | Pilot và metrics: ít nhất 20 assignment production sau wiring/QA PASS/merge, rồi ít nhất 100 assignment trước tuyên bố SLA/P95 đáng tin cậy. Đo hai chiều riêng: Lead assignment → wake/model start/ACK/CLAIM/context-ready; worker report → `lead_report_received_at` → `lead_action_at`, tách report received khỏi report action/decision. Báo median, P90, P95 khi đủ mẫu, max, tỷ lệ no-ACK, assignment kẹt, duplicate wake/claim, recovery time, recovery success, context-loading time, token/assignment nếu quan sát được (không quan sát được ghi `not_observable` + proxy), số thẻ Hào phải bấm. Mục tiêu dưới 1 phút là SLO kiểm chứng bằng số đo, không tuyên bố bảo đảm tuyệt đối khi scheduler/model wake không có SLA | Toàn đội sau wiring/QA/merge; chưa pilot CG |
+
+Điểm Gemini được Lead chấp nhận, nhập cùng matrix/docs CG (không để
+nằm riêng ngoài hàng đợi); ước lượng giây của Gemini là suy đoán
+chưa đo, độ tin cậy trung bình vì model fallback (7937954583):
+
+| ID | Acceptance bổ sung | Owner / cổng |
+| --- | --- | --- |
+| GEM-1 | ACK/CLAIM do helper script deterministic thực thi, không để LLM suy luận đoạn này; pilot đo `t_recv_signal → t_script_claim_post → t_llm_start → t_first_code_action` để kiểm chứng ước lượng helper thuần 3–8 giây so với LLM quyết định CLAIM 25–45 giây. Đoạn đọc sâu không biến mất mà đẩy ra sau CLAIM thành thời gian chuẩn bị code; wake là điểm nghẽn độc lập, chỉ sửa CLAIM thì tổng giao việc vẫn không bảo đảm dưới 1 phút | Dev-Platform helper core H3L; QA matrix khóa metric |
+| GEM-2 | Giao thức YIELD/UNCLAIM: state machine `CLAIMED → VALIDATED \| YIELDED → RUNNING`; sau khi nạp ngữ cảnh sâu, worker phát hiện sai scope/supersede/thiếu dependency thì helper tự UNCLAIM kèm mã lỗi (`ERR_SCOPE_MISMATCH`, `ERR_SUPERSEDED`, ...), trả lease, báo Lead/watchdog, không treo im lặng. Metric `unclaim_rate` mục tiêu <5%, `dual_claim_rejection_count` | Helper core + watchdog; QA ca âm yield/stale |
+| GEM-3 | Work order immutability + `rev_id` + `latest_instruction_comment_id`: pointer mang `work_order_rev` đơn điệu tăng và ID comment chỉ thị mới nhất của Lead; helper chỉ đọc đúng comment đó, bỏ qua comments thảo luận cũ; Lead sửa scope bắt buộc bump rev. Pointer bổ sung `exclusive_file_paths`, `required_artifacts` (hash/commit dependency) | Lead phát pointer; helper kiểm rev trước CLAIM |
+| GEM-4 | Fence enforcement tại CI gate: fence token nhúng vào git commit trailer (`X-Elementals-Fence: <epoch>.<role>.<token>`) và PR body; GitHub Actions kiểm khớp lease active, sai/thiếu fence thì CI FAIL chặn merge. Đây là chốt máy bắt worker đi tắt ngoài helper, bổ sung fencing tại thao tác ghi CG-5 | Dev-Platform CI/helper; QA ca commit không fence bị CI từ chối |
+| GEM-5 | Quad-hash + điều kiện invalidate cache: `StateKey = hash(contract_hash, prompt_registry_hash, base_repo_sha, work_order_rev_hash)`; `base_repo_sha` lệch quá N commit so với main (Gemini đề xuất N>=1 core/presentation, N>=3 content độc lập) hoặc compile/status check lỗi thì nạp lại toàn bộ. Ngưỡng N là đề xuất, QA chốt trong matrix trước pilot | QA matrix chốt ngưỡng; helper thực thi |
+| GEM-6 | Ca âm bổ sung: stale pointer bị re-assign sang vai khác sau 5 giây phải từ chối CLAIM; ghost claim (CLAIM xong chết trước code) watchdog cấp fence mới đúng lease+grace; commit không fence bị CI từ chối. Nhập vào QA matrix cùng CG-8, map acceptance → fixture → evidence → owner trước code | QA matrix queued sau verdict PR #148 |
+
+Điểm Lead phản biện/không chấp nhận nguyên trạng: (a) hoãn Durable
+Object coordinator — chấp nhận rủi ro dual-SSOT khi worker dùng
+chung một tài khoản GitHub và có kênh ghi bypass helper, thứ tự
+helper/GitHub-lease + CI fence gate trước, nhưng không hủy PoC3
+shadow đã duyệt; chỉ xét cutover khi pilot cho thấy
+lease qua GitHub/helper không đủ và CI fence gate đã ép được bypass.
+(b) SLO wake→ACK median <5 giây chưa khả thi với scheduler hook
+không SLA và MuseKnock còn mất notification; giữ mục tiêu
+ACK/CLAIM dưới 60 giây tính từ signal, đo median/P90/max trong
+pilot 20 rồi 100 assignment, không tuyên bố SLA tuyệt đối.
+(c) ETag conditional request cho STATUS đã có trong chuẩn chuông
+Atom 60 giây, không phải điểm mới.
+
+Hàng đợi/gate: QA matrix `chatgpt-amendment-qa-matrix-20261222-1157`
+(target_files `[]`, TTL Lead khóa khi phát token) sau verdict
+PR #148, pre-review CG-1..CG-9 + GEM-1..GEM-6, không sửa code/docs
+trong lượt matrix; Dev-Platform
+`chatgpt-amendment-platform-coordinator-shadow-20261222-1157` sau
+PR #148 DONE/QA verdict, chẩn đoán MuseKnock/PoC2 theo hàng đợi
+hiện tại và QA matrix/Lead freeze target_files, DONE map CG/GEM ID
+→ test/evidence, CI exact-head xanh, duplicate_attempts, bell, QA
+verdict độc lập exact-head; Dev-Presentation docs slice này đúng
+`docs/ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`. Lead ghi
+`lead_report_received_at` tách `lead_action_at`, reconciliation
+assignment/report chưa ACK, phát token phân biệt từng lượt queued,
+không giao chồng target_files; chỉ tuyên bố amendment lưu bền khi
+docs PR qua QA PASS exact-head, merge `main` và có SHA.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã

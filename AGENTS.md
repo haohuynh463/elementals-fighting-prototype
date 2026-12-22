@@ -242,6 +242,31 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   helper đã rõ/ổn, và docs H3L chỉ lưu bền sau QA PASS exact-head
   + Lead merge `main` kèm SHA.
 
+
+- Wake/claim/watchdog CG/GEM (Issue #141, decision
+  `chatgpt-architecture-amendment-20261222-1157` + Gemini
+  `7937954583`): kiến trúc/acceptance CG-1..CG-9, GEM-1..GEM-6 và
+  gate chỉ ở `docs/ROADMAP.md` mục CG/GEM; file này không chép lại.
+  Luật ngắn: at-least-once wake + single-owner execution,
+  notification/STATUS/chuông chỉ là pointer và GitHub là nguồn sự
+  thật; tách `delivery_key`/`assignment_key`/`claim_key` +
+  `correlation_id`, không dùng token vai làm khóa duy nhất; ghi
+  timestamp chain/suppression log, đoạn không quan sát được ghi
+  `unknown` và không log secret; ACK-first pointer rồi mới nạp ngữ
+  cảnh, ACK/CLAIM deterministic qua helper, YIELD/UNCLAIM kèm mã
+  lỗi khi sai scope/supersede/thiếu dependency; atomic
+  claim/lease/fencing kiểm tại mọi write và fence tại CI gate,
+  comment GitHub không phải distributed lock nguyên tử; stale
+  claim đi qua `SUSPECTED_STALE`/reconciliation idempotent, không
+  chuyển thẳng mất heartbeat thành FAILED; watchdog/coordinator
+  độc lập là mục tiêu dài hạn nhưng hiện chỉ shadow/gate, không
+  production cutover, không rút ngắn cron hay nhân daemon trùng;
+  fault-injection CG-8 + ca âm GEM-6 chốt trong QA matrix trước
+  code, pilot 20→100 assignment (CG-9) mới tuyên bố SLA/P95 và
+  mục tiêu dưới 1 phút là SLO đo bằng số, không bảo đảm tuyệt đối;
+  docs CG/GEM chỉ lưu bền sau QA PASS exact-head + Lead merge
+  `main` kèm SHA.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:

@@ -157,6 +157,25 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       ít nhất 20 assignment (H3L-8) mới tuyên bố đạt; docs H3L chỉ
       lưu bền sau QA PASS exact-head + Lead merge `main` kèm SHA.
 
+
+- [ ] Wake/claim/watchdog CG/GEM (Issue #141,
+      `chatgpt-architecture-amendment-20261222-1157` + Gemini
+      `7937954583`): đọc kiến trúc/acceptance CG-1..CG-9,
+      GEM-1..GEM-6 + gate ở `docs/ROADMAP.md` mục CG/GEM (một nơi
+      một luật; checklist này không chép lại). At-least-once wake +
+      single-owner, GitHub là nguồn sự thật và chuông chỉ là
+      pointer; tách delivery/assignment/claim key +
+      `correlation_id`; timestamp/suppression log đủ, `unknown`
+      cho đoạn không quan sát được, không log secret; ACK-first
+      pointer, ACK/CLAIM deterministic, YIELD/UNCLAIM có mã lỗi;
+      fence kiểm tại mọi write + CI gate, stale qua
+      `SUSPECTED_STALE`/reconciliation idempotent; coordinator
+      hiện chỉ shadow, không cutover/rút ngắn cron/nhân daemon
+      trùng ngoài gate; QA matrix gồm fault-injection 8 ca CG-8 +
+      ca âm GEM-6 trước code, pilot 20→100 (CG-9) mới tuyên bố
+      SLA/P95; docs chỉ lưu bền sau QA PASS exact-head + Lead
+      merge `main` kèm SHA.
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
