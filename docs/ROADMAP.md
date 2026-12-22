@@ -1469,6 +1469,76 @@ assignment/report chưa ACK, phát token phân biệt từng lượt queued,
 không giao chồng target_files; chỉ tuyên bố amendment lưu bền khi
 docs PR qua QA PASS exact-head, merge `main` và có SHA.
 
+
+### No-slowdown + HFA — Máy ép không làm chậm AI (`machine-enforcement-no-slowdown-docs-20261222-1357`)
+
+Decision `machine-enforcement-no-slowdown-20261222-1352` (Lead
+comment 7940357908 trên Issue #141, Hào xác nhận mục tiêu: máy ép
+giúp AI đỡ quên, chống trùng và tự phục hồi, nhưng không được làm
+chậm tiến độ của AI) và hidden-failure audit HFA-1..HFA-8 (Lead
+comment 7940539371, Gemini Reviewer `gemini-4-hydrogen`, độ tin
+cậy trung bình: failure modes là giả thuyết kiến trúc chưa đo
+production, Lead đối chiếu GitHub/incident thật trước khi chấp
+nhận). Ca kiểm chứng chuẩn là incident slice A 22/12/2026: CLAIM
+`7939388780`, late-report/bell claim 13:28, Lead ACK `7939819095`
+13:30 không kèm token phân biệt/wake mới, worker im lặng tới khi
+Hào nhắc 13:45, heartbeat lại `7940247414` 13:48. Mục này là nơi
+duy nhất giữ thứ tự slice, luật hiện hành, no-slowdown gate và
+HFA-1..HFA-8 (DOCS-ONE-PLACE); `AGENTS.md`/`CONTRIBUTING.md` chỉ
+giữ luật ngắn + pointer về mục này. Docs slice này chỉ lưu bền sau
+QA PASS exact-head + Lead merge `main` kèm SHA; chưa tuyên bố
+không tái diễn mẫu incident, dưới 1 phút, pilot-ready hay hạ tầng
+đạt cổng trước fault-injection + pilot đạt.
+
+Thứ tự slice (không nhảy cổng): slice A helper
+deterministic/ACK-first/lease-fencing **shadow** (PR #150, target
+riêng Dev-Platform) → slice B watchdog/reconciliation/
+fault-injection/takeover/fence CI enforce → pilot 20 assignment
+rồi 100 assignment. Phần enforce/fault-injection của HFA xếp slice
+B/pilot; slice A giữ nguyên scope/target/TTL hiện hành, áp dụng
+no-slowdown/HFA vào DONE và QA verdict slice A. Ca âm bắt buộc
+trong QA matrix/fault-injection trước khi tuyên bố đạt: worker
+dừng sau nhắc phụ mà không DONE/HANDOFF; CLAIM cũ chặn fallback
+takeover; Lead ACK không token phân biệt nên không wake được
+worker; watchdog không có expectation nên im lặng theo worker.
+
+Luật hiện hành ngắn (áp dụng ngay trong vận hành, máy ép theo
+slice trên): nhắc phụ/ACK không kết thúc assignment chính, worker
+vẫn phải DONE/HANDOFF/YIELD/BLOCKED đầy đủ; heartbeat/lease có
+deadline rõ, watchdog cảnh báo im lặng trong 1–2 phút; Lead cần
+worker hành động tiếp phải phát token phân biệt/wake mới, ACK
+không token không coi là đã đánh thức worker; lease hết hạn thì
+fallback takeover an toàn phần còn thiếu, không tranh ownership
+khi lease còn hiệu lực.
+
+No-slowdown gate (acceptance cho helper/watchdog/coordinator):
+đo latency ACK/CLAIM/DONE, số request mạng và token/context mỗi
+assignment trước/sau khi bật máy ép; hot-path dùng
+pointer/index/cache và gộp thao tác, không quét toàn bộ Issue
+comments để dedupe/CLAIM; máy ép làm median hoặc tail latency xấu
+đi rõ rệt thì chưa đạt, phải tối ưu hoặc rollback phần gây chậm.
+Đường ping/ACK của Lead cũng thuộc gate này: không quét toàn bộ
+lịch sử gây chậm chính lượt nhắc.
+
+| ID | Acceptance bổ sung HFA | Owner / cổng |
+| --- | --- | --- |
+| HFA-1 | Lead singleton/epoch: hai lượt Lead song song không ra hai quyết định/comment/signal khác nhau cho cùng assignment; lock/CAS ở cổng vào trước khi load context sâu, lượt thua thoát sớm. Ca âm: duplicate Lead ACK/signal 13:22–13:25 ngày 22/12/2026 (`7939762264`) | Lead/helper; slice B + QA fault-injection |
+| HFA-2 | O(1) state pointer: hot-path không quét toàn bộ Issue comments; dedupe key gồm `work_order_rev` + `fencing_token` + `action_type`; suppress hợp lệ không nuốt re-assign/YIELD/takeover; đo false-positive suppression | Helper/pointer; slice A shadow → slice B enforce |
+| HFA-3 | Two-phase expectation: ACK deadline + first-progress deadline tách nhau; worker ACK/xử lý nhắc phụ rồi exit không DONE/HANDOFF phải YIELD hoặc cảnh báo nhanh, không chờ hết lease dài. Exit-trap chỉ áp dụng nếu runtime/helper kiểm chứng được; không hứa cơ chế Muse không hỗ trợ | Helper/watchdog; slice B, ca âm incident slice A |
+| HFA-4 | Upstream freeze: Composio/GitHub 429/502 hàng loạt đóng băng lease clock/circuit-breaker kèm jitter, không bão takeover giả; fault-injection 502 bắt buộc | Watchdog/helper; slice B |
+| HFA-5 | Watchdog meta/progress: `watchdog_last_tick`/dead-man switch hai chiều; heartbeat còn sống nhưng phase/head không tiến triển quá ngưỡng thì YIELD/takeover, không coi heartbeat là tiến độ | Watchdog; slice B |
+| HFA-6 | Zombie write: fencing shadow chưa đủ; slice B enforce ở helper write path + expected head SHA; worker cũ quay lại sau takeover bị chặn mọi write stale | Helper/CI; slice B enforce, bổ sung CG-5/GEM-4 |
+| HFA-7 | Yield loop/protocol skew: `max_yields`/excluded worker/backoff chống vòng YIELD; `protocol_version`/`helper_git_sha` lệch thì fail-loud, không bỏ qua im lặng | Helper; slice B, bổ sung GEM-2 |
+| HFA-8 | STATUS reconciliation: Git/PR/head thực tế thắng text STATUS stale; reconciler sửa STATUS/index trước assignment tiếp theo; coordinator/helper hot-path giữ stateless/O(1), reconciliation bất đồng bộ để không làm chậm AI | Reconciler/Lead; slice B |
+
+Giới hạn Lead đã chốt: merge sha guard exact-head đã dùng trong
+vận hành nhưng vẫn phải máy ép trong helper/CI; branch protection
+thật vẫn chờ Hào quyết, không tự bật. Không mở scope
+game/rollout từ audit này; chỉ tuyên bố không tái diễn đúng mẫu
+incident slice A sau fault-injection + pilot đạt, và mọi tuyên bố
+latency/SLA phải kèm số đo median/tail, request mạng và
+token/context theo no-slowdown gate ở trên.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã

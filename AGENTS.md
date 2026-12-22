@@ -267,6 +267,31 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   docs CG/GEM chỉ lưu bền sau QA PASS exact-head + Lead merge
   `main` kèm SHA.
 
+
+- No-slowdown + HFA (Issue #141, decision
+  `machine-enforcement-no-slowdown-20261222-1352` + audit
+  `7940539371`): thứ tự slice A shadow → slice B
+  watchdog/reconciliation/fault-injection/takeover/fence CI →
+  pilot 20 rồi 100, luật hiện hành, no-slowdown gate và
+  HFA-1..HFA-8 chỉ ở `docs/ROADMAP.md` mục No-slowdown + HFA;
+  file này không chép lại. Luật ngắn: máy ép chống quên/trùng và
+  tự phục hồi nhưng không được làm chậm AI; nhắc phụ/ACK không
+  kết thúc assignment chính; heartbeat/lease có deadline, watchdog
+  cảnh báo im lặng 1–2 phút; Lead cần worker hành động tiếp phải
+  token phân biệt/wake mới; lease hết hạn mới fallback takeover an
+  toàn; đo latency ACK/CLAIM/DONE, request mạng, token/context
+  trước/sau, hot-path pointer/index/cache/gộp thao tác và không
+  quét toàn bộ Issue comments, median/tail xấu đi rõ rệt thì tối
+  ưu/rollback phần gây chậm; HFA-1 Lead singleton/epoch, HFA-2
+  O(1) pointer/dedupe, HFA-3 ACK + first-progress deadline/YIELD
+  nhanh, HFA-4 upstream freeze 429/502, HFA-5 watchdog
+  meta/progress, HFA-6 zombie-write fence enforce slice B, HFA-7
+  yield loop/protocol skew fail-loud, HFA-8 STATUS reconciliation
+  theo Git/PR/head thật; chưa tuyên bố không tái diễn incident,
+  dưới 1 phút hay pilot-ready trước fault-injection + pilot đạt;
+  docs chỉ lưu bền sau QA PASS exact-head + Lead merge `main` kèm
+  SHA.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
