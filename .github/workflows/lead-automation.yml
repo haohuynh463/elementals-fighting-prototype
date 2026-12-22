@@ -17,4 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Lead automation fault-injection tests
-        run: python3 -m unittest tools.lead_automation.test_lead_automation -v
+        shell: bash
+        run: set -o pipefail; python3 -m unittest tools.lead_automation.test_lead_automation tools.lead_automation.test_execution_lease -v 2>&1 | tee test-output.txt
+      - name: Execution lease dry-run replay (Issue #141)
+        run: python3 tools/lead_automation/execution_lease.py --dry-run > /dev/null && python3 tools/lead_automation/execution_lease.py --checksum
