@@ -1,7 +1,5 @@
 role: presentation
-event: done
+event: claim
 issue: 141
-pr: 147
-event_id: helper-restructure-3layer-20261222-1032
-head_sha: 7715b3afce61dccb0d9865229ebafaca56fce747
-at: 2026-12-22T11:52:14+07:00
+event_id: chatgpt-amendment-presentation-docs-20261222-1157
+at: 2026-12-22T12:22:27+07:00
