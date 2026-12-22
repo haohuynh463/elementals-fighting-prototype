@@ -1,7 +1,7 @@
 role: presentation
-event: done
+event: claim
 issue: 155
 pr: 157
-event_id: presentation-anti-forget-ai-external-docs-20261222-1756
+event_id: presentation-fix-pr157-af3-20261222-1823
 head_sha: 6f3626cf7603789e6220e8226477b105891caa27
-at: 2026-12-22T18:13:12+07:00
+at: 2026-12-22T18:36:37+07:00
