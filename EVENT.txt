@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=blocked
 issue=141
 event_id=platform-breaker-cleanup-controlled-signal-20261222-2114
-at=2026-12-22T21:16:30+07:00
+at=2026-12-22T22:06:11+07:00
