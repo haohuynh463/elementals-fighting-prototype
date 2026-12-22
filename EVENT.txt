@@ -1,11 +1,9 @@
 role=qa
-event=verdict
+event=claim
 issue=141
-pr=fork-3
-event_id=qa-fork-pr3-card-zero-breaker-20261222-2305
-exact_head=c505a1c00aa8623aab15dff6161d7ade73da7813
-claim_comment=7958103393
-verdict=PASS
-verdict_comment=7958220255
+pr=161
+event_id=qa-pr161-execution-lease-verdict-20261222-2335
+exact_head=9e8919cc372f7fb6c4343bb3e8c344173b1f2d17
+claim_comment=7959149876
 duplicate_attempts=0
-at=2026-12-22T16:11:44Z
+at=2026-12-22T16:39:25Z
