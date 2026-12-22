@@ -518,6 +518,35 @@ Chi tiết quyết định + acceptance CARD-1..3/BRK-1..2/PILOT ở
       `detector`, số thẻ, duplicate CLAIM, recovery time vào
       evidence manifest; Hào phát hiện trước = FAIL, đếm lại từ 0.
 
+## Tốc độ / anti-stall + prompt ngắn (checklist, Issue #141)
+
+Luật ở `AGENTS.md` mục cùng tên, quyết định ở `docs/ROADMAP.md`
+SA-1/SA-2; trước khi giao/nhận việc kiểm:
+
+- [ ] Assignment có owner/deadline/checkpoint ≤300 giây/hành
+      động quá hạn; quá hạn không checkpoint thì ping/escalate,
+      không im lặng.
+- [ ] Việc tách theo phụ thuộc + `target_files` không chồng;
+      phần độc lập giao song song ngay, nối tiếp chỉ khi phụ
+      thuộc/cùng file (ghi rõ lý do nối tiếp).
+- [ ] Vai nút thắt + vai phù hợp rảnh: đã cảnh báo/giao phần
+      độc lập, không dồn nối tiếp vào một vai.
+- [ ] Prompt/work order chỉ mục tiêu/phạm vi/acceptance/
+      deadline/bằng chứng/điểm dừng; chi tiết lặp trỏ
+      contract/helper, không chép lại; việc nhỏ dùng bản ngắn.
+- [ ] DONE ghi số đo chờ ngoài suy nghĩ/code + token/request
+      (hoặc `token_proxy` máy kiểm được) và rework/hiểu sai
+      nếu có, để sửa cách chia việc/bản ngắn.
+
+- [ ] Incident quá hạn/im lặng/báo cáo sai: DONE/process report
+      đủ root-cause A5 (`root_cause`, `wake_time`/source, điểm
+      kết thúc lượt, vì sao thiếu checkpoint/`BLOCKED`,
+      evidence, impact, tried, `proposed_solution` máy ép,
+      duplicate từ validator; thiếu bằng chứng = `unknown`).
+- [ ] Decision/amendment/incident fix đã phân loại A6 đủ
+      `scope/storage/enforcement/owner/evidence/expiry-review`;
+      `long_term` chưa merge docs/chưa máy ép không khai lưu bền.
+
 ## Blocked / handoff
 
 - Bị chặn thì comment ngay trên Issue việc, ký tên vai, gồm evidence,

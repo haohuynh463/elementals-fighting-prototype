@@ -327,6 +327,51 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   coordinator/mô phỏng anti-stall.
 
 
+## Tốc độ / anti-stall + prompt ngắn (Issue #141)
+
+Quyết định/trạng thái ở `docs/ROADMAP.md` mục "Tốc độ /
+anti-stall + prompt ngắn" (SA-1/SA-2); luật hiện hành:
+
+- Mọi assignment có owner, deadline, checkpoint tiến độ thật
+  (tối đa 300 giây/lần khi đang chạy) và hành động quá hạn định
+  trước (ping/escalate/reassign theo contract); im lặng quá hạn
+  là incident phải lộ diện, không chờ Hào phát hiện.
+- Coordinator tách việc theo phụ thuộc + `target_files` không
+  chồng nhau: phần độc lập chạy song song, chỉ nối tiếp phần
+  phụ thuộc thật hoặc cùng file. Một vai thành nút thắt trong
+  khi vai phù hợp đang rảnh thì cảnh báo và tự giao phần độc
+  lập cho vai rảnh; không gộp nối tiếp chỉ để tránh trùng.
+- Đo thời gian chờ ngoài suy nghĩ/code (pickup, chờ checkpoint,
+  chờ verdict/merge) + request/token; dùng số đo sửa cách chia
+  việc, không tối ưu theo cảm tính.
+- Prompt/work order/decision ngắn nhất có thể mà truyền đạt cao
+  nhất: chỉ giữ mục tiêu, phạm vi, acceptance, deadline, bằng
+  chứng, điểm dừng. Chi tiết lặp lại chuyển vào
+  contract/registry/helper/context pack máy đọc được; không sao
+  chép cùng nguyên tắc ở nhiều nơi (một luật một nơi, nơi khác
+  chỉ pointer). Bản ngắn cho việc nhỏ, bản đầy đủ chỉ khi rủi
+  ro cao. Đo token/context, pickup, lỗi hiểu sai/rework để
+  chứng minh ngắn mà không giảm hiệu quả; ngắn làm tăng rework
+  thì sửa bản ngắn, không quay lại prompt dài lặp.
+
+- Root-cause report (A5): incident quá hạn/im lặng/báo cáo sai
+  phải giải trình gốc trong DONE/process report — `root_cause`,
+  `wake_time`/source, điểm lượt chạy kết thúc, vì sao thiếu
+  checkpoint/`BLOCKED`, evidence/pointer, impact, tried,
+  `proposed_solution` máy ép được, duplicate từ
+  validator/evidence; thiếu bằng chứng ghi `unknown`, không suy
+  đoán. Validator/QA reject thiếu trường hoặc chỉ thừa
+  nhận/correction chung chung; correction không đóng
+  incident/process FAIL.
+- Completeness gate (A6): mọi decision/amendment/incident fix
+  tự phân loại `scope=one_time|long_term`, `storage`,
+  `enforcement`, `owner`, `evidence`, `expiry/review` ngay khi
+  chốt, không chờ Hào nhắc; thiếu/mâu thuẫn thì validator/QA
+  reject. Lead+worker+QA+cố vấn phản biện ca thiếu sót; audit
+  định kỳ decision/Issue chưa phân loại, docs chưa merge, rule
+  chưa máy ép. Hào phát hiện thiếu sót thay hệ thống = process
+  FAIL.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:

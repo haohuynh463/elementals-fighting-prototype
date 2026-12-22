@@ -1729,6 +1729,42 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   sửa gốc, đếm lại từ 0. Chưa đủ bằng chứng thì không tuyên bố
   "0 thẻ", pilot đạt hay cổng hạ tầng đã mở.
 
+### Tốc độ / anti-stall + prompt ngắn (`presentation-speed-anti-stall-docs-20261223-0125`)
+
+- Chỉ mục quyết định: 23/12/2026 · tốc độ/anti-stall + prompt
+  ngắn nhất/truyền đạt cao nhất · Issue #141 (ASSIGN `7962665512`,
+  amendment `7962867402`, root-cause `7963089165`,
+  completeness `7963135560`) · docs: mục này + luật ngắn `AGENTS.md`
+  mục "Tốc độ / anti-stall + prompt ngắn" + checklist
+  `CONTRIBUTING.md` cùng tên · SHA merge `main`: _(để trống tới
+  khi merge)_.
+- Trạng thái hiện tại: wiring/process gate (PR #162 sửa QA FAIL
+  F1/F2 và các cổng liên quan) **chưa lưu bền** cho tới QA PASS
+  exact-head + merge `main` + SHA; mục này không tuyên bố cổng
+  đã đạt. Docs này chỉ lưu bền sau cùng điều kiện đó.
+- SA-1 Thứ tự đánh đổi (bổ sung, không thay 4 tiêu chí AF-6 —
+  tốc độ ngoài thời gian AI thật sự làm việc, token, mức Hào
+  nhúng tay, máy ép nhẹ không hại tốc độ/token): (1) không nghẽn
+  âm thầm + hoàn thành được — chậm một chút vẫn hơn giao việc rồi
+  lỗi không bao giờ xong mà Lead/Hào không biết nghẽn khi nào;
+  (2) nhanh nhất trong các phương án an toàn còn lại. Sợ
+  CLAIM/PR trùng/conflict không phải lý do gộp việc nối tiếp vào
+  một vai khi phần độc lập tách được; trùng/conflict xử lý bằng
+  máy ép (atomic claim/lease/fence, `target_files` không chồng,
+  QA exact-head), không bằng xếp hàng nối tiếp.
+- Phân loại (A6): `scope=long_term`; `storage`=mục này +
+  `AGENTS.md`/`CONTRIBUTING.md` trên `main` sau merge (trước đó
+  chưa lưu bền); `enforcement`=docs + QA/validator reject thiếu
+  trường (chưa tuyên bố máy ép tự động); `owner`=Lead điều phối,
+  Dev-Presentation chủ docs; `evidence`=Issue #141 + PR docs +
+  CI/QA exact-head; `expiry/review`=rà soát ở pilot 20
+  assignment hoặc khi số đo cho thấy nối tiếp/prompt dài tái diễn.
+- SA-2 Luật hiện hành ngắn ở `AGENTS.md`, checklist ở
+  `CONTRIBUTING.md`; mục này chỉ giữ quyết định/trạng thái, không
+  chép luật. QA kiểm cả tính ngắn/không trùng lặp và khả năng
+  thực thi; vi phạm SA-1 (nối tiếp không cần thiết, prompt dài
+  lặp) là finding docs/process, không PASS phần liên quan.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã
