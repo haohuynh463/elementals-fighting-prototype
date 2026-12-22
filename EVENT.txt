@@ -1,9 +1,11 @@
 role=qa
-event=claim
+event=verdict
 issue=141
 pr=fork-2
 event_id=qa-verdict-museknock-pr2-1ab9f99-20261222-2019
 exact_head=1ab9f99729229f0ec877f1e8f20d3f8fc3e48bdd
 claim_comment=7952580483
-duplicate_attempts=0
-at=2026-12-22T13:24:05Z
+verdict=PASS
+verdict_comment=7952641302
+duplicate_attempts=1
+at=2026-12-22T13:25:59Z
