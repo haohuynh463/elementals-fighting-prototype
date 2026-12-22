@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Dev-Platform CLAIM/DONE/BLOCKED + event-bell helper (Issue #75 pilot).
+"""Worker CLAIM/DONE/BLOCKED + event-bell helper (Issues #75/#141).
 
-Single enforced path for worker lifecycle reports:
+Single enforced path for worker lifecycle reports, parameterized by
+--role (v1.2.0): each role signs with its own marker, rings only its own
+bell branch (EVENT.txt on agent-events-<role>) and keeps its own state
+file. Default role is platform for backward compatibility.
   read comments -> dedupe by event_id -> post comment -> ring bell
-  (EVENT.txt on agent-events-platform) -> verify comment + bell -> log.
+  -> verify comment + bell -> log.
 
 GitHub access goes only through the confirmed Composio MCP helper;
 no secret is embedded, read, or logged. State/log live next to this file
@@ -12,11 +15,18 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, json, os, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
-ROLE, BELL_BRANCH = "platform", "agent-events-platform"
+ROLES = {  # role -> comment signature; bell branch is agent-events-<role>
+    "gameplay": "Dev-Gameplay",
+    "presentation": "Dev-Presentation",
+    "platform": "Dev-Platform",
+    "qa": "QA",
+    "content": "Dev-Content",
+}
+DEFAULT_ROLE = "platform"
 CLIENT = os.path.expanduser("~/workspace/custom-connectors/custom.composio/bin/client.py")
 ACTIONS = {  # action -> (comment marker, bell event)
     "claim": ("CLAIM", "claim"),
@@ -36,8 +46,9 @@ class HelperError(Exception):
 # ---------- backends ----------
 class ComposioBackend:
     """Real GitHub via Composio MCP helper subprocess."""
-    def __init__(self):
+    def __init__(self, bell_branch):
         self.requests = 0
+        self.bell_branch = bell_branch
     def _call(self, tools):
         self.requests += len(tools)
         payload = {"tools": tools, "sync_response_to_workbench": False}
@@ -100,9 +111,9 @@ class ComposioBackend:
     def get_bell(self):
         branch, content = self._call([
             {"tool_slug": "GITHUB_GET_A_BRANCH", "arguments": {
-                "owner": OWNER, "repo": REPO, "branch": BELL_BRANCH}},
+                "owner": OWNER, "repo": REPO, "branch": self.bell_branch}},
             {"tool_slug": "GITHUB_GET_REPOSITORY_CONTENT", "arguments": {
-                "owner": OWNER, "repo": REPO, "path": "EVENT.txt", "ref": BELL_BRANCH}}])
+                "owner": OWNER, "repo": REPO, "path": "EVENT.txt", "ref": self.bell_branch}}])
         c = content.get("content", content) if isinstance(content, dict) else {}
         text = base64.b64decode(c.get("content") or "").decode()
         commit = branch.get("commit") or {}
@@ -113,19 +124,36 @@ class ComposioBackend:
     def ring_bell(self, text, message, file_sha):
         (data,) = self._call([{"tool_slug": "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS", "arguments": {
             "owner": OWNER, "repo": REPO, "path": "EVENT.txt", "message": message,
-            "content": text, "branch": BELL_BRANCH, "sha": file_sha}}])
+            "content": text, "branch": self.bell_branch, "sha": file_sha}}])
         commit = (data or {}).get("commit") or {}
         return {"sha": commit.get("sha"), "time": ((commit.get("committer") or {}).get("date"))}
 
 class MockBackend:
     """File-backed fake GitHub for dry tests / failure injection. No network."""
-    def __init__(self, state_dir, fail_bell_once=False):
+    def __init__(self, state_dir, bell_branch, fail_bell_once=False):
         self.requests = 0
+        self.bell_branch = bell_branch
         self.path = os.path.join(state_dir, "mock-github.json")
         self.fail_bell_once = fail_bell_once
         if not os.path.exists(self.path):
             self._save({"comments": [], "bell_text": "", "bell_sha": "mock0",
-                        "bell_message": "", "next_id": 9000000001, "bell_calls": 0})
+                        "bell_message": "", "next_id": 9000000001, "bell_calls": 0,
+                        "bells": {}})
+    def _bell(self, d):
+        bells = d.setdefault("bells", {})
+        if self.bell_branch not in bells:
+            legacy = self.bell_branch == "agent-events-platform"
+            bells[self.bell_branch] = {
+                "text": d.get("bell_text", "") if legacy else "",
+                "sha": d.get("bell_sha", "mock0") if legacy else "mock0",
+                "message": d.get("bell_message", "") if legacy else "",
+                "calls": d.get("bell_calls", 0) if legacy else 0}
+        return bells[self.bell_branch]
+    def _sync_legacy(self, d):
+        b = d.get("bells", {}).get("agent-events-platform")
+        if b:
+            d["bell_text"], d["bell_sha"] = b["text"], b["sha"]
+            d["bell_message"], d["bell_calls"] = b["message"], b["calls"]
     def _load(self):
         return json.load(open(self.path))
     def _save(self, d):
@@ -148,26 +176,32 @@ class MockBackend:
         return {"id": cid, "created_at": c["created_at"], "html_url": c["html_url"]}
     def get_bell(self):
         self.requests += 2
-        d = self._load()
-        return {"text": d["bell_text"], "file_sha": "mockfile", "head_sha": d["bell_sha"],
-                "head_message": d["bell_message"], "head_time": now_vn()}
+        d = self._load(); b = self._bell(d); self._sync_legacy(d); self._save(d)
+        return {"text": b["text"], "file_sha": "mockfile", "head_sha": b["sha"],
+                "head_message": b["message"], "head_time": now_vn()}
     def ring_bell(self, text, message, file_sha):
         self.requests += 1
-        d = self._load(); d["bell_calls"] += 1
-        if self.fail_bell_once and d["bell_calls"] == 1:
-            self._save(d); raise HelperError("mock injected bell failure")
-        d["bell_text"] = text; d["bell_message"] = message
-        d["bell_sha"] = f"mock{d['bell_calls']:04d}"; self._save(d)
-        return {"sha": d["bell_sha"], "time": now_vn()}
+        d = self._load(); b = self._bell(d); b["calls"] += 1
+        if self.fail_bell_once and b["calls"] == 1:
+            self._sync_legacy(d); self._save(d)
+            raise HelperError("mock injected bell failure")
+        b["text"] = text; b["message"] = message
+        b["sha"] = f"mock{b['calls']:04d}"
+        self._sync_legacy(d); self._save(d)
+        return {"sha": b["sha"], "time": now_vn()}
 
 # ---------- state / log ----------
 class Store:
-    def __init__(self, state_dir):
+    def __init__(self, state_dir, role=DEFAULT_ROLE):
         os.makedirs(state_dir, exist_ok=True)
         self.dir = state_dir
-        self.state_path = os.path.join(state_dir, "state.json")
-        self.log_path = os.path.join(state_dir, "log.jsonl")
-        self.lock_path = os.path.join(state_dir, ".lock")
+        self.role = role
+        # Platform keeps the legacy filenames (v1.1.0 state stays valid);
+        # every other role gets its own state/log/lock (RP-1/RP-3).
+        suffix = "" if role == DEFAULT_ROLE else f"-{role}"
+        self.state_path = os.path.join(state_dir, f"state{suffix}.json")
+        self.log_path = os.path.join(state_dir, f"log{suffix}.jsonl")
+        self.lock_path = os.path.join(state_dir, f".lock{suffix}")
     def load_state(self):
         if os.path.exists(self.state_path):
             return json.load(open(self.state_path))
@@ -192,46 +226,57 @@ MARKER_ALIASES = {"NEEDS_HELP": ("NEEDS_HELP", "NEEDS-HELP"),
                   "BLOCKED": ("BLOCKED", "BLOCKED_CONFIRMATION",
                               "BLOCKED_SYSTEM")}
 
-def find_existing(comments, marker, event_id):
-    # Recognize marker variants from parallel runs (Issue #75 lesson:
-    # "[Dev-Platform] CLAIM ..." vs "[CLAIM] [Dev-Platform] ..." must dedupe
-    # against each other, else a second implementation duplicates the claim).
+def find_existing(comments, marker, event_id, signature="Dev-Platform"):
+    # Recognize marker variants from parallel runs of the SAME role
+    # (Issue #75 lesson: "[Dev-Platform] CLAIM ..." vs
+    # "[CLAIM] [Dev-Platform] ..." must dedupe). No bare "[CLAIM]"
+    # variant: another role's claim must never be adopted as ours.
     variants = []
     for m in MARKER_ALIASES.get(marker, (marker,)):
-        variants += [f"[Dev-Platform] {m}", f"[{m}] [Dev-Platform]",
-                     f"[{m}]"]
+        variants += [f"[{signature}] {m}", f"[{m}] [{signature}]"]
     hits = [c for c in comments
             if any(v in (c.get("body") or "") for v in variants)
             and event_id in (c.get("body") or "")]
     return sorted(hits, key=lambda c: c["id"])  # smaller-id-wins
 
 def run(args):
+    role = getattr(args, "role", None) or DEFAULT_ROLE
+    if role not in ROLES:  # fail closed: unknown role posts/rings nothing
+        raise HelperError(f"unknown role {role!r}; expected one of {sorted(ROLES)}")
+    signature = ROLES[role]
+    bell_branch = f"agent-events-{role}"
     marker, bell_event = ACTIONS[args.action]
     log_id = uuid.uuid4().hex[:12]
-    store = Store(args.state_dir)
+    store = Store(args.state_dir, role)
     key = f"{args.event_id}:{args.action}"
-    bell_message = f"agent-event {ROLE} {bell_event} issue-{args.issue}"
+    bell_message = f"agent-event {role} {bell_event} issue-{args.issue}"
     result = {"helper_version": VERSION, "helper_log_id": log_id, "action": args.action,
+              "role": role, "signature": signature,
               "issue": args.issue, "event_id": args.event_id, "wake_source": args.wake_source,
-              "bell_branch": BELL_BRANCH, "bell_message_expected": bell_message,
+              "bell_branch": bell_branch, "bell_message_expected": bell_message,
               "duplicate": False, "dry_run": args.dry_run, "mock": args.mock}
 
     if args.dry_run:
         result.update(status="dry-run",
                       plan=[f"list recent {RECENT_WINDOW} comments issue #{args.issue} (tail window, HP-1)",
-                            f"dedupe marker '[Dev-Platform] {marker}' + event_id",
+                            f"dedupe marker '[{signature}] {marker}' + event_id",
                             "post comment (skip if exists)",
-                            f"ring bell {BELL_BRANCH} EVENT.txt event={bell_event} "
+                            f"ring bell {bell_branch} EVENT.txt event={bell_event} "
                             f"message '{bell_message}'",
                             "verify comment id + bell head/message", "append log"])
         store.log({**result, "step": "dry-run"})
         print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
 
     body = open(args.body_file).read().strip() if args.body_file else (args.body or "")
-    if f"[Dev-Platform] {marker}" not in body or args.event_id not in body:
-        raise HelperError(f"body must contain '[Dev-Platform] {marker}' and event_id {args.event_id}")
+    if f"[{signature}] {marker}" not in body or args.event_id not in body:
+        raise HelperError(f"body must contain '[{signature}] {marker}' and event_id {args.event_id}")
+    for other_role, other_sig in ROLES.items():
+        if other_role != role and f"[{other_sig}] {marker}" in body:
+            raise HelperError(f"marker/role mismatch: body signed [{other_sig}] "
+                              f"but --role is {role}; refusing to post/ring")
 
-    backend = MockBackend(args.state_dir, args.mock_fail_bell_once) if args.mock else ComposioBackend()
+    backend = (MockBackend(args.state_dir, bell_branch, args.mock_fail_bell_once)
+               if args.mock else ComposioBackend(bell_branch))
     phases = {}
     def phase(name, fn):
         t0, r0 = time.monotonic(), backend.requests
@@ -247,6 +292,11 @@ def run(args):
         fcntl.flock(lock_f, fcntl.LOCK_EX)
         state = store.load_state()
         rec = state["records"].get(key, {})
+        for _k in (key, f"{args.event_id}:claim"):
+            _r = state["records"].get(_k, {})
+            if _r.get("role") and _r["role"] != role:
+                raise HelperError(f"state/role mismatch: record {_k} belongs to "
+                                  f"role {_r['role']}, not {role}; refusing to post/ring")
 
         if args.action == "done" and not args.allow_bootstrap:
             claim = state["records"].get(f"{args.event_id}:claim", {})
@@ -268,6 +318,11 @@ def run(args):
         comments = phase("dedupe", lambda: backend.list_recent_comments(args.issue))
         bell_pre = phase("bell_precheck", backend.get_bell)
         cur_pre = parse_bell(bell_pre["text"])
+        if cur_pre.get("event_id") == args.event_id and cur_pre.get("role") \
+                and cur_pre["role"] != role:
+            raise HelperError(f"bell/role mismatch: {bell_branch} EVENT.txt role="
+                              f"{cur_pre['role']} for this event_id, not {role}; "
+                              "refusing to post/ring")
         if args.action == "claim" and cur_pre.get("event") == "done" \
                 and cur_pre.get("issue") == str(args.issue) \
                 and cur_pre.get("event_id") == args.event_id:
@@ -278,7 +333,7 @@ def run(args):
             print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
         if (cur_pre.get("event") == bell_event and cur_pre.get("issue") == str(args.issue)
                 and cur_pre.get("event_id") == args.event_id
-                and not find_existing(comments, marker, args.event_id)
+                and not find_existing(comments, marker, args.event_id, signature)
                 and not rec.get("comment_id")):
             # Bell already rung for this milestone but the comment is
             # outside the tail window and unknown to local state: posting
@@ -289,7 +344,7 @@ def run(args):
             store.log({**result, "step": "outside-window-fail-closed"})
             print(json.dumps(result, ensure_ascii=False, indent=1)); return 5
         if args.action == "claim":
-            done_hits = find_existing(comments, "DONE", args.event_id)
+            done_hits = find_existing(comments, "DONE", args.event_id, signature)
             if done_hits:
                 # Never claim (or ring a claim bell over the done bell)
                 # after DONE exists for this event_id.
@@ -300,7 +355,7 @@ def run(args):
                 store.log({**result, "step": "claim-after-done-blocked"})
                 print(json.dumps(result, ensure_ascii=False, indent=1))
                 return 0
-        hits = find_existing(comments, marker, args.event_id)
+        hits = find_existing(comments, marker, args.event_id, signature)
         if hits:
             winner = hits[0]
             result.update(duplicate=True, duplicate_attempts=len(hits) - 1,
@@ -316,7 +371,8 @@ def run(args):
             result.update(comment_id=posted["id"], comment_time=posted["created_at"],
                           comment_url=posted["html_url"], comment_source="posted")
             rec = {**rec, "comment_id": posted["id"], "comment_time": posted["created_at"],
-                   "comment_url": posted["html_url"], "status": "comment-posted"}
+                   "comment_url": posted["html_url"], "status": "comment-posted",
+                   "role": role}
             state["records"][key] = rec; store.save_state(state)  # partial state before bell
             store.log({**result, "step": "comment-posted"})
 
@@ -325,17 +381,18 @@ def run(args):
         cur = parse_bell(bell["text"])
         if (cur.get("event") == bell_event and cur.get("issue") == str(args.issue)
                 and cur.get("event_id") == args.event_id
+                and cur.get("role") == role
                 and bell["head_message"] == bell_message):
             result.update(bell_sha=bell["head_sha"], bell_time=bell["head_time"],
                           bell_source="existing")
         else:
-            text = (f"role={ROLE}\nevent={bell_event}\nissue={args.issue}\n"
+            text = (f"role={role}\nevent={bell_event}\nissue={args.issue}\n"
                     f"event_id={args.event_id}\nat={now_vn()}\n")
             try:
                 rung = phase("bell", lambda: backend.ring_bell(text, bell_message, bell["file_sha"]))
             except Exception as e:
                 rec = {**state["records"].get(key, {}), "comment_id": result["comment_id"],
-                       "status": "bell-pending", "last_error": str(e)[:300]}
+                       "status": "bell-pending", "last_error": str(e)[:300], "role": role}
                 state["records"][key] = rec; store.save_state(state)
                 store.log({**result, "step": "bell-failed", "error": str(e)[:300]})
                 print(json.dumps({**result, "status": "bell-pending", "error": str(e)[:300],
@@ -351,8 +408,8 @@ def run(args):
                          lambda: backend.get_comment(args.issue, result["comment_id"]))
         assert verified and verified.get("id") == result["comment_id"], "comment verify failed"
         bell = phase("verify_bell", backend.get_bell); cur = parse_bell(bell["text"])
-        assert cur.get("event") == bell_event and cur.get("event_id") == args.event_id, \
-            f"bell verify failed: {cur}"
+        assert cur.get("event") == bell_event and cur.get("event_id") == args.event_id \
+            and cur.get("role") == role, f"bell verify failed: {cur}"
         assert bell["head_message"] == bell_message, f"bell message mismatch: {bell['head_message']}"
         result.update(bell_sha=bell["head_sha"], bell_time=bell["head_time"], status="complete")
 
@@ -361,7 +418,7 @@ def run(args):
                                  "comment_time": result.get("comment_time"),
                                  "comment_url": result.get("comment_url"),
                                  "bell_sha": result["bell_sha"], "bell_time": result["bell_time"],
-                                 "status": "complete", "helper_log_id": log_id}
+                                 "status": "complete", "helper_log_id": log_id, "role": role}
         store.save_state(state)
         store.log({**result, "step": "complete"})
         print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
@@ -374,6 +431,9 @@ def main():
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--event-id", required=True)
     p.add_argument("--body-file"); p.add_argument("--body")
+    p.add_argument("--role", default=DEFAULT_ROLE,
+                   help="worker role: gameplay|presentation|platform|qa|content "
+                        "(default platform, v1.1.0 compatible)")
     p.add_argument("--wake-source", default="manual")
     p.add_argument("--state-dir", default=os.path.dirname(os.path.abspath(__file__)))
     p.add_argument("--dry-run", action="store_true")
