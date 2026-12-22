@@ -1,0 +1,20 @@
+name: Lead Automation
+
+on:
+  pull_request:
+    paths:
+      - "tools/lead_automation/**"
+      - ".github/workflows/lead-automation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/lead_automation/**"
+      - ".github/workflows/lead-automation.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lead automation fault-injection tests
+        run: python3 -m unittest tools.lead_automation.test_lead_automation -v
