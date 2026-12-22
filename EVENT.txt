@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-card-zero-breaker-fix-20261222-2210
-at=2026-12-22T23:04:38+07:00
+event_id=platform-execution-lease-resume-20261222-2310
+at=2026-12-22T23:14:53+07:00
