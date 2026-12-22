@@ -19,22 +19,79 @@ this repo, not the Lead-local runtime wiring, so it missed this gap.
    path: singleton lock, watchdog expectations (ACK 60s, heartbeat 300s,
    DONE/verdict) written **before** comment/STATUS/signal, fresh
    distinguishing token, audit log. Failure keeps expectations armed.
+   Each step persists its phase on the expectations
+   (`expectations_written` → `comment_posted` → `status_updated` →
+   `signal_emitted`) plus the STATUS seq being written and the
+   `comment_id`, and the result/audit carry measured `timings_ms`
+   (expectations/comment/status/signal/total) so machine overhead per
+   assignment is a number, not a guess. A failure before expectations
+   exist (e.g. STATUS read) is fail-loud and audited as
+   `assign_failed_before_expectations`; a failure after the comment
+   step leaves `comment_id` in the audit so a retry does not post a
+   duplicate comment blind.
 2. The 60s Lead hook (`elementals-status-hook-pilot.sh`, canonical copy
-   here) reconciles STATUS #15 every poll (ETag/304): any active
-   `event_id` without an expectation gets a heartbeat expectation
-   automatically; finished events are cleared. Watchdog alerts after two
+   here) calls `lead_automation.py fetch-status-reconcile` every poll
+   (ETag/304): any active `event_id` without an expectation gets a
+   heartbeat expectation automatically. Watchdog alerts after two
    consecutive overdue polls; Lead then pings via `assign` and reports
    Hào in the same turn.
 3. `lead_automation.py complete --event-id ...` clears expectations after
    a verified DONE/verdict.
+
+## Retention rule (PR #153 QA matrix)
+
+Reconcile must never delete the very expectation that would alert on a
+failed assign:
+
+- Expectations with `source="assign"` or `source="manual-expect"` are
+  protected: reconcile will **never auto-clear** them merely because
+  their event is absent from STATUS. That absence is exactly what an
+  assign that failed at the comment/STATUS step — or a stale STATUS
+  body fetched before the assign — looks like. There is no TTL/grace
+  auto-clear (a short TTL would recreate the silent-stall bug).
+- An `assign` expectation auto-clears only when a STATUS body with
+  `seq` strictly newer than the assign's STATUS seq proves the event
+  reached STATUS (phase `status_updated`/`signal_emitted`, or a prior
+  reconcile saw it active) and the role is now terminal/idle or moved
+  to another event. Legacy assign expectations without phase/seq are
+  never auto-cleared; Lead clears them with `complete`.
+- `manual-expect` expectations clear only via `complete`.
+- Only `source="reconcile-status"` expectations auto-clear when their
+  event is no longer active; `cleared` lists each event once.
+
+## Hook fetch rule (no stale cache reconcile)
+
+`fetch-status-reconcile` reconciles only on a fresh STATUS body:
+
+- Fetch error (403/429/5xx/000/timeout) or HTTP 200 with an
+  empty/invalid body: skip reconcile entirely, cache+ETag stay
+  byte-for-byte unchanged, payload logs `skipped` + `http_code`.
+  Reconciling the stale cache in these cases is what deleted armed
+  expectations in the PR #153 QA FAIL.
+- HTTP 304 with a cache: the server confirmed the cache fresh, so
+  reconcile the cache exactly once. HTTP 304 without a cache: skip
+  (`status_body_unavailable`), no crash.
+- HTTP 200 with a valid body: update cache+ETag, then reconcile the
+  new body exactly once.
+- Fail-open: the hook always proceeds to the watchdog check, which
+  still evaluates existing expectations on every poll.
 
 ## Verification
 
 `python3 -m unittest tools.lead_automation.test_lead_automation` — fault
 injection includes replaying the slice B stall (alert before 14:34
 instead of discovery at 15:12), assign-before-signal ordering, failure
-keeping expectations armed, terminal-state parsing.
+keeping expectations armed, terminal-state parsing, and the PR #153
+pre-review matrix: assign failing at comment/STATUS/signal and
+stale-body races retain expectations and alert on the second overdue
+poll (F1a–F1e), hook fetch errors/invalid 200/304 cases skip or
+reconcile exactly as above with cache+ETag assertions and a whole-hook
+shell fixture (F2a–F2e), proven-finished/reconcile-created/complete
+clearing (F3a–F3c), autocreate + assign-lock skip (F4a–F4b), and
+docs/CI coverage (F5). Test names carry their matrix ID.
 
 Not yet claimed: production gate. Requires pilot >= 20 assignments
 measuring ACK/heartbeat/DONE latency, duplicates, false alerts, and
-Hào-detected stalls (target 0).
+Hào-detected stalls (target 0). This code is not production/pilot
+evidence until QA verdict exact-head, merge, deployed-copy sync with
+checksum, and that pilot.

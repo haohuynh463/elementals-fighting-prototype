@@ -97,39 +97,28 @@ fi
 payload="$(jq -cn --arg status_id "$status_id" --arg status_title "$status_title" --arg lead_signal "$lead_signal" --arg main_id "$main_id" --arg main_title "$main_title" --arg status_code "$status_code" --arg main_code "$main_code" --arg event_titles "$event_titles" --arg event_codes "$event_codes" '{status_id:$status_id,status_title:$status_title,lead_signal:$lead_signal,main_id:$main_id,main_title:$main_title,status_http_code:$status_code,main_http_code:$main_code,event_titles:$event_titles,event_http_codes:$event_codes}')"
 log "observed" "$payload"
 
-# Lead automation reconcile (22/12/2026): STATUS #15 is the gate. Fetch its
-# body conditionally (ETag/304) and auto-create a watchdog expectation for
-# every active event_id that lacks one, clearing finished events. Safety net
-# so an assignment issued outside lead_automation.py assign is still watched
-# within ~1 minute instead of relying on Lead memory. Fail-open on errors.
-lead_automation_script="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-automation/lead_automation.py"
+# Lead automation reconcile (22/12/2026): STATUS #15 is the gate.
+# fetch-status-reconcile fetches its body conditionally (ETag/304) and
+# reconciles ONLY on a fresh body: fetch error (403/429/5xx/000) or a
+# 200 with empty/invalid body skips reconcile and leaves cache+ETag
+# untouched -- reconciling the stale cache deleted armed expectations
+# (PR #153 QA FAIL). 304+cache reconciles the confirmed-fresh cache;
+# 304 without cache skips. Fail-open either way: the watchdog check
+# below still evaluates existing expectations. Env overrides exist for
+# fixture tests; defaults are the deployed Lead paths/URL.
+lead_automation_script="${LEAD_AUTOMATION_SCRIPT:-$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-automation/lead_automation.py}"
+status_issue_url="${STATUS_ISSUE_URL:-https://api.github.com/repos/haohuynh463/elementals-fighting-prototype/issues/15}"
 status_body_file="$state_dir/status-body.txt"
 status_etag_file="$state_dir/status-body.etag"
 reconcile_payload='{"source":"lead_automation_reconcile","skipped":"not_run"}'
 if [ -f "$lead_automation_script" ]; then
-  tmp_body="$(mktemp)"; tmp_headers="$(mktemp)"
-  status_etag=""; [ -f "$status_etag_file" ] && status_etag="$(cat "$status_etag_file" 2>/dev/null || true)"
-  if [ -n "$status_etag" ]; then
-    status_body_code="$(curl --silent --max-time 10 -D "$tmp_headers" -o "$tmp_body" -w '%{http_code}' -H 'Accept: application/vnd.github+json' -H "If-None-Match: $status_etag" 'https://api.github.com/repos/haohuynh463/elementals-fighting-prototype/issues/15' || echo 000)"
-  else
-    status_body_code="$(curl --silent --max-time 10 -D "$tmp_headers" -o "$tmp_body" -w '%{http_code}' -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/haohuynh463/elementals-fighting-prototype/issues/15' || echo 000)"
-  fi
-  if [ "$status_body_code" = "200" ]; then
-    if jq -r '.body // empty' "$tmp_body" > "$status_body_file.tmp" 2>/dev/null && [ -s "$status_body_file.tmp" ]; then
-      mv "$status_body_file.tmp" "$status_body_file"
-      new_status_etag="$(awk -F': ' 'tolower($1)=="etag"{gsub(/\r/,"",$2);print $2}' "$tmp_headers" | tail -n 1)"
-      [ -n "$new_status_etag" ] && printf '%s' "$new_status_etag" > "$status_etag_file"
-    else
-      rm -f "$status_body_file.tmp"
-    fi
-  fi
-  rm -f "$tmp_body" "$tmp_headers"
-  if [ -s "$status_body_file" ] && [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
-    reconcile_payload="$(python3 "$lead_automation_script" reconcile-status --status-file "$status_body_file" 2>/dev/null || echo '{"source":"lead_automation_reconcile","error":"reconcile_failed"}')"
-  elif [ -s "$status_body_file" ]; then
+  if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
     reconcile_payload='{"source":"lead_automation_reconcile","skipped":"dry_run"}'
   else
-    reconcile_payload='{"source":"lead_automation_reconcile","error":"status_body_unavailable"}'
+    reconcile_payload="$(python3 "$lead_automation_script" fetch-status-reconcile --url "$status_issue_url" --cache-file "$status_body_file" --etag-file "$status_etag_file" 2>/dev/null || echo '{"source":"lead_automation_reconcile","skipped":"reconcile_failed"}')"
+    if ! printf '%s' "$reconcile_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+      reconcile_payload='{"source":"lead_automation_reconcile","skipped":"reconcile_invalid_output"}'
+    fi
   fi
 fi
 log "lead_automation_reconcile" "$reconcile_payload"

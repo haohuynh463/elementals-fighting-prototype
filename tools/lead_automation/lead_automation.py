@@ -15,10 +15,20 @@ that memory dependency:
    watchdog alerts instead of the failure going silent.
 2. `reconcile-status` is the safety net for any assignment that bypassed
    this program: it parses STATUS #15 role lines and auto-creates a
-   heartbeat expectation for every active event_id that lacks one, and
-   clears expectations whose event is no longer active in STATUS. The
-   60-second Lead hook runs it before the watchdog check, so a bypassed
+   heartbeat expectation for every active event_id that lacks one. The
+   60-second Lead hook runs it (via `fetch-status-reconcile`, which skips
+   reconcile entirely on a failed/invalid STATUS fetch instead of
+   reconciling a stale cache) before the watchdog check, so a bypassed
    assignment is being watched within ~1 minute, not discovered by Hào.
+   Retention rule (PR #153 QA matrix): reconcile NEVER auto-clears an
+   expectation with source="assign" or "manual-expect" merely because
+   its event is absent from STATUS -- that absence is exactly what an
+   assign that failed before the STATUS step (or a stale STATUS body
+   fetched before the assign) looks like. Such expectations clear only
+   via `complete`, or when a STATUS body fresher than the assign's
+   STATUS seq proves the event reached STATUS and then went terminal /
+   the role moved to another event. Only source="reconcile-status"
+   expectations auto-clear when their event is no longer active.
 3. `complete` clears expectations after a verified DONE/verdict.
 
 Expectations live in the shared watchdog registry
@@ -37,6 +47,9 @@ import os
 import re
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 BASE = Path(os.environ.get("LEAD_AUTOMATION_HOME",
@@ -132,7 +145,9 @@ class Locked:
 
 def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
                        last_trace_epoch=None, next_step="", source="assign",
-                       lease_until_epoch=None, baseline_bell_id="") -> dict:
+                       lease_until_epoch=None, baseline_bell_id="",
+                       assign_phase="", assign_status_seq=None,
+                       comment_id=None) -> dict:
     now = now_epoch()
     last_trace = int(last_trace_epoch or now)
     exps = [e for e in data["expectations"]
@@ -145,6 +160,14 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         "lease_until_epoch": int(lease_until_epoch or (last_trace + int(threshold_s))),
         "grace_s": 60, "fence": 1, "baseline_bell_id": baseline_bell_id,
         "next": next_step, "source": source, "updated_at": iso(now),
+        # Phase/seq prove whether an assign reached STATUS (retention
+        # rule): expectations_written -> comment_posted -> status_updated
+        # -> signal_emitted. assign_status_seq is the STATUS seq the
+        # assign writes; a reconcile body with seq <= that value cannot
+        # prove the event finished (it may predate the assign).
+        "assign_phase": assign_phase,
+        "assign_status_seq": assign_status_seq,
+        "comment_id": comment_id,
     }
     exps.append(exp)
     data["expectations"] = exps
@@ -162,7 +185,10 @@ def clear_expectations(data: dict, event_id: str, kind: str | None = None) -> in
 
 def parse_status(body: str) -> dict:
     """Parse STATUS #15: seq, role tokens, per-role active event/last_trace."""
-    out = {"seq": None, "tokens": {}, "roles": {}}
+    out = {"seq": None, "tokens": {}, "roles": {}, "updated": None}
+    mu = re.search(r"^updated:\s*(\S+)", body or "", re.M)
+    if mu:
+        out["updated"] = mu.group(1)
     m = re.search(r"agent-status:\s*seq=(\d+)\s+g=(\d+)\s+p=(\d+)\s+t=(\d+)\s+q=(\d+)\s+c=(\d+)",
                   body or "")
     if m:
@@ -186,9 +212,51 @@ def parse_status(body: str) -> dict:
     return out
 
 
+# Sources reconcile must never auto-clear on mere STATUS absence.
+PROTECTED_SOURCES = {"assign", "manual-expect"}
+# Phases proving the assign's STATUS write happened.
+STATUS_REACHED_PHASES = {"status_updated", "signal_emitted",
+                         "status_seen_in_reconcile"}
+
+
+def _assign_proven_finished(exp: dict, st: dict) -> bool:
+    """True only if fresh STATUS proves an assign reached STATUS, then ended.
+
+    Requires: phase proves the STATUS step (or a prior reconcile saw the
+    event active in STATUS), the reconcile body's seq is strictly newer
+    than the assign's STATUS seq (a stale body fetched before the assign
+    has seq <= assign_status_seq and proves nothing), and the role line
+    is present showing terminal or a different event. Legacy assign
+    expectations without phase/seq are never proven finished here; Lead
+    clears them with `complete` (fail toward alerting, not silence).
+    """
+    if exp.get("assign_phase") not in STATUS_REACHED_PHASES:
+        return False
+    assign_seq = exp.get("assign_status_seq")
+    if assign_seq is None:
+        assign_seq = exp.get("status_seen_seq")
+    if assign_seq is None or st.get("seq") is None:
+        return False
+    if int(st["seq"]) <= int(assign_seq):
+        return False
+    info = st["roles"].get(exp.get("role"))
+    if not info:
+        return False
+    if info["active"] and info["event_id"] == exp.get("event_id"):
+        return False
+    # Role terminal, idle, or moved to another event on a fresher STATUS.
+    return True
+
+
 def reconcile(body: str, *, now: int | None = None,
               heartbeat_threshold_s: int = 300) -> dict:
-    """Auto-create missing expectations from STATUS; clear finished ones."""
+    """Auto-create missing expectations from STATUS; clear finished ones.
+
+    Retention: source="assign"/"manual-expect" (and unknown sources) are
+    never cleared because their event is absent from STATUS; see
+    _assign_proven_finished. Only source="reconcile-status" auto-clears
+    when inactive. `cleared` lists each event once.
+    """
     now = int(now or now_epoch())
     st = parse_status(body)
     active_events = {}
@@ -218,18 +286,135 @@ def reconcile(body: str, *, now: int | None = None,
                     next_step="auto-created by reconcile: verify GitHub, "
                               "ping distinct token and report Hao if silent")
                 created.append(event_id)
-        for exp in list(data["expectations"]):
-            if exp.get("event_id") not in active_events:
-                # Only auto-clear reconcile-created or long-finished events;
-                # assign-created expectations are cleared by `complete` or
-                # when STATUS shows the role moved on (event absent here).
-                cleared.append(exp.get("event_id"))
-                clear_expectations(data, exp.get("event_id"))
-        if created or cleared:
+        changed = bool(created)
+        # Seeing an assign event active in STATUS proves it reached
+        # STATUS; record that so a later fresher terminal STATUS can
+        # clear it even if the assign died at the signal step.
+        for exp in data["expectations"]:
+            if (exp.get("source") == "assign"
+                    and exp.get("event_id") in active_events
+                    and st.get("seq") is not None):
+                if exp.get("assign_phase") not in STATUS_REACHED_PHASES:
+                    exp["assign_phase"] = "status_seen_in_reconcile"
+                    changed = True
+                if exp.get("status_seen_seq") != st["seq"]:
+                    exp["status_seen_seq"] = st["seq"]
+                    changed = True
+        # Decide per event (all kinds together), cleared listed once.
+        by_event: dict[str, list[dict]] = {}
+        for exp in data["expectations"]:
+            by_event.setdefault(exp.get("event_id"), []).append(exp)
+        for event_id, exps in by_event.items():
+            if event_id in active_events:
+                continue
+            sources = {e.get("source") for e in exps}
+            if sources == {"reconcile-status"}:
+                cleared.append(event_id)
+            elif sources <= PROTECTED_SOURCES | {"reconcile-status"} and all(
+                    e.get("source") == "reconcile-status"
+                    or _assign_proven_finished(e, st) for e in exps):
+                # Every protected expectation proven finished on fresh
+                # STATUS (manual-expect has no phase/seq, so it blocks
+                # this and only `complete` clears it).
+                if any(e.get("source") in PROTECTED_SOURCES for e in exps):
+                    cleared.append(event_id)
+            # Unknown sources: retain (fail toward alerting).
+        for event_id in cleared:
+            clear_expectations(data, event_id)
+        if created or cleared or changed:
             save_registry(data)
+        if created or cleared:
             audit("reconcile", created=created, cleared=cleared, seq=st["seq"])
         return {"created": created, "cleared": cleared, "seq": st["seq"],
                 "active_events": sorted(active_events)}
+
+
+def _default_status_fetcher(url: str, etag: str):
+    """GET url with If-None-Match; return (http_code, headers, body_bytes).
+
+    Network failure is code 000, never an exception to the hook.
+    """
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        **({"If-None-Match": etag} if etag else {}),
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers or {}), e.read() if e.fp else b""
+    except Exception:
+        return 0, {}, b""
+
+
+def fetch_status_and_reconcile(url: str, cache_file, etag_file, *,
+                               fetcher=None, now: int | None = None) -> dict:
+    """Fetch STATUS body conditionally; reconcile only on a fresh body.
+
+    PR #153 matrix F2: fetch error (403/429/5xx/000) or 200 with an
+    empty/invalid body skips reconcile entirely and leaves cache+ETag
+    byte-for-byte unchanged -- reconciling the stale cache is what
+    deleted armed expectations. 304+cache reconciles the cache (the
+    server just confirmed it fresh); 304 without cache skips. 200 valid
+    updates cache+ETag, then reconciles the new body exactly once.
+    Fail-open: always returns a payload dict for the hook to log; the
+    watchdog still evaluates existing expectations either way.
+    """
+    cache_file, etag_file = Path(cache_file), Path(etag_file)
+    etag = ""
+    try:
+        etag = etag_file.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    fetch = fetcher or _default_status_fetcher
+    try:
+        code, headers, raw = fetch(url, etag)
+    except Exception as e:  # a broken fetcher must not kill the hook
+        return {"source": "lead_automation_reconcile",
+                "skipped": "fetch_failed", "http_code": 0,
+                "error": repr(e)[:200]}
+    code = int(code or 0)
+    headers = {str(k).lower(): v for k, v in (headers or {}).items()}
+    if code == 200:
+        body = None
+        try:
+            parsed = json.loads(raw.decode("utf-8") if isinstance(raw, bytes)
+                                else raw)
+            if isinstance(parsed, dict) and isinstance(parsed.get("body"), str) \
+                    and parsed["body"].strip():
+                body = parsed["body"]
+        except Exception:
+            body = None
+        if body is None:
+            return {"source": "lead_automation_reconcile",
+                    "skipped": "invalid_200_body", "http_code": 200}
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, cache_file)
+        new_etag = headers.get("etag", "")
+        if new_etag:
+            etag_file.write_text(new_etag, encoding="utf-8")
+        elif etag_file.exists():
+            # New body without an ETag: the old ETag no longer matches
+            # the cache, keeping it would 304 against the wrong body.
+            etag_file.unlink()
+        result = reconcile(body, now=now)
+        return {"source": "lead_automation_reconcile", "http_code": 200,
+                "reconciled": True, **result}
+    if code == 304:
+        try:
+            cached = cache_file.read_text(encoding="utf-8")
+        except Exception:
+            cached = ""
+        if not cached.strip():
+            return {"source": "lead_automation_reconcile",
+                    "skipped": "status_body_unavailable", "http_code": 304}
+        result = reconcile(cached, now=now)
+        return {"source": "lead_automation_reconcile", "http_code": 304,
+                "reconciled": True, **result}
+    return {"source": "lead_automation_reconcile",
+            "skipped": "fetch_failed", "http_code": code}
 
 
 def coordinator():
@@ -240,13 +425,45 @@ def coordinator():
     return coord
 
 
+def _mark_assign_phase(event_id: str, phase: str, *,
+                       comment_id=None) -> None:
+    """Persist assign progress on its expectations (retention proof)."""
+    data = load_registry()
+    for exp in data["expectations"]:
+        if exp.get("event_id") == event_id and exp.get("source") == "assign":
+            exp["assign_phase"] = phase
+            if comment_id is not None:
+                exp["comment_id"] = comment_id
+    save_registry(data)
+
+
 def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
            comment_body, status_lines, open_pr_count, coord=None,
            dry_run=False) -> dict:
-    """Single sanctioned assignment/ping path. Expectations first, always."""
+    """Single sanctioned assignment/ping path. Expectations first, always.
+
+    Phase is persisted on the expectations as each step lands
+    (expectations_written -> comment_posted -> status_updated ->
+    signal_emitted) together with the STATUS seq being written and the
+    comment_id, so reconcile can tell "assign never reached STATUS"
+    (retain + alert) from "reached STATUS, later finished" (clearable
+    on fresher STATUS), and a retry after a STATUS-step failure can
+    find the already-posted comment instead of posting a duplicate.
+    `timings_ms` in the result/audit is the measured per-step overhead
+    of the machine path (expectations/comment/status/signal).
+    """
     coord = coord or coordinator()
+    timings: dict[str, int] = {}
+    t_start = time.perf_counter()
     with Locked(blocking=True):
-        body = coord.status_body()
+        try:
+            body = coord.status_body()
+        except Exception as e:
+            # Fail loud before any expectation exists: nothing is armed,
+            # so the audit + raised error are the trace (matrix A4).
+            audit("assign_failed_before_expectations", event_id=event_id,
+                  role=role, issue=issue, error=repr(e)[:500])
+            raise
         st = parse_status(body)
         seq = (st["seq"] or coord.current_seq(body)) + 1
         key = ROLE_KEY[role]
@@ -256,47 +473,74 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         data = load_registry()
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
-        upsert_expectation(data, event_id=event_id, role=role, issue=issue,
-                           kind="ack", threshold_s=ack_threshold_s,
-                           last_trace_epoch=now, source="assign",
-                           next_step=f"ACK/CLAIM {event_id}; if silent ping "
-                                     "distinct token and report Hao")
-        upsert_expectation(data, event_id=event_id, role=role, issue=issue,
-                           kind="heartbeat", threshold_s=300,
-                           last_trace_epoch=now, source="assign",
-                           next_step=f"heartbeat/first-progress {event_id}; "
-                                     "if silent ping distinct token and report Hao")
-        upsert_expectation(data, event_id=event_id, role=role, issue=issue,
-                           kind=kind, threshold_s=threshold_s,
-                           last_trace_epoch=now, source="assign",
-                           next_step=f"{kind} for {event_id}; if silent ping "
-                                     "distinct token and report Hao")
+        for exp_kind, exp_threshold, exp_next in (
+                ("ack", ack_threshold_s,
+                 f"ACK/CLAIM {event_id}; if silent ping distinct token "
+                 "and report Hao"),
+                ("heartbeat", 300,
+                 f"heartbeat/first-progress {event_id}; if silent ping "
+                 "distinct token and report Hao"),
+                (kind, threshold_s,
+                 f"{kind} for {event_id}; if silent ping distinct token "
+                 "and report Hao")):
+            upsert_expectation(
+                data, event_id=event_id, role=role, issue=issue,
+                kind=exp_kind, threshold_s=exp_threshold,
+                last_trace_epoch=now, source="assign", next_step=exp_next,
+                assign_phase="expectations_written", assign_status_seq=seq)
         save_registry(data)
+        timings["expectations_ms"] = int(
+            (time.perf_counter() - t_start) * 1000)
         audit("expectations_written", event_id=event_id, role=role,
-              issue=issue, seq=seq, token=token, dry_run=dry_run)
+              issue=issue, seq=seq, token=token, dry_run=dry_run,
+              phase="expectations_written", timings_ms=dict(timings))
         if dry_run:
             return {"seq": seq, "token": token, "dry_run": True,
+                    "timings_ms": timings,
                     "expectations": [e for e in data["expectations"]
                                      if e["event_id"] == event_id]}
+        phase = "expectations_written"
+        comment_id = None
         try:
             # 2) Comment, 3) STATUS, 4) signal — in that order, audited.
+            t0 = time.perf_counter()
             c = coord.one("GITHUB_CREATE_AN_ISSUE_COMMENT",
                           f"Lead assign {event_id}", issue_number=issue,
                           body=comment_body)
             comment_id = c.get("id")
-            audit("comment_posted", event_id=event_id, comment_id=comment_id)
+            timings["comment_ms"] = int((time.perf_counter() - t0) * 1000)
+            phase = "comment_posted"
+            _mark_assign_phase(event_id, phase, comment_id=comment_id)
+            audit("comment_posted", event_id=event_id,
+                  comment_id=comment_id, phase=phase)
+            t0 = time.perf_counter()
             coord.update_status(seq, {key: token}, status_lines,
                                 open_pr_count=open_pr_count)
-            audit("status_updated", event_id=event_id, seq=seq, token=token)
+            timings["status_ms"] = int((time.perf_counter() - t0) * 1000)
+            phase = "status_updated"
+            _mark_assign_phase(event_id, phase, comment_id=comment_id)
+            audit("status_updated", event_id=event_id, seq=seq,
+                  token=token, phase=phase, comment_id=comment_id)
+            t0 = time.perf_counter()
             at, sha = coord.signal(seq, {key: token})
+            timings["signal_ms"] = int((time.perf_counter() - t0) * 1000)
+            phase = "signal_emitted"
+            _mark_assign_phase(event_id, phase, comment_id=comment_id)
+            timings["total_ms"] = int(
+                (time.perf_counter() - t_start) * 1000)
             audit("signal_emitted", event_id=event_id, seq=seq, token=token,
-                  signal_sha=sha)
+                  signal_sha=sha, phase=phase, comment_id=comment_id,
+                  timings_ms=dict(timings))
         except Exception as e:  # expectation stays armed; fail loud
+            timings["total_ms"] = int(
+                (time.perf_counter() - t_start) * 1000)
             audit("assign_failed_expectation_armed", event_id=event_id,
-                  error=repr(e)[:500])
+                  phase=phase, comment_id=comment_id, seq=seq, token=token,
+                  error=repr(e)[:500], timings_ms=dict(timings))
             raise
         return {"seq": seq, "token": token, "comment_id": comment_id,
-                "signal_sha": sha, "event_id": event_id}
+                "signal_sha": sha, "event_id": event_id,
+                "phase": phase, "timings_ms": timings}
 
 
 def main() -> int:
@@ -320,6 +564,13 @@ def main() -> int:
     r = sub.add_parser("reconcile-status")
     r.add_argument("--status-file", required=True)
     r.add_argument("--heartbeat-threshold-s", type=int, default=300)
+
+    f = sub.add_parser("fetch-status-reconcile",
+                       help="conditional STATUS fetch + reconcile only on "
+                            "a fresh body (hook entry point, fail-open)")
+    f.add_argument("--url", required=True)
+    f.add_argument("--cache-file", required=True)
+    f.add_argument("--etag-file", required=True)
 
     c = sub.add_parser("complete")
     c.add_argument("--event-id", required=True)
@@ -350,6 +601,12 @@ def main() -> int:
         body = Path(args.status_file).read_text(encoding="utf-8")
         print(json.dumps(reconcile(body, heartbeat_threshold_s=args.heartbeat_threshold_s),
                          ensure_ascii=False))
+        return 0
+    if args.cmd == "fetch-status-reconcile":
+        # Fail-open: payload JSON on stdout, exit 0 even on fetch error,
+        # so the hook always proceeds to the watchdog check.
+        print(json.dumps(fetch_status_and_reconcile(
+            args.url, args.cache_file, args.etag_file), ensure_ascii=False))
         return 0
     if args.cmd == "complete":
         with Locked():
