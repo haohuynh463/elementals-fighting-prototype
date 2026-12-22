@@ -1629,10 +1629,13 @@ merge `main` kèm SHA.
   trọng có dòng chỉ mục ngày/chủ đề/link Issue-comment/vị trí
   docs/SHA merge.
 - AF-3 AI ngoài — nguồn lực và trạng thái (Hào xác nhận 17:54
-  ngày 22/12/2026, comment `7947980371`): Hào đề nghị đưa thêm
-  5 ChatGPT + 6 Claude + 6 Gemini, tổng 18 tài khoản AI ngoài,
-  Lead toàn quyền sử dụng. Đã đăng nhập: 1 ChatGPT Lead, 1
-  Gemini Lead. Claude kẹt vòng lặp hCaptcha/Cloudflare
+  ngày 22/12/2026, comment `7947980371`; Lead chốt cách ghi
+  nhất quán comment `7948786494`): Hào đưa thêm 5 ChatGPT +
+  6 Claude + 6 Gemini (= 17 tài khoản đưa thêm), cộng 1 ChatGPT
+  Lead đã có từ trước, thành pool tổng 18 tài khoản AI ngoài
+  (6 ChatGPT + 6 Claude + 6 Gemini), Lead toàn quyền sử dụng.
+  Đã đăng nhập hiện tại: 1 ChatGPT Lead (tài khoản đã có trên),
+  1 Gemini Lead. Claude kẹt vòng lặp hCaptcha/Cloudflare
   22/12/2026, Hào chốt bỏ qua chuyển Gemini. Tài khoản còn lại
   dự phòng, đăng nhập theo đợt khi cần song song/hết quota/lỗi,
   không đăng nhập ồ ạt tốn thời gian Hào. Trạng thái tài khoản
