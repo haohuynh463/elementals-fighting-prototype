@@ -1676,6 +1676,59 @@ merge `main` kèm SHA.
   thảo luận thành Work Order, worker không tự ý thay đổi
   workflow/role/token/quyền hạn/webhook/MuseKnock/STATUS gate.
 
+### Card-zero + breaker MuseKnock — sửa gốc thẻ/breaker (`presentation-card-zero-breaker-docs-20261222-2146`)
+
+Mục này là nơi duy nhất giữ quyết định Lead/Hào ngày 22/12/2026
+về sửa gốc chuỗi thẻ xác nhận và breaker MuseKnock (Issue #141,
+ASSIGN `7955207624`); `AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật
+ngắn + pointer về đây. Acceptance máy kiểm tra là QA matrix
+CARD-1..3/BRK-1..2/PILOT tại comment `7955273138`, Lead ACCEPT
+`7955503986`. Docs chỉ lưu bền sau QA PASS exact-head + Lead
+merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
+đã đạt các gate.
+
+- CZ-1 Hào không phải người phát hiện lỗi thay hệ thống: pilot
+  cổng hạ tầng yêu cầu 0 ca Hào phát hiện nghẽn/thẻ/breaker
+  trước Lead/watchdog (`detector=hao` = 0). Một ca Hào phát hiện
+  trước làm FAIL pilot, sửa gốc rồi đếm lại từ 0.
+- CZ-2 / CARD-1 Worker cron không deploy/cleanup/reset bằng
+  Cloudflare execute, public upload, KV tạm hay Worker tạm sinh
+  chuỗi thẻ (kể cả đổi tên resource/lệnh gián tiếp). Đường bị
+  cấm phải bị CI/helper gate chặn trước khi chạy, không chỉ cảnh
+  báo; fixture vi phạm từng loại phải làm CI đỏ.
+- CZ-3 / CARD-2 Đường chuẩn deploy/cleanup/reset là GitHub
+  Actions/CI hoặc đúng một thao tác Lead đã chuẩn bị. Setup
+  token scoped/recovery chỉ một lần và khai báo trước; vận hành
+  thường mục tiêu 0 thẻ (`card_count_routine=0`), không đổi nhãn
+  "setup" sau khi thẻ đã phát sinh, không secret thủ công lặp lại.
+- CZ-4 / CARD-3 Trước thao tác có nguy cơ thẻ, helper máy ép
+  heartbeat/`BLOCKED_SYSTEM` trong 60 giây; không dựa prompt/trí
+  nhớ worker. Thẻ pending/denied/expired không được im lặng quá
+  60 giây, watchdog phải cảnh báo, worker không tự sinh chuỗi
+  thẻ workaround; báo cáo kèm owner + bước tiếp theo.
+- CZ-5 / BRK-1 Breaker MuseKnock cap github 100/100 đã suppress
+  signal seq=292/293/294 (receipt ledger ghi decision/stage/
+  reason). Sửa gốc gồm auto-rearm/cooldown hoặc budget đủ lớn
+  chứng minh bằng tải, cảnh báo trước cap (tối thiểu ngưỡng
+  80%/90% theo QA matrix), receipt ghi generation/reason/
+  remaining/reset_at; không signal hợp lệ nào mất im lặng, wake
+  tự hồi phục trong bound đã khai báo, không chờ reset tay vô hạn.
+- CZ-6 / BRK-2 Reset/rearm là một thao tác đã chuẩn bị, không
+  chuỗi thẻ/secret thủ công lặp lại, idempotent khi duplicate.
+  Controlled signal sau reset phải có receipt send/destination
+  và ACK của đúng vai; sai vai/token ghi suppressed kèm reason,
+  không wake nhầm, duplicate GUID không tạo CLAIM thứ hai.
+- CZ-7 / PILOT Thứ tự cổng: Dev-Platform cleanup hiện tại → QA
+  matrix CARD/BRK/PILOT (đã DONE `7955273138`) → Dev-Platform
+  deploy-route + breaker fix → QA verdict exact-head từng PR
+  (gồm fixture CARD-1, fault-injection CARD-3/BRK-1/BRK-2) →
+  controlled signal sau reset → pilot ít nhất 20 assignment.
+  Pilot chỉ PASS khi `detector=hao`=0, thẻ vận hành thường=0,
+  duplicate CLAIM=0, recovery im lặng ≤7 phút, evidence manifest
+  đủ trường máy kiểm tra; vi phạm gate bắt buộc thì dừng đếm,
+  sửa gốc, đếm lại từ 0. Chưa đủ bằng chứng thì không tuyên bố
+  "0 thẻ", pilot đạt hay cổng hạ tầng đã mở.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã

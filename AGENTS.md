@@ -543,6 +543,33 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   trial, xử lý bằng helper/claim gate + dedupe `event_id`; không tự
   chuyển ownership.
 
+## Card-zero + breaker MuseKnock (Issue #141)
+
+Quyết định đầy đủ + acceptance CARD-1..3/BRK-1..2/PILOT ở
+`docs/ROADMAP.md` mục "Card-zero + breaker MuseKnock"
+(`presentation-card-zero-breaker-docs-20261222-2146`, QA matrix
+`7955273138`). Luật ngắn:
+
+- Hào không phải người phát hiện lỗi thay hệ thống; pilot cổng
+  hạ tầng yêu cầu 0 ca Hào phát hiện nghẽn/thẻ/breaker trước
+  Lead/watchdog.
+- Worker cron không deploy/cleanup/reset bằng Cloudflare
+  execute/public upload/KV tạm/Worker tạm sinh chuỗi thẻ. Đường
+  chuẩn GitHub Actions/CI hoặc Lead một thao tác đã chuẩn bị;
+  setup token scoped/recovery một lần, vận hành thường 0 thẻ.
+- Trước thao tác có nguy cơ thẻ, helper máy ép heartbeat/
+  `BLOCKED_SYSTEM` trong 60 giây; thẻ chặn không im lặng, không
+  tự sinh chuỗi thẻ workaround.
+- Breaker MuseKnock không chặn wake vô hạn: auto-rearm/cooldown
+  hoặc budget đủ lớn, cảnh báo trước cap, receipt ghi
+  generation/reason; reset/rearm một thao tác đã chuẩn bị, không
+  chuỗi thẻ/secret thủ công lặp lại. Cap github 100/100 từng
+  suppress seq=292/293/294 là incident chuẩn để đối chiếu.
+- Thứ tự: Platform cleanup → QA matrix → Platform deploy-route +
+  breaker fix → QA exact-head → controlled signal → pilot 20
+  (0 ca Hào phát hiện, 0 thẻ thường, duplicate CLAIM=0, recovery
+  im lặng ≤7 phút). Chưa đủ evidence thì không tuyên bố đạt.
+
 ## Asset
 
 - Ưu tiên asset miễn phí có sẵn trên mạng; không tự vẽ asset khi đã có bản
