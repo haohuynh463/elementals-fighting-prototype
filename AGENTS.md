@@ -178,6 +178,19 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   giữ luật ngắn và pointer, không chép toàn văn R1-R5; chưa QA PASS
   exact-head + Lead merge `main` kèm SHA thì chưa coi là lưu bền.
 
+- Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141, decision
+  `missing-plan-and-deferred-gates-20261222-0855` + amendment
+  `github-account-split-deferred-20261222-0859`): chi tiết
+  PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
+  CRON-FLOOR và DOCS-ONE-PLACE chỉ ở `docs/ROADMAP.md`; file này
+  không chép lại kế hoạch. Luật ngắn: mục PPLAN/DGATE chưa tự thành
+  việc đang chạy, chỉ triển khai khi Lead giao work order riêng và
+  trigger/cổng đạt; tách tài khoản GitHub hoãn
+  (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, DGATE-2 đã gỡ, không assessment
+  hiện tại, chỉ Hào mở lại); không rút ngắn cron để chữa pickup
+  chậm (CRON-FLOOR); không tự bật branch protection/ruleset, thêm
+  Event Bus/vai dự phòng hay đổi khóa/quyền ngoài cổng đã ghi.
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
