@@ -1,9 +1,9 @@
 role=qa
 event=verdict
 issue=141
-pr=142
-event_id=infra-accel-qa-141-fix8-20261222-0435
-comment=7927476551
-head_sha=65dd981f11a87cfd77bcbc624b31498f8bbbe8fe
+pr=144
+event_id=qa-fail-loop-qa-testplan-20261222-0806
+comment=7933439632
+head_sha=afb24b5badbe0c7a00d50899f15f5ee043bfe5c5
 verdict=PASS
-at=2026-12-22T04:39:50+07:00
+at=2026-12-22T08:45:36+07:00
