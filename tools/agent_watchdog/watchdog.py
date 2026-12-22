@@ -2,6 +2,10 @@
 
 Pure functions, no network: callers feed STATUS/comment/bell snapshots.
 Machine-enforced rules so workers do not rely on memory.
+
+Docs-sync: the machine-readable ``docs_sync`` declaration for changes to
+this module lives at line start in the PR body; architecture/gate docs
+are owned by the H3L-7 docs PR (Issue #141 freeze 7937213038).
 """
 from __future__ import annotations
 
