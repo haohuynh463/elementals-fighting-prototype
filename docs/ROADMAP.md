@@ -1600,6 +1600,79 @@ SHA.
   không tuyên bố không tái diễn, pilot-ready hay hạ tầng đạt
   cổng.
 
+### Chống quên + AI ngoài + tham vấn worker (`presentation-anti-forget-ai-external-docs-20261222-1756`)
+
+Mục này là nơi duy nhất giữ ba quyết định Issue #155 ngày
+22/12/2026; `AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật ngắn +
+pointer về đây. Docs chỉ lưu bền sau QA PASS exact-head + Lead
+merge `main` kèm SHA.
+
+- AF-1 Chống quên bằng ghi chép truy xuất được (Hào chốt 17:55
+  ngày 22/12/2026, Issue #155 comment `7948005469`): đừng để Hào
+  phải nhắc lại; việc nào có nguy cơ bị quên và quên nó làm giảm
+  hiệu suất thì phải note lại, không tự nhớ. Quyết định, phạm vi
+  quyền, điều kiện dùng công cụ/AI ngoài, kế hoạch, ngoại lệ,
+  trạng thái tài khoản/phiên đăng nhập và bài học lỗi phải ghi
+  vào GitHub Issue/roadmap/docs hoặc hồ sơ truy xuất được ngay
+  trong cùng lượt/đợt. Bộ nhớ AI chỉ là bản tóm tắt/pointer,
+  không phải nguồn sự thật duy nhất. Chỉ tuyên bố đã note/lưu
+  bền khi có link/ID/SHA kiểm chứng được; chưa ghi được phải nói
+  rõ và xếp việc ghi.
+- AF-2 Tách nguyên tắc khỏi nhiệm vụ (Hào đồng ý 17:57 ngày
+  22/12/2026, comment `7948061298`): nguyên tắc/quyết định lâu
+  dài chỉ ở `docs/ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`
+  trên `main` là bản hiện hành duy nhất; nhiệm vụ thực thi ở
+  Issue/PR riêng có owner/event/acceptance; đề xuất chưa duyệt ở
+  Operational Improvement Issue ghi `PROPOSED`/
+  `APPROVED_DEFERRED`. Quyết định trong Issue là bằng chứng lịch
+  sử; docs đã merge thắng nếu khác biệt. Mỗi quyết định quan
+  trọng có dòng chỉ mục ngày/chủ đề/link Issue-comment/vị trí
+  docs/SHA merge.
+- AF-3 AI ngoài — nguồn lực và trạng thái (Hào xác nhận 17:54
+  ngày 22/12/2026, comment `7947980371`): Hào đề nghị đưa thêm
+  5 ChatGPT + 6 Claude + 6 Gemini, tổng 18 tài khoản AI ngoài,
+  Lead toàn quyền sử dụng. Đã đăng nhập: 1 ChatGPT Lead, 1
+  Gemini Lead. Claude kẹt vòng lặp hCaptcha/Cloudflare
+  22/12/2026, Hào chốt bỏ qua chuyển Gemini. Tài khoản còn lại
+  dự phòng, đăng nhập theo đợt khi cần song song/hết quota/lỗi,
+  không đăng nhập ồ ạt tốn thời gian Hào. Trạng thái tài khoản
+  thay đổi phải note theo AF-1.
+- AF-4 AI ngoài — khi nào dùng: quyết định kiến trúc/quy trình
+  lớn, lỗi lặp lại từ 2 lần, worker nghẽn không rõ nguyên nhân,
+  độ trễ vượt kỳ vọng; rà PR/thiết kế rủi ro cao, sinh
+  acceptance/test case/fault-injection, so sánh phương án đánh
+  đổi; nghiên cứu đường wake/helper/coordinator và mốc lớn cần
+  rà soát hệ thống; chạy song song nhiều tài khoản khi việc tách
+  độc lập được và song song thật sự giảm thời gian chờ, không
+  hỏi trùng cùng context cho đủ số. Việc thường, lỗi đơn lẻ rõ
+  nguyên nhân: Lead/worker tự xử lý, không gọi AI ngoài cho đủ
+  thủ tục.
+- AF-5 AI ngoài — phạm vi toàn quyền và giới hạn: Lead tự quyết
+  tài khoản nào/lúc nào/việc gì; tạo cuộc trò chuyện/dự án; đưa
+  context pack dự án không chứa secret; yêu cầu AI ngoài tranh
+  biện qua Lead; chuyển tài khoản khi hết quota/lỗi/chậm; tổng
+  hợp kết quả, ghi quyết định/bằng chứng GitHub; tự tối ưu phân
+  bổ theo tốc độ/token/chất lượng đo được. Worker nhận kết quả
+  qua Lead/GitHub, Hào không chuyển lời. Giới hạn: không chi
+  tiền/mua gói; không đổi mật khẩu/bảo mật tài khoản; không gửi
+  secret/thông tin cá nhân; không giả danh Hào; không dùng trái
+  điều khoản dịch vụ; AI ngoài là cố vấn, không thay QA
+  verdict/worker ownership, không tự merge.
+- AF-6 Tham vấn worker tối ưu vận hành `APPROVED_DEFERRED`
+  (comment `7946849230`; Hào đồng ý 17:16 ngày 22/12/2026
+  quyết định phê duyệt triển khai vận hành do Lead quyết, miễn
+  không chi tiền/không đổi hướng game): dạng nhẹ đã phê duyệt —
+  worker đề xuất cải tiến gắn cuối DONE/báo cáo, không họp
+  riêng; Lead gom đánh giá theo đợt theo 4 tiêu chí (tốc độ
+  ngoài thời gian AI thật sự làm việc, token, mức Hào nhúng tay,
+  máy ép nhẹ không hại tốc độ/token); chỉ triển khai khi có số
+  đo lợi ích/chi phí/rủi ro và quyết định ghi tại Issue #155
+  hoặc Issue con. Thời điểm triển khai: sau PR #153 QA PASS +
+  merge và coordinator/mô phỏng anti-stall qua cổng, tránh gián
+  đoạn việc đang chạy; trước cổng đó chưa áp dụng, không biến
+  thảo luận thành Work Order, worker không tự ý thay đổi
+  workflow/role/token/quyền hạn/webhook/MuseKnock/STATUS gate.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã
