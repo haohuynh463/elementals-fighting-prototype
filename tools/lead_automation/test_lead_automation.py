@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""Fault-injection tests: the 22/12/2026 silent-worker incidents must alert.
+
+PR #153 QA pre-review matrix (Issue #141 comment 7944891380): each test
+below is named for its acceptance ID (PR153-F1a..F5) so DONE/QA can map
+ID -> test -> evidence. Fake clock/fixtures only; no real GitHub, no
+real STATUS/signal writes.
+"""
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+for _candidate in (Path(__file__).resolve().parent.parent / "agent_watchdog",
+                   Path(__file__).resolve().parent.parent / "lead-watchdog"):
+    if (_candidate / "watchdog.py").exists():
+        sys.path.insert(0, str(_candidate))
+# Canonical watchdog beside this test (repo) / deployed Lead copy wins.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lead_automation as la
+import watchdog
+
+TZ = dt.timezone(dt.timedelta(hours=7))
+
+
+def epoch(s):
+    return int(dt.datetime.fromisoformat(s).timestamp())
+
+
+STATUS_SLICE_B = """updated: 2026-12-22T14:27:24+07:00
+main: 9d79e26
+open_PRS: 0
+agent-status: seq=240 g=0 p=0 t=16141 q=0 c=0 l=0
+
+Dev-Platform: state:working-slice-b; assigned:#141; event_id:cg-gem-helper-slice-b-20261222-1426; claim:7941361489; last_trace:2026-12-22T14:27:39+07:00; token:t=16141; next:done-bell-then-qa
+QA: state:idle; assigned:none; exception:none; next:wait
+Lead: state:production; last:assign-slice-b; next:wait-done
+"""
+
+STATUS_DONE = STATUS_SLICE_B.replace(
+    "state:working-slice-b; assigned:#141; event_id:cg-gem-helper-slice-b-20261222-1426;",
+    "state:idle-after-done-slice-b; assigned:none;")
+
+
+class FakeCoord:
+    def __init__(self, body=STATUS_SLICE_B, fail_signal=False,
+                 fail_comment=False, fail_status=False,
+                 fail_status_body=False):
+        self.body, self.fail_signal, self.calls = body, fail_signal, []
+        self.fail_comment, self.fail_status = fail_comment, fail_status
+        self.fail_status_body = fail_status_body
+
+    def status_body(self):
+        if self.fail_status_body:
+            raise RuntimeError("status read boom")
+        return self.body
+
+    def current_seq(self, body=None):
+        return 240
+
+    def one(self, slug, thought, **args):
+        self.calls.append(("comment", args["issue_number"]))
+        if self.fail_comment:
+            raise RuntimeError("comment boom")
+        return {"id": 999}
+
+    def update_status(self, seq, tok, lines, open_pr_count=None):
+        self.calls.append(("status", seq, tok))
+        if self.fail_status:
+            raise RuntimeError("status boom")
+        return "9d79e26"
+
+    def signal(self, seq, tok):
+        self.calls.append(("signal", seq, tok))
+        if self.fail_signal:
+            raise RuntimeError("signal boom")
+        return dt.datetime.now(TZ), "abc123"
+
+
+def status_body(seq, platform_line):
+    return (f"updated: 2026-12-22T16:00:00+07:00\nmain: e12884e\n"
+            f"open_PRS: 2\nagent-status: seq={seq} g=0 p=0 t=14351 "
+            f"q=0 c=0 l=0\n\n{platform_line}\n"
+            "QA: state:idle; assigned:none; exception:none; next:wait\n"
+            "Lead: state:production; last:x; next:wait\n")
+
+
+OLD_STATUS = status_body(
+    240, "Dev-Platform: state:idle; assigned:none; exception:none; "
+         "next:wait-assignment")
+T0 = epoch("2026-12-22T16:00:00+07:00")
+
+
+class LeadAutomationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.base = base
+        la.EXPECTATIONS = base / "expectations.json"
+        la.AUDIT = base / "audit.jsonl"
+        la.LOCK = base / "lead-automation.lock"
+        la.BASE = base
+        self._real_now = la.now_epoch
+        la.now_epoch = lambda: T0
+
+    def tearDown(self):
+        la.now_epoch = self._real_now
+        self.tmp.cleanup()
+
+    # -- helpers ------------------------------------------------------
+    def do_assign(self, coord, event_id="evt-fix", kind="done"):
+        return la.assign(
+            role="platform", issue=141, event_id=event_id, kind=kind,
+            threshold_s=600, ack_threshold_s=60, comment_body="work",
+            status_lines={"Dev-Platform": "x", "Lead": "y"},
+            open_pr_count=2, coord=coord)
+
+    def armed(self, event_id="evt-fix"):
+        return [e for e in la.load_registry()["expectations"]
+                if e["event_id"] == event_id]
+
+    def assert_armed(self, event_id="evt-fix", kinds=("ack", "heartbeat",
+                                                     "done")):
+        exps = self.armed(event_id)
+        self.assertEqual({e["kind"] for e in exps}, set(kinds))
+        self.assertTrue(all(e["source"] == "assign" for e in exps))
+        return exps
+
+    def audit_records(self):
+        if not la.AUDIT.exists():
+            return []
+        return [json.loads(l) for l in la.AUDIT.read_text().splitlines()]
+
+    def assert_two_poll_alert(self, event_id="evt-fix"):
+        """Ack overdue: poll1 candidate, poll2 one alert, poll3 dedupe."""
+        exps = la.load_registry()["expectations"]
+        state, seen = {}, []
+        for offset in (61, 121, 181):
+            alerts, _obs, state = watchdog.evaluate(
+                exps, state, {}, T0 + offset)
+            seen.append([(a["event_id"], a["kind"]) for a in alerts])
+        self.assertEqual(seen[0], [], "first overdue poll must not alert")
+        self.assertEqual(seen[1], [(event_id, "ack")],
+                         "second consecutive overdue poll alerts once")
+        self.assertEqual(seen[2], [], "third poll must dedupe, not re-alert")
+
+    def test_reconcile_autocreates_missing_expectation_and_watchdog_alerts(self):
+        # Incident replay: assignment exists in STATUS, nobody created an
+        # expectation. Reconcile must create one from last_trace 14:27:39,
+        # and the watchdog must alert by ~14:34, not after Hào asks at 15:12.
+        result = la.reconcile(STATUS_SLICE_B, now=epoch("2026-12-22T14:28:00+07:00"))
+        self.assertEqual(result["created"],
+                         ["cg-gem-helper-slice-b-20261222-1426"])
+        data = la.load_registry()
+        state = {}
+        alerts = []
+        for minute in range(29, 36):  # hook polls 14:29..14:35
+            now = epoch(f"2026-12-22T14:{minute:02d}:00+07:00")
+            alerts, _obs, state = watchdog.evaluate(
+                data["expectations"], state, {}, now)
+            if alerts:
+                break
+        self.assertTrue(alerts, "silent worker must alert within minutes")
+        self.assertLessEqual(minute, 34)
+
+    def test_reconcile_clears_finished_event(self):
+        la.reconcile(STATUS_SLICE_B, now=epoch("2026-12-22T14:28:00+07:00"))
+        result = la.reconcile(STATUS_DONE, now=epoch("2026-12-22T15:41:00+07:00"))
+        self.assertIn("cg-gem-helper-slice-b-20261222-1426", result["cleared"])
+        self.assertEqual(la.load_registry()["expectations"], [])
+
+    def test_terminal_awaiting_state_is_not_active(self):
+        body = STATUS_SLICE_B.replace(
+            "state:working-slice-b;", "state:done-pr152-awaiting-qa-verdict;")
+        result = la.reconcile(body, now=epoch("2026-12-22T15:45:00+07:00"))
+        self.assertEqual(result["created"], [])
+
+    def test_assign_writes_expectations_before_signal_and_distinct_token(self):
+        coord = FakeCoord()
+        result = la.assign(
+            role="platform", issue=141, event_id="evt-1", kind="done",
+            threshold_s=600, ack_threshold_s=60, comment_body="work",
+            status_lines={"Dev-Platform": "x", "Lead": "y"},
+            open_pr_count=0, coord=coord)
+        self.assertEqual(result["token"], 16142)  # prev 16141 + 1, distinct
+        kinds = {e["kind"] for e in la.load_registry()["expectations"]}
+        self.assertEqual(kinds, {"ack", "heartbeat", "done"})
+        self.assertEqual([c[0] for c in coord.calls],
+                         ["comment", "status", "signal"])
+        audit_events = [json.loads(l)["event"]
+                        for l in la.AUDIT.read_text().splitlines()]
+        self.assertEqual(audit_events[0], "expectations_written")
+
+    def test_assign_failure_keeps_expectation_armed(self):
+        coord = FakeCoord(fail_signal=True)
+        with self.assertRaises(RuntimeError):
+            la.assign(role="qa", issue=141, event_id="evt-2", kind="verdict",
+                      threshold_s=600, ack_threshold_s=60, comment_body="v",
+                      status_lines={"QA": "x", "Lead": "y"},
+                      open_pr_count=1, coord=coord)
+        kinds = {e["kind"] for e in la.load_registry()["expectations"]
+                 if e["event_id"] == "evt-2"}
+        self.assertEqual(kinds, {"ack", "heartbeat", "verdict"})
+
+    def test_complete_clears_only_that_event(self):
+        data = la.load_registry()
+        la.upsert_expectation(data, event_id="a", role="qa", issue=141,
+                              kind="ack", threshold_s=60)
+        la.upsert_expectation(data, event_id="b", role="qa", issue=141,
+                              kind="ack", threshold_s=60)
+        la.save_registry(data)
+        self.assertEqual(la.clear_expectations(la.load_registry(), "a"), 1)
+
+    # -- PR153-F1: assign failure / stale STATUS must retain ----------
+    def test_pr153_f1a_f1e_assign_fail_comment_reconcile_old_status_retains(self):
+        coord = FakeCoord(body=OLD_STATUS, fail_comment=True)
+        with self.assertRaises(RuntimeError):
+            self.do_assign(coord)
+        exps = self.assert_armed()
+        self.assertTrue(all(e["assign_phase"] == "expectations_written"
+                            for e in exps))
+        for poll in range(3):  # F1e: repeated reconcile, idempotent
+            result = la.reconcile(OLD_STATUS, now=T0 + 60 * (poll + 1))
+            self.assertNotIn("evt-fix", result["cleared"])
+            self.assert_armed()
+        failed = [r for r in self.audit_records()
+                  if r["event"] == "assign_failed_expectation_armed"]
+        self.assertEqual(failed[-1]["phase"], "expectations_written")
+        self.assertIsNone(failed[-1]["comment_id"])
+        self.assert_two_poll_alert()
+
+    def test_pr153_f1b_assign_fail_status_audit_has_comment_id(self):
+        coord = FakeCoord(body=OLD_STATUS, fail_status=True)
+        with self.assertRaises(RuntimeError):
+            self.do_assign(coord)
+        exps = self.assert_armed()
+        self.assertTrue(all(e["assign_phase"] == "comment_posted"
+                            and e["comment_id"] == 999 for e in exps))
+        for poll in range(3):
+            result = la.reconcile(OLD_STATUS, now=T0 + 60 * (poll + 1))
+            self.assertNotIn("evt-fix", result["cleared"])
+            self.assert_armed()
+        failed = [r for r in self.audit_records()
+                  if r["event"] == "assign_failed_expectation_armed"]
+        # Retry can find the posted comment instead of duplicating it.
+        self.assertEqual(failed[-1]["phase"], "comment_posted")
+        self.assertEqual(failed[-1]["comment_id"], 999)
+        self.assert_two_poll_alert()
+
+    def test_pr153_f1c_assign_fail_signal_reconcile_active_status_retains(self):
+        coord = FakeCoord(body=OLD_STATUS, fail_signal=True)
+        with self.assertRaises(RuntimeError):
+            self.do_assign(coord)
+        exps = self.assert_armed()
+        self.assertTrue(all(e["assign_phase"] == "status_updated"
+                            for e in exps))
+        active = status_body(
+            241, "Dev-Platform: state:assigned-fix; assigned:#141; "
+                 "event_id:evt-fix; last_trace:2026-12-22T16:00:00+07:00; "
+                 "next:claim")
+        result = la.reconcile(active, now=T0 + 60)
+        self.assertNotIn("evt-fix", result["cleared"])
+        self.assert_armed()
+        self.assert_two_poll_alert()
+
+    def test_pr153_f1d_stale_body_fetched_before_assign_does_not_clear(self):
+        # Hook fetched OLD_STATUS (seq=240) before assign; assign succeeds
+        # writing seq=241; hook then reconciles the stale body.
+        result = self.do_assign(FakeCoord(body=OLD_STATUS))
+        self.assertEqual(result["seq"], 241)
+        self.assertEqual(result["phase"], "signal_emitted")
+        for poll in range(3):
+            rec = la.reconcile(OLD_STATUS, now=T0 + 60 * (poll + 1))
+            self.assertNotIn("evt-fix", rec["cleared"])
+            self.assert_armed()
+
+    def test_pr153_a4_assign_fail_before_expectations_is_loud_and_audited(self):
+        coord = FakeCoord(body=OLD_STATUS, fail_status_body=True)
+        with self.assertRaises(RuntimeError):
+            self.do_assign(coord)
+        self.assertEqual(la.load_registry()["expectations"], [])
+        events = [r["event"] for r in self.audit_records()]
+        self.assertIn("assign_failed_before_expectations", events)
+
+    def test_pr153_a3_manual_expect_and_legacy_assign_never_auto_clear(self):
+        data = la.load_registry()
+        la.upsert_expectation(data, event_id="manual-1", role="platform",
+                              issue=141, kind="heartbeat", threshold_s=300,
+                              source="manual-expect")
+        # Legacy assign expectation: no phase/seq recorded (pre-fix copy).
+        la.upsert_expectation(data, event_id="legacy-1", role="platform",
+                              issue=141, kind="heartbeat", threshold_s=300,
+                              source="assign")
+        la.save_registry(data)
+        fresh_idle = status_body(
+            999, "Dev-Platform: state:idle; assigned:none; "
+                 "exception:none; next:wait")
+        result = la.reconcile(fresh_idle, now=T0 + 3600)
+        self.assertEqual(result["cleared"], [])
+        self.assertEqual({e["event_id"]
+                          for e in la.load_registry()["expectations"]},
+                         {"manual-1", "legacy-1"})
+
+    # -- PR153-F3: proven-finished / reconcile-created / complete -----
+    def test_pr153_f3a_reconcile_created_clears_once_no_false_alert(self):
+        la.reconcile(STATUS_SLICE_B, now=epoch("2026-12-22T14:28:00+07:00"))
+        result = la.reconcile(STATUS_DONE,
+                              now=epoch("2026-12-22T15:41:00+07:00"))
+        self.assertEqual(result["cleared"],
+                         ["cg-gem-helper-slice-b-20261222-1426"])
+        again = la.reconcile(STATUS_DONE,
+                             now=epoch("2026-12-22T15:42:00+07:00"))
+        self.assertEqual(again["cleared"], [])
+        alerts, _o, _s = watchdog.evaluate(
+            la.load_registry()["expectations"], {}, {},
+            epoch("2026-12-22T16:00:00+07:00"))
+        self.assertEqual(alerts, [])
+
+    def test_pr153_f3b_assign_reached_status_then_terminal_fresh_clears(self):
+        self.do_assign(FakeCoord(body=OLD_STATUS))  # writes seq=241
+        terminal = status_body(
+            242, "Dev-Platform: state:idle-after-done; assigned:none; "
+                 "exception:none; next:wait")
+        result = la.reconcile(terminal, now=T0 + 900)
+        self.assertEqual(result["cleared"], ["evt-fix"])
+        self.assertEqual(la.load_registry()["expectations"], [])
+        again = la.reconcile(terminal, now=T0 + 960)
+        self.assertEqual(again["cleared"], [])
+
+    def test_pr153_f3b_assign_then_role_moved_to_other_event_clears(self):
+        self.do_assign(FakeCoord(body=OLD_STATUS))
+        moved = status_body(
+            242, "Dev-Platform: state:assigned-next; assigned:#141; "
+                 "event_id:evt-next; "
+                 "last_trace:2026-12-22T16:10:00+07:00; next:claim")
+        result = la.reconcile(moved, now=T0 + 900)
+        self.assertIn("evt-fix", result["cleared"])
+        remaining = {e["event_id"]
+                     for e in la.load_registry()["expectations"]}
+        self.assertNotIn("evt-fix", remaining)
+        self.assertIn("evt-next", remaining)  # F4a autocreate still works
+
+    def test_pr153_f3b2_unknown_or_missing_state_retains_and_alerts(self):
+        # QA FAIL round 2: state lạ/thiếu-state không phải bằng chứng
+        # kết thúc; retain + alert hai poll (fail toward alerting).
+        for line in ("Dev-Platform: state:unknown-thing; next:???",
+                     "Dev-Platform: next:???"):
+            with self.subTest(line=line):
+                self.do_assign(FakeCoord(body=OLD_STATUS))  # writes seq=241
+                result = la.reconcile(status_body(242, line), now=T0 + 900)
+                self.assertEqual(result["cleared"], [])
+                self.assert_armed()
+                self.assert_two_poll_alert()
+                data = la.load_registry()
+                data["expectations"] = []
+                la.save_registry(data)
+
+    def test_pr153_f3c_complete_clears_only_that_event_idempotent(self):
+        data = la.load_registry()
+        for event_id in ("a", "b"):
+            for kind in ("ack", "heartbeat", "done"):
+                la.upsert_expectation(data, event_id=event_id, role="qa",
+                                      issue=141, kind=kind, threshold_s=60)
+        la.save_registry(data)
+        self.assertEqual(la.clear_expectations(la.load_registry(), "a"), 3)
+        # clear_expectations operates on the dict it is given; persist
+        # the way the CLI does, then re-clearing is a no-op.
+        data = la.load_registry()
+        la.clear_expectations(data, "a")
+        la.save_registry(data)
+        self.assertEqual(la.clear_expectations(la.load_registry(), "a"), 0)
+        self.assertEqual({e["event_id"]
+                          for e in la.load_registry()["expectations"]},
+                         {"b"})
+
+    # -- PR153-F4: autocreate / lock ----------------------------------
+    def test_pr153_f4b_reconcile_skips_while_assign_lock_held(self):
+        with la.Locked(blocking=True):
+            result = la.reconcile(STATUS_SLICE_B, now=T0)
+        self.assertEqual(result["skipped"], "assign_in_flight")
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["cleared"], [])
+        self.assertEqual(la.load_registry()["expectations"], [])
+
+    # -- PR153-F2: hook fetch / cache / ETag --------------------------
+    def _fetch_fixture(self, cache="OLD-CACHE", etag='"old-etag"'):
+        cache_file = self.base / "status-body.txt"
+        etag_file = self.base / "status-body.etag"
+        if cache is not None:
+            cache_file.write_text(cache, encoding="utf-8")
+        if etag is not None:
+            etag_file.write_text(etag, encoding="utf-8")
+        return cache_file, etag_file
+
+    def test_pr153_f2a_fetch_errors_skip_reconcile_keep_cache_etag(self):
+        for code in (403, 429, 500, 0):
+            with self.subTest(http_code=code):
+                cache_file, etag_file = self._fetch_fixture()
+                with mock.patch.object(la, "reconcile") as rec:
+                    payload = la.fetch_status_and_reconcile(
+                        "https://example.invalid/issues/15",
+                        cache_file, etag_file,
+                        fetcher=lambda url, etag, c=code: (c, {}, b"nope"))
+                rec.assert_not_called()
+                self.assertEqual(payload["skipped"], "fetch_failed")
+                self.assertEqual(payload["http_code"], code)
+                self.assertEqual(cache_file.read_text(), "OLD-CACHE")
+                self.assertEqual(etag_file.read_text(), '"old-etag"')
+
+    def test_pr153_f2b_200_invalid_body_skips_reconcile_keep_cache_etag(self):
+        for raw in (b"", b"not-json", b"{}", b'{"body": ""}',
+                    b'{"body": null}'):
+            with self.subTest(raw=raw):
+                cache_file, etag_file = self._fetch_fixture()
+                with mock.patch.object(la, "reconcile") as rec:
+                    payload = la.fetch_status_and_reconcile(
+                        "https://example.invalid/issues/15",
+                        cache_file, etag_file,
+                        fetcher=lambda url, etag, r=raw: (
+                            200, {"ETag": '"new"'}, r))
+                rec.assert_not_called()
+                self.assertEqual(payload["skipped"], "invalid_200_body")
+                self.assertEqual(payload["http_code"], 200)
+                self.assertEqual(cache_file.read_text(), "OLD-CACHE")
+                self.assertEqual(etag_file.read_text(), '"old-etag"')
+
+    def _seed_reconcile_status_expectation(self, event_id="evt-rec"):
+        data = la.load_registry()
+        la.upsert_expectation(data, event_id=event_id, role="platform",
+                              issue=141, kind="heartbeat", threshold_s=300,
+                              source="reconcile-status")
+        la.save_registry(data)
+
+    def test_pr153_f2b2_200_garbage_or_truncated_status_skips(self):
+        # QA FAIL round 2: .body không phải STATUS (garbage, thiếu seq,
+        # thiếu dòng role) không được ghi đè cache/ETag hay reconcile
+        # xóa expectation reconcile-status.
+        bodies = ("garbage not a status",
+                  "updated: 2026-12-22T16:00:00+07:00\n"
+                  "Dev-Platform: state:idle; next:wait\n",
+                  "agent-status: seq=999 g=0 p=0 t=0 q=0 c=0 l=0\n")
+        for body in bodies:
+            with self.subTest(body=body[:30]):
+                self._seed_reconcile_status_expectation()
+                cache_file, etag_file = self._fetch_fixture(
+                    cache=OLD_STATUS)
+                raw = json.dumps({"body": body}).encode()
+                payload = la.fetch_status_and_reconcile(
+                    "https://example.invalid/issues/15",
+                    cache_file, etag_file,
+                    fetcher=lambda url, etag, r=raw: (
+                        200, {"ETag": '"new"'}, r))
+                self.assertEqual(payload["skipped"], "invalid_200_body")
+                self.assertEqual(payload["http_code"], 200)
+                self.assertEqual(cache_file.read_text(), OLD_STATUS)
+                self.assertEqual(etag_file.read_text(), '"old-etag"')
+                self.assertEqual(
+                    [e["event_id"]
+                     for e in la.load_registry()["expectations"]],
+                    ["evt-rec"])
+
+    def test_pr153_f2c2_304_cache_garbage_skips_keep_expectation(self):
+        self._seed_reconcile_status_expectation()
+        cache_file, etag_file = self._fetch_fixture(
+            cache="garbage not a status")
+        payload = la.fetch_status_and_reconcile(
+            "https://example.invalid/issues/15", cache_file, etag_file,
+            fetcher=lambda url, etag: (304, {}, b""))
+        self.assertEqual(payload["skipped"], "invalid_cached_status")
+        self.assertEqual(payload["http_code"], 304)
+        self.assertEqual(cache_file.read_text(), "garbage not a status")
+        self.assertEqual(etag_file.read_text(), '"old-etag"')
+        self.assertEqual(
+            [e["event_id"] for e in la.load_registry()["expectations"]],
+            ["evt-rec"])
+
+    def test_pr153_f2c_304_with_cache_reconciles_cache_once(self):
+        cache_file, etag_file = self._fetch_fixture(cache=OLD_STATUS)
+        with mock.patch.object(
+                la, "reconcile",
+                return_value={"created": [], "cleared": []}) as rec:
+            payload = la.fetch_status_and_reconcile(
+                "https://example.invalid/issues/15", cache_file, etag_file,
+                fetcher=lambda url, etag: (304, {}, b""))
+        rec.assert_called_once()
+        self.assertEqual(rec.call_args[0][0], OLD_STATUS)
+        self.assertTrue(payload["reconciled"])
+        self.assertEqual(payload["http_code"], 304)
+
+    def test_pr153_f2d_304_without_cache_skips_no_crash(self):
+        for cache in (None, "", "   \n"):
+            with self.subTest(cache=cache):
+                cache_file, etag_file = self._fetch_fixture(cache=cache)
+                with mock.patch.object(la, "reconcile") as rec:
+                    payload = la.fetch_status_and_reconcile(
+                        "https://example.invalid/issues/15",
+                        cache_file, etag_file,
+                        fetcher=lambda url, etag: (304, {}, b""))
+                rec.assert_not_called()
+                self.assertEqual(payload["skipped"],
+                                 "status_body_unavailable")
+                self.assertEqual(payload["http_code"], 304)
+
+    def test_pr153_f2e_200_valid_updates_cache_etag_reconciles_once(self):
+        cache_file, etag_file = self._fetch_fixture()
+        raw = json.dumps({"body": OLD_STATUS}).encode()
+        with mock.patch.object(
+                la, "reconcile",
+                return_value={"created": [], "cleared": []}) as rec:
+            payload = la.fetch_status_and_reconcile(
+                "https://example.invalid/issues/15", cache_file, etag_file,
+                fetcher=lambda url, etag: (200, {"ETag": '"new-etag"'}, raw))
+        rec.assert_called_once()
+        self.assertEqual(rec.call_args[0][0], OLD_STATUS)
+        self.assertEqual(cache_file.read_text(), OLD_STATUS)
+        self.assertEqual(etag_file.read_text(), '"new-etag"')
+        self.assertTrue(payload["reconciled"])
+
+    def test_pr153_f2_hook_shell_uses_fetch_reconcile_not_stale_cache(self):
+        hook = (Path(__file__).resolve().parent
+                / "elementals-status-hook-pilot.sh").read_text()
+        self.assertIn("fetch-status-reconcile", hook)
+        # The old stale-cache path must be gone.
+        self.assertNotIn("reconcile-status --status-file", hook)
+        # Watchdog still runs after reconcile (fail-open ordering).
+        self.assertLess(hook.index("fetch-status-reconcile"),
+                        hook.index("watchdog_script="))
+
+    def test_pr153_f2_hook_shell_fixture_watchdog_runs_on_fetch_skip(self):
+        # Whole-hook fixture: stub Atom curl + runtime, real
+        # lead_automation.py against an unreachable STATUS URL (fetch
+        # error -> skipped payload), stub watchdog records it ran.
+        root = self.base / "hookfix"
+        (root / "bin").mkdir(parents=True)
+        (root / "state").mkdir()
+        runtime = root / "runtime.sh"
+        runtime.write_text(
+            'log() { echo "LOG $1 $2" >> "$HOOK_LOG"; }\n'
+            'silent() { echo "SILENT $1" >> "$HOOK_LOG"; }\n'
+            'wake() { echo "WAKE $1" >> "$HOOK_LOG"; }\n')
+        curl_stub = root / "bin" / "curl"
+        curl_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            "out=''; headers=''; prev=''\n"
+            "for a in \"$@\"; do\n"
+            "  [ \"$prev\" = '-o' ] && out=\"$a\"\n"
+            "  [ \"$prev\" = '-D' ] && headers=\"$a\"\n"
+            "  prev=\"$a\"\n"
+            "done\n"
+            "printf '<feed><id>feed</id><title>feed</title><entry><id>entry-1</id>"
+            "<title>seq=1 g=0 p=0 t=0 q=0 c=0 l=0</title></entry></feed>'"
+            " > \"$out\"\n"
+            "printf 'HTTP/2 200\\r\\netag: \"x\"\\r\\n\\r\\n' > \"$headers\"\n"
+            "printf '200'\n")
+        curl_stub.chmod(0o755)
+        here = Path(__file__).resolve().parent
+        env = dict(os.environ)
+        env.update({
+            "PATH": f"{root / 'bin'}:{env['PATH']}",
+            "HATCH_HOOK_RUNTIME": str(runtime),
+            "HATCH_HOOK_STATE_DIR": str(root / "state"),
+            "HATCH_HOOK_DRY_RUN": "0",
+            "HOOK_LOG": str(root / "hook.log"),
+            "HOME": str(root),
+            "LEAD_AUTOMATION_SCRIPT": str(here / "lead_automation.py"),
+            "STATUS_ISSUE_URL": "http://127.0.0.1:9/issues/15",
+            "LEAD_AUTOMATION_HOME": str(root / "lead-home"),
+            "LEAD_AUTOMATION_EXPECTATIONS": str(root / "expectations.json"),
+        })
+        # Seed a stale cache that must NOT be reconciled on fetch error.
+        state_dir = root / "state" / "primary"
+        state_dir.mkdir(parents=True)
+        (state_dir / "status-body.txt").write_text(OLD_STATUS)
+        (state_dir / "status-body.etag").write_text('"old-etag"')
+        proc = subprocess.run(
+            ["bash", str(here / "elementals-status-hook-pilot.sh")],
+            env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        log_text = (root / "hook.log").read_text()
+        self.assertIn('"skipped": "fetch_failed"', log_text)
+        self.assertIn("watchdog_observed", log_text)
+        self.assertEqual((state_dir / "status-body.txt").read_text(),
+                         OLD_STATUS)
+        self.assertEqual((state_dir / "status-body.etag").read_text(),
+                         '"old-etag"')
+
+    # -- overhead + docs (F5 / Hao speed criterion) -------------------
+    def test_assign_reports_measured_overhead_timings(self):
+        result = self.do_assign(FakeCoord(body=OLD_STATUS))
+        timings = result["timings_ms"]
+        for key in ("expectations_ms", "comment_ms", "status_ms",
+                    "signal_ms", "total_ms"):
+            self.assertIn(key, timings)
+            self.assertGreaterEqual(timings[key], 0)
+        signal_audit = [r for r in self.audit_records()
+                        if r["event"] == "signal_emitted"][-1]
+        self.assertEqual(signal_audit["timings_ms"], timings)
+
+    def test_pr153_f5_readme_documents_retention_and_hook_skip(self):
+        readme = (Path(__file__).resolve().parent
+                  / "README.md").read_text()
+        for phrase in ("never auto-clear", "manual-expect",
+                       "fetch-status-reconcile", "stale cache",
+                       "304", "timings_ms"):
+            self.assertIn(phrase, readme)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

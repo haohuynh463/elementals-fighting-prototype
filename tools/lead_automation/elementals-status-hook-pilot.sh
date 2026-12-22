@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HATCH_HOOK_RUNTIME"
+
+state_dir="$HATCH_HOOK_STATE_DIR/primary"
+mkdir -p "$state_dir"
+
+# Lead watchdog v2 runs after Atom observation below. It uses explicit
+# expectation/deadline state, two consecutive overdue confirmations, and
+# deadline-scoped dedupe. No cron change and no extra GitHub request.
+backoff_file="$state_dir/backoff-until"
+now="$(date +%s)"
+if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ] && [ -f "$backoff_file" ]; then
+  backoff_until="$(cat "$backoff_file" 2>/dev/null || echo 0)"
+  if [ "$now" -lt "$backoff_until" ]; then
+    silent "backoff" "$(jq -cn --argjson backoff_until "$backoff_until" '{backoff_until:$backoff_until}')"
+    exit 0
+  fi
+fi
+
+parse_id() {
+  grep -o '<id>[^<]*</id>' "$1" | sed -n '2p' | sed -e 's/<id>//' -e 's#</id>##'
+}
+parse_title() {
+  tr '\n' ' ' < "$1" | grep -o '<title>[^<]*</title>' | sed -n '2p' | sed -e 's/<title>//' -e 's#</title>##' -e 's/^ *//' -e 's/ *$//'
+}
+
+# fetch_conditional <name> <url>
+# Sets FETCH_CODE, FETCH_ID, FETCH_TITLE. Uses stored ETag; 304 reuses cached parse.
+fetch_conditional() {
+  local name="$1" url="$2"
+  local tmp headers etag_file id_file title_file etag code new_etag
+  tmp="$(mktemp)"; headers="$(mktemp)"
+  etag_file="$state_dir/$name.etag"; id_file="$state_dir/$name.id"; title_file="$state_dir/$name.title"
+  etag=""; [ -f "$etag_file" ] && etag="$(cat "$etag_file")"
+  if [ -n "$etag" ]; then
+    code="$(curl --silent --show-error --max-time 10 -D "$headers" -o "$tmp" -w '%{http_code}' -H "If-None-Match: $etag" "$url" || echo 000)"
+  else
+    code="$(curl --silent --show-error --max-time 10 -D "$headers" -o "$tmp" -w '%{http_code}' "$url" || echo 000)"
+  fi
+  FETCH_CODE="$code"
+  if [ "$code" = "304" ] && [ -f "$id_file" ] && [ -f "$title_file" ]; then
+    FETCH_ID="$(cat "$id_file")"; FETCH_TITLE="$(cat "$title_file")"
+    rm -f "$tmp" "$headers"; return 0
+  fi
+  if [ "$code" = "403" ] || [ "$code" = "429" ]; then
+    if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
+      level_file="$state_dir/backoff-level"; level=0; [ -f "$level_file" ] && level="$(cat "$level_file" 2>/dev/null || echo 0)"
+      case "$level" in ''|*[!0-9]*) level=0;; esac
+      delay=300; i=0; while [ "$i" -lt "$level" ] && [ "$delay" -lt 1800 ]; do delay=$((delay * 2)); i=$((i + 1)); done; [ "$delay" -gt 1800 ] && delay=1800
+      retry_after="$(awk -F': ' 'tolower($1)=="retry-after"{gsub(/\r/,"",$2);print $2}' "$headers" | tail -n 1)"
+      case "$retry_after" in ''|*[!0-9]*) ;; *) [ "$retry_after" -gt "$delay" ] && delay="$retry_after";; esac
+      printf '%s' "$((now + delay))" > "$backoff_file"; printf '%s' "$((level + 1))" > "$level_file"
+    fi
+    rm -f "$tmp" "$headers"; return 1
+  fi
+  if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then rm -f "$state_dir/backoff-level"; fi
+  if [ "$code" != "200" ]; then rm -f "$tmp" "$headers"; return 1; fi
+  FETCH_ID="$(parse_id "$tmp")"; FETCH_TITLE="$(parse_title "$tmp")"
+  new_etag="$(awk -F': ' 'tolower($1)=="etag"{gsub(/\r/,"",$2);print $2}' "$headers" | tail -n 1)"
+  if [ -n "$new_etag" ]; then printf '%s' "$new_etag" > "$etag_file"; fi
+  printf '%s' "$FETCH_ID" > "$id_file"; printf '%s' "$FETCH_TITLE" > "$title_file"
+  rm -f "$tmp" "$headers"; return 0
+}
+
+if ! fetch_conditional "status" "https://github.com/haohuynh463/elementals-fighting-prototype/commits/agent-status.atom"; then
+  payload="$(jq -cn --arg code "$FETCH_CODE" '{source:"github_agent_status_atom",http_code:$code}')"
+  log "fetch_failed" "$payload"; silent "fetch_failed" "$payload"; exit 0
+fi
+status_code="$FETCH_CODE"; status_id="$FETCH_ID"; status_title="$FETCH_TITLE"
+lead_signal="$(printf '%s' "$status_title" | tr ' ' '\n' | grep -E '^l=' | head -n 1 | cut -d= -f2- || true)"
+
+if ! fetch_conditional "main" "https://github.com/haohuynh463/elementals-fighting-prototype/commits/main.atom"; then
+  payload="$(jq -cn --arg code "$FETCH_CODE" '{source:"github_main_atom",http_code:$code}')"
+  log "fetch_failed" "$payload"; silent "fetch_failed" "$payload"; exit 0
+fi
+main_code="$FETCH_CODE"; main_id="$FETCH_ID"; main_title="$FETCH_TITLE"
+
+event_state=""
+event_titles=""
+event_codes=""
+for role in gameplay presentation platform qa content; do
+  if ! fetch_conditional "event-$role" "https://github.com/haohuynh463/elementals-fighting-prototype/commits/agent-events-$role.atom"; then
+    payload="$(jq -cn --arg role "$role" --arg code "$FETCH_CODE" '{source:"github_worker_event_atom",role:$role,http_code:$code}')"
+    log "fetch_failed" "$payload"; silent "fetch_failed" "$payload"; exit 0
+  fi
+  event_state="${event_state}${role}:${FETCH_ID};"
+  event_titles="${event_titles}${role}=${FETCH_TITLE};"
+  event_codes="${event_codes}${role}:${FETCH_CODE};"
+done
+
+if [ -z "$status_id" ] || [ -z "$lead_signal" ] || [ -z "$main_id" ]; then
+  payload="$(jq -cn --arg status_id "$status_id" --arg status_title "$status_title" --arg main_id "$main_id" '{status_id:$status_id,status_title:$status_title,main_id:$main_id}')"
+  log "parse_failed" "$payload"; silent "parse_failed" "$payload"; exit 0
+fi
+
+payload="$(jq -cn --arg status_id "$status_id" --arg status_title "$status_title" --arg lead_signal "$lead_signal" --arg main_id "$main_id" --arg main_title "$main_title" --arg status_code "$status_code" --arg main_code "$main_code" --arg event_titles "$event_titles" --arg event_codes "$event_codes" '{status_id:$status_id,status_title:$status_title,lead_signal:$lead_signal,main_id:$main_id,main_title:$main_title,status_http_code:$status_code,main_http_code:$main_code,event_titles:$event_titles,event_http_codes:$event_codes}')"
+log "observed" "$payload"
+
+# Lead automation reconcile (22/12/2026): STATUS #15 is the gate.
+# fetch-status-reconcile fetches its body conditionally (ETag/304) and
+# reconciles ONLY on a fresh body: fetch error (403/429/5xx/000) or a
+# 200 with empty/invalid body skips reconcile and leaves cache+ETag
+# untouched -- reconciling the stale cache deleted armed expectations
+# (PR #153 QA FAIL). 304+cache reconciles the confirmed-fresh cache;
+# 304 without cache skips. Fail-open either way: the watchdog check
+# below still evaluates existing expectations. Env overrides exist for
+# fixture tests; defaults are the deployed Lead paths/URL.
+lead_automation_script="${LEAD_AUTOMATION_SCRIPT:-$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-automation/lead_automation.py}"
+status_issue_url="${STATUS_ISSUE_URL:-https://api.github.com/repos/haohuynh463/elementals-fighting-prototype/issues/15}"
+status_body_file="$state_dir/status-body.txt"
+status_etag_file="$state_dir/status-body.etag"
+reconcile_payload='{"source":"lead_automation_reconcile","skipped":"not_run"}'
+if [ -f "$lead_automation_script" ]; then
+  if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
+    reconcile_payload='{"source":"lead_automation_reconcile","skipped":"dry_run"}'
+  else
+    reconcile_payload="$(python3 "$lead_automation_script" fetch-status-reconcile --url "$status_issue_url" --cache-file "$status_body_file" --etag-file "$status_etag_file" 2>/dev/null || echo '{"source":"lead_automation_reconcile","skipped":"reconcile_failed"}')"
+    if ! printf '%s' "$reconcile_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+      reconcile_payload='{"source":"lead_automation_reconcile","skipped":"reconcile_invalid_output"}'
+    fi
+  fi
+fi
+log "lead_automation_reconcile" "$reconcile_payload"
+
+watchdog_script="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-watchdog/watchdog.py"
+watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_missing"}'
+watchdog_rc=0
+if [ -f "$watchdog_script" ]; then
+  if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
+    watchdog_payload="$(python3 "$watchdog_script" check --dry-run --bells "$event_state" 2>/dev/null)" || watchdog_rc=$?
+  else
+    watchdog_payload="$(python3 "$watchdog_script" check --bells "$event_state" 2>/dev/null)" || watchdog_rc=$?
+  fi
+  if ! printf '%s' "$watchdog_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+    watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_invalid_output"}'
+    watchdog_rc=0
+  fi
+fi
+payload="$(jq -cn --argjson observed "$payload" --argjson watchdog "$watchdog_payload" '$observed + {watchdog:$watchdog}')"
+log "watchdog_observed" "$watchdog_payload"
+
+if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
+  silent "dry_run_ok" "$payload"; exit 0
+fi
+if [ "$watchdog_rc" = "10" ]; then
+  wake "watchdog_silent" "$payload"; exit 0
+fi
+
+state_file="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/duplicate-hook-shared-state.txt"
+mkdir -p "$(dirname "$state_file")"
+exec 9>"$state_file.lock"; flock 9
+current_state="${lead_signal}|${main_id}|${event_state}"
+previous_state=""; [ -f "$state_file" ] && previous_state="$(cat "$state_file")"
+printf '%s' "$current_state" > "$state_file"
+if [ -z "$previous_state" ]; then silent "baseline_recorded" "$payload"; exit 0; fi
+previous_lead="${previous_state%%|*}"; rest_state="${previous_state#*|}"; previous_main="${rest_state%%|*}"; previous_events="${rest_state#*|}"
+if [ "$previous_events" = "$rest_state" ]; then silent "event_baseline_recorded" "$payload"; exit 0; fi
+if [ "$previous_events" != "$event_state" ]; then wake "worker_event_changed" "$payload"; exit 0; fi
+if [ "$previous_main" != "$main_id" ]; then wake "main_commit_changed" "$payload"; exit 0; fi
+if [ "$previous_lead" != "$lead_signal" ] && [ "$lead_signal" != "0" ]; then wake "lead_signal_changed" "$payload"; exit 0; fi
+silent "unchanged_or_idle" "$payload"
