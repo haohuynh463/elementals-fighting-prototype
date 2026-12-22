@@ -108,15 +108,20 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       lưu bền.
 
 - [ ] Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141): đọc
-      PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
-      CRON-FLOOR, DOCS-ONE-PLACE ở `docs/ROADMAP.md` (một nơi một
-      luật; checklist này không chép kế hoạch). Không tự triển khai
-      mục PPLAN/DGATE khi chưa có work order riêng và trigger/cổng
-      chưa đạt; tách tài khoản GitHub hoãn
-      (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, DGATE-2 đã gỡ, không
-      assessment hiện tại, chỉ Hào mở lại); không rút ngắn cron;
-      không tự bật branch protection/ruleset, thêm Event Bus/vai dự
-      phòng hay đổi khóa/quyền ngoài cổng roadmap.
+      PLAN17-ROADMAP (5 giai đoạn/17 bước), PPLAN-1..PPLAN-10,
+      DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN, CRON-FLOOR,
+      DOCS-ONE-PLACE, RESEARCH-SCOPE-1, RCHK-1..RCHK-10 ở
+      `docs/ROADMAP.md` (một nơi một luật; checklist này không chép
+      kế hoạch). Không tự triển khai mục PPLAN/DGATE/bước PLAN17 khi
+      chưa có work order riêng và trigger/cổng chưa đạt; tách tài
+      khoản GitHub hoãn (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, DGATE-2 đã
+      gỡ, không assessment hiện tại, chỉ Hào mở lại); không rút ngắn
+      cron; không tự bật branch protection/ruleset, thêm Event
+      Bus/vai dự phòng hay đổi khóa/quyền ngoài cổng roadmap. Báo
+      cáo nghiên cứu không kết luận tuyệt đối "không có cách" khi
+      chưa rà đủ chính thức/cộng đồng/private-ẩn API
+      (RESEARCH-SCOPE-1); RCHK là hàng đợi kiểm chứng, không phải
+      triển khai ngay.
 
 ## Contract máy đọc được (giai đoạn 1)
 

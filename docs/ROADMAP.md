@@ -985,6 +985,45 @@ Mỗi mục chỉ triển khai khi Lead giao work order riêng theo thứ tự/c
 dưới đây, sau instrument/fix và pilot ít nhất 20 assignment ở cổng
 máy ép ba lớp nếu mục phụ thuộc số đo pilot.
 
+### PLAN17-ROADMAP — Kế hoạch triển khai 5 giai đoạn/17 bước
+
+Amendment `PLAN17-SUPPLEMENT-20261222-0907` (Lead comment 7934080767
+trên Issue #141, sau câu hỏi của Hào 09:07 ngày 22/12/2026): bảng
+dưới đây là note hợp nhất duy nhất ghi đủ 5 giai đoạn, 17 bước theo
+đúng thứ tự triển khai, phụ thuộc và cổng. Chi tiết từng mục vẫn ở
+PPLAN/DGATE/DEFERRED-REOPEN bên dưới hoặc Issue liên quan
+(DOCS-ONE-PLACE); bảng này không chép lại toàn bộ chi tiết và không
+tự biến bước chưa tới cổng thành việc đang chạy. Tách tài khoản
+GitHub vẫn hoãn (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, không assessment
+hiện tại); branch protection/ruleset, Event Bus và vai dự phòng chỉ
+là cổng đánh giá/trigger (DGATE-1/DGATE-3/DGATE-4), chưa triển khai
+ngay.
+
+| Bước | Nội dung | Owner | Cổng/phụ thuộc/trạng thái/pointer |
+| --- | --- | --- | --- |
+| **Giai đoạn 1 — máy ép ba lớp + wiring** | | | |
+| 1 | Acceptance matrix/test khó + QA pre-review | Lead/QA freeze, owner chạy negative cases | Đang ở Phase A Issue #141 (`self-checking-pipeline-platform-20261222-0844`); chưa code trước freeze; R1-R5 chống vòng QA FAIL |
+| 2 | Instrument timestamp + atomic claim + helper report/bell/ACK/heartbeat | Dev-Platform | Sau bước 1 freeze; chống CLAIM trùng/decision capture Issue #141 |
+| 3 | Helper Lead assign/accept/close/next-action | Dev-Platform, Lead dùng | Sau bước 2; pointer PPLAN-2 |
+| 4 | Lead wiring watchdog production | Lead + Dev-Platform | Sau bước 2-3; giữ hook 60 giây + cron fallback (CRON-FLOOR) |
+| 5 | QA verdict exact-head + merge | QA verdict độc lập, Lead merge | Cổng khép giai đoạn 1; không tự merge/verdict; FAIL >2 vòng áp R4 |
+| **Giai đoạn 2 — pilot và đo** | | | |
+| 6 | Pilot ít nhất 20 assignment | Toàn đội, Lead điều phối | Chỉ sau bước 5; pointer PPLAN-1 |
+| 7 | Đo pickup/Lead response/duplicate/wake thừa/QA FAIL/thẻ xác nhận/schema-prompt metadata/Gemini Reviewer/tải Dev-Platform | Lead/QA tổng hợp số đo | Trong pilot bước 6; pointer PPLAN-1/PPLAN-4/PPLAN-5 |
+| 8 | Đóng phép đo scheduler 28/12 hoặc dừng sớm | Lead/Dev-Platform | 11:44:58 ngày 28/12/2026 hoặc đủ 5 khoảng trống hook >180 giây; pointer PPLAN-6 |
+| **Giai đoạn 3 — MuseKnock toàn đội** | | | |
+| 9 | A6/cutover Dev-Platform, một phiên xác nhận gom | Dev-Platform + Hào xác nhận gom một đợt | Sau số đo giai đoạn 2 đủ tin cậy; giữ rollback tới A6 PASS |
+| 10 | Rollout MuseKnock Dev-Gameplay/Dev-Presentation/Character/Content/QA | Dev-Platform hỗ trợ, từng tài khoản xác nhận gom | Sau bước 9; giữ hook/cron fallback; không nhân daemon |
+| 11 | QA #130 đo ít nhất 20 assignment khi đủ 6/6 ready | QA | Chỉ khi đủ 6/6 tài khoản ready; trước đó QA #130 gated |
+| **Giai đoạn 4 — bền vững + cổng hoãn + cleanup** | | | |
+| 12 | Helper/bootstrap toàn đội + CI gate mở rộng + reconciliation | Dev-Platform, Dev-Presentation docs | Sau pilot/rollout; pointer PPLAN-2/PPLAN-3, pilot false-positive trước hard-block |
+| 13 | Composio outbox/config drift/VM replacement/context-token budget | Dev-Platform/Dev-Presentation theo ownership | Pointer PPLAN-7/PPLAN-8; không tự đổi khóa/quyền |
+| 14 | DGATE-1/DGATE-3/DGATE-4 chỉ evaluate/trigger | Lead đánh giá, Hào quyết khi bật thật | Branch protection/Event Bus/vai dự phòng chưa triển khai ngay; trigger theo PPLAN-5 và metrics pilot |
+| 15 | Cleanup #139 gồm About/license/README/assets | Lead giao owner riêng | Pointer PPLAN-9; xóa/archive từng nhóm sau re-audit + QA + Lead xác nhận |
+| **Giai đoạn 5 — game** | | | |
+| 16 | QA/Playtest + Firebase Test Lab chọn lọc + Combat Feel + cân bằng/AI Issue #3 | QA/Dev-Gameplay/Dev-Presentation theo ownership | Chỉ sau cổng hạ tầng/milestone; pointer PPLAN-10 |
+| 17 | Nhân vật thứ tư/RL chỉ khi Hào chốt riêng | Hào quyết định, Lead giao sau | DEFERRED-REOPEN; chưa đưa vào triển khai hiện tại |
+
 ### PPLAN — phần còn thiếu đưa vào kế hoạch
 
 - **PPLAN-1 Pilot schema/prompt metadata:** gắn vào pilot ít nhất 20
@@ -1065,6 +1104,72 @@ máy ép ba lớp nếu mục phụ thuộc số đo pilot.
   ngắn/pointer, không lặp toàn bộ kế hoạch thành nguồn thứ hai. Chỉ
   tuyên bố lưu bền sau PR docs QA PASS exact-head, Lead merge `main`
   và có SHA.
+
+### RESEARCH-SCOPE-1 + RECHECK-ABSOLUTE-20261222 — luật nghiên cứu
+
+Decision `research-scope-correction-20261222-0914` (Hào nhắc 09:14
+ngày 22/12/2026: biết là lỗi thì phải sửa; Lead comment 7934139266
+trên Issue #141). Lesson: nghiên cứu wake trước đây chủ yếu trong
+đường được hỗ trợ chính thức, bỏ sót MuseKnock cộng đồng/private
+API, rồi kết luận nghe tuyệt đối như "không có cách wake khác".
+MuseKnock không ép scheduler và không có SLA dưới 1 phút, nhưng là
+đường wake thật đã pilot; kết luận cũ phải sửa phạm vi.
+
+**RESEARCH-SCOPE-1:** khi kết luận "không có cách/không thể/không hỗ
+trợ" cho hạ tầng/quy trình, báo cáo/work order/roadmap phải tách rõ
+bốn lớp:
+
+1. **Chính thức/được hỗ trợ:** tài liệu, API/SDK, connector và điều
+   khoản công khai.
+2. **Không chính thức/cộng đồng:** repo cộng đồng, plugin, workaround
+   có bằng chứng chạy thật.
+3. **Private/ẩn API hoặc SDK:** chỉ ghi khi có bằng chứng
+   nguồn/code/test; nêu rõ không phải cam kết nhà cung cấp.
+4. **Chưa rõ/chưa rà:** ghi phạm vi đã tìm, nguồn đã kiểm, phần chưa
+   kiểm và độ tin cậy.
+
+Mỗi phương án ngoài đường chính thức phải nêu rủi ro ToS/license,
+bảo mật/secret, quyền/xác nhận, độ bền/version drift, chi phí/token,
+khả năng rollback và fallback. **Cấm kết luận tuyệt đối** nếu chưa rà
+đủ tài liệu chính thức + repo cộng đồng + API/SDK ẩn có bằng chứng;
+cách viết đúng là "chưa tìm thấy trong phạm vi X" kèm phạm vi/ngày
+kiểm chứng. Không tự triển khai đường private/rủi ro mới chỉ vì tìm
+thấy; đổi khóa/quyền/ToS/bảo mật vẫn cần quyết định Hào.
+
+**RECHECK-ABSOLUTE-20261222** là hàng đợi kiểm chứng lại các kết
+luận tuyệt đối cũ theo phạm vi rộng, không phải giấy phép triển khai:
+
+- **RCHK-1 Wake/scheduler:** "không ép scheduler/SLA" — rà official +
+  community/private wake, keepalive/priority/device/connection/Gadget
+  SDK; MuseKnock đã sửa một phần, vẫn giữ fallback, không tuyên bố
+  SLA.
+- **RCHK-2 Daemon/VM:** "daemon không wake tài khoản khác/không bền
+  24/7" — rà community/private trigger, khôi phục sau VM replacement,
+  giới hạn proxy/secret; không chép secret vào config.
+- **RCHK-3 Atomic claim/identity:** "shared GitHub nên CLAIM/danh tính
+  không khóa tuyệt đối" — rà Durable Object/coordinator, GitHub
+  conditional ref/ruleset/App/OIDC/signed commit; tách tài khoản
+  GitHub vẫn hoãn, không assessment/workstream hiện tại.
+- **RCHK-4 Bypass/direct-main/branch protection:** rà
+  ruleset/App/token scope/detection; bật thật/đổi quyền cần Hào quyết
+  (DGATE-1).
+- **RCHK-5 Token/quota observability:** "token từng assignment có thể
+  không quan sát" — rà official/community usage API/log/proxy đo
+  được; không bịa số.
+- **RCHK-6 Config/prompt/hook tự sửa:** giới hạn xác nhận trực tiếp và
+  config drift — rà API/bootstrap/helper chính thức + cộng đồng; không
+  vòng qua safeguard.
+- **RCHK-7 Composio dependency/one key:** rà alternative
+  MCP/API/outbox/retry/idempotency; không tự đổi khóa/đường vận hành
+  (PPLAN-7).
+- **RCHK-8 Webhook pause/resume/secret:** giới hạn API từng làm mất
+  secret — rà đường chính thức/cộng đồng an toàn; cấm update config
+  thiếu secret.
+- **RCHK-9 QA bell/helper:** prompt QA cấm commit/push nên bell thay
+  thế — kiểm chứng helper/bootstrap chung, không sửa riêng prompt QA.
+- **RCHK-10 CI quality judgment:** CI chỉ kiểm hình thức/test — rà
+  external reviewer/telemetry/playtest gate; không tuyên bố CI phán
+  đoán game feel.
 
 ## Việc đang làm / tiếp theo (2026-12-21)
 

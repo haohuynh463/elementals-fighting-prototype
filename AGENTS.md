@@ -180,16 +180,25 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
 
 - Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141, decision
   `missing-plan-and-deferred-gates-20261222-0855` + amendment
-  `github-account-split-deferred-20261222-0859`): chi tiết
-  PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
-  CRON-FLOOR và DOCS-ONE-PLACE chỉ ở `docs/ROADMAP.md`; file này
-  không chép lại kế hoạch. Luật ngắn: mục PPLAN/DGATE chưa tự thành
-  việc đang chạy, chỉ triển khai khi Lead giao work order riêng và
-  trigger/cổng đạt; tách tài khoản GitHub hoãn
-  (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, DGATE-2 đã gỡ, không assessment
-  hiện tại, chỉ Hào mở lại); không rút ngắn cron để chữa pickup
-  chậm (CRON-FLOOR); không tự bật branch protection/ruleset, thêm
-  Event Bus/vai dự phòng hay đổi khóa/quyền ngoài cổng đã ghi.
+  `github-account-split-deferred-20261222-0859`,
+  `PLAN17-SUPPLEMENT-20261222-0907`,
+  `research-scope-correction-20261222-0914`): chi tiết
+  PLAN17-ROADMAP (5 giai đoạn/17 bước), PPLAN-1..PPLAN-10,
+  DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN, CRON-FLOOR,
+  DOCS-ONE-PLACE, RESEARCH-SCOPE-1 và RCHK-1..RCHK-10 chỉ ở
+  `docs/ROADMAP.md`; file này không chép lại kế hoạch. Luật ngắn:
+  mục PPLAN/DGATE/bước PLAN17 chưa tự thành việc đang chạy, chỉ
+  triển khai khi Lead giao work order riêng và trigger/cổng đạt;
+  tách tài khoản GitHub hoãn (`DEFERRED-GITHUB-ACCOUNT-SPLIT`,
+  DGATE-2 đã gỡ, không assessment hiện tại, chỉ Hào mở lại); không
+  rút ngắn cron để chữa pickup chậm (CRON-FLOOR); không tự bật
+  branch protection/ruleset, thêm Event Bus/vai dự phòng hay đổi
+  khóa/quyền ngoài cổng đã ghi. Nghiên cứu hạ tầng/quy trình cấm
+  kết luận tuyệt đối "không có cách/không thể/không hỗ trợ" khi chưa
+  rà đủ chính thức + cộng đồng + private/ẩn API có bằng chứng
+  (RESEARCH-SCOPE-1); viết "chưa tìm thấy trong phạm vi X" kèm phạm
+  vi/ngày kiểm chứng, và RCHK chỉ là hàng đợi kiểm chứng, không tự
+  triển khai đường private/rủi ro mới.
 
 ## Gemini Reviewer pilot
 
