@@ -212,3 +212,39 @@ measuring ACK/heartbeat/DONE latency, duplicates, false alerts, and
 Hào-detected stalls (target 0). This code is not production/pilot
 evidence until QA verdict exact-head, merge, deployed-copy sync with
 checksum, and that pilot.
+
+## Execution lease / resume / penalty gate (Issue #141, 22/12/2026)
+
+`execution_lease.py` closes the claim/heartbeat-then-silence pattern
+(slice A/B; 22:24–22:45): state machine
+`assigned -> claimed -> working(checkpoint) -> done|blocked|yield`, every
+active state with a deadline and a deterministic overdue action. Claim
+and checkpoint are atomic per fencing generation; a checkpoint needs a
+changed progress hash plus evidence, and an empty heartbeat never
+extends the deadline. An overdue lease is resumed by the coordinator at
+most twice (old generation fenced, pings deduped by
+`event+kind+deadline`), then escalated to Lead instead of spamming.
+
+Penalty gate (Hào 23:10–23:12+07): **any** stall not related to wake —
+claim/heartbeat silence, duplicate ping/CLAIM/PR, stale reconcile
+clearing expectations, routine or unplanned approval cards, breaker
+suppression without warning, redundant review/CI, waiting without a
+deadline, Hào having to discover/relay/test, or any other non-wake
+process stall — is a heavy-penalty incident in telemetry/policy (not
+docs only): one incident makes the pilot FAIL, freezes
+rollout/game/AI-free, and requires root-cause + fault-injection replay +
+rollback of the causing policy. Wake latency/missed wake alone is
+measured at weight 0. Card-risk operations run only under a
+Lead-approved plan declared in advance (purpose, account, expected card
+count, exact operation, batch window); otherwise the guard returns
+`BLOCKED_SYSTEM` before the operation and records an unplanned-card
+incident — no surprise cards.
+
+Verify: `python3 -m unittest tools.lead_automation.test_execution_lease`
+(fault-injection replays), `execution_lease.py --dry-run` (scenario
+traces), `execution_lease.py --checksum` (deployed-copy sync check for
+`lead_automation.py`/`watchdog.py`/`execution_lease.py`). Overhead
+(decisions/requests/token-proxy/latency per decision) is reported by
+`overhead()`. Not yet claimed: coordinator wiring into the deployed
+Lead hook and pilot >= 20 — that follows QA verdict exact-head, merge,
+and deployed-copy sync with checksum.
