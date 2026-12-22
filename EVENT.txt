@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-fix2-pr153-20261222-1641
-at=2026-12-22T17:17:17+07:00
+event_id=platform-lead-assign-idempotency-20261222-1726
+at=2026-12-22T17:31:31+07:00
