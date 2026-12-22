@@ -272,7 +272,9 @@ separate CLAIM/DONE/PR for the amendment):
 - W1: `assign_with_lease` creates the lease + ack/heartbeat watchdog
   expectations atomically before any comment/STATUS/signal writer
   runs; a writer failure leaves them armed. `ingest_trace` feeds
-  CLAIM/checkpoint/DONE/verdict back so the watchdog never
+  CLAIM/checkpoint/PR-push (`kind="pr"`/`"pr_push"` = fenced
+  checkpoint with head as progress_hash)/DONE/verdict back so the
+  watchdog never
   false-alerts on traced work (replay: false QA-heartbeat alert
   23:45:32 22/12 because the verdict was never ingested; QA CLAIM
   00:15:41 23/12, 8s after a Lead ping, suppresses further pings).
@@ -303,9 +305,11 @@ separate CLAIM/DONE/PR for the amendment):
 `report_validator.py` is the DONE/process gate (P1–P3, P6):
 `validate_done` recomputes `duplicate_attempts`/`duplicate_sources`
 from ASSIGN/CLAIM/DUPLICATE_NOTE/PR/DONE/CORRECTION evidence and
-rejects a DONE with wrong/missing duplicate numbers, a missing
+rejects a DONE with wrong/missing duplicate numbers or
+`duplicate_sources` not set-equal to the computed sources, a missing
 LATE_PICKUP_REPORT when CLAIM was >60s after ASSIGN, a missing
-acceptance map, or missing overhead — workers never declare duplicate
+acceptance map, or missing/unmeasured overhead (None/non-numeric
+latency/requests/token-proxy) — workers never declare duplicate
 counts from memory. **Correction is not sufficient** (Hào, 23/12/2026
 00:23+07): a correction fixes the numbers only; it does not close
 the incident, clean the reward window, reverse pilot FAIL/heavy

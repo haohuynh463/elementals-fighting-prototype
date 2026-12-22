@@ -204,9 +204,14 @@ def validate_done(evidence: list[dict], done: dict) -> dict:
             f"{computed['duplicate_attempts']}")
     if not isinstance(done.get("duplicate_sources"), list):
         errors.append("missing_duplicate_sources")
-    elif computed["duplicate_attempts"] > 0 \
-            and not done["duplicate_sources"]:
-        errors.append("duplicate_sources_empty_but_duplicates_exist")
+    elif set(done["duplicate_sources"]) != set(
+            computed["duplicate_sources"]):
+        # F2: declared sources must match evidence exactly (set
+        # equality); bogus/missing/extra sources are rejected.
+        errors.append(
+            f"duplicate_sources_mismatch:done="
+            f"{sorted(done['duplicate_sources'])}:evidence="
+            f"{sorted(computed['duplicate_sources'])}")
     latency = pickup_latency_s(evidence)
     late_required = latency is not None \
         and latency > LATE_PICKUP_THRESHOLD_S
@@ -228,6 +233,15 @@ def validate_done(evidence: list[dict], done: dict) -> dict:
             k in overhead for k in
             ("latency_ms", "requests", "token_proxy")):
         errors.append("missing_overhead_latency_request_token_proxy")
+    else:
+        # F2: unmeasured overhead (None / non-numeric / negative)
+        # is rejected; a DONE may not declare token_proxy unmeasured
+        # and still pass the gate.
+        for key in ("latency_ms", "requests", "token_proxy"):
+            value = overhead[key]
+            if isinstance(value, bool) or not isinstance(
+                    value, (int, float)) or value < 0:
+                errors.append(f"overhead_unmeasured:{key}={value!r}")
     return {"valid": not errors, "errors": errors,
             "computed": computed, "pickup_latency_s": latency,
             "late_pickup_required": late_required}

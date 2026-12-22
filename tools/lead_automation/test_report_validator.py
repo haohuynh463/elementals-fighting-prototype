@@ -242,5 +242,42 @@ class TestP3DuplicatePr(unittest.TestCase):
         self.assertEqual(out["process"]["code_verdict"], "PASS")
 
 
+class TestQaFailPr162F2ValidatorContent(unittest.TestCase):
+    """F2: exact QA probe must be rejected."""
+
+    def evidence_with_duplicate(self):
+        return ev(BASE + [
+            {"id": 3, "created_at_epoch": 600,
+             "body": "[Dev-Platform] DUPLICATE_NOTE event_id: `e1`"},
+        ])
+
+    def test_bogus_duplicate_sources_rejected(self):
+        out = rv.validate_done(
+            self.evidence_with_duplicate(),
+            good_done(duplicate_attempts=1,
+                      duplicate_sources=["bogus:999"]))
+        self.assertFalse(out["valid"])
+        self.assertTrue(any("duplicate_sources_mismatch" in e
+                            for e in out["errors"]))
+
+    def test_unmeasured_token_proxy_rejected(self):
+        out = rv.validate_done(
+            self.evidence_with_duplicate(),
+            good_done(duplicate_attempts=1,
+                      duplicate_sources=["duplicate_note:3"],
+                      overhead={"latency_ms": 1, "requests": 1,
+                                "token_proxy": None}))
+        self.assertFalse(out["valid"])
+        self.assertTrue(any("overhead_unmeasured:token_proxy" in e
+                            for e in out["errors"]))
+
+    def test_exact_sources_and_measured_overhead_accepted(self):
+        out = rv.validate_done(
+            self.evidence_with_duplicate(),
+            good_done(duplicate_attempts=1,
+                      duplicate_sources=["duplicate_note:3"]))
+        self.assertTrue(out["valid"], out["errors"])
+
+
 if __name__ == "__main__":
     unittest.main()

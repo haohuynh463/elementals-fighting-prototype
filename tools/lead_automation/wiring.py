@@ -240,7 +240,11 @@ def ingest_trace(reg: dict, *, event_id: str, kind: str, now: int,
                         exp["satisfied"] = True
                     if exp["kind"] == "heartbeat":
                         exp["deadline"] = lease["deadline"]
-    elif kind == "checkpoint":
+    elif kind in ("checkpoint", "pr", "pr_push"):
+        # F1 (QA FAIL PR #162): a PR push is real progress. kind
+        # "pr"/"pr_push" maps to a fenced checkpoint (owning worker +
+        # generation + changed progress_hash/head + evidence), so the
+        # watchdog never false-alerts after a push (replay 00:55:31).
         # W3: worker owning the lease AND generation are both mandatory
         # on the wired path (QA note on PR #161: simulate() did not
         # pass worker; production wiring must).

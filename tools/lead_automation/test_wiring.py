@@ -317,5 +317,47 @@ class TestW6OverheadChecksum(unittest.TestCase):
                          "BLOCKED_SYSTEM")
 
 
+class TestQaFailPr162F1PrPushTrace(unittest.TestCase):
+    """F1: PR push trace must not false-alert (replay 00:55:31)."""
+
+    def test_pr_push_extends_deadline_no_false_alert(self):
+        reg, _ = assigned()
+        wiring.ingest_trace(reg, event_id="e", kind="claim", now=10,
+                            worker="w1")
+        self.assertEqual(reg["leases"]["e"]["deadline"], 190)
+        out = wiring.ingest_trace(
+            reg, event_id="e", kind="pr", now=100, worker="w1",
+            generation=1, progress_hash="afce024",
+            evidence="PR #162 push")
+        self.assertEqual(out["result"], "checkpoint")
+        self.assertEqual(out["deadline"], 280)
+        watch = wiring.watchdog_evaluate(reg, now=200)
+        self.assertEqual(watch["alerts"], [])
+        self.assertEqual(reg["leases"]["e"]["generation"], 1)
+
+    def test_pr_push_alias_and_fence_enforced(self):
+        reg, _ = assigned()
+        wiring.ingest_trace(reg, event_id="e", kind="claim", now=10,
+                            worker="w1")
+        bad = wiring.ingest_trace(
+            reg, event_id="e", kind="pr_push", now=50, worker="w2",
+            generation=1, progress_hash="x", evidence="push")
+        self.assertEqual(bad["result"], "wrong_worker")
+        self.assertEqual(reg["leases"]["e"]["deadline"], 190)
+        ok = wiring.ingest_trace(
+            reg, event_id="e", kind="pr_push", now=60, worker="w1",
+            generation=1, progress_hash="head2", evidence="push")
+        self.assertEqual(ok["result"], "checkpoint")
+        self.assertEqual(ok["deadline"], 240)
+
+    def test_qa_claim_ingest_no_false_ack_alert(self):
+        # Replay 01:11:20 QA CLAIM vs 01:11:29 false ACK alert.
+        reg, _ = assigned(event="qa")
+        wiring.ingest_trace(reg, event_id="qa", kind="claim", now=9,
+                            worker="qa", comment_id=7962218903)
+        watch = wiring.watchdog_evaluate(reg, now=18)
+        self.assertEqual(watch["alerts"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
