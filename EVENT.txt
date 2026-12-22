@@ -1,7 +1,8 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=cg-matrix-poc2-gate-qa-20261222-1255
-comment=7939038444
-token=q=10141
-at=2026-12-22T05:58:01Z
+comment=7939128317
+verdict=MATRIX_READY_PILOT_NOT_READY
+duplicate_attempts=0
+at=2026-12-22T06:01:42Z
