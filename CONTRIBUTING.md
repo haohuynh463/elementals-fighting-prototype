@@ -518,6 +518,46 @@ Chi tiết quyết định + acceptance CARD-1..3/BRK-1..2/PILOT ở
       `detector`, số thẻ, duplicate CLAIM, recovery time vào
       evidence manifest; Hào phát hiện trước = FAIL, đếm lại từ 0.
 
+## Tốc độ / anti-stall + prompt ngắn (checklist, Issue #141)
+
+Luật ở `AGENTS.md` mục cùng tên, quyết định ở `docs/ROADMAP.md`
+SA-1/SA-2; trước khi giao/nhận việc kiểm:
+
+- [ ] Assignment có owner/deadline/checkpoint ≤300 giây/hành
+      động quá hạn; quá hạn không checkpoint thì ping/escalate,
+      không im lặng.
+- [ ] Việc tách theo phụ thuộc + `target_files` không chồng;
+      phần độc lập giao song song ngay, nối tiếp chỉ khi phụ
+      thuộc/cùng file (ghi rõ lý do nối tiếp).
+- [ ] Vai nút thắt + vai phù hợp rảnh: đã cảnh báo/giao phần
+      độc lập, không dồn nối tiếp vào một vai.
+- [ ] Prompt/work order chỉ mục tiêu/phạm vi/acceptance/
+      deadline/bằng chứng/điểm dừng; chi tiết lặp trỏ
+      contract/helper, không chép lại; việc nhỏ dùng bản ngắn.
+- [ ] DONE ghi số đo chờ ngoài suy nghĩ/code + token/request
+      (hoặc `token_proxy` máy kiểm được) và rework/hiểu sai
+      nếu có, để sửa cách chia việc/bản ngắn.
+
+- [ ] Incident quá hạn/im lặng/báo cáo sai: DONE/process report
+      đủ root-cause A5 (`root_cause`, `wake_time`/source, điểm
+      kết thúc lượt, vì sao thiếu checkpoint/`BLOCKED`,
+      evidence, impact, tried, `proposed_solution` máy ép,
+      duplicate từ validator; thiếu bằng chứng = `unknown`).
+- [ ] Decision/amendment/incident fix đã phân loại A6 đủ
+      `scope/storage/enforcement/owner/evidence/expiry-review`;
+      `long_term` chưa merge docs/chưa máy ép không khai lưu bền.
+- [ ] Work order/prompt đúng schema A7: Markdown nhãn cố định
+      `Goal`/`Scope`/`Accept`/`Deadline`/`Evidence`/`Stop` mặc
+      định; prompt dài/nhiều nguồn thẻ XML
+      `role`/`goal`/`scope`/`accept`/`evidence`/`stop`; phần máy
+      kiểm tra JSON/YAML đủ `event_id`/`role`/`target_files`/
+      `acceptance_id`/`state`/`BLOCKED_SYSTEM`; thuật ngữ
+      canonical, không viết tắt tự chế chưa định nghĩa; việc
+      nhỏ bản rút gọn, rủi ro cao bản đầy đủ.
+- [ ] DONE ghi đo token/pickup/hiểu sai/rework theo định dạng
+      prompt đã dùng (hoặc `unknown` kèm lý do), không đổi định
+      dạng theo cảm tính.
+
 ## Blocked / handoff
 
 - Bị chặn thì comment ngay trên Issue việc, ký tên vai, gồm evidence,
