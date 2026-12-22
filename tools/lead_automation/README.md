@@ -221,13 +221,11 @@ checksum, and that pilot.
 active state with a deadline and a deterministic overdue action. Claim
 and checkpoint are atomic per fencing generation; a checkpoint needs a
 changed progress hash plus evidence, and an empty heartbeat never
-extends the deadline. Re-CLAIM by the same worker/generation is
-idempotent (`already_claimed_idempotent`): it never resets the deadline
-or downgrades `working` to `claimed` (QA FAIL F1, PR #161). Checkpoint
-is accepted only from `claimed`/`working` by the claiming worker at the
-current generation, and terminal transition only from
-`claimed`/`working`; `assigned -> working/done|blocked|yield` without a
-CLAIM is `rejected_invalid_state` (QA FAIL F2, PR #161). An overdue lease is resumed by the coordinator at
+extends the deadline. Re-claim by the same worker/generation is
+idempotent (`already_claimed`, deadline/state unchanged), checkpoint is
+only valid from claimed/working by the owning worker, and terminal
+transition is only valid from claimed/working — out-of-order transitions
+return `invalid_transition` (QA FAIL F1/F2 fix, PR #161). An overdue lease is resumed by the coordinator at
 most twice (old generation fenced, pings deduped by
 `event+kind+deadline`), then escalated to Lead instead of spamming.
 
@@ -244,8 +242,7 @@ measured at weight 0. Card-risk operations run only under a
 Lead-approved plan declared in advance (purpose, account, expected card
 count, exact operation, batch window); otherwise the guard returns
 `BLOCKED_SYSTEM` before the operation and records an unplanned-card
-incident — no surprise cards. A malformed plan (e.g. non-integer window
-bounds) also fails closed as `BLOCKED_SYSTEM`, never raises.
+incident — no surprise cards.
 
 Verify: `python3 -m unittest tools.lead_automation.test_execution_lease`
 (fault-injection replays), `execution_lease.py --dry-run` (scenario
@@ -261,7 +258,6 @@ one canonical PR per `event_id`; a second PR attempt for the same event
 is blocked and recorded as a duplicate penalty incident (replay:
 PR #160/#161, 22/12/2026 23:24+07 — Lead kept #161, closed #160).
 `reward_window_status` records the 23:19+07 22/12 → 17:00+07 23/12
-reward/penalty window; reward is claimable only after the window ends
-(17:00+07 23/12/2026) **and** the registry is clean — never early, and
-never while a penalty incident is open. That window is no longer clean
-after #160/#161.
+reward/penalty window; reward is claimable only after the window end
+and only while clean — never early and never with a penalty incident
+open — and that window is no longer clean after #160/#161.

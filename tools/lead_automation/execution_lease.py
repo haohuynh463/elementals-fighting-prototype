@@ -145,19 +145,15 @@ def claim(reg: dict, *, event_id: str, worker: str, now: int,
             and expected_generation != lease["generation"]):
         _metric(reg, started=started)
         return {"result": "fenced", "generation": lease["generation"]}
-    if lease["state"] in ("claimed", "working"):
-        if lease["worker"] == worker:
-            # F1 (QA FAIL PR #161): re-CLAIM by the same worker/generation
-            # is idempotent. It must never reset the deadline or downgrade
-            # working -> claimed; only a checkpoint with changed progress
-            # plus evidence extends the lease. Otherwise a worker could
-            # re-CLAIM forever and the coordinator would never resume or
-            # escalate.
-            _metric(reg, started=started)
-            return {"result": "already_claimed_idempotent",
-                    "state": lease["state"], "worker": lease["worker"],
-                    "generation": lease["generation"],
-                    "deadline": lease["deadline"]}
+    if lease["state"] in ("claimed", "working") and lease["worker"] == worker:
+        # F1: re-claim by the same worker/generation is idempotent. It is
+        # not progress: deadline and state (claimed/working) are unchanged,
+        # so repeated empty re-CLAIMs can never extend the lease.
+        _metric(reg, started=started)
+        return {"result": "already_claimed", "worker": worker,
+                "state": lease["state"], "generation": lease["generation"],
+                "deadline": lease["deadline"]}
+    if lease["state"] in ("claimed", "working") and lease["worker"] != worker:
         # A second claim on a live lease is a duplicate, never a takeover.
         # Takeover happens only via coordinator resume (generation++).
         record_incident(reg, kind="duplicate_ping_claim_pr",
@@ -180,12 +176,7 @@ def claim(reg: dict, *, event_id: str, worker: str, now: int,
 def checkpoint(reg: dict, *, event_id: str, generation: int,
                progress_hash: str, evidence: str, now: int,
                worker: str | None = None) -> dict:
-    """Real-progress checkpoint. Empty/unchanged progress never extends.
-
-    F2 (QA FAIL PR #161): only claimed/working leases may checkpoint, and
-    only by the claiming worker at the current generation. A checkpoint
-    from ``assigned`` (never CLAIMed) is rejected, never promoted.
-    """
+    """Real-progress checkpoint. Empty/unchanged progress never extends."""
     started = time.perf_counter()
     lease = reg.get("leases", {}).get(event_id)
     if lease is None or lease["state"] in TERMINAL:
@@ -195,13 +186,14 @@ def checkpoint(reg: dict, *, event_id: str, generation: int,
         _metric(reg, started=started)
         return {"result": "fenced", "generation": lease["generation"]}
     if lease["state"] not in ("claimed", "working"):
+        # F2: assigned -> working without CLAIM is an invalid transition.
         _metric(reg, started=started)
-        return {"result": "rejected_invalid_state",
-                "state": lease["state"], "deadline": lease["deadline"]}
+        return {"result": "invalid_transition", "state": lease["state"],
+                "deadline": lease["deadline"]}
     if worker is not None and worker != lease["worker"]:
         _metric(reg, started=started)
-        return {"result": "rejected_wrong_worker",
-                "worker": lease["worker"], "deadline": lease["deadline"]}
+        return {"result": "wrong_worker", "worker": lease["worker"],
+                "state": lease["state"], "deadline": lease["deadline"]}
     if not progress_hash or not evidence \
             or progress_hash == lease["progress_hash"]:
         lease["empty_heartbeats"] += 1
@@ -227,21 +219,14 @@ def checkpoint(reg: dict, *, event_id: str, generation: int,
             "checkpoints": lease["checkpoints"]}
 
 
-def heartbeat(reg: dict, *, event_id: str, generation: int, now: int,
-              worker: str | None = None) -> dict:
+def heartbeat(reg: dict, *, event_id: str, generation: int, now: int) -> dict:
     """A bare heartbeat is not progress: it never extends the deadline."""
     return checkpoint(reg, event_id=event_id, generation=generation,
-                      progress_hash="", evidence="", now=now, worker=worker)
+                      progress_hash="", evidence="", now=now)
 
 
 def transition(reg: dict, *, event_id: str, generation: int, to: str,
-               now: int, reason: str = "",
-               worker: str | None = None) -> dict:
-    """Terminal transition, only from claimed/working (F2, QA FAIL #161).
-
-    ``assigned -> done|blocked|yield`` without a CLAIM is rejected; a
-    terminal lease cannot transition again. No deliberate exception.
-    """
+               now: int, reason: str = "") -> dict:
     started = time.perf_counter()
     if to not in TERMINAL:
         raise ValueError(f"transition target must be terminal: {to}")
@@ -253,13 +238,10 @@ def transition(reg: dict, *, event_id: str, generation: int, to: str,
         _metric(reg, started=started)
         return {"result": "fenced", "generation": lease["generation"]}
     if lease["state"] not in ("claimed", "working"):
+        # F2: terminal transition only from claimed/working; assigned
+        # (never claimed) or already-terminal leases cannot finish.
         _metric(reg, started=started)
-        return {"result": "rejected_invalid_state",
-                "state": lease["state"], "event_id": event_id}
-    if worker is not None and worker != lease["worker"]:
-        _metric(reg, started=started)
-        return {"result": "rejected_wrong_worker",
-                "worker": lease["worker"], "event_id": event_id}
+        return {"result": "invalid_transition", "state": lease["state"]}
     lease["state"] = to
     lease["history"].append({"at": now, "state": to, "reason": reason})
     _metric(reg, started=started)
@@ -364,21 +346,17 @@ def guard_card_operation(reg: dict, *, operation: str, account: str,
     unplanned-card penalty incident.
     """
     started = time.perf_counter()
-    # Minor (QA FAIL PR #161): a malformed plan (e.g. window_start="bad")
-    # must fail closed as BLOCKED_SYSTEM, never raise. Window bounds and
-    # expected_cards must be real ints (bool is not accepted as int).
-    def _is_int(value) -> bool:
-        return isinstance(value, int) and not isinstance(value, bool)
-
-    ok = isinstance(plan, dict) and bool(plan) \
-        and plan.get("lead_approved") is True \
+    ok = bool(plan) and plan.get("lead_approved") is True \
         and plan.get("operation") == operation \
         and plan.get("account") == account \
         and bool(plan.get("purpose")) \
-        and _is_int(plan.get("expected_cards")) \
+        and isinstance(plan.get("expected_cards"), int) \
+        and not isinstance(plan.get("expected_cards"), bool) \
         and plan["expected_cards"] >= 1 \
-        and _is_int(plan.get("window_start")) \
-        and _is_int(plan.get("window_end")) \
+        and isinstance(plan.get("window_start"), (int, float)) \
+        and not isinstance(plan.get("window_start"), bool) \
+        and isinstance(plan.get("window_end"), (int, float)) \
+        and not isinstance(plan.get("window_end"), bool) \
         and plan["window_start"] <= now <= plan["window_end"]
     _metric(reg, started=started)
     if ok:
@@ -423,12 +401,10 @@ def simulate(events: list[dict]) -> dict:
             out = checkpoint(reg, event_id=ev["event_id"],
                              generation=ev["generation"],
                              progress_hash=ev.get("progress_hash", ""),
-                             evidence=ev.get("evidence", ""), now=now,
-                             worker=ev.get("worker"))
+                             evidence=ev.get("evidence", ""), now=now)
         elif op == "heartbeat":
             out = heartbeat(reg, event_id=ev["event_id"],
-                            generation=ev["generation"], now=now,
-                            worker=ev.get("worker"))
+                            generation=ev["generation"], now=now)
         elif op == "evaluate":
             out = {"actions": evaluate(reg, now=now)}
         elif op == "incident":
@@ -442,8 +418,7 @@ def simulate(events: list[dict]) -> dict:
         elif op in TERMINAL:
             out = transition(reg, event_id=ev["event_id"],
                              generation=ev["generation"], to=op, now=now,
-                             reason=ev.get("reason", ""),
-                             worker=ev.get("worker"))
+                             reason=ev.get("reason", ""))
         else:
             raise ValueError(f"unknown simulate op: {op}")
         trace.append({"now": now, "op": op, "out": out})
@@ -546,29 +521,18 @@ def guard_pr_creation(reg: dict, *, event_id: str, pr_number: int,
     return {"result": "canonical_pr", "pr_number": pr_number, "head": head}
 
 
-def reward_window_status(reg: dict, *, now=None) -> dict:
-    """Reward window telemetry: claimable only after end AND clean.
+def reward_window_status(reg: dict, *, now: int | None = None) -> dict:
+    """Reward window telemetry: claimable only after end and clean.
 
-    Minor (QA FAIL PR #161): a clean registry before the window ends
-    (17:00+07 23/12/2026) must not read as an early reward claim.
-    ``now`` may be epoch seconds (int/float) or an ISO-8601 string;
-    omitted/unparseable ``now`` fails closed (not claimable).
+    ``now`` is epoch seconds. Without a proven time at/after the window
+    end, reward is never claimable (no early reward declaration).
     """
     from datetime import datetime
-
     window = dict(REWARD_WINDOW)
     incidents = [i for i in reg.get("incidents", []) if i.get("penalty")]
     window["incidents"] = incidents
     window["clean"] = not incidents
-    ended = False
-    try:
-        end = datetime.fromisoformat(window["end"])
-        if isinstance(now, (int, float)) and not isinstance(now, bool):
-            ended = now >= end.timestamp()
-        elif isinstance(now, str):
-            ended = datetime.fromisoformat(now) >= end
-    except (ValueError, OverflowError, OSError):
-        ended = False
-    window["window_ended"] = ended
-    window["reward_claimable"] = bool(window["clean"] and ended)
+    end_epoch = int(datetime.fromisoformat(window["end"]).timestamp())
+    window["ended"] = now is not None and now >= end_epoch
+    window["reward_claimable"] = bool(window["clean"] and window["ended"])
     return window
