@@ -2,5 +2,4 @@ role: presentation
 event: claim
 issue: 141
 event_id: missing-plan-docs-presentation-20261222-0855
-comment: 7933878635
-at: 2026-12-22T09:05:45+07:00
+at: 2026-12-22T09:06:12+07:00
