@@ -45,6 +45,19 @@ that memory dependency:
    STATUS seq) proving the role terminal/idle, a genuinely different
    work-key, or a ping/retry under the *same* event_id is not blocked.
 
+5. Reconcile stale-STATUS guard (incident 22/12/2026 18:22:55+07,
+   Issue #141): a hook reconcile with a stale STATUS body (seq=270)
+   deleted all 3 expectations of an assignment written at seq=271 and
+   recreated an already-completed QA expectation, because reconcile
+   had no monotonic-seq guard. The registry now carries a durable
+   checkpoint (``reconcile_checkpoint.max_status_seq`` plus completed-
+   event tombstones): reconcile with seq older than the newest
+   assignment/expectation/checkpoint seq is a safe no-op (audit-logged,
+   registry untouched), a completed event is never recreated by
+   reconcile (only an explicit assign/expect re-arms the same
+   event_id), and a stale HTTP 200 body never overwrites a fresher
+   STATUS cache. Equal seq still reconciles (304 cache re-checks).
+
 Expectations live in the shared watchdog registry
 (../lead-watchdog/expectations.json); the hook watchdog alerts after two
 consecutive overdue polls (ACK 60s, first-progress/heartbeat 180-300s,
@@ -118,6 +131,64 @@ def save_registry(data: dict) -> None:
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+# Completed-event tombstones are bounded so the registry cannot grow
+# without limit; event_ids are unique per assignment, so retaining the
+# most recent few hundred completions covers every realistic stale body.
+MAX_COMPLETED_TOMBSTONES = 200
+
+
+def _checkpoint(data: dict) -> dict:
+    """Sanitized reconcile checkpoint from a (possibly legacy) registry.
+
+    Backward compatible: a registry written before the checkpoint
+    existed, or with a corrupt checkpoint shape, derives the max seq
+    from its expectations' assign/status-seen seqs. The guard check
+    itself is O(1) (one int compare + dict lookups); the derivation
+    scan runs only until the checkpoint is first persisted.
+    """
+    raw = data.get("reconcile_checkpoint")
+    max_seq = None
+    completed: dict = {}
+    if isinstance(raw, dict):
+        if isinstance(raw.get("completed_events"), dict):
+            completed = {str(k): v for k, v in
+                         raw["completed_events"].items()
+                         if isinstance(v, int) or v is None}
+        if isinstance(raw.get("max_status_seq"), int):
+            # Hot path (REC-4): a valid checkpoint is authoritative --
+            # O(1), no expectation scan. Even if a legacy writer left
+            # a newer assign expectation beside an older checkpoint,
+            # retention (_assign_proven_finished requires body seq >
+            # assign seq) and tombstones still block deletion/recreate.
+            return {"max_status_seq": raw["max_status_seq"],
+                    "completed_events": completed}
+    for exp in data.get("expectations", []):
+        for field in ("assign_status_seq", "status_seen_seq"):
+            value = exp.get(field)
+            if isinstance(value, int) and (max_seq is None or value > max_seq):
+                max_seq = value
+    return {"max_status_seq": max_seq, "completed_events": completed}
+
+
+def _store_checkpoint(data: dict, checkpoint: dict) -> None:
+    completed = checkpoint["completed_events"]
+    if len(completed) > MAX_COMPLETED_TOMBSTONES:
+        # Dicts keep insertion order; drop the oldest tombstones.
+        for event_id in list(completed)[:-MAX_COMPLETED_TOMBSTONES]:
+            del completed[event_id]
+    data["reconcile_checkpoint"] = checkpoint
+
+
+def _tombstone(data: dict, event_id: str, seq) -> None:
+    checkpoint = _checkpoint(data)
+    checkpoint["completed_events"].pop(event_id, None)
+    checkpoint["completed_events"][event_id] = seq
+    if isinstance(seq, int) and (checkpoint["max_status_seq"] is None
+                                 or seq > checkpoint["max_status_seq"]):
+        checkpoint["max_status_seq"] = seq
+    _store_checkpoint(data, checkpoint)
 
 
 def audit(event: str, **fields) -> None:
@@ -300,6 +371,15 @@ def reconcile(body: str, *, now: int | None = None,
     never cleared because their event is absent from STATUS; see
     _assign_proven_finished. Only source="reconcile-status" auto-clears
     when inactive. `cleared` lists each event once.
+
+    Stale-STATUS guard (REC-1, incident 18:22:55 seq=270 vs assignment
+    seq=271): a body whose seq is older than the newest seq already
+    known (checkpoint / assignment / expectation) is a safe no-op --
+    it deletes nothing and recreates nothing, however active its role
+    lines look. A body without a seq proves nothing either. Equal seq
+    is the same STATUS re-checked (304 cache) and reconciles normally.
+    Completed events are tombstoned in the checkpoint and are never
+    recreated here; only an explicit assign/expect re-arms an event_id.
     """
     now = int(now or now_epoch())
     st = parse_status(body)
@@ -311,9 +391,24 @@ def reconcile(body: str, *, now: int | None = None,
         if not lock.acquired:
             return {"skipped": "assign_in_flight", "created": [], "cleared": []}
         data = load_registry()
+        checkpoint = _checkpoint(data)
+        known_max = checkpoint["max_status_seq"]
+        if st["seq"] is None or (known_max is not None
+                                 and st["seq"] < known_max):
+            # Fail toward alerting: keep every expectation, create
+            # none, leave the registry byte-for-byte untouched.
+            audit("reconcile_stale_status_skipped", seq=st["seq"],
+                  known_max_status_seq=known_max,
+                  active_events=sorted(active_events))
+            return {"skipped": "stale_status_seq", "created": [],
+                    "cleared": [], "seq": st["seq"],
+                    "known_max_status_seq": known_max,
+                    "active_events": sorted(active_events)}
         created, cleared = [], []
         known = {(e.get("event_id"), e.get("kind")) for e in data["expectations"]}
         for event_id, (role, info) in active_events.items():
+            if event_id in checkpoint["completed_events"]:
+                continue  # tombstoned: never recreate a completed event
             if not any(ev == event_id for ev, _ in known):
                 last_trace = now
                 if info["last_trace"]:
@@ -365,11 +460,24 @@ def reconcile(body: str, *, now: int | None = None,
             # Unknown sources: retain (fail toward alerting).
         for event_id in cleared:
             clear_expectations(data, event_id)
+            _tombstone(data, event_id, st["seq"])
+        # Persist the monotonic checkpoint (durable across restart,
+        # REC-4) even when nothing was created/cleared, so a later
+        # stale body is recognized from the checkpoint alone.
+        checkpoint = _checkpoint(data)
+        if checkpoint["max_status_seq"] is None \
+                or st["seq"] > checkpoint["max_status_seq"]:
+            checkpoint["max_status_seq"] = st["seq"]
+            changed = True
+        if data.get("reconcile_checkpoint") != checkpoint:
+            _store_checkpoint(data, checkpoint)
+            changed = True
         if created or cleared or changed:
             save_registry(data)
         if created or cleared:
             audit("reconcile", created=created, cleared=cleared, seq=st["seq"])
         return {"created": created, "cleared": cleared, "seq": st["seq"],
+                "known_max_status_seq": checkpoint["max_status_seq"],
                 "active_events": sorted(active_events)}
 
 
@@ -437,6 +545,20 @@ def fetch_status_and_reconcile(url: str, cache_file, etag_file, *,
             return {"source": "lead_automation_reconcile",
                     "skipped": "invalid_200_body", "http_code": 200,
                     "reason": "body_not_valid_status"}
+        try:
+            cached_seq = parse_status(
+                cache_file.read_text(encoding="utf-8"))["seq"]
+        except Exception:
+            cached_seq = None
+        body_seq = parse_status(body)["seq"]
+        if cached_seq is not None and body_seq is not None \
+                and body_seq < cached_seq:
+            # A stale 200 body must not regress the cache (or ETag)
+            # to an older STATUS; reconcile's seq guard is the second
+            # layer, this keeps the cache itself monotonic (REC-1).
+            return {"source": "lead_automation_reconcile",
+                    "skipped": "stale_status_seq", "http_code": 200,
+                    "seq": body_seq, "known_max_status_seq": cached_seq}
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
         tmp.write_text(body, encoding="utf-8")
@@ -668,7 +790,11 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 "STATUS body is not a valid STATUS (seq + role line); "
                 "refusing to assign blind")
         st = parse_status(body)
-        seq = (st["seq"] or coord.current_seq(body)) + 1
+        # Monotonic seq: a stale STATUS body must not make the assign
+        # write a seq at or below one already checkpointed/assigned.
+        known_max = _checkpoint(load_registry())["max_status_seq"]
+        seq = max(st["seq"] or coord.current_seq(body),
+                  known_max or 0) + 1
         key = ROLE_KEY[role]
         prev_token = st["tokens"].get(key, 0)
         token = prev_token + 1 if prev_token else issue * 100 + seq
@@ -714,6 +840,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             stale_ids = {id(e) for e in stale}
             data["expectations"] = [
                 e for e in data["expectations"] if id(e) not in stale_ids]
+            for stale_event in stale_events:
+                _tombstone(data, stale_event, st["seq"])
             audit("assign_cleared_stale_work_key", event_id=event_id,
                   role=role, issue=issue, work_key=eff_work_key,
                   cleared_event_ids=stale_events)
@@ -735,6 +863,15 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 last_trace_epoch=now, source="assign", next_step=exp_next,
                 assign_phase="expectations_written", assign_status_seq=seq,
                 work_key=eff_work_key, head=head)
+        # Checkpoint the seq being written and re-arm this event_id
+        # (an explicit assign/ping is the only way a tombstoned event
+        # becomes active again), before any GitHub write.
+        checkpoint = _checkpoint(data)
+        checkpoint["completed_events"].pop(event_id, None)
+        if checkpoint["max_status_seq"] is None \
+                or seq > checkpoint["max_status_seq"]:
+            checkpoint["max_status_seq"] = seq
+        _store_checkpoint(data, checkpoint)
         save_registry(data)
         timings["expectations_ms"] = int(
             (time.perf_counter() - t_start) * 1000)
@@ -800,6 +937,25 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 "signal_sha": sha, "event_id": event_id,
                 "work_key": eff_work_key,
                 "phase": phase, "timings_ms": timings}
+
+
+def complete_event(event_id: str, kind: str | None = None) -> int:
+    """Clear expectations after a verified DONE/verdict; tombstone it.
+
+    A full complete (kind=None) tombstones the event in the checkpoint
+    so a later stale STATUS showing it active cannot recreate its
+    expectation via reconcile. A per-kind complete does not tombstone:
+    the event's other kinds are still being watched.
+    """
+    with Locked():
+        data = load_registry()
+        n = clear_expectations(data, event_id, kind)
+        if kind is None:
+            _tombstone(data, event_id,
+                       _checkpoint(data)["max_status_seq"])
+        save_registry(data)
+        audit("complete", event_id=event_id, kind=kind, cleared=n)
+    return n
 
 
 def main() -> int:
@@ -876,11 +1032,7 @@ def main() -> int:
             args.url, args.cache_file, args.etag_file), ensure_ascii=False))
         return 0
     if args.cmd == "complete":
-        with Locked():
-            data = load_registry()
-            n = clear_expectations(data, args.event_id, args.kind)
-            save_registry(data)
-            audit("complete", event_id=args.event_id, kind=args.kind, cleared=n)
+        n = complete_event(args.event_id, args.kind)
         print(json.dumps({"event_id": args.event_id, "cleared": n}))
         return 0
     if args.cmd == "expect":
@@ -890,6 +1042,9 @@ def main() -> int:
                                      issue=args.issue, kind=args.kind,
                                      threshold_s=args.threshold_s,
                                      next_step=args.next, source="manual-expect")
+            checkpoint = _checkpoint(data)
+            checkpoint["completed_events"].pop(args.event_id, None)
+            _store_checkpoint(data, checkpoint)
             save_registry(data)
             audit("expect", event_id=args.event_id, kind=args.kind)
         print(json.dumps(exp, ensure_ascii=False))

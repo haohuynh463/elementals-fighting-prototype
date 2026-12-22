@@ -845,6 +845,176 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertEqual(coord.calls, [])
         self.assertEqual(la.load_registry()["expectations"], [])
 
+
+    # -- REC-1..REC-4: reconcile stale-STATUS guard (18:22:55) -------
+    def _seed_incident_182255(self, *, with_checkpoint=True):
+        """Assignment seq=271 armed (ack/heartbeat/done); QA completed."""
+        data = la.load_registry()
+        for kind in ("ack", "heartbeat", "done"):
+            la.upsert_expectation(
+                data, event_id="presentation-fix-pr157-af3-20261222-1823",
+                role="presentation", issue=141, kind=kind, threshold_s=600,
+                source="assign", assign_phase="signal_emitted",
+                assign_status_seq=271)
+        if with_checkpoint:
+            data["reconcile_checkpoint"] = {
+                "max_status_seq": 271,
+                "completed_events": {"qa-verdict-pr157-20261222-1815": 271}}
+        la.save_registry(data)
+        return la.EXPECTATIONS.read_bytes()
+
+    @staticmethod
+    def _incident_stale_body(seq=270):
+        # The 18:22:55 stale body: presentation assignment absent/idle,
+        # already-completed QA event still shown active.
+        return (
+            f"updated: 2026-12-22T18:22:55+07:00\nmain: 9bd6b1d\n"
+            f"open_PRS: 1\nagent-status: seq={seq} g=0 p=0 t=0 q=157 "
+            f"c=0 l=0\n\n"
+            "Dev-Presentation: state:idle; assigned:none; exception:none; "
+            "next:wait\n"
+            "QA: state:assigned; assigned:#141; "
+            "event_id:qa-verdict-pr157-20261222-1815; next:verdict\n"
+            "Lead: state:production; last:x; next:wait\n")
+
+    def test_rec1_rec2_stale_seq270_reconcile_noop_incident_replay(self):
+        for with_checkpoint in (True, False):  # checkpoint + legacy derive
+            with self.subTest(with_checkpoint=with_checkpoint):
+                before = self._seed_incident_182255(
+                    with_checkpoint=with_checkpoint)
+                result = la.reconcile(self._incident_stale_body(270),
+                                      now=T0)
+                self.assertEqual(result["skipped"], "stale_status_seq")
+                self.assertEqual(result["created"], [])
+                self.assertEqual(result["cleared"], [])
+                self.assertEqual(result["known_max_status_seq"], 271)
+                # Registry byte-for-byte untouched; all 3 expectations
+                # of the seq=271 assignment intact, QA not recreated.
+                self.assertEqual(la.EXPECTATIONS.read_bytes(), before)
+                exps = la.load_registry()["expectations"]
+                self.assertEqual(
+                    {e["kind"] for e in exps
+                     if e["event_id"].startswith("presentation-fix")},
+                    {"ack", "heartbeat", "done"})
+                self.assertEqual(
+                    [e for e in exps if e["event_id"].startswith("qa-")],
+                    [])
+                self.assertIn("reconcile_stale_status_skipped",
+                              [r["event"] for r in self.audit_records()])
+
+    def test_rec1_completed_event_never_recreated_by_reconcile(self):
+        self._seed_incident_182255()
+        # Even a fresher body showing the completed QA event active
+        # must not recreate it; only explicit assign/expect re-arms.
+        result = la.reconcile(self._incident_stale_body(272), now=T0)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(
+            [e for e in la.load_registry()["expectations"]
+             if e["event_id"].startswith("qa-")], [])
+
+    def test_rec1_stale_200_fetch_keeps_cache_etag_expectations(self):
+        self._seed_incident_182255()
+        cache_file, etag_file = self._fetch_fixture(
+            cache=self._incident_stale_body(271), etag='"e271"')
+        raw = json.dumps({"body": self._incident_stale_body(270)}).encode()
+        payload = la.fetch_status_and_reconcile(
+            "https://example.invalid/issues/15", cache_file, etag_file,
+            fetcher=lambda url, etag: (200, {"ETag": '"e270"'}, raw))
+        self.assertEqual(payload["skipped"], "stale_status_seq")
+        self.assertEqual(cache_file.read_text(),
+                         self._incident_stale_body(271))
+        self.assertEqual(etag_file.read_text(), '"e271"')
+        self.assertEqual(len(la.load_registry()["expectations"]), 3)
+
+    def test_rec3_fresh_seq_creates_clears_then_tombstones(self):
+        active = status_body(
+            272, "Dev-Platform: state:assigned; assigned:#141; "
+                 "event_id:evt-rec3; last_trace:2026-12-22T16:00:00+07:00; "
+                 "next:claim")
+        result = la.reconcile(active, now=T0)
+        self.assertEqual(result["created"], ["evt-rec3"])
+        idle = status_body(
+            273, "Dev-Platform: state:idle; assigned:none; "
+                 "exception:none; next:wait")
+        result = la.reconcile(idle, now=T0 + 60)
+        self.assertEqual(result["cleared"], ["evt-rec3"])
+        self.assertEqual(la.load_registry()["expectations"], [])
+        checkpoint = la.load_registry()["reconcile_checkpoint"]
+        self.assertEqual(checkpoint["max_status_seq"], 273)
+        self.assertIn("evt-rec3", checkpoint["completed_events"])
+        # Stale replay of the active body: no-op, nothing recreated.
+        result = la.reconcile(active, now=T0 + 120)
+        self.assertEqual(result["skipped"], "stale_status_seq")
+        self.assertEqual(la.load_registry()["expectations"], [])
+        # Explicit assign under the same event_id re-arms it.
+        coord = FakeCoord(body=status_body(
+            274, "Dev-Platform: state:assigned; assigned:#141; "
+                 "event_id:evt-rec3; next:claim"))
+        self.do_assign(coord, event_id="evt-rec3")
+        self.assert_armed("evt-rec3")
+        self.assertNotIn(
+            "evt-rec3",
+            la.load_registry()["reconcile_checkpoint"]["completed_events"])
+
+    def test_rec4_checkpoint_persists_restart_legacy_and_corrupt(self):
+        # Legacy registry: no checkpoint key at all.
+        data = {"version": 1, "expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-legacy", role="platform", issue=141,
+            kind="ack", threshold_s=60, source="assign",
+            assign_phase="signal_emitted", assign_status_seq=249)
+        la.save_registry(data)
+        idle250 = status_body(
+            250, "Dev-Platform: state:idle; assigned:none; "
+                 "exception:none; next:wait")
+        la.reconcile(idle250, now=T0)
+        # Checkpoint persisted in the registry file (survives restart:
+        # a fresh load_registry() is all a restarted hook would see).
+        on_disk = json.loads(la.EXPECTATIONS.read_text())
+        self.assertEqual(
+            on_disk["reconcile_checkpoint"]["max_status_seq"], 250)
+        stale = status_body(
+            249, "Dev-Platform: state:assigned; assigned:#141; "
+                 "event_id:evt-other; next:claim")
+        result = la.reconcile(stale, now=T0 + 60)
+        self.assertEqual(result["skipped"], "stale_status_seq")
+        self.assertEqual(result["created"], [])
+        # Corrupt checkpoint shape: derive from expectations, still guard.
+        data = la.load_registry()
+        la.upsert_expectation(
+            data, event_id="evt-legacy2", role="platform", issue=141,
+            kind="ack", threshold_s=60, source="assign",
+            assign_phase="signal_emitted", assign_status_seq=250)
+        data["reconcile_checkpoint"] = "garbage"
+        la.save_registry(data)
+        before = la.EXPECTATIONS.read_bytes()
+        result = la.reconcile(stale, now=T0 + 120)
+        self.assertEqual(result["skipped"], "stale_status_seq")
+        self.assertEqual(la.EXPECTATIONS.read_bytes(), before)
+
+    def test_rec4_complete_tombstones_only_full_complete(self):
+        data = la.load_registry()
+        for kind in ("ack", "done"):
+            la.upsert_expectation(data, event_id="evt-done", role="qa",
+                                  issue=141, kind=kind, threshold_s=60,
+                                  source="assign",
+                                  assign_status_seq=260)
+        la.save_registry(data)
+        self.assertEqual(la.complete_event("evt-done", "ack"), 1)
+        self.assertNotIn(
+            "evt-done",
+            la._checkpoint(la.load_registry())["completed_events"])
+        self.assertEqual(la.complete_event("evt-done"), 1)
+        active = (
+            "updated: 2026-12-22T16:00:00+07:00\nmain: e12884e\n"
+            "open_PRS: 0\nagent-status: seq=261 g=0 p=0 t=0 q=141 c=0 "
+            "l=0\n\nQA: state:assigned; assigned:#141; "
+            "event_id:evt-done; next:verdict\n"
+            "Lead: state:production; last:x; next:wait\n")
+        result = la.reconcile(active, now=T0)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(la.load_registry()["expectations"], [])
+
     # -- overhead + docs (F5 / Hao speed criterion) -------------------
     def test_assign_reports_measured_overhead_timings(self):
         result = self.do_assign(FakeCoord(body=OLD_STATUS))
@@ -862,7 +1032,8 @@ class LeadAutomationTest(unittest.TestCase):
                   / "README.md").read_text()
         for phrase in ("never auto-clear", "manual-expect",
                        "fetch-status-reconcile", "stale cache",
-                       "304", "timings_ms"):
+                       "304", "timings_ms", "stale-STATUS guard",
+                       "reconcile_checkpoint", "tombstone", "REC-1"):
             self.assertIn(phrase, readme)
 
 

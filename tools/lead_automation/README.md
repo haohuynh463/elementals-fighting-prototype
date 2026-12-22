@@ -110,6 +110,50 @@ failed assign:
 - Only `source="reconcile-status"` expectations auto-clear when their
   event is no longer active; `cleared` lists each event once.
 
+## Reconcile stale-STATUS guard (REC-1..REC-4)
+
+Incident 22/12/2026 18:22:55+07 (Issue #141): a hook reconcile with a
+stale STATUS body (`seq=270`) deleted all 3 expectations
+(ack/heartbeat/done) of the assignment written at `seq=271`
+(`presentation-fix-pr157-af3-20261222-1823`) and recreated an
+already-completed QA expectation. Retention alone did not stop it:
+reconcile had no monotonic-seq guard.
+
+- The registry carries a durable checkpoint,
+  `reconcile_checkpoint: {max_status_seq, completed_events}`, written
+  by `assign` (seq being written), by every non-stale `reconcile`,
+  and by `complete` (tombstone). It survives restart because it lives
+  in the same registry file the hook already reads; a legacy registry
+  without it (or with a corrupt checkpoint shape) derives the max seq
+  from its expectations' `assign_status_seq`/`status_seen_seq` until
+  the checkpoint is first persisted (REC-4, backward compatible).
+- REC-1: `reconcile` with a body whose `seq` is older than the newest
+  known seq (checkpoint/assignment/expectation) is a safe no-op:
+  `skipped: stale_status_seq`, audit `reconcile_stale_status_skipped`,
+  registry byte-for-byte untouched — it deletes no newer expectation
+  and creates none. A body without a seq proves nothing and is
+  skipped the same way. Equal seq is the same STATUS re-checked
+  (304 cache) and reconciles normally. A stale HTTP 200 body also
+  never overwrites a fresher STATUS cache/ETag in
+  `fetch-status-reconcile`, and `assign` never writes a seq at or
+  below the checkpoint (monotonic seq even from a stale body).
+- Completed events are tombstoned in `completed_events` (bounded to
+  the most recent 200) when reconcile clears them, when `complete`
+  clears all kinds, or when a fresh-terminal assign drops stale
+  same-work-key expectations. Reconcile never recreates a tombstoned
+  event, however active a stale (or even fresher) body shows it;
+  `event_id`s are unique per assignment, so only an explicit
+  `assign`/`expect` under the same `event_id` re-arms it.
+- REC-3: a genuinely fresher STATUS still reconciles exactly as
+  before — creates the heartbeat expectation for an active assignment
+  that lacks one, clears reconcile-status and proven-finished assign
+  expectations of terminal/idle events (PR #153/#156 behavior
+  unchanged).
+- Overhead (REC-4): the guard is O(1)/pointer-only — one integer
+  compare against the checkpoint plus dict lookups for tombstones; no
+  extra scan on the hot path once the checkpoint exists (fixture
+  `_checkpoint` median 0.0064 ms/call, p95 0.0067 ms, n=2000).
+
 ## Hook fetch rule (no stale cache reconcile)
 
 `fetch-status-reconcile` reconciles only on a fresh STATUS body:
@@ -153,8 +197,15 @@ assignment with no second comment/STATUS/signal, plus the QA FAIL
 round 1 PR #156 cases: garbage/truncated STATUS (empty or corrupt
 registry) fails loud with zero writes and the registry untouched,
 injection/short/non-hex heads are rejected before any write, and a
-missing role line in `status_lines` is rejected. Test names carry
-their matrix ID.
+missing role line in `status_lines` is rejected, and the
+reconcile stale-STATUS guard matrix REC-1..REC-4: a fixture replaying
+the 18:22:55 incident (stale `seq=270` vs assignment `seq=271`, with
+checkpoint and legacy-derived variants) proves all 3 expectations
+survive and the completed QA event is not recreated, stale HTTP 200
+keeps cache/ETag/expectations, a fresher STATUS still creates/clears
+and then tombstones, and the checkpoint persists across restart with
+legacy/corrupt registries still guarded. Test names carry their
+matrix ID.
 
 Not yet claimed: production gate. Requires pilot >= 20 assignments
 measuring ACK/heartbeat/DONE latency, duplicates, false alerts, and
