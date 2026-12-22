@@ -140,6 +140,12 @@ def compute_duplicates(evidence: list[dict]) -> dict:
         sources.append(f"duplicate_note:{note['id']}")
     pr_numbers: list[int] = []
     for e in evidence:
+        # Only PR/DONE reports register a PR for this event. An
+        # ASSIGN mentioning a previous PR (e.g. merged PR #161 in
+        # the wiring ASSIGN) must not make the real PR #162 look
+        # like a duplicate.
+        if e["kind"] not in ("pr", "done"):
+            continue
         for n in e["pr_numbers"]:
             if n not in pr_numbers:
                 pr_numbers.append(n)

@@ -181,6 +181,23 @@ class TestP3DuplicatePr(unittest.TestCase):
         out = rv.process_verdict(evidence, code_verdict="PASS")
         self.assertEqual(out["process_verdict"], "FAIL")
 
+    def test_assign_mentioning_old_pr_not_duplicate(self):
+        # Regression: wiring ASSIGN cites merged PR #161; the real
+        # PR #162 for this event is canonical, not a duplicate.
+        evidence = ev([
+            {"id": 1, "created_at_epoch": 0,
+             "body": "[Lead] ASSIGN event_id: `e1` merge PR #161"},
+            {"id": 2, "created_at_epoch": 30,
+             "body": "[Dev-Platform] CLAIM nhận Issue #141 "
+                     "event_id: `e1`"},
+            {"id": 3, "created_at_epoch": 100,
+             "body": "[Dev-Platform] PR — event_id: `e1` "
+                     "https://github.com/x/y/pull/162"},
+        ])
+        computed = rv.compute_duplicates(evidence)
+        self.assertEqual(computed["pr_numbers"], [162])
+        self.assertEqual(computed["duplicate_attempts"], 0)
+
     def test_dry_run_replay_rejects_and_keeps_fail(self):
         out = rv.dry_run_replay()
         self.assertFalse(
