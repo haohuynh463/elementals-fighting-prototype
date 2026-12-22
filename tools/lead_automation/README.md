@@ -212,3 +212,43 @@ measuring ACK/heartbeat/DONE latency, duplicates, false alerts, and
 Hào-detected stalls (target 0). This code is not production/pilot
 evidence until QA verdict exact-head, merge, deployed-copy sync with
 checksum, and that pilot.
+
+## Execution lease / resume (Issue #141, 22/12/2026 23:10+07)
+
+Incident: slice A/B and 22:24–22:45 — CLAIM/heartbeat, then the run
+ended, Lead pings (duplicated at 22:35) did not resume the event, and
+pickup waited for cron. `execution_lease.py` is the deterministic
+policy core (no GitHub/Cloudflare I/O, fault-injectable in CI):
+
+- State machine `assigned -> claimed -> working(checkpoint) ->
+  done/blocked/yield`; every non-terminal state has a deadline and one
+  deterministic overdue action (`STATE_POLICY`).
+- Overdue heartbeat: coordinator resumes the same event at most 2
+  times, fencing the old generation each time; then escalates to Lead
+  exactly once (no ping spam). Pings dedupe by
+  `(event_id, kind, deadline)`.
+- Atomic claim/checkpoint: one claim winner; a checkpoint extends the
+  lease only with new progress evidence — an empty/unchanged heartbeat
+  never extends, so heartbeat-without-progress cannot renew forever.
+  Fenced-generation writes are rejected.
+- Penalty gate (Hào 23:10 22/12/2026): severe categories
+  (`hao_detected_before_system`, `claim_heartbeat_then_silent`,
+  `duplicate_ping_claim_pr`,
+  `stale_status_reconcile_deleted_expectation`,
+  `routine_operation_card`, `breaker_suppress_without_warning`) are
+  weighted in `PENALTY_WEIGHTS`; one occurrence = pilot FAIL, freeze
+  rollout/game/AI-free, required root-cause + fault-injection replay +
+  rollback of the faulty policy. Enforced in code/tests, not docs only.
+- Simulator replays slice A, slice B, 22:24–22:45 duplicate ping,
+  stale STATUS, duplicate wake, card-blocked, and breaker cap:
+  `python3 -m tools.lead_automation.execution_lease simulate`
+  (dry-run, no writes). `checksum` prints sha256 + policy version for
+  deployed-copy sync verification; `overhead` measures median/p95
+  latency + wake-request/token proxy (fixture median ~0.0036 ms/call,
+  p95 ~0.0059 ms, n=2000; 1 wake request per resume attempt).
+
+Verification: `python3 -m unittest tools.lead_automation.test_execution_lease`
+(LEASE-1..7) runs exact-head in the Agent Helper workflow. Not yet
+claimed: production/pilot evidence — that requires QA verdict
+exact-head, Lead merge, deployed-copy sync with checksum, and the
+pilot gate above.
