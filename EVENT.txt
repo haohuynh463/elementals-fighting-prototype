@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-sync-agent-bell-v110-20261223-0541
-at=2026-12-23T05:54:01+07:00
+event_id=platform-agent-bell-role-param-20261223-0612
+at=2026-12-23T06:29:32+07:00
