@@ -5,6 +5,8 @@ on:
     paths:
       - "tools/agent_helper/**"
       - "tools/agent_watchdog/**"
+      - "tools/self_checking/**"
+      - "tests/self_checking/**"
       - "docs/agents/prompt-registry.json"
       - "docs/agents/prompts/**"
       - "docs/agents/contract.json"
@@ -14,6 +16,8 @@ on:
     paths:
       - "tools/agent_helper/**"
       - "tools/agent_watchdog/**"
+      - "tools/self_checking/**"
+      - "tests/self_checking/**"
       - "docs/agents/prompt-registry.json"
       - "docs/agents/prompts/**"
       - "docs/agents/contract.json"
@@ -37,6 +41,11 @@ jobs:
       - name: Unit tests
         shell: bash
         run: set -o pipefail; python3 -m unittest tools.agent_helper.test_agent_helper tools.agent_watchdog.test_watchdog -v 2>&1 | tee test-output.txt
+      # WD-5: discover self-checking suite exact-head; pipefail so a
+      # failing test cannot be masked by tee (incident #138).
+      - name: Self-checking tests (discover)
+        shell: bash
+        run: set -o pipefail; python3 -m unittest discover -s tests/self_checking -p 'test_*.py' -v 2>&1 | tee -a test-output.txt
       - name: Verify contract + prompt registry + helper checksum
         run: python3 tools/agent_helper/agent_helper.py verify
       - name: Validate prompt metadata + work-order schema checker
