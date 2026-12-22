@@ -1018,7 +1018,7 @@ ngay.
 | 7 | Đo pickup/Lead response/duplicate/wake thừa/QA FAIL/thẻ xác nhận/schema-prompt metadata/Gemini Reviewer/tải Dev-Platform | Lead/QA tổng hợp số đo | Trong pilot bước 6; pointer PPLAN-1/PPLAN-4/PPLAN-5 |
 | 8 | Đóng phép đo scheduler 28/12 hoặc dừng sớm | Lead/Dev-Platform | 11:44:58 ngày 28/12/2026 hoặc đủ 5 khoảng trống hook >180 giây; pointer PPLAN-6 |
 | **Giai đoạn 3 — MuseKnock toàn đội** | | | |
-| 9 | A6/cutover Dev-Platform, một phiên xác nhận gom | Dev-Platform + Hào xác nhận gom một đợt | Sau số đo giai đoạn 2 đủ tin cậy; giữ rollback tới A6 PASS; PoC 2 Muse Network một worker Dev-Platform so trực tiếp MuseKnock cùng vai `t` chỉ trial sau khi Hào kết nối/xác nhận một đợt (hiện chưa có connection, chưa trial; chi tiết `POC2-N1`..`POC2-N6` dưới đây), kết quả PoC là đầu vào gate trước rollout bước 10, không tự cutover |
+| 9 | A6/cutover Dev-Platform, một phiên xác nhận gom | Dev-Platform + Hào xác nhận gom một đợt | Sau số đo giai đoạn 2 đủ tin cậy; giữ rollback tới A6 PASS; PoC 2 Muse Network một worker Dev-Platform so trực tiếp MuseKnock cùng vai `t` chỉ trial sau QA pre-review + Lead freeze (connection prerequisite Lead ↔ Dev-Platform đã thông 10:07+07 ngày 22/12/2026 theo evidence 7935309430, chưa trial/chưa PASS; chi tiết `POC2-N1`..`POC2-N6` dưới đây), kết quả PoC là đầu vào gate trước rollout bước 10, không tự cutover |
 | 10 | Rollout MuseKnock Dev-Gameplay/Dev-Presentation/Character/Content/QA | Dev-Platform hỗ trợ, từng tài khoản xác nhận gom | Sau bước 9; giữ hook/cron fallback; không nhân daemon |
 | 11 | QA #130 đo ít nhất 20 assignment khi đủ 6/6 ready | QA | Chỉ khi đủ 6/6 tài khoản ready; trước đó QA #130 gated |
 | **Giai đoạn 4 — bền vững + cổng hoãn + cleanup** | | | |
@@ -1126,11 +1126,13 @@ secret/private context.
   ≤60 giây, max trial ≤180 giây, duplicate CLAIM=0. Loại/hoãn nếu
   identity mơ hồ, thẻ lặp, median >180 giây hoặc sharing review
   chặn pointer hợp lệ.
-- **Trạng thái/điểm chặn:** kiểm tra Lead 09:40 ngày 22/12/2026 chưa
-  có Muse Network connection nào trong tài khoản Lead; PoC chưa
-  chạy. Cần một đợt Hào kết nối/xác nhận Dev-Platform trước trial;
-  không giả vờ đã trial khi chưa có connection, không tự tạo
-  connection/đổi quyền.
+- **Trạng thái/điểm chặn:** connection prerequisite Lead ↔
+  Dev-Platform đã thông, trao đổi hai chiều 10:07+07 ngày
+  22/12/2026 (evidence Dev-Platform 7935309430), supersede trạng
+  thái kiểm tra 09:40 cùng ngày. Đây mới là prerequisite, chưa
+  phải trial/PASS; PoC chưa chạy, trial chỉ sau QA pre-review +
+  Lead freeze và giao riêng, giữ nguyên gate `POC2-N1`..`POC2-N6`;
+  không giả vờ đã trial, không tự đổi quyền/cutover.
 
 **PoC 3 — Durable Object coordinator + MuseKnock, shadow** (gắn
 PLAN17 bước 1 pre-review và bước 2 atomic claim; Dev-Platform
@@ -1173,7 +1175,7 @@ vị trí diff → owner/cổng/trạng thái):
 
 | Acceptance ID | Vị trí trong diff | Owner/cổng-phụ thuộc/trạng thái |
 | --- | --- | --- |
-| `POC2-N1`..`POC2-N6` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 2; PLAN17 hàng 1 (pre-review) và hàng 9 (trial/gate) | Dev-Platform trial một worker sau QA pre-review + Lead freeze + Hào kết nối một đợt; hiện blocked chưa có connection, chưa trial |
+| `POC2-N1`..`POC2-N6` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 2; PLAN17 hàng 1 (pre-review) và hàng 9 (trial/gate) | Dev-Platform trial một worker sau QA pre-review + Lead freeze; connection prerequisite đã thông 10:07+07 ngày 22/12/2026 (evidence 7935309430), chưa trial/chưa PASS |
 | Gate ứng viên/loại-hoãn PoC 2 | `docs/ROADMAP.md` mục POC2/POC3, bullet Gate ứng viên PoC 2 | Lead/QA đánh giá bằng số đo POC2-N3/N4; không tự cutover/rollout bước 10 |
 | `POC3-D1`..`POC3-D7` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 3; PLAN17 hàng 1 (pre-review) và hàng 2 (atomic claim) | Dev-Platform owner shadow sau `MATRIX_READY` + QA pre-review + Lead freeze; không code trước freeze |
 | Gate PoC 3 + thước đo chung | `docs/ROADMAP.md` mục POC2/POC3, bullet Gate PoC 3 và Thước đo chung | QA verdict exact-head độc lập; cutover cần quyết định riêng, hook/cron fallback giữ nguyên |

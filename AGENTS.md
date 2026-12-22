@@ -215,9 +215,10 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   FAIL; chỉ tuyên bố đã note/lưu bền sau QA PASS exact-head + Lead
   merge `main` + SHA merge. PoC 2 Muse Network một worker
   Dev-Platform và PoC 3 Durable Object coordinator shadow là PoC có
-  kiểm soát sau QA pre-review + Lead freeze matrix (PoC 2 còn cần
-  Hào kết nối/xác nhận một đợt, hiện chưa có connection nên chưa
-  trial): payload chỉ pointer tối thiểu, không secret/private
+  kiểm soát sau QA pre-review + Lead freeze matrix (PoC 2
+  connection prerequisite Lead ↔ Dev-Platform đã thông 10:07+07
+  ngày 22/12/2026 theo evidence 7935309430, chưa trial/chưa PASS):
+  payload chỉ pointer tối thiểu, không secret/private
   context, không cutover production/đổi secret-quyền/chi tiền/
   rollout/game mới, GitHub STATUS/Issue là nguồn sự thật và
   hook/cron fallback giữ nguyên; gate/acceptance chi tiết chỉ ở

@@ -134,9 +134,10 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       exact-head + Lead merge `main` + SHA merge thì không tuyên bố
       đã note/lưu bền. PoC 2 Muse Network một worker Dev-Platform
       + PoC 3 Durable Object coordinator shadow chỉ chạy sau QA
-      pre-review + Lead freeze matrix (PoC 2 cần Hào kết nối một
-      đợt, chưa có connection thì chưa trial/không giả vờ đã
-      trial); payload pointer tối thiểu, không cutover/secret/
+      pre-review + Lead freeze matrix (PoC 2 connection
+      prerequisite Lead ↔ Dev-Platform đã thông 10:07+07 ngày
+      22/12/2026 theo evidence 7935309430, chưa trial/chưa PASS,
+      không giả vờ đã trial); payload pointer tối thiểu, không cutover/secret/
       quyền/chi tiền/rollout, hook/cron fallback giữ nguyên, gate
       chi tiết ở `docs/ROADMAP.md` mục POC2/POC3.
 
