@@ -62,3 +62,5 @@ Slice A thêm logic **shadow** thuần deterministic vào helper (không LLM suy
 - **GEM-5** quad-hash `StateKey=hash(contract_hash, prompt_registry_hash, base_repo_sha, work_order_rev_hash)` với ngưỡng QA chốt: contract/prompt/work-order hash đổi = invalidate; base lệch chạm `target_files`/core = nạp lại; content độc lập lệch tối đa 2 commit, ≥3 hoặc check lỗi = nạp lại toàn bộ; ngưỡng ghi trong artifact.
 
 Ngoài slice A (slice B, chưa làm): GEM-4 fence trailer CI gate, CG-8 fault-injection đủ 8 ca + GEM-6 3 ca, CG-6/CG-7 watchdog/reconciliation shadow mở rộng, PoC2 trial, pilot ≥20.
+
+CI exact-head chạy riêng `TestCgGemSliceA` và upload `test-output.txt` làm artifact để QA đối chiếu.
