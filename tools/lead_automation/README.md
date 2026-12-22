@@ -38,6 +38,55 @@ this repo, not the Lead-local runtime wiring, so it missed this gap.
 3. `lead_automation.py complete --event-id ...` clears expectations after
    a verified DONE/verdict.
 
+## Idempotent assign (no duplicate assignment)
+
+Incident 22/12/2026 17:17–17:20+07 (Issue #141): two sequential Lead
+runs assigned QA the same PR #153 re-verdict under two different
+`event_id`s (17:17:19 and 17:18:07), with two conflicting dedupe
+decisions 17 seconds apart and a duplicate CLAIM that had to be
+withdrawn. The singleton lock only stops *concurrent* runs; it cannot
+stop the same work being assigned twice in sequence.
+
+`assign` therefore carries a machine-readable **work-key** identifying
+the work, not the attempt:
+
+- Pass `--work-key` encoding the work, e.g.
+  `qa-reverdict:pr153:c49c8e3`, plus `--head <exact-head>` when the
+  work targets a commit. Legacy callers that pass neither still work:
+  the key is derived as `role:issue:kind[:head]`.
+- The work-key/head are stored on the watchdog expectations and
+  appended to the role's STATUS #15 line (`work_key:...; head:...`),
+  so dedupe works from STATUS alone even if the registry is lost.
+- Before any write (under the same lock), the guard checks the
+  expectation registry and the current STATUS body. An active
+  assignment with the same work-key — or, for a legacy caller with no
+  explicit key, the same role+issue+head — under a **different**
+  `event_id` returns `duplicate_existing` with the existing
+  `event_id`: no comment, no STATUS write, no signal/token, and no
+  expectation is overwritten. The attempt is audit-logged as
+  `assign_duplicate_existing`.
+- Not blocked (IDEM-3): a ping/retry under the **same** `event_id`
+  (retrying a failed assign must reuse its event_id), a genuinely
+  different explicit work-key (deliberate supersede/new work), and
+  reusing a work-key after a STATUS body fresher than the earlier
+  assign's STATUS seq proves the role terminal/idle (stale
+  expectations for that key are then dropped). A stale idle-looking
+  STATUS fetched before the first assign proves nothing and never
+  unblocks a duplicate.
+- Guard overhead is measured as `timings_ms.guard_ms` in every assign
+  result/audit (fixture median ~0.004 ms/call, n=2000).
+- Fail-loud inputs (QA FAIL round 1 PR #156), all validated before any
+  expectation/GitHub write: a STATUS body that does not parse as
+  STATUS (`valid_status_body`: seq + a role line) aborts the assign
+  with an `assign_failed_before_expectations` audit
+  (`reason: body_not_valid_status`) instead of assigning blind when
+  the registry is also lost/corrupt; `--head` must match
+  `^[0-9a-fA-F]{7,40}$` (anything else raises like an invalid
+  work-key, so a head can never inject a fake STATUS role line or
+  false-block via a 1-char prefix match); and `status_lines` must
+  contain the assigned role's own line (`<Label>: ...`) so
+  work_key/head are always appended for the STATUS-only dedupe.
+
 ## Retention rule (PR #153 QA matrix)
 
 Reconcile must never delete the very expectation that would alert on a
@@ -93,8 +142,19 @@ stale-body races retain expectations and alert on the second overdue
 poll (F1a–F1e), hook fetch errors/invalid 200/304 cases skip or
 reconcile exactly as above with cache+ETag assertions and a whole-hook
 shell fixture (F2a–F2e), proven-finished/reconcile-created/complete
-clearing (F3a–F3c), autocreate + assign-lock skip (F4a–F4b), and
-docs/CI coverage (F5). Test names carry their matrix ID.
+clearing (F3a–F3c), autocreate + assign-lock skip (F4a–F4b),
+docs/CI coverage (F5), and the idempotent-assign matrix IDEM-1..IDEM-4:
+same work-key/derived-key/stale-STATUS duplicates write nothing,
+STATUS-active work-key/head duplicates return `duplicate_existing`
+without touching expectations, terminal-fresh reuse + different
+work-key + same-event ping are not blocked, and a fixture replaying
+the 17:17–17:20 duplicate-assignment incident yields exactly one
+assignment with no second comment/STATUS/signal, plus the QA FAIL
+round 1 PR #156 cases: garbage/truncated STATUS (empty or corrupt
+registry) fails loud with zero writes and the registry untouched,
+injection/short/non-hex heads are rejected before any write, and a
+missing role line in `status_lines` is rejected. Test names carry
+their matrix ID.
 
 Not yet claimed: production gate. Requires pilot >= 20 assignments
 measuring ACK/heartbeat/DONE latency, duplicates, false alerts, and

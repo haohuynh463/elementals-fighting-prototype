@@ -30,6 +30,20 @@ that memory dependency:
    the role moved to another event. Only source="reconcile-status"
    expectations auto-clear when their event is no longer active.
 3. `complete` clears expectations after a verified DONE/verdict.
+4. Idempotent assign (incident 22/12/2026 17:17-17:20+07, Issue #141):
+   the singleton lock only stops *concurrent* Lead runs; two sequential
+   runs assigned QA the same re-verdict twice under different event_ids,
+   producing a duplicate CLAIM. `assign` therefore carries a machine-
+   readable work-key (explicit `--work-key`, else derived
+   role:issue:kind[:head]) stored on the expectations and appended to
+   the role's STATUS line. Before any write, the guard checks both the
+   expectation registry and the current STATUS body: an active
+   assignment with the same work-key (or same role+issue+head) under a
+   different event_id returns `duplicate_existing` with the existing
+   event_id and posts no comment/STATUS/signal/token and overwrites no
+   expectation. A fresh STATUS (seq newer than the existing assign's
+   STATUS seq) proving the role terminal/idle, a genuinely different
+   work-key, or a ping/retry under the *same* event_id is not blocked.
 
 Expectations live in the shared watchdog registry
 (../lead-watchdog/expectations.json); the hook watchdog alerts after two
@@ -147,7 +161,7 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
                        last_trace_epoch=None, next_step="", source="assign",
                        lease_until_epoch=None, baseline_bell_id="",
                        assign_phase="", assign_status_seq=None,
-                       comment_id=None) -> dict:
+                       comment_id=None, work_key=None, head=None) -> dict:
     now = now_epoch()
     last_trace = int(last_trace_epoch or now)
     exps = [e for e in data["expectations"]
@@ -168,6 +182,11 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         "assign_phase": assign_phase,
         "assign_status_seq": assign_status_seq,
         "comment_id": comment_id,
+        # Idempotency identity of the work (not of this attempt):
+        # a second assign for the same work-key under a different
+        # event_id is a duplicate, however fresh its event_id looks.
+        "work_key": work_key,
+        "head": head,
     }
     exps.append(exp)
     data["expectations"] = exps
@@ -201,6 +220,8 @@ def parse_status(body: str) -> dict:
                 ev = re.search(r"event_id:([A-Za-z0-9._-]+)", line)
                 lt = re.search(r"last_trace:([0-9T:+-]+)", line)
                 iss = re.search(r"(?:assigned|ready):#(\d+)", line)
+                wk = re.search(r"work_key:([A-Za-z0-9._:/-]+)", line)
+                hd = re.search(r"(?:^|[;\s])head:([0-9a-fA-F]{7,40})", line)
                 out["roles"][role] = {
                     "line": line,
                     "active": bool(ACTIVE_STATE_RE.search(line))
@@ -208,6 +229,8 @@ def parse_status(body: str) -> dict:
                     "event_id": ev.group(1) if ev else None,
                     "issue": int(iss.group(1)) if iss else None,
                     "last_trace": lt.group(1) if lt else None,
+                    "work_key": wk.group(1) if wk else None,
+                    "head": hd.group(1) if hd else None,
                 }
     return out
 
@@ -468,9 +491,125 @@ def _mark_assign_phase(event_id: str, phase: str, *,
     save_registry(data)
 
 
+WORK_KEY_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+HEAD_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def validate_head(head):
+    """Return the stripped head SHA, or None; raise on anything else.
+
+    QA FAIL round 1 PR #156: an unvalidated --head was appended raw to
+    the STATUS role line, so a head containing "; work_key:..." or a
+    newline injected a fake role line and broke IDEM-2 parsing for
+    later assigns; a 1-char head also false-blocked legacy assigns via
+    prefix match. Validate before any expectation/GitHub write, exactly
+    like an invalid work_key.
+    """
+    if head is None:
+        return None
+    value = str(head).strip()
+    if not value:
+        return None
+    if not HEAD_RE.match(value):
+        raise ValueError(
+            f"head must match {HEAD_RE.pattern}: {head!r}")
+    return value
+
+
+def effective_work_key(*, role, issue, kind, work_key=None, head=None) -> str:
+    """Machine-readable identity of the work being assigned.
+
+    Explicit --work-key wins (callers should encode the work, e.g.
+    ``qa-reverdict:pr153:c49c8e3``). Legacy callers that pass none get a
+    derived role:issue:kind[:head] key, so the guard still protects
+    them: one active assignment per role+issue+kind. Superseding an
+    active assignment with genuinely new work requires an explicit,
+    different work-key (IDEM-3) -- that is a deliberate Lead decision,
+    never an accident of a fresh event_id.
+    """
+    head = validate_head(head)
+    if work_key:
+        key = str(work_key).strip()
+        if not WORK_KEY_RE.match(key):
+            raise ValueError(
+                f"work_key must match {WORK_KEY_RE.pattern}: {work_key!r}")
+        return key
+    key = f"{role}:{int(issue)}:{kind}"
+    if head:
+        key += f":{head}"
+    return key
+
+
+def _head_matches(a, b) -> bool:
+    """True if two head SHAs (full or abbreviated) name the same commit."""
+    if not a or not b:
+        return False
+    a, b = str(a).lower(), str(b).lower()
+    return a.startswith(b) or b.startswith(a)
+
+
+def find_duplicate_assign(*, role, issue, event_id, work_key, head, st,
+                          data, work_key_explicit=False) -> dict | None:
+    """Return the active assignment this assign would duplicate, or None.
+
+    IDEM-1 (registry): an expectation with the same work-key under a
+    different event_id means this work is already assigned, even if the
+    STATUS body fetched here predates that assign -- unless this STATUS
+    body is fresher than that assign's STATUS seq AND shows the role
+    terminal/idle, which proves the earlier work finished (IDEM-3) and
+    the registry entry is merely stale. A stale/idle-looking STATUS
+    (seq <= assign_status_seq) proves nothing and never unblocks.
+    IDEM-2 (STATUS): STATUS already shows an active assignment for this
+    role with the same work-key, or (legacy line without work_key) the
+    same issue+head, under a different event_id.
+    Same event_id is a ping/retry of the same assignment (IDEM-3) and
+    is never a duplicate here.
+    """
+    info = st["roles"].get(role) or {}
+    status_terminal_fresh = False
+    for exp in data["expectations"]:
+        if exp.get("role") != role or exp.get("event_id") == event_id:
+            continue
+        same_work = exp.get("work_key") == work_key
+        # Legacy caller (derived key) targeting the same head on the
+        # same issue is the same work, whatever key the first assign
+        # used. An explicit different work-key is a deliberate
+        # supersede and is not blocked by head alone (IDEM-3).
+        same_head = (not work_key_explicit and head
+                     and exp.get("issue") == int(issue)
+                     and _head_matches(exp.get("head"), head))
+        if not (same_work or same_head):
+            continue
+        assign_seq = exp.get("assign_status_seq")
+        if (TERMINAL_STATE_RE.search(info.get("line") or "")
+                and st.get("seq") is not None
+                and (assign_seq is None or int(st["seq"]) > int(assign_seq))):
+            status_terminal_fresh = True
+            continue
+        return {"source": "registry", "event_id": exp.get("event_id"),
+                "work_key": work_key, "comment_id": exp.get("comment_id"),
+                "assign_phase": exp.get("assign_phase"),
+                "assign_status_seq": assign_seq}
+    if info.get("active") and info.get("event_id") \
+            and info["event_id"] != event_id:
+        if info.get("work_key") == work_key:
+            return {"source": "status", "event_id": info["event_id"],
+                    "work_key": work_key, "comment_id": None,
+                    "assign_phase": None, "assign_status_seq": st.get("seq")}
+        if not work_key_explicit and head \
+                and info.get("issue") == int(issue) \
+                and _head_matches(info.get("head"), head):
+            return {"source": "status-head", "event_id": info["event_id"],
+                    "work_key": work_key, "comment_id": None,
+                    "assign_phase": None, "assign_status_seq": st.get("seq")}
+    if status_terminal_fresh:
+        return None
+    return None
+
+
 def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
            comment_body, status_lines, open_pr_count, coord=None,
-           dry_run=False) -> dict:
+           dry_run=False, work_key=None, head=None) -> dict:
     """Single sanctioned assignment/ping path. Expectations first, always.
 
     Phase is persisted on the expectations as each step lands
@@ -481,12 +620,32 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
     on fresher STATUS), and a retry after a STATUS-step failure can
     find the already-posted comment instead of posting a duplicate.
     `timings_ms` in the result/audit is the measured per-step overhead
-    of the machine path (expectations/comment/status/signal).
+    of the machine path (guard/expectations/comment/status/signal).
+
+    Idempotency guard (IDEM-1..3) runs under the same lock, before any
+    expectation or GitHub write: a duplicate work-key under a different
+    event_id returns {"duplicate_existing": True, "event_id": <existing>,
+    ...} and posts no comment, writes no STATUS, emits no signal/token
+    and overwrites no expectation. Retrying a failed assign must reuse
+    its event_id (ping/retry, never blocked); assigning genuinely new
+    work over an active assignment requires a different work-key.
     """
     coord = coord or coordinator()
     timings: dict[str, int] = {}
     t_start = time.perf_counter()
     with Locked(blocking=True):
+        # Input validation before any expectation/GitHub write: an
+        # invalid head must never reach the STATUS line (injection /
+        # false prefix-match), and status_lines must carry this role's
+        # own line or work_key/head cannot be appended for IDEM-2.
+        head = validate_head(head)
+        label = ROLE_LABEL[role]
+        role_line = (status_lines or {}).get(label)
+        if not isinstance(role_line, str) \
+                or not role_line.startswith(label + ":"):
+            raise ValueError(
+                f"status_lines must contain a {label!r} line starting "
+                f"with {label + ':'!r}")
         try:
             body = coord.status_body()
         except Exception as e:
@@ -495,6 +654,19 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             audit("assign_failed_before_expectations", event_id=event_id,
                   role=role, issue=issue, error=repr(e)[:500])
             raise
+        if not valid_status_body(body):
+            # QA FAIL round 1 PR #156: a garbage/truncated STATUS body
+            # (registry lost/corrupt at the same time) left the guard
+            # with no source of truth, yet assign still wrote comment/
+            # STATUS/signal -- recreating the duplicate-assign path.
+            # Fail loud + audit before any expectation/write, exactly
+            # like a STATUS read exception (fail toward alerting).
+            audit("assign_failed_before_expectations", event_id=event_id,
+                  role=role, issue=issue, reason="body_not_valid_status",
+                  body_len=len(body) if isinstance(body, str) else None)
+            raise ValueError(
+                "STATUS body is not a valid STATUS (seq + role line); "
+                "refusing to assign blind")
         st = parse_status(body)
         seq = (st["seq"] or coord.current_seq(body)) + 1
         key = ROLE_KEY[role]
@@ -502,6 +674,49 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         token = prev_token + 1 if prev_token else issue * 100 + seq
         now = now_epoch()
         data = load_registry()
+        # 0) Idempotency guard BEFORE any write (IDEM-1/IDEM-2). The
+        #    lock makes check-then-assign atomic against a concurrent
+        #    Lead run; the registry+STATUS check catches the sequential
+        #    duplicate the lock cannot (17:17/17:18 incident).
+        eff_work_key = effective_work_key(
+            role=role, issue=issue, kind=kind, work_key=work_key, head=head)
+        dup = find_duplicate_assign(
+            role=role, issue=issue, event_id=event_id,
+            work_key=eff_work_key, head=head, st=st, data=data,
+            work_key_explicit=bool(work_key))
+        timings["guard_ms"] = int((time.perf_counter() - t_start) * 1000)
+        if dup is not None:
+            audit("assign_duplicate_existing", event_id=event_id,
+                  existing_event_id=dup["event_id"], role=role,
+                  issue=issue, work_key=eff_work_key,
+                  duplicate_source=dup["source"], dry_run=dry_run,
+                  timings_ms=dict(timings))
+            return {"duplicate_existing": True,
+                    "event_id": dup["event_id"],
+                    "requested_event_id": event_id,
+                    "work_key": eff_work_key, "role": role,
+                    "issue": int(issue), "comment_id": dup["comment_id"],
+                    "duplicate_source": dup["source"],
+                    "seq": dup["assign_status_seq"],
+                    "timings_ms": timings}
+        # Fresh terminal STATUS proved earlier same-work-key work done;
+        # drop its stale expectations so the watchdog tracks only the
+        # new assignment (IDEM-3 reuse).
+        stale = [e for e in data["expectations"]
+                 if e.get("role") == role
+                 and e.get("event_id") != event_id
+                 and (e.get("work_key") == eff_work_key
+                      or (not work_key and head
+                          and e.get("issue") == int(issue)
+                          and _head_matches(e.get("head"), head)))]
+        if stale:
+            stale_events = sorted({e["event_id"] for e in stale})
+            stale_ids = {id(e) for e in stale}
+            data["expectations"] = [
+                e for e in data["expectations"] if id(e) not in stale_ids]
+            audit("assign_cleared_stale_work_key", event_id=event_id,
+                  role=role, issue=issue, work_key=eff_work_key,
+                  cleared_event_ids=stale_events)
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
         for exp_kind, exp_threshold, exp_next in (
@@ -518,15 +733,18 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 data, event_id=event_id, role=role, issue=issue,
                 kind=exp_kind, threshold_s=exp_threshold,
                 last_trace_epoch=now, source="assign", next_step=exp_next,
-                assign_phase="expectations_written", assign_status_seq=seq)
+                assign_phase="expectations_written", assign_status_seq=seq,
+                work_key=eff_work_key, head=head)
         save_registry(data)
         timings["expectations_ms"] = int(
             (time.perf_counter() - t_start) * 1000)
         audit("expectations_written", event_id=event_id, role=role,
               issue=issue, seq=seq, token=token, dry_run=dry_run,
+              work_key=eff_work_key,
               phase="expectations_written", timings_ms=dict(timings))
         if dry_run:
             return {"seq": seq, "token": token, "dry_run": True,
+                    "work_key": eff_work_key,
                     "timings_ms": timings,
                     "expectations": [e for e in data["expectations"]
                                      if e["event_id"] == event_id]}
@@ -544,8 +762,17 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             _mark_assign_phase(event_id, phase, comment_id=comment_id)
             audit("comment_posted", event_id=event_id,
                   comment_id=comment_id, phase=phase)
+            # Machine-readable work identity on the STATUS role line,
+            # so a later assign (even with a lost registry) can dedupe
+            # against STATUS alone (IDEM-2). Copy: never mutate caller.
+            lines = dict(status_lines or {})
+            if "work_key:" not in str(lines[label]):
+                suffix = f"; work_key:{eff_work_key}"
+                if head and "head:" not in str(lines[label]):
+                    suffix += f"; head:{head}"
+                lines[label] = str(lines[label]).rstrip("; ") + suffix
             t0 = time.perf_counter()
-            coord.update_status(seq, {key: token}, status_lines,
+            coord.update_status(seq, {key: token}, lines,
                                 open_pr_count=open_pr_count)
             timings["status_ms"] = int((time.perf_counter() - t0) * 1000)
             phase = "status_updated"
@@ -571,6 +798,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             raise
         return {"seq": seq, "token": token, "comment_id": comment_id,
                 "signal_sha": sha, "event_id": event_id,
+                "work_key": eff_work_key,
                 "phase": phase, "timings_ms": timings}
 
 
@@ -590,6 +818,13 @@ def main() -> int:
     a.add_argument("--status-lines-file", required=True,
                    help="JSON object {role label: STATUS line, Lead: line}")
     a.add_argument("--open-pr-count", type=int, default=0)
+    a.add_argument("--work-key",
+                   help="idempotency identity of the work, e.g. "
+                        "qa-reverdict:pr153:c49c8e3; default derived "
+                        "role:issue:kind[:head] for legacy callers")
+    a.add_argument("--head",
+                   help="exact head SHA the work targets, if any; "
+                        "part of the derived work-key and STATUS line")
     a.add_argument("--dry-run", action="store_true")
 
     r = sub.add_parser("reconcile-status")
@@ -625,7 +860,8 @@ def main() -> int:
                         kind=args.kind, threshold_s=args.threshold_s,
                         ack_threshold_s=args.ack_threshold_s,
                         comment_body=comment, status_lines=lines,
-                        open_pr_count=args.open_pr_count, dry_run=args.dry_run)
+                        open_pr_count=args.open_pr_count, dry_run=args.dry_run,
+                        work_key=args.work_key, head=args.head)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if args.cmd == "reconcile-status":
