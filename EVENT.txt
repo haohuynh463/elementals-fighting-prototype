@@ -1,7 +1,5 @@
 role: presentation
-event: done
-issue: 155
-pr: 157
-event_id: presentation-fix-pr157-af3-20261222-1823
-head_sha: e6266d43dbae5d1cd64fc47818b828defd973d1f
-at: 2026-12-22T18:41:39+07:00
+event: claim
+issue: 141
+event_id: presentation-card-zero-breaker-docs-20261222-2146
+at: 2026-12-22T21:52:51+07:00
