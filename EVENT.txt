@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-card-zero-breaker-fix-20261222-2210
-at=2026-12-22T22:21:08+07:00
+at=2026-12-22T22:55:46+07:00
