@@ -26,6 +26,9 @@ rollback/kill-switch + versioned state (outbox.py STATE_VERSION).
 All timestamps are stored UTC ISO-8601; display timezone is the caller's
 concern. Unknown is always reported as unknown with a reason code, never
 as a fabricated number.
+
+Docs-sync: slice-1 is locked to 3 target files (docs are slice-3);
+this docstring is the in-code acceptance map for the slice.
 """
 
 from __future__ import annotations
