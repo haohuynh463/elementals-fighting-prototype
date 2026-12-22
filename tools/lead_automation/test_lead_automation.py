@@ -1037,5 +1037,84 @@ class LeadAutomationTest(unittest.TestCase):
             self.assertIn(phrase, readme)
 
 
+
+    # -- SR-1..SR-3: stale reconcile seq352/353 vs assign seq354 ----
+    def test_sr1_lagging_checkpoint_cannot_delete_seq354(self):
+        # Replay 02:02-02:12+07 23/12/2026: checkpoint lagged at
+        # seq=352, QA assigned seq=353, platform assigned seq=354;
+        # stale seq=352/353 reconcile deleted expectations and
+        # recreated the DONE presentation event.
+        data = la.load_registry()
+        for kind in ("ack", "heartbeat", "done"):
+            la.upsert_expectation(
+                data, event_id="platform-fix-stale-reconcile-20261223-0210",
+                role="platform", issue=141, kind=kind, threshold_s=600,
+                source="assign", assign_phase="signal_emitted",
+                assign_status_seq=354)
+        data["reconcile_checkpoint"] = {
+            "max_status_seq": 352,
+            "completed_events": {"presentation-add-a7-20261223-0150": 353}}
+        la.save_registry(data)
+        before = la.EXPECTATIONS.read_bytes()
+        for seq in (352, 353):
+            body = (
+                f"updated: 2026-12-23T02:02:32+07:00\nmain: de6be91\n"
+                f"open_PRS: 0\nagent-status: seq={seq} g=0 p=0 t=0 "
+                f"q=0 c=0 l=0\n\n"
+                "Dev-Presentation: state:working; assigned:#141; "
+                "event_id:presentation-add-a7-20261223-0150; next:done\n"
+                "Dev-Platform: state:idle; assigned:none; "
+                "exception:none; next:wait\n"
+                "Lead: state:production; last:x; next:wait\n")
+            result = la.reconcile(body, now=T0)
+            self.assertEqual(result["skipped"], "stale_status_seq")
+            self.assertEqual(result["known_max_status_seq"], 354)
+            self.assertEqual(result["created"], [])
+            self.assertEqual(result["cleared"], [])
+        self.assertEqual(la.EXPECTATIONS.read_bytes(), before)
+        # Fresh seq=355 still reconciles: DONE event not recreated,
+        # platform assign expectations retained while active.
+        fresh = status_body(
+            355, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:platform-fix-stale-reconcile-20261223-0210; "
+                 "next:done")
+        result = la.reconcile(fresh, now=T0 + 60)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["cleared"], [])
+        self.assertEqual(len(self.armed(
+            "platform-fix-stale-reconcile-20261223-0210")), 3)
+
+    def test_sr2_amendment_after_claim_or_done_no_ack_rearm(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-amend")
+        ack_before = [e for e in self.armed("evt-amend")
+                      if e["kind"] == "ack"][0]
+        # Amendment reusing event_id; STATUS proves CLAIM/working.
+        working = status_body(
+            241, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:evt-amend; next:checkpoint")
+        result = self.do_assign(FakeCoord(body=working),
+                                event_id="evt-amend")
+        self.assertFalse(result["ack_rearmed"])
+        self.assertEqual(result["amendment_trace_state"], "working")
+        ack_after = [e for e in self.armed("evt-amend")
+                     if e["kind"] == "ack"][0]
+        self.assertEqual(ack_after["last_trace_epoch"],
+                         ack_before["last_trace_epoch"])
+        # DONE: amendment re-arms nothing, tombstone kept.
+        la.complete_event("evt-amend")
+        self.assertEqual(self.armed("evt-amend"), [])
+        done = status_body(
+            242, "Dev-Platform: state:done; assigned:#141; "
+                 "event_id:evt-amend; next:wait")
+        result = self.do_assign(FakeCoord(body=done),
+                                event_id="evt-amend")
+        self.assertFalse(result["ack_rearmed"])
+        self.assertEqual(self.armed("evt-amend"), [])
+        self.assertIn(
+            "evt-amend",
+            la.load_registry()["reconcile_checkpoint"]["completed_events"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
