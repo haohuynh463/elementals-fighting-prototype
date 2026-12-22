@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 141
 pr: 144
 event_id: qa-fail-loop-docs-presentation-20261222-0806
 head_sha: afb24b5badbe0c7a00d50899f15f5ee043bfe5c5
-at: 2026-12-22T08:23:44+07:00
+at: 2026-12-22T08:37:14+07:00
