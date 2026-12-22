@@ -1,9 +1,11 @@
 role=qa
-event=claim
+event=verdict
 issue=141
 pr=fork-3
 event_id=qa-fork-pr3-card-zero-breaker-20261222-2305
 exact_head=c505a1c00aa8623aab15dff6161d7ade73da7813
 claim_comment=7958103393
+verdict=PASS
+verdict_comment=7958220255
 duplicate_attempts=0
-at=2026-12-22T16:08:19Z
+at=2026-12-22T16:11:44Z
