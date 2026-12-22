@@ -1,7 +1,8 @@
 role: presentation
-event: claim
+event: pr
 issue: 141
 pr: 145
 event_id: missing-plan-docs-presentation-20261222-0855
 amendment: plan-traceability-correction-20261222-0918
-at: 2026-12-22T09:40:38+07:00
+head_sha: 1b9ab75c2bfe6edb2ca9723d74945eb83b8ea23e
+at: 2026-12-22T09:41:29+07:00
