@@ -1,8 +1,9 @@
 role=qa
-event=claim
+event=verdict
+verdict=PASS
 issue=141
 pr=147
 event_id=qa-verdict-pr147-h3l-20261222-1157
-comment=7937741385
+comment=7937785632
 head_sha=7715b3afce61dccb0d9865229ebafaca56fce747
-at=2026-12-22T05:01:17Z
+at=2026-12-22T05:01:58Z
