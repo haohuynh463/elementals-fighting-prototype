@@ -1,6 +1,8 @@
 role=qa
 event=claim
 issue=141
+pr=145
 event_id=missing-plan-docs-qa-20261222-0855
-comment=7933791815
-at=2026-12-22T09:01:29+07:00
+amendment=PLAN17-SUPPLEMENT-20261222-0907
+comment=7934145785
+at=2026-12-22T09:16:59+07:00
