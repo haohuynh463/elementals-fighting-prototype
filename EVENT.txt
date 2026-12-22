@@ -1,8 +1,11 @@
 role=qa
-event=claim
+event=verdict
 issue=141
 pr=152
 event_id=qa-pr152-slice-b-verdict-20261222-1544
 exact_head=643704098f111f60d4706adf3e63820c33cd7e16
 claim_comment=7943969716
-at=2026-12-22T08:46:53Z
+verdict=FAIL
+verdict_comment=7944078277
+duplicate_attempts=0
+at=2026-12-22T08:50:03Z
