@@ -1,9 +1,11 @@
 role=qa
-event=claim
+event=verdict
 issue=141
 pr=161
 event_id=qa-pr161-execution-lease-verdict-20261222-2335
 exact_head=9e8919cc372f7fb6c4343bb3e8c344173b1f2d17
 claim_comment=7959149876
+verdict=FAIL
+verdict_comment=7959300556
 duplicate_attempts=0
-at=2026-12-22T16:39:25Z
+at=2026-12-22T16:43:57Z
