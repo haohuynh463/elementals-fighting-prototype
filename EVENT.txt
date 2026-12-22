@@ -1,8 +1,9 @@
 role=qa
-event=claim
+event=verdict
+verdict=FAIL
 issue=141
 pr=145
-event_id=poc-network-do-qa-20261222-0939
-parent_event_id=missing-plan-docs-qa-20261222-0855
-comment=7934796637
-at=2026-12-22T09:46:01+07:00
+event_id=missing-plan-docs-qa-20261222-0855
+comment=7935473185
+head_sha=0e4e9ecdf5905c428492f3526d4ae626d17ed266
+at=2026-12-22T03:23:46+00:00
