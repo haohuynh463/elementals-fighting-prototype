@@ -158,7 +158,71 @@ def main():
           rc == 0 and out["status"] == "already-done"
           and len(mock_github(state7)["comments"]) == 601,
           f"rc={rc} status={out.get('status')}")
-    for d in (state, state2, state3, state4, state5, state6, state7):
+    # RP-1/RP-5 (Issue #141 v1.2.0): --role for platform + qa + gameplay
+    # in one shared mock GitHub: own marker, bell branch, state file.
+    state8 = tempfile.mkdtemp(prefix="bell-roles-")
+    for role, sig in [("platform", "Dev-Platform"), ("qa", "QA"),
+                      ("gameplay", "Dev-Gameplay")]:
+        evr2 = f"role-{role}-event"
+        rc, out = call(state8, "claim", evr2, f"[{sig}] CLAIM event_id: {evr2}",
+                       extra=("--role", role))
+        rc2, out2 = call(state8, "done", evr2, f"[{sig}] DONE event_id: {evr2}",
+                         extra=("--role", role))
+        g = mock_github(state8)
+        bell = g["bells"][f"agent-events-{role}"]
+        state_file = "state.json" if role == "platform" else f"state-{role}.json"
+        check(f"role-{role}-claim-done-marker-bell-state",
+              rc == 0 and rc2 == 0 and out["role"] == role
+              and out["bell_branch"] == f"agent-events-{role}"
+              and out2["bell_message_expected"] == f"agent-event {role} done issue-999"
+              and f"role={role}" in bell["text"] and "event=done" in bell["text"]
+              and os.path.exists(os.path.join(state8, state_file)),
+              f"bell={bell['message']}")
+    g = mock_github(state8)
+    check("role-bells-isolated",
+          set(g["bells"]) == {"agent-events-platform", "agent-events-qa",
+                              "agent-events-gameplay"}
+          and len(g["comments"]) == 6, f"bells={sorted(g['bells'])}")
+    # RP-3 negative: unknown role posts/rings nothing.
+    n = len(mock_github(state8)["comments"])
+    rc, out = call(state8, "claim", "role-bad", "[QA] CLAIM event_id: role-bad",
+                   extra=("--role", "bogus"))
+    check("role-unknown-fail-closed", rc == 2
+          and len(mock_github(state8)["comments"]) == n, f"rc={rc}")
+    # RP-3 negative: marker/role mismatch posts/rings nothing.
+    rc, out = call(state8, "claim", "role-mismatch",
+                   "[Dev-Platform] CLAIM event_id: role-mismatch",
+                   extra=("--role", "qa"))
+    check("role-marker-mismatch-fail-closed", rc == 2
+          and len(mock_github(state8)["comments"]) == n, f"rc={rc}")
+    # RP-3 negative: state record of another role blocks before post.
+    json.dump({"records": {"role-state-mismatch:claim":
+                           {"role": "platform", "status": "complete",
+                            "comment_id": 1, "bell_sha": "x"}}},
+              open(os.path.join(state8, "state-qa.json"), "w"))
+    rc, out = call(state8, "claim", "role-state-mismatch",
+                   "[QA] CLAIM event_id: role-state-mismatch",
+                   extra=("--role", "qa"))
+    check("role-state-mismatch-fail-closed", rc == 2
+          and len(mock_github(state8)["comments"]) == n, f"rc={rc}")
+    # RP-3 negative: bell EVENT of another role for same event_id blocks.
+    state9 = tempfile.mkdtemp(prefix="bell-role-bell-")
+    evb = "role-bell-mismatch"
+    json.dump({"comments": [], "bell_text": "", "bell_sha": "mock0",
+               "bell_message": "", "next_id": 9000000001, "bell_calls": 0,
+               "bells": {"agent-events-qa": {
+                   "text": f"role=platform\nevent=claim\nissue=999\nevent_id={evb}\nat=t\n",
+                   "sha": "mock9", "message": "agent-event platform claim issue-999",
+                   "calls": 1}}},
+              open(os.path.join(state9, "mock-github.json"), "w"))
+    rc, out = call(state9, "claim", evb, f"[QA] CLAIM event_id: {evb}",
+                   extra=("--role", "qa"))
+    check("role-bell-mismatch-fail-closed", rc == 2
+          and len(mock_github(state9)["comments"]) == 0, f"rc={rc}")
+    # RP-2: default role stays platform (legacy state.json, checked above
+    # via role-platform + all pre-v1.2.0 tests without --role).
+    for d in (state, state2, state3, state4, state5, state6, state7,
+              state8, state9):
         shutil.rmtree(d, ignore_errors=True)
     failed = [r for r in results if not r[1]]
     print(f"TOTAL {len(results) - len(failed)}/{len(results)} PASS")

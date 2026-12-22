@@ -1,29 +1,51 @@
-# Agent bell helper — canonical source (Issue #141, HP-1..HP-4)
+# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6)
 
-Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông
-`agent-events-platform` qua một đường duy nhất. Version 1.1.0.
-Đây là canonical source trong repo; bản local đang dùng của Dev-Platform
-(`~/workspace/agent-bell-helper/agent_bell.py`) đồng bộ từ đây sau merge.
-Không rollout worker khác trong event này.
+Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông event qua một
+đường duy nhất cho mọi worker. Version 1.2.0: tham số hoá `--role`
+(RP, Issue #141) để QA/worker khác dùng đúng vai, chấm dứt bell thủ
+công và nguy cơ đăng sai marker/ghi đè chuông vai khác. Đây là
+canonical source trong repo; bản local của từng worker đồng bộ từ đây
+sau merge + QA verdict (event riêng, không rollout trong PR này).
+
+## Vai (`--role`)
+
+| `--role` | Marker ký tên | Bell branch | State file |
+|---|---|---|---|
+| `gameplay` | `[Dev-Gameplay]` | `agent-events-gameplay` | `state-gameplay.json` |
+| `presentation` | `[Dev-Presentation]` | `agent-events-presentation` | `state-presentation.json` |
+| `platform` (mặc định) | `[Dev-Platform]` | `agent-events-platform` | `state.json` (legacy v1.1.0) |
+| `qa` | `[QA]` | `agent-events-qa` | `state-qa.json` |
+| `content` | `[Dev-Content]` | `agent-events-content` | `state-content.json` |
+
+- Không truyền `--role` = `platform`, tương thích v1.1.0 (marker, bell
+  branch và state file legacy giữ nguyên).
+- EVENT.txt ghi `role=<role>`, bell message
+  `agent-event <role> <claim|done|blocked|needs-help|pr> issue-<N>`.
+- Fail-closed, không đăng comment/ghi chuông khi: role lạ; body marker
+  không khớp `--role` (kể cả body chứa marker của vai khác); state
+  record của vai khác; bell EVENT.txt cùng `event_id` nhưng `role`
+  khác. Dedupe chỉ nhận marker của đúng vai (bỏ variant bare `[CLAIM]`
+  của v1.1.0 để không nhận nhầm CLAIM vai khác).
 
 ## Cách gọi
 
 ```bash
-python3 tools/agent_bell/agent_bell.py claim --issue <N> --event-id <event_id> --body-file <file> --wake-source <hook-60s|cron|manual>
-python3 tools/agent_bell/agent_bell.py done  --issue <N> --event-id <event_id> --body-file <file> --wake-source <...>
+python3 tools/agent_bell/agent_bell.py claim --role qa --issue <N> --event-id <event_id> --body-file <file> --wake-source <hook-60s|cron|manual>
+python3 tools/agent_bell/agent_bell.py done  --role qa --issue <N> --event-id <event_id> --body-file <file> --wake-source <...>
 python3 tools/agent_bell/test_agent_bell.py   # mock, không ghi GitHub
 ```
 
-Body bắt buộc chứa marker `[Dev-Platform] CLAIM|DONE|BLOCKED|NEEDS_HELP|PR`
-và `event_id`.
+Body bắt buộc chứa marker của đúng vai, ví dụ `[QA] CLAIM|DONE|...`
+với `--role qa`, và `event_id`.
 
 ## HP-1: dedupe/verify không quét toàn thread
 
 - Dedupe: 1 request lấy comment count của Issue, rồi chỉ đọc các trang
   cuối phủ cửa sổ `RECENT_WINDOW = 30` comment (`per_page = 5` để tránh
   Composio `data_preview` truncation). Số request dedupe ≤ 7, hằng số
-  theo độ dài thread (trước đây: quét từ trang 1, ~100 request trên
-  thread 500 comment).
+  theo độ dài thread. Cửa sổ hiệu dụng real backend 26–30 comment
+  (Lead chấp nhận ở v1.1.0); duplicate ngoài cửa sổ vẫn fail-closed
+  nhờ bell/state.
 - Verify: 1 request lấy đúng comment theo id
   (`GITHUB_GET_AN_ISSUE_COMMENT`), không quét thread.
 - Kết quả/log ghi `phases`: `dedupe`, `bell_precheck`, `post`, `bell`,
@@ -31,29 +53,36 @@ và `event_id`.
 
 ## HP-2: chống trùng ngoài cửa sổ + fail-closed
 
-- Duplicate trong cửa sổ 30 comment: dedupe theo marker + `event_id`,
-  smaller-id-wins, giữ nguyên semantics CLAIM đầu tiên thắng.
-- Duplicate cũ ngoài cửa sổ: bắt bằng (a) `comment_id` trong state local,
-  (b) bell `EVENT.txt`: claim sau khi bell đã `done` cùng `event_id` bị
-  chặn (`already-done`); bell đã ở đúng milestone mà comment ngoài cửa
-  sổ và state local không biết → fail-closed exit 5
-  `blocked-outside-window`, không post trùng.
+- Duplicate trong cửa sổ: dedupe theo marker đúng vai + `event_id`,
+  smaller-id-wins, CLAIM đầu tiên thắng.
+- Duplicate cũ ngoài cửa sổ: bắt bằng (a) `comment_id` trong state
+  local của vai, (b) bell `EVENT.txt` của vai: claim sau khi bell đã
+  `done` cùng `event_id` bị chặn (`already-done`); bell đã ở đúng
+  milestone mà comment ngoài cửa sổ và state local không biết →
+  fail-closed exit 5 `blocked-outside-window`, không post trùng.
 - Giới hạn còn lại: duplicate cũ ngoài cửa sổ, bell đã chuyển sang
-  milestone/event khác và state local mất — helper không thấy comment cũ.
-  Biện pháp bù: state local + bell là hai nguồn bền; trường hợp mất cả
-  hai phải đối chiếu thủ công trên Issue trước khi chạy lại.
-- Truncation (`data_preview`) hoặc API lỗi: raise trước khi post,
-  fail-closed, không đăng trùng.
-- Test mock thread 600 comment: dedupe 7 request, verify 1 request;
-  ca âm duplicate ngoài cửa sổ và claim-after-done qua bell.
+  milestone/event khác và state local mất — helper không thấy comment
+  cũ. Biện pháp bù: state local + bell là hai nguồn bền; mất cả hai
+  phải đối chiếu thủ công trên Issue trước khi chạy lại.
+- Truncation (`data_preview`) hoặc API lỗi: raise trước khi post.
+
+## Test (mock, RP-5)
+
+`test_agent_bell.py` 26 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
+race, bell failure/recovery, marker variant, claim-after-done, thread
+600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (platform/qa/gameplay
+claim+done đúng marker/bell/state, bell các vai cô lập, ca âm role lạ,
+mismatch marker/state/bell đều fail-closed không post).
 
 ## Quy trình ép buộc
 
-1. `flock` suốt thao tác; lượt trùng thấy comment/state của lượt thắng.
-2. Dedupe cửa sổ đuôi + bell precheck như trên.
-3. Post comment qua Composio MCP (không nhúng secret), ghi state từng phần.
-4. Chuông `EVENT.txt` trên `agent-events-platform`, message
-   `agent-event platform <claim|done|blocked|needs-help|pr> issue-<N>`.
-5. Verify comment id + bell head/message rồi mới `complete`.
-6. `done` chặn (exit 3) nếu thiếu claim hoàn chỉnh + bell_claim.
+1. `flock` theo vai suốt thao tác; lượt trùng thấy comment/state của
+   lượt thắng cùng vai.
+2. Dedupe cửa sổ đuôi + bell precheck đúng vai như trên.
+3. Post comment qua Composio MCP (không nhúng secret), ghi state từng
+   phần kèm `role`.
+4. Chuông `EVENT.txt` trên `agent-events-<role>`.
+5. Verify comment id + bell head/message/role rồi mới `complete`.
+6. `done` chặn (exit 3) nếu thiếu claim hoàn chỉnh + bell_claim cùng
+   vai/event.
 7. Chuông lỗi sau post: exit 4 `bell-pending`, chạy lại bổ sung chuông.
