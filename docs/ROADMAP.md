@@ -1734,14 +1734,19 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
 - Chỉ mục quyết định: 23/12/2026 · tốc độ/anti-stall + prompt
   ngắn nhất/truyền đạt cao nhất · Issue #141 (ASSIGN `7962665512`,
   amendment `7962867402`, root-cause `7963089165`,
-  completeness `7963135560`) · docs: mục này + luật ngắn `AGENTS.md`
+  completeness `7963135560`, schema prompt A7 `7963186783`/
+  `7963195601`, ASSIGN bổ sung A7 vào PR #163 `7963474891`) ·
+  docs: mục này + luật ngắn `AGENTS.md`
   mục "Tốc độ / anti-stall + prompt ngắn" + checklist
   `CONTRIBUTING.md` cùng tên · SHA merge `main`: _(để trống tới
   khi merge)_.
-- Trạng thái hiện tại: wiring/process gate (PR #162 sửa QA FAIL
-  F1/F2 và các cổng liên quan) **chưa lưu bền** cho tới QA PASS
-  exact-head + merge `main` + SHA; mục này không tuyên bố cổng
-  đã đạt. Docs này chỉ lưu bền sau cùng điều kiện đó.
+- Trạng thái hiện tại: PR #162 đã merge vào `main` `9e13246`
+  (QA PASS code / FAIL process exact-head `c43e7f6`, comment
+  `7963417956`); process FAIL còn mở, mục này không tuyên bố
+  cổng đã đạt. Docs PR #163 chỉ lưu bền sau QA verdict
+  exact-head + merge `main` + SHA. Ba `target_files` trên
+  `main` `9e13246` trùng blob với base `31b2934` nên không cần
+  cập nhật base cho phần docs này.
 - SA-1 Thứ tự đánh đổi (bổ sung, không thay 4 tiêu chí AF-6 —
   tốc độ ngoài thời gian AI thật sự làm việc, token, mức Hào
   nhúng tay, máy ép nhẹ không hại tốc độ/token): (1) không nghẽn
@@ -1764,6 +1769,16 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   chép luật. QA kiểm cả tính ngắn/không trùng lặp và khả năng
   thực thi; vi phạm SA-1 (nối tiếp không cần thiết, prompt dài
   lặp) là finding docs/process, không PASS phần liên quan.
+- SA-3 Schema prompt lai hai lớp (A7): văn người giữ ý, cấu
+  trúc giữ độ chính xác; luật hiện hành ở `AGENTS.md` mục
+  "Tốc độ / anti-stall + prompt ngắn", checklist ở
+  `CONTRIBUTING.md` cùng tên. Phân loại A6 như SA-1/SA-2
+  (`scope=long_term`, storage/enforcement/owner/evidence/
+  expiry-review cùng mục này); QA matrix A7 kiểm nhãn
+  Goal/Scope/Accept/Deadline/Evidence/Stop, thẻ XML cho prompt
+  dài/nhiều nguồn, trường máy JSON/YAML, thuật ngữ canonical
+  và số đo token/pickup/hiểu sai/rework. Chưa có validator tự
+  động thì không tuyên bố đã máy ép schema.
 
 ## Việc đang làm / tiếp theo (2026-12-21)
 

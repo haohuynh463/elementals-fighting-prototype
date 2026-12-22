@@ -371,6 +371,20 @@ anti-stall + prompt ngắn" (SA-1/SA-2); luật hiện hành:
   định kỳ decision/Issue chưa phân loại, docs chưa merge, rule
   chưa máy ép. Hào phát hiện thiếu sót thay hệ thống = process
   FAIL.
+- Schema prompt lai hai lớp (A7): văn người giữ ý, cấu trúc giữ
+  độ chính xác. Work order/prompt mặc định dùng nhãn cố định
+  `Goal`/`Scope`/`Accept`/`Deadline`/`Evidence`/`Stop` trong
+  Markdown (tiết kiệm token); prompt dài/nhiều nguồn dùng thẻ
+  XML `role`/`goal`/`scope`/`accept`/`evidence`/`stop` để phân
+  vùng, không trộn hai hệ nhãn trong cùng một khối. Phần máy
+  kiểm tra dùng JSON/YAML với trường canonical `event_id`,
+  `role`, `target_files`, `acceptance_id`, `state`,
+  `BLOCKED_SYSTEM`; thuật ngữ phải có định nghĩa canonical,
+  cấm viết tắt tự chế chưa định nghĩa. Việc nhỏ dùng bản rút
+  gọn (vẫn đủ Goal/Accept/Stop), rủi ro cao dùng bản đầy đủ;
+  đo token, pickup, hiểu sai và rework theo từng định dạng,
+  không đổi định dạng theo cảm tính; QA/validator reject thiếu
+  nhãn/trường bắt buộc hoặc viết tắt chưa định nghĩa.
 
 ## Gemini Reviewer pilot
 

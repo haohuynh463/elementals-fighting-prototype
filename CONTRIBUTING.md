@@ -546,6 +546,17 @@ SA-1/SA-2; trước khi giao/nhận việc kiểm:
 - [ ] Decision/amendment/incident fix đã phân loại A6 đủ
       `scope/storage/enforcement/owner/evidence/expiry-review`;
       `long_term` chưa merge docs/chưa máy ép không khai lưu bền.
+- [ ] Work order/prompt đúng schema A7: Markdown nhãn cố định
+      `Goal`/`Scope`/`Accept`/`Deadline`/`Evidence`/`Stop` mặc
+      định; prompt dài/nhiều nguồn thẻ XML
+      `role`/`goal`/`scope`/`accept`/`evidence`/`stop`; phần máy
+      kiểm tra JSON/YAML đủ `event_id`/`role`/`target_files`/
+      `acceptance_id`/`state`/`BLOCKED_SYSTEM`; thuật ngữ
+      canonical, không viết tắt tự chế chưa định nghĩa; việc
+      nhỏ bản rút gọn, rủi ro cao bản đầy đủ.
+- [ ] DONE ghi đo token/pickup/hiểu sai/rework theo định dạng
+      prompt đã dùng (hoặc `unknown` kèm lý do), không đổi định
+      dạng theo cảm tính.
 
 ## Blocked / handoff
 
