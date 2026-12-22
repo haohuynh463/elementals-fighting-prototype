@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-helper-pagination-fix-20261223-0414
-at=2026-12-23T04:20:49+07:00
+at=2026-12-23T05:21:42+07:00
