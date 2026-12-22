@@ -182,10 +182,12 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   `missing-plan-and-deferred-gates-20261222-0855` + amendment
   `github-account-split-deferred-20261222-0859`,
   `PLAN17-SUPPLEMENT-20261222-0907`,
-  `research-scope-correction-20261222-0914`): chi tiết
-  PLAN17-ROADMAP (5 giai đoạn/17 bước), PPLAN-1..PPLAN-10,
-  DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN, CRON-FLOOR,
-  DOCS-ONE-PLACE, RESEARCH-SCOPE-1 và RCHK-1..RCHK-10 chỉ ở
+  `research-scope-correction-20261222-0914`,
+  `plan-traceability-correction-20261222-0918`): chi tiết
+  PLAN17-ROADMAP (5 giai đoạn/17 bước), PLAN-TRACE-1,
+  PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
+  CRON-FLOOR, DOCS-ONE-PLACE, RESEARCH-SCOPE-1 và
+  RCHK-1..RCHK-10 chỉ ở
   `docs/ROADMAP.md`; file này không chép lại kế hoạch. Luật ngắn:
   mục PPLAN/DGATE/bước PLAN17 chưa tự thành việc đang chạy, chỉ
   triển khai khi Lead giao work order riêng và trigger/cổng đạt;
@@ -198,7 +200,15 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   rà đủ chính thức + cộng đồng + private/ẩn API có bằng chứng
   (RESEARCH-SCOPE-1); viết "chưa tìm thấy trong phạm vi X" kèm phạm
   vi/ngày kiểm chứng, và RCHK chỉ là hàng đợi kiểm chứng, không tự
-  triển khai đường private/rủi ro mới.
+  triển khai đường private/rủi ro mới. PLAN-TRACE-1: kế hoạch Lead
+  báo Hào phải thành acceptance ID đối chiếu từng giai đoạn/bước
+  trong bảng map (bước -> acceptance ID -> vị trí diff ->
+  owner/cổng/trạng thái) trước QA verdict; acceptance tổng quát
+  không thay bản kế hoạch cụ thể, Lead tự đối chiếu diff trước
+  trigger QA verdict/merge, QA kiểm bảng map exact-head (CI xanh
+  không thay đối chiếu nội dung), thiếu/sai thứ tự một bước là
+  FAIL; chỉ tuyên bố đã note/lưu bền sau QA PASS exact-head + Lead
+  merge `main` + SHA merge.
 
 ## Gemini Reviewer pilot
 

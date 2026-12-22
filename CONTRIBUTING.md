@@ -107,10 +107,12 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       exact-head + Lead merge `main` kèm SHA thì chưa tuyên bố
       lưu bền.
 
-- [ ] Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141): đọc
-      PLAN17-ROADMAP (5 giai đoạn/17 bước), PPLAN-1..PPLAN-10,
-      DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN, CRON-FLOOR,
-      DOCS-ONE-PLACE, RESEARCH-SCOPE-1, RCHK-1..RCHK-10 ở
+- [ ] Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141,
+      `plan-traceability-correction-20261222-0918`): đọc
+      PLAN17-ROADMAP (5 giai đoạn/17 bước), PLAN-TRACE-1,
+      PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4,
+      DEFERRED-REOPEN, CRON-FLOOR, DOCS-ONE-PLACE,
+      RESEARCH-SCOPE-1, RCHK-1..RCHK-10 ở
       `docs/ROADMAP.md` (một nơi một luật; checklist này không chép
       kế hoạch). Không tự triển khai mục PPLAN/DGATE/bước PLAN17 khi
       chưa có work order riêng và trigger/cổng chưa đạt; tách tài
@@ -121,7 +123,14 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       cáo nghiên cứu không kết luận tuyệt đối "không có cách" khi
       chưa rà đủ chính thức/cộng đồng/private-ẩn API
       (RESEARCH-SCOPE-1); RCHK là hàng đợi kiểm chứng, không phải
-      triển khai ngay.
+      triển khai ngay. PLAN-TRACE-1: DONE/docs PR map từng giai
+      đoạn/bước của kế hoạch Lead đã báo Hào -> acceptance ID ->
+      vị trí diff -> owner/cổng/trạng thái; thiếu/sai thứ tự một
+      bước hoặc acceptance tổng quát thay bản kế hoạch cụ thể là
+      chưa sẵn sàng verdict, Lead tự đối chiếu diff trước trigger
+      QA/merge, CI xanh không thay đối chiếu nội dung; chưa QA PASS
+      exact-head + Lead merge `main` + SHA merge thì không tuyên bố
+      đã note/lưu bền.
 
 ## Contract máy đọc được (giai đoạn 1)
 

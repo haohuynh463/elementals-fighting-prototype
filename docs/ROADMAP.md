@@ -977,7 +977,10 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
 
 Decision `missing-plan-and-deferred-gates-20261222-0855` (Hào duyệt
 08:55 ngày 22/12/2026), amendment
-`github-account-split-deferred-20261222-0859` (08:59 cùng ngày). Lượt
+`github-account-split-deferred-20261222-0859` (08:59 cùng ngày),
+`PLAN17-SUPPLEMENT-20261222-0907`,
+`research-scope-correction-20261222-0914` và
+`plan-traceability-correction-20261222-0918`. Lượt
 này chỉ ghi kế hoạch/cổng vào roadmap; không tự thành việc đang chạy,
 không code hạ tầng, không đổi khóa/quyền và không chồng Phase A
 `self-checking-pipeline-platform-20261222-0844` của Dev-Platform.
@@ -1023,6 +1026,64 @@ ngay.
 | **Giai đoạn 5 — game** | | | |
 | 16 | QA/Playtest + Firebase Test Lab chọn lọc + Combat Feel + cân bằng/AI Issue #3 | QA/Dev-Gameplay/Dev-Presentation theo ownership | Chỉ sau cổng hạ tầng/milestone; pointer PPLAN-10 |
 | 17 | Nhân vật thứ tư/RL chỉ khi Hào chốt riêng | Hào quyết định, Lead giao sau | DEFERRED-REOPEN; chưa đưa vào triển khai hiện tại |
+
+### PLAN-TRACE-1 — đối chiếu kế hoạch Lead đã báo Hào
+
+Decision `plan-traceability-correction-20261222-0918` (Hào duyệt
+09:18 ngày 22/12/2026; Lead comment 7934191294 trên Issue #141).
+Lesson: acceptance ban đầu của PR docs này chỉ khóa
+PPLAN/DGATE/deferred gates, chưa khóa đúng bản kế hoạch
+5 giai đoạn/17 bước Lead đã báo Hào; nếu Hào không yêu cầu kiểm tra
+lại lúc 09:07 ngày 22/12/2026, PR có thể được QA verdict/merge khi
+PLAN17 chưa hợp nhất. Đây là lỗi acceptance/traceability, không
+phải lỗi owner docs/QA làm ngoài phạm vi đã giao.
+
+**PLAN-TRACE-1:**
+
+1. Mọi kế hoạch Lead báo Hào phải được chuyển thành acceptance ID
+   đối chiếu **từng giai đoạn và từng bước** với diff docs trước QA
+   verdict. Không dùng acceptance tổng quát như "đưa phần còn thiếu
+   vào roadmap" thay cho bản kế hoạch cụ thể đã báo.
+2. Work order/docs PR phải có bảng map: giai đoạn/bước ->
+   acceptance ID -> vị trí trong diff (`docs/ROADMAP.md` hoặc
+   pointer luật ngắn ở `AGENTS.md`/`CONTRIBUTING.md`) ->
+   owner/cổng-phụ thuộc/trạng thái. Thiếu một bước, sai thứ tự hoặc
+   chỉ nằm rải rác không đối chiếu được đều là FAIL/chưa sẵn sàng
+   verdict.
+3. Lead tự kiểm tra diff docs đối chiếu bản kế hoạch đã báo trước
+   khi trigger QA verdict/merge, không chờ Hào hỏi. Nếu phát hiện
+   thiếu, Lead ghi amendment + signal phân biệt cho owner/QA và giữ
+   PR chưa merge.
+4. QA verdict exact-head phải kiểm tra bảng map từng giai đoạn/bước,
+   không chỉ kiểm tra các acceptance phụ. CI xanh không thay thế
+   đối chiếu nội dung kế hoạch.
+5. Chỉ tuyên bố "đã note/lưu bền" khi QA PASS exact-head, Lead
+   merge vào `main` và ghi SHA merge. Trước mốc đó chỉ nói "đã ghi
+   decision/đang ở PR/chờ QA", không nói đã lưu bền.
+
+Bảng map PLAN17 theo PLAN-TRACE-1 (vị trí diff là hàng cùng số bước
+trong bảng PLAN17-ROADMAP ở trên; owner/cổng/trạng thái chi tiết ở
+hàng đó và pointer PPLAN/DGATE/Issue đi kèm):
+
+| Giai đoạn/bước | Acceptance ID | Vị trí trong diff | Owner/cổng-phụ thuộc/trạng thái |
+| --- | --- | --- | --- |
+| Giai đoạn 1, bước 1 | `PLAN17-S1-01` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 1 | Lead/QA freeze; Phase A Issue #141, chưa code trước freeze |
+| Giai đoạn 1, bước 2 | `PLAN17-S1-02` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 2 | Dev-Platform; sau bước 1 freeze |
+| Giai đoạn 1, bước 3 | `PLAN17-S1-03` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 3 | Dev-Platform, Lead dùng; sau bước 2, pointer PPLAN-2 |
+| Giai đoạn 1, bước 4 | `PLAN17-S1-04` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 4 | Lead + Dev-Platform; sau bước 2-3, CRON-FLOOR |
+| Giai đoạn 1, bước 5 | `PLAN17-S1-05` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 5 | QA verdict độc lập, Lead merge; cổng khép giai đoạn 1 |
+| Giai đoạn 2, bước 6 | `PLAN17-S2-06` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 6 | Toàn đội, Lead điều phối; chỉ sau bước 5, pointer PPLAN-1 |
+| Giai đoạn 2, bước 7 | `PLAN17-S2-07` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 7 | Lead/QA tổng hợp; trong pilot bước 6, pointer PPLAN-1/PPLAN-4/PPLAN-5 |
+| Giai đoạn 2, bước 8 | `PLAN17-S2-08` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 8 | Lead/Dev-Platform; đóng đo 28/12 hoặc dừng sớm, pointer PPLAN-6 |
+| Giai đoạn 3, bước 9 | `PLAN17-S3-09` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 9 | Dev-Platform + Hào xác nhận gom; sau số đo giai đoạn 2 |
+| Giai đoạn 3, bước 10 | `PLAN17-S3-10` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 10 | Dev-Platform hỗ trợ, từng tài khoản xác nhận gom; sau bước 9 |
+| Giai đoạn 3, bước 11 | `PLAN17-S3-11` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 11 | QA; chỉ khi đủ 6/6 ready, QA #130 gated trước đó |
+| Giai đoạn 4, bước 12 | `PLAN17-S4-12` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 12 | Dev-Platform, Dev-Presentation docs; sau pilot/rollout, pointer PPLAN-2/PPLAN-3 |
+| Giai đoạn 4, bước 13 | `PLAN17-S4-13` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 13 | Dev-Platform/Dev-Presentation; pointer PPLAN-7/PPLAN-8, không tự đổi khóa/quyền |
+| Giai đoạn 4, bước 14 | `PLAN17-S4-14` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 14 | Lead đánh giá, Hào quyết khi bật thật; DGATE-1/DGATE-3/DGATE-4 chỉ evaluate/trigger |
+| Giai đoạn 4, bước 15 | `PLAN17-S4-15` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 15 | Lead giao owner riêng; cleanup #139, pointer PPLAN-9 |
+| Giai đoạn 5, bước 16 | `PLAN17-S5-16` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 16 | QA/Dev-Gameplay/Dev-Presentation; chỉ sau cổng hạ tầng/milestone, pointer PPLAN-10 |
+| Giai đoạn 5, bước 17 | `PLAN17-S5-17` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 17 | Hào quyết định, Lead giao sau; DEFERRED-REOPEN, chưa triển khai |
 
 ### PPLAN — phần còn thiếu đưa vào kế hoạch
 
