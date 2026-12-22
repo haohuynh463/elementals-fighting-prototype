@@ -88,6 +88,24 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       kiểm chứng từng vai nạp đúng version/hash, QA verdict độc
       lập exact-head; chỉ tuyên bố lưu bền/đạt cổng khi merge
       `main` kèm SHA và pilot đủ ít nhất 20 assignment production.
+- [ ] Chống vòng QA FAIL lặp (Issue #141, decision_id
+      `qa-fail-loop-prevention-20261222-0806`; chi tiết R1-R5 ở
+      `docs/ROADMAP.md` mục Nguyên tắc vận hành, checklist này không
+      chép lại toàn văn): việc hạ tầng/quy trình rủi ro cao có
+      acceptance matrix + negative/adversarial fixtures được
+      Lead/QA freeze trước code; QA pre-review test plan/matrix,
+      không sửa code/docs của việc mình verdict, đổi matrix ghi
+      version + lý do.
+- [ ] Trước DONE, owner đã chạy negative cases và map từng
+      acceptance ID tới test/evidence; CI xanh một mình không đủ
+      (CI green alone is insufficient). Hơn 2 vòng QA FAIL trên cùng
+      PR/Issue thì dừng patch loop, root-cause/design review
+      (Gemini Reviewer nếu architecture/process) và refreeze matrix
+      trước vòng sửa tiếp; pilot ít nhất 20 assignment ghi QA FAIL
+      rounds, duplicate count và repeated causes. Bằng chứng
+      PR #142: 7 vòng QA FAIL trước fix8 PASS; chưa QA PASS
+      exact-head + Lead merge `main` kèm SHA thì chưa tuyên bố
+      lưu bền.
 
 ## Contract máy đọc được (giai đoạn 1)
 

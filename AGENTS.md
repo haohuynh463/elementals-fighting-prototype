@@ -163,6 +163,20 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   đọc được vẫn ở `docs/agents/contract.json`, thay đổi schema phải
   qua PR contract đúng ownership + QA exact-head, không tự bump
   contract bằng PR docs giải thích.
+- Chống vòng QA FAIL lặp (Hào duyệt 08:06 ngày 22/12/2026;
+  Issue #141, decision_id `qa-fail-loop-prevention-20261222-0806`):
+  việc hạ tầng/quy trình rủi ro cao tuân R1-R5 ở `docs/ROADMAP.md`
+  mục Nguyên tắc vận hành — acceptance matrix + negative/adversarial
+  fixtures được Lead/QA freeze trước code, owner chạy negative cases
+  và map từng acceptance ID tới test/evidence trước DONE (CI xanh
+  một mình không đủ), QA pre-review test plan/matrix và không sửa
+  code/docs của việc mình verdict (đổi matrix phải versioned kèm lý
+  do), hơn 2 vòng QA FAIL trên cùng PR/Issue thì dừng patch loop để
+  root-cause/design review và refreeze matrix, pilot ít nhất 20
+  assignment ghi QA FAIL rounds/duplicate count/repeated causes.
+  Bằng chứng PR #142: 7 vòng QA FAIL trước fix8 PASS. File này chỉ
+  giữ luật ngắn và pointer, không chép toàn văn R1-R5; chưa QA PASS
+  exact-head + Lead merge `main` kèm SHA thì chưa coi là lưu bền.
 
 ## Gemini Reviewer pilot
 

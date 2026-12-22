@@ -5,8 +5,15 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-22 (Issue #140/#141, cổng quy trình máy ép
-ba lớp: Hào chốt 23:40 ngày 21/12/2026 ưu tiên sửa lỗi quy trình
+Cập nhật gần nhất: 2026-12-22 (Issue #141, chống vòng QA FAIL lặp:
+Hào duyệt 08:06 ngày 22/12/2026, decision_id
+`qa-fail-loop-prevention-20261222-0806`; bằng chứng PR #142 có 7
+vòng QA FAIL trước fix8 PASS; quy tắc R1-R5 ở mục Nguyên tắc vận
+hành dưới đây, chưa coi là lưu bền (durable) cho tới khi PR docs qua
+QA PASS exact-head và Lead merge vào `main` kèm SHA, không hạ
+acceptance và không mở rollout/game mới. Trước đó cùng ngày
+Issue #140/#141, cổng quy trình máy ép ba lớp: Hào chốt 23:40
+ngày 21/12/2026 ưu tiên sửa lỗi quy trình
 trước mở rộng MuseKnock rollout/game và nhắc 01:16 ngày 22/12/2026
 hạn chế cho AI nhớ thông tin/quy trình, phần nào máy ép được thì máy
 ép; instrument/fix trước, pilot đo ít nhất 20 assignment production
@@ -124,6 +131,41 @@ trí nhớ AI, contract/helper/registry 1.2.0 + prompt v3.1.0 qua PR
   cáo/chuông vẫn bị hệ thống phát hiện; rollout helper/bootstrap/
   prompt registry một đợt toàn đội, QA verdict độc lập exact-head,
   chỉ tuyên bố lưu bền khi merge `main` kèm SHA.
+- **Chống vòng QA FAIL lặp (Hào duyệt 08:06 ngày 22/12/2026;
+  Issue #141, decision_id `qa-fail-loop-prevention-20261222-0806`):**
+  áp dụng cho việc hạ tầng/quy trình rủi ro cao
+  (high-risk infrastructure/process work). Bằng chứng chuẩn: PR #142
+  có 7 vòng QA FAIL trước khi fix8 PASS exact-head `65dd981`, merge
+  vào `main` `077f0b0`; CI xanh nhiều vòng nhưng chưa bao phủ đủ
+  integration/edge cases vì acceptance/test âm chưa được chốt đủ chi
+  tiết trước khi code. Quy tắc bắt buộc:
+  - R1: trước khi code, acceptance matrix kèm negative/adversarial
+    fixtures phải được Lead/QA freeze (chốt đóng băng) cho việc đó;
+    không freeze sau khi đã code và không thay bằng câu "nên có test
+    plan" chung chung.
+  - R2: owner tự chạy negative cases và map từng acceptance ID tới
+    test/evidence cụ thể trước DONE; CI xanh một mình không đủ
+    (CI green alone is insufficient) để tuyên bố DONE.
+  - R3: QA pre-review test plan/acceptance matrix một cách độc lập
+    và không sửa code/docs của việc mình sẽ verdict; mọi thay đổi
+    matrix sau freeze phải có version mới kèm lý do (versioned with
+    reason).
+  - R4: hơn 2 vòng QA FAIL trên cùng một PR/Issue (>2 QA FAIL
+    rounds) thì dừng patch loop, không patch tiếp vòng thứ 3 ngay;
+    phải làm root-cause/design review (dùng Gemini Reviewer khi là
+    architecture/process) và refreeze acceptance matrix trước vòng
+    sửa tiếp theo.
+  - R5: pilot ít nhất 20 assignment (>=20 assignments) phải ghi số
+    vòng QA FAIL (QA FAIL rounds), số duplicate (duplicate count)
+    và nguyên nhân lặp lại (repeated causes); chưa đủ 20 assignment
+    hoặc thiếu một trong ba trường số liệu thì chưa kết luận quy tắc
+    đã đạt.
+  Quy tắc này không hạ acceptance, không waive vòng FAIL và không mở
+  rollout/game mới. Chỉ coi là lưu bền (durable) khi PR docs ghi quy
+  tắc qua QA PASS exact-head và Lead merge vào `main` kèm SHA; trước
+  mốc đó không tuyên bố đã chốt bền. `AGENTS.md`/`CONTRIBUTING.md`
+  chỉ giữ luật ngắn/checklist và trỏ về mục này, không chép lại toàn
+  văn R1-R5 để tránh lệch nghĩa (one-rule-one-place).
 - **Cấu hình gọn hiện hành (Hào duyệt 08:51 ngày 21/12/2026):** hook chính
   60s + cron fallback + helper chuông CLAIM/DONE/BLOCKED + watchdog. Daemon
   Dev-Platform dormant/tắt và không nhân rộng; duplicate hook phía Lead
