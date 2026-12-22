@@ -113,12 +113,18 @@ class LeadAutomationTest(unittest.TestCase):
         self.tmp.cleanup()
 
     # -- helpers ------------------------------------------------------
-    def do_assign(self, coord, event_id="evt-fix", kind="done"):
+    def do_assign(self, coord, event_id="evt-fix", kind="done", **kw):
+        role = kw.pop("role", "platform")
+        label = la.ROLE_LABEL[role]
         return la.assign(
-            role="platform", issue=141, event_id=event_id, kind=kind,
+            role=role, issue=141, event_id=event_id, kind=kind,
             threshold_s=600, ack_threshold_s=60, comment_body="work",
-            status_lines={"Dev-Platform": "x", "Lead": "y"},
-            open_pr_count=2, coord=coord)
+            status_lines={label: kw.pop(
+                "status_line",
+                f"{label}: state:assigned; assigned:#141; "
+                f"event_id:{event_id}; next:claim"),
+                "Lead": "y"},
+            open_pr_count=2, coord=coord, **kw)
 
     def armed(self, event_id="evt-fix"):
         return [e for e in la.load_registry()["expectations"]
@@ -589,12 +595,163 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertEqual((state_dir / "status-body.etag").read_text(),
                          '"old-etag"')
 
+    # -- IDEM: idempotent assign (incident 17:17-17:20 22/12/2026) ---
+    def test_idem1_second_assign_same_work_key_no_writes(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        first = self.do_assign(coord, event_id="evt-a",
+                               work_key="qa-reverdict:pr153:c49c8e3")
+        self.assertEqual(first["work_key"], "qa-reverdict:pr153:c49c8e3")
+        calls_after_first = list(coord.calls)
+        registry_after_first = la.load_registry()
+        second = self.do_assign(coord, event_id="evt-b-different",
+                                work_key="qa-reverdict:pr153:c49c8e3")
+        self.assertTrue(second["duplicate_existing"])
+        self.assertEqual(second["event_id"], "evt-a")
+        self.assertEqual(second["requested_event_id"], "evt-b-different")
+        # No comment/STATUS/signal/token write, no expectation overwrite.
+        self.assertEqual(coord.calls, calls_after_first)
+        self.assertEqual(la.load_registry(), registry_after_first)
+        dup_audit = [r for r in self.audit_records()
+                     if r["event"] == "assign_duplicate_existing"]
+        self.assertEqual(dup_audit[-1]["existing_event_id"], "evt-a")
+        self.assertIn("guard_ms", second["timings_ms"])
+
+    def test_idem1_legacy_caller_derived_key_blocks_duplicate(self):
+        # Caller cũ không truyền work-key: key derive role:issue:kind
+        # vẫn chặn assign trùng cùng vai/issue/kind dưới event_id khác.
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a")
+        second = self.do_assign(coord, event_id="evt-b")
+        self.assertTrue(second["duplicate_existing"])
+        self.assertEqual(second["event_id"], "evt-a")
+        self.assertEqual(second["work_key"], "platform:141:done")
+        self.assertEqual([c[0] for c in coord.calls],
+                         ["comment", "status", "signal"])
+
+    def test_idem1_stale_idle_status_does_not_unblock(self):
+        # STATUS body cũ (seq=240, idle) fetch trước assign đầu không
+        # chứng minh việc đã xong; assign trùng vẫn bị chặn.
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-1")
+        second = self.do_assign(coord, event_id="evt-b", work_key="wk-1")
+        self.assertTrue(second["duplicate_existing"])
+
+    def test_idem2_status_active_same_work_key_duplicate_existing(self):
+        body = ("updated: 2026-12-22T17:18:12+07:00\nmain: 1ba113c\n"
+                "open_PRS: 1\nagent-status: seq=259 g=0 p=0 t=0 "
+                "q=14359 c=0 l=0\n\n"
+                "Dev-Platform: state:idle; assigned:none; next:wait\n"
+                "QA: state:assigned-reverdict2-pr153; assigned:#141; "
+                "event_id:qa-reverdict2-pr153-20261222-1718; "
+                "work_key:qa-reverdict:pr153:c49c8e3; head:c49c8e3; "
+                "next:claim-verdict\n"
+                "Lead: state:production; last:assign; next:wait\n")
+        coord = FakeCoord(body=body)
+        result = self.do_assign(
+            coord, role="qa", event_id="evt-new", kind="verdict",
+            work_key="qa-reverdict:pr153:c49c8e3", head="c49c8e3")
+        self.assertTrue(result["duplicate_existing"])
+        self.assertEqual(result["event_id"],
+                         "qa-reverdict2-pr153-20261222-1718")
+        self.assertEqual(result["duplicate_source"], "status")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(la.load_registry()["expectations"], [])
+
+    def test_idem2_status_legacy_head_match_duplicate(self):
+        # Dòng STATUS cũ chưa có work_key nhưng trùng role+issue+head:
+        # caller legacy (key derive) vẫn bị chặn dạng duplicate_existing.
+        body = status_body(
+            259, "Dev-Platform: state:assigned-fix; assigned:#141; "
+                 "event_id:evt-existing; head:c49c8e3ba6e3; next:claim")
+        coord = FakeCoord(body=body)
+        result = self.do_assign(
+            coord, event_id="evt-new",
+            head="c49c8e3ba6e353e4264e4f50b4f99d554586c394")
+        self.assertTrue(result["duplicate_existing"])
+        self.assertEqual(result["event_id"], "evt-existing")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(la.load_registry()["expectations"], [])
+
+    def test_idem3_terminal_fresh_different_key_and_same_event_ping(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-1")
+        # Work-key khác thật: việc mới/supersede có chủ đích, không chặn.
+        other = self.do_assign(coord, event_id="evt-b", work_key="wk-2")
+        self.assertNotIn("duplicate_existing", other)
+        # Ping/retry cùng event_id: không chặn.
+        ping = self.do_assign(coord, event_id="evt-a", work_key="wk-1")
+        self.assertNotIn("duplicate_existing", ping)
+        # STATUS tươi hơn assign seq + terminal: dùng lại work-key được,
+        # expectation cũ cùng work-key bị dọn, chỉ còn assignment mới.
+        coord.body = status_body(
+            999, "Dev-Platform: state:idle-after-done; assigned:none; "
+                 "exception:none; next:wait")
+        reuse = self.do_assign(coord, event_id="evt-c", work_key="wk-1")
+        self.assertNotIn("duplicate_existing", reuse)
+        events = {e["event_id"]
+                  for e in la.load_registry()["expectations"]
+                  if e.get("work_key") == "wk-1"}
+        self.assertEqual(events, {"evt-c"})
+
+    def test_idem4_incident_replay_1717_1720_single_assignment(self):
+        # Phát lại sự cố: hai lượt Lead nối tiếp giao QA re-verdict
+        # PR #153 exact-head c49c8e3 lúc 17:17:19 và 17:18:07+07
+        # 22/12/2026 dưới hai event_id khác nhau. Đúng 1 assignment
+        # thắng, 0 comment/STATUS/signal thứ hai -> 0 đường duplicate
+        # CLAIM. Lượt thứ ba legacy không work-key nhưng trùng head
+        # cũng bị chặn.
+        head = "c49c8e3ba6e353e4264e4f50b4f99d554586c394"
+
+        class LiveCoord(FakeCoord):
+            def update_status(self, seq, tok, lines, open_pr_count=None):
+                super().update_status(seq, tok, lines, open_pr_count)
+                self.body = (
+                    "updated: 2026-12-22T17:17:19+07:00\nmain: 1ba113c\n"
+                    f"open_PRS: 1\nagent-status: seq={seq} g=0 p=0 t=0 "
+                    f"q={tok['q']} c=0 l=0\n\n{lines['QA']}\n"
+                    "Dev-Platform: state:idle; assigned:none; next:wait\n"
+                    "Lead: state:production; last:assign; next:wait\n")
+                return "1ba113c"
+
+        coord = LiveCoord(body=status_body(
+            258, "Dev-Platform: state:idle; assigned:none; next:wait"))
+        first = self.do_assign(
+            coord, role="qa", kind="verdict",
+            event_id="qa-reverdict2-pr153-c49c8e3-20261222",
+            work_key="qa-reverdict:pr153:c49c8e3", head=head,
+            status_line="QA: state:assigned-reverdict2-pr153; "
+                        "assigned:#141; "
+                        "event_id:qa-reverdict2-pr153-c49c8e3-20261222; "
+                        "next:claim-verdict")
+        self.assertNotIn("duplicate_existing", first)
+        # work_key/head được ghi máy đọc được vào STATUS line.
+        self.assertIn("work_key:qa-reverdict:pr153:c49c8e3", coord.body)
+        self.assertIn(f"head:{head}", coord.body)
+        second = self.do_assign(
+            coord, role="qa", kind="verdict",
+            event_id="qa-reverdict2-pr153-20261222-1718",
+            work_key="qa-reverdict:pr153:c49c8e3", head=head)
+        self.assertTrue(second["duplicate_existing"])
+        self.assertEqual(second["event_id"],
+                         "qa-reverdict2-pr153-c49c8e3-20261222")
+        third = self.do_assign(
+            coord, role="qa", kind="verdict",
+            event_id="qa-reverdict2-pr153-legacy-retry", head=head)
+        self.assertTrue(third["duplicate_existing"])
+        self.assertEqual([c[0] for c in coord.calls],
+                         ["comment", "status", "signal"])
+        events = {e["event_id"]
+                  for e in la.load_registry()["expectations"]}
+        self.assertEqual(events, {"qa-reverdict2-pr153-c49c8e3-20261222"})
+        self.assertGreaterEqual(second["timings_ms"]["guard_ms"], 0)
+        self.assertLess(second["timings_ms"]["guard_ms"], 1000)
+
     # -- overhead + docs (F5 / Hao speed criterion) -------------------
     def test_assign_reports_measured_overhead_timings(self):
         result = self.do_assign(FakeCoord(body=OLD_STATUS))
         timings = result["timings_ms"]
-        for key in ("expectations_ms", "comment_ms", "status_ms",
-                    "signal_ms", "total_ms"):
+        for key in ("guard_ms", "expectations_ms", "comment_ms",
+                    "status_ms", "signal_ms", "total_ms"):
             self.assertIn(key, timings)
             self.assertGreaterEqual(timings[key], 0)
         signal_audit = [r for r in self.audit_records()
