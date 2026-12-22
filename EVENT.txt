@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 141
 pr: 159
 event_id: presentation-card-zero-breaker-docs-20261222-2146
 head_sha: a0f4fbec492ff513a10513e56a15ea8a58d03ba4
-at: 2026-12-22T21:55:57+07:00
+at: 2026-12-22T22:01:01+07:00
