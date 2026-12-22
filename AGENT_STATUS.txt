@@ -1,8 +1,1 @@
-seq=210
-gameplay=0
-presentation=10141
-platform=3141
-qa=8141
-content=0
-lead=0
-updated=2026-12-22T09:29:45+07:00
+agent-status s211 g=0 p=11141 t=4141 q=9141 c=0 l=0
