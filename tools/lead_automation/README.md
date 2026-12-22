@@ -52,9 +52,11 @@ failed assign:
 - An `assign` expectation auto-clears only when a STATUS body with
   `seq` strictly newer than the assign's STATUS seq proves the event
   reached STATUS (phase `status_updated`/`signal_emitted`, or a prior
-  reconcile saw it active) and the role is now terminal/idle or moved
-  to another event. Legacy assign expectations without phase/seq are
-  never auto-cleared; Lead clears them with `complete`.
+  reconcile saw it active) and the role is now terminal/idle or active
+  on another event. An unknown/missing state is malformed STATUS, not
+  proof of finishing: the expectation is retained and alerts. Legacy
+  assign expectations without phase/seq are never auto-cleared; Lead
+  clears them with `complete`.
 - `manual-expect` expectations clear only via `complete`.
 - Only `source="reconcile-status"` expectations auto-clear when their
   event is no longer active; `cleared` lists each event once.
@@ -67,12 +69,16 @@ failed assign:
   empty/invalid body: skip reconcile entirely, cache+ETag stay
   byte-for-byte unchanged, payload logs `skipped` + `http_code`.
   Reconciling the stale cache in these cases is what deleted armed
-  expectations in the PR #153 QA FAIL.
-- HTTP 304 with a cache: the server confirmed the cache fresh, so
-  reconcile the cache exactly once. HTTP 304 without a cache: skip
-  (`status_body_unavailable`), no crash.
-- HTTP 200 with a valid body: update cache+ETag, then reconcile the
-  new body exactly once.
+  expectations in the PR #153 QA FAIL. "Invalid" includes a non-empty
+  `.body` that does not parse as STATUS (minimum: `seq` plus a role
+  line) — garbage or a truncated STATUS never overwrites the cache.
+- HTTP 304 with a valid STATUS cache: the server confirmed the cache
+  fresh, so reconcile the cache exactly once. HTTP 304 without a
+  cache: skip (`status_body_unavailable`), no crash. A garbage cache
+  is skipped (`invalid_cached_status`), never reconciled on repeat
+  304s.
+- HTTP 200 with a valid STATUS body: update cache+ETag, then
+  reconcile the new body exactly once.
 - Fail-open: the hook always proceeds to the watchdog check, which
   still evaluates existing expectations on every poll.
 

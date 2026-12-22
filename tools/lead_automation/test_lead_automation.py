@@ -345,6 +345,21 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertNotIn("evt-fix", remaining)
         self.assertIn("evt-next", remaining)  # F4a autocreate still works
 
+    def test_pr153_f3b2_unknown_or_missing_state_retains_and_alerts(self):
+        # QA FAIL round 2: state lạ/thiếu-state không phải bằng chứng
+        # kết thúc; retain + alert hai poll (fail toward alerting).
+        for line in ("Dev-Platform: state:unknown-thing; next:???",
+                     "Dev-Platform: next:???"):
+            with self.subTest(line=line):
+                self.do_assign(FakeCoord(body=OLD_STATUS))  # writes seq=241
+                result = la.reconcile(status_body(242, line), now=T0 + 900)
+                self.assertEqual(result["cleared"], [])
+                self.assert_armed()
+                self.assert_two_poll_alert()
+                data = la.load_registry()
+                data["expectations"] = []
+                la.save_registry(data)
+
     def test_pr153_f3c_complete_clears_only_that_event_idempotent(self):
         data = la.load_registry()
         for event_id in ("a", "b"):
@@ -413,6 +428,56 @@ class LeadAutomationTest(unittest.TestCase):
                 self.assertEqual(payload["http_code"], 200)
                 self.assertEqual(cache_file.read_text(), "OLD-CACHE")
                 self.assertEqual(etag_file.read_text(), '"old-etag"')
+
+    def _seed_reconcile_status_expectation(self, event_id="evt-rec"):
+        data = la.load_registry()
+        la.upsert_expectation(data, event_id=event_id, role="platform",
+                              issue=141, kind="heartbeat", threshold_s=300,
+                              source="reconcile-status")
+        la.save_registry(data)
+
+    def test_pr153_f2b2_200_garbage_or_truncated_status_skips(self):
+        # QA FAIL round 2: .body không phải STATUS (garbage, thiếu seq,
+        # thiếu dòng role) không được ghi đè cache/ETag hay reconcile
+        # xóa expectation reconcile-status.
+        bodies = ("garbage not a status",
+                  "updated: 2026-12-22T16:00:00+07:00\n"
+                  "Dev-Platform: state:idle; next:wait\n",
+                  "agent-status: seq=999 g=0 p=0 t=0 q=0 c=0 l=0\n")
+        for body in bodies:
+            with self.subTest(body=body[:30]):
+                self._seed_reconcile_status_expectation()
+                cache_file, etag_file = self._fetch_fixture(
+                    cache=OLD_STATUS)
+                raw = json.dumps({"body": body}).encode()
+                payload = la.fetch_status_and_reconcile(
+                    "https://example.invalid/issues/15",
+                    cache_file, etag_file,
+                    fetcher=lambda url, etag, r=raw: (
+                        200, {"ETag": '"new"'}, r))
+                self.assertEqual(payload["skipped"], "invalid_200_body")
+                self.assertEqual(payload["http_code"], 200)
+                self.assertEqual(cache_file.read_text(), OLD_STATUS)
+                self.assertEqual(etag_file.read_text(), '"old-etag"')
+                self.assertEqual(
+                    [e["event_id"]
+                     for e in la.load_registry()["expectations"]],
+                    ["evt-rec"])
+
+    def test_pr153_f2c2_304_cache_garbage_skips_keep_expectation(self):
+        self._seed_reconcile_status_expectation()
+        cache_file, etag_file = self._fetch_fixture(
+            cache="garbage not a status")
+        payload = la.fetch_status_and_reconcile(
+            "https://example.invalid/issues/15", cache_file, etag_file,
+            fetcher=lambda url, etag: (304, {}, b""))
+        self.assertEqual(payload["skipped"], "invalid_cached_status")
+        self.assertEqual(payload["http_code"], 304)
+        self.assertEqual(cache_file.read_text(), "garbage not a status")
+        self.assertEqual(etag_file.read_text(), '"old-etag"')
+        self.assertEqual(
+            [e["event_id"] for e in la.load_registry()["expectations"]],
+            ["evt-rec"])
 
     def test_pr153_f2c_304_with_cache_reconciles_cache_once(self):
         cache_file, etag_file = self._fetch_fixture(cache=OLD_STATUS)

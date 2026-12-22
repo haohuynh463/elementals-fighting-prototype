@@ -212,6 +212,21 @@ def parse_status(body: str) -> dict:
     return out
 
 
+def valid_status_body(body) -> bool:
+    """True only if body parses as a STATUS: seq plus a role line.
+
+    QA FAIL round 2 PR #153: a 200 whose .body was garbage (or a
+    truncated STATUS missing seq/role lines) still overwrote the cache
+    and reconciled, clearing reconcile-status expectations. Anything
+    that does not parse as STATUS must be treated like an invalid
+    body: skip reconcile, keep cache+ETag (fail toward alerting).
+    """
+    if not isinstance(body, str) or not body.strip():
+        return False
+    st = parse_status(body)
+    return st["seq"] is not None and bool(st["roles"])
+
+
 # Sources reconcile must never auto-clear on mere STATUS absence.
 PROTECTED_SOURCES = {"assign", "manual-expect"}
 # Phases proving the assign's STATUS write happened.
@@ -244,8 +259,14 @@ def _assign_proven_finished(exp: dict, st: dict) -> bool:
         return False
     if info["active"] and info["event_id"] == exp.get("event_id"):
         return False
-    # Role terminal, idle, or moved to another event on a fresher STATUS.
-    return True
+    # Only positive proof counts: role terminal/idle, or active on a
+    # different event. An unknown/missing state (or active with no
+    # event_id) is malformed STATUS, not proof of finishing -- retain
+    # and let the watchdog alert (QA FAIL round 2 PR #153).
+    if TERMINAL_STATE_RE.search(info["line"]):
+        return True
+    return bool(info["active"] and info["event_id"]
+                and info["event_id"] != exp.get("event_id"))
 
 
 def reconcile(body: str, *, now: int | None = None,
@@ -354,9 +375,11 @@ def fetch_status_and_reconcile(url: str, cache_file, etag_file, *,
     PR #153 matrix F2: fetch error (403/429/5xx/000) or 200 with an
     empty/invalid body skips reconcile entirely and leaves cache+ETag
     byte-for-byte unchanged -- reconciling the stale cache is what
-    deleted armed expectations. 304+cache reconciles the cache (the
-    server just confirmed it fresh); 304 without cache skips. 200 valid
-    updates cache+ETag, then reconciles the new body exactly once.
+    deleted armed expectations. A 200 .body (or a 304 cache) that does
+    not parse as STATUS (seq + role line) is invalid the same way.
+    304+valid cache reconciles the cache (the server just confirmed it
+    fresh); 304 without cache skips. 200 valid STATUS updates
+    cache+ETag, then reconciles the new body exactly once.
     Fail-open: always returns a payload dict for the hook to log; the
     watchdog still evaluates existing expectations either way.
     """
@@ -385,9 +408,12 @@ def fetch_status_and_reconcile(url: str, cache_file, etag_file, *,
                 body = parsed["body"]
         except Exception:
             body = None
-        if body is None:
+        if body is None or not valid_status_body(body):
+            # Non-empty .body that is not a STATUS (garbage/truncated)
+            # is invalid too: never overwrite cache or reconcile it.
             return {"source": "lead_automation_reconcile",
-                    "skipped": "invalid_200_body", "http_code": 200}
+                    "skipped": "invalid_200_body", "http_code": 200,
+                    "reason": "body_not_valid_status"}
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
         tmp.write_text(body, encoding="utf-8")
@@ -410,6 +436,11 @@ def fetch_status_and_reconcile(url: str, cache_file, etag_file, *,
         if not cached.strip():
             return {"source": "lead_automation_reconcile",
                     "skipped": "status_body_unavailable", "http_code": 304}
+        if not valid_status_body(cached):
+            # A garbage cache must not be reconciled on every 304.
+            return {"source": "lead_automation_reconcile",
+                    "skipped": "invalid_cached_status", "http_code": 304,
+                    "reason": "cache_not_valid_status"}
         result = reconcile(cached, now=now)
         return {"source": "lead_automation_reconcile", "http_code": 304,
                 "reconciled": True, **result}
