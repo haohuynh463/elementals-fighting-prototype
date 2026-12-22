@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-wire-execution-lease-20261223-0023
-at=2026-12-23T00:43:06+07:00
+at=2026-12-23T01:08:48+07:00
