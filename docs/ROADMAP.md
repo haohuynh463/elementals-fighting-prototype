@@ -5,7 +5,15 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-22 (Issue #141, chống vòng QA FAIL lặp:
+Cập nhật gần nhất: 2026-12-22 (Issue #141, kế hoạch phần còn thiếu +
+cổng phần hoãn: Hào duyệt 08:55 ngày 22/12/2026, decision_id
+`missing-plan-and-deferred-gates-20261222-0855`, amendment 08:59
+decision_id `github-account-split-deferred-20261222-0859` hoãn tách
+tài khoản GitHub và gỡ DGATE-2 khỏi kế hoạch hiện tại; chi tiết
+PPLAN-1..PPLAN-10/DGATE-1/DGATE-3/DGATE-4/DEFERRED ở mục riêng dưới
+đây, chưa coi là lưu bền cho tới khi PR docs qua QA PASS exact-head
+và Lead merge vào `main` kèm SHA. Trước đó cùng ngày Issue #141,
+chống vòng QA FAIL lặp:
 Hào duyệt 08:06 ngày 22/12/2026, decision_id
 `qa-fail-loop-prevention-20261222-0806`; bằng chứng PR #142 có 7
 vòng QA FAIL trước fix8 PASS; quy tắc R1-R5 ở mục Nguyên tắc vận
@@ -965,6 +973,99 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
 - Nhân vật thứ tư và ML/RL trải nghiệm là **quyết định chưa chốt**, không
   tự triển khai.
 
+## Kế hoạch phần còn thiếu + cổng phần hoãn (Issue #141, 22/12/2026)
+
+Decision `missing-plan-and-deferred-gates-20261222-0855` (Hào duyệt
+08:55 ngày 22/12/2026), amendment
+`github-account-split-deferred-20261222-0859` (08:59 cùng ngày). Lượt
+này chỉ ghi kế hoạch/cổng vào roadmap; không tự thành việc đang chạy,
+không code hạ tầng, không đổi khóa/quyền và không chồng Phase A
+`self-checking-pipeline-platform-20261222-0844` của Dev-Platform.
+Mỗi mục chỉ triển khai khi Lead giao work order riêng theo thứ tự/cổng
+dưới đây, sau instrument/fix và pilot ít nhất 20 assignment ở cổng
+máy ép ba lớp nếu mục phụ thuộc số đo pilot.
+
+### PPLAN — phần còn thiếu đưa vào kế hoạch
+
+- **PPLAN-1 Pilot schema/prompt metadata:** gắn vào pilot ít nhất 20
+  assignment; đo vòng sửa do hiểu sai, câu hỏi lại, token/work order
+  nếu quan sát được và tỉ lệ DONE/QA đối chiếu đủ acceptance ID. Chưa
+  bắt buộc toàn đội trước pilot.
+- **PPLAN-2 Helper Lead:** assign/accept/close/next-action máy ép, đối
+  chiếu nghiệm thu, chống giao trùng/merge sai head; mục tiêu giảm
+  Lead response thủ công, đo trong pilot.
+- **PPLAN-3 CI gate mở rộng + reconciliation:** `target_files`,
+  license/credit, secret scan, regression marker, QA verdict đúng
+  head SHA; script đối chiếu STATUS/Issue/PR/bell/registry. Pilot
+  false-positive trước hard-block mở rộng.
+- **PPLAN-4 Gemini Reviewer metrics:** quota, lỗi 503/timeout, chất
+  lượng điểm chấp nhận/bác bỏ, cooldown/xoay vòng chỉ khi số đo chứng
+  minh cần; Gemini không merge, không thay QA.
+- **PPLAN-5 Cân bằng tải Dev-Platform:** mốc đo queue/TTL/bottleneck
+  qua các đợt CI/helper/wake/deploy; chỉ xét tách
+  Platform/Tools-Automation hoặc vai dự phòng khi nút thắt kéo dài qua
+  nhiều đợt đo.
+- **PPLAN-6 Scheduler measurement closure:** đóng phép đo thụ động lúc
+  11:44:58 ngày 28/12/2026 hoặc dừng sớm khi đủ 5 khoảng trống hook
+  >180 giây; phân tích, gỡ khối đo, dry-run hook, báo độ tin cậy.
+- **PPLAN-7 Độ bền phụ thuộc:** Composio wrapper/outbox chống lỗi,
+  config drift, khôi phục sau VM replacement; không tự đổi
+  khóa/quyền.
+- **PPLAN-8 Context/token/behavioral gate:** context pack, token
+  budget, phân biệt đã nạp ngữ cảnh với đã hiểu đúng bằng test hành
+  vi/acceptance.
+- **PPLAN-9 Repo hygiene:** About/topics/license, README stale số
+  workflow CI, tối ưu `assets.tar.gz.b64`, rà license/credit asset
+  gắn cleanup #139; xóa/archive chỉ từng nhóm sau re-audit + QA +
+  Lead xác nhận riêng.
+- **PPLAN-10 QA/Playtest:** QA/Playtest mở rộng, checklist/telemetry
+  và Firebase Test Lab chọn lọc chỉ sau cổng hạ tầng/milestone; chưa
+  coi là đã chốt mở rộng nếu cần Hào quyết riêng.
+
+### DGATE — cổng đánh giá phần hoãn (chưa triển khai ngay)
+
+- **DGATE-1 Branch protection/ruleset:** chỉ evaluate/detection +
+  điều kiện/bằng chứng để xin Hào bật thật; đội không tự bật/tắt.
+- **DGATE-3 Event Bus:** chỉ mở thiết kế khi trigger metrics sau
+  MuseKnock+watchdog cho thấy trễ/thiếu/trùng vượt ngưỡng đã freeze
+  trong pilot; trước trigger không thêm lớp điều phối.
+- **DGATE-4 Vai dự phòng:** chỉ trigger theo số đo tải/nút thắt
+  Dev-Platform ở PPLAN-5; chưa thêm tài khoản/vai ngay.
+- **DEFERRED-GITHUB-ACCOUNT-SPLIT:** tách tài khoản GitHub **hoãn**;
+  DGATE-2 đã bị amendment 08:59 gỡ khỏi kế hoạch/cổng đánh giá hiện
+  tại, không giao assessment tách tài khoản và không đo rủi ro shared
+  identity như workstream hiện tại. Điều kiện mở lại duy nhất: Hào
+  quyết định mở lại sau này. Không đổi tài khoản/quyền/khóa.
+
+### DEFERRED-REOPEN — chưa đưa vào triển khai; điều kiện mở lại
+
+- Manual dài: mở lại khi hướng vận hành đã chuẩn và pilot cho thấy
+  bootstrap/contract chưa đủ.
+- Duplicate hook/watchdog 90 giây: mở lại khi watchdog 60 giây +
+  MuseKnock vẫn bỏ lượt có bằng chứng và chi phí wake/token được kiểm
+  soát.
+- Nhân daemon toàn đội: mở lại khi recovery sau VM
+  replacement/scheduler skip được chứng minh bền và helper/watchdog
+  chưa đủ.
+- ChatGPT cố vấn chính thức/Antigravity: mở lại khi Gemini Reviewer
+  không đáp ứng chất lượng/quota hoặc Hào chốt thêm cố vấn.
+- Queue + Durable Object + D1 lớn: mở lại khi instrument/atomic claim
+  tối thiểu chứng minh INBOX hiện có không đủ.
+- Nhân vật thứ tư: mở lại sau cổng hạ tầng và Hào chốt riêng.
+- Reinforcement learning: mở lại khi Hào đổi quyết định; hiện giữ AI
+  kịch bản/game feel.
+
+### CRON-FLOOR + DOCS-ONE-PLACE
+
+- **CRON-FLOOR:** rút ngắn cron vẫn bị Hào cấm, không phải phương án
+  mở để chữa pickup chậm; giữ cron fallback hiện hành làm sàn, thay
+  đổi chu kỳ chỉ khi Hào quyết định riêng.
+- **DOCS-ONE-PLACE:** `docs/ROADMAP.md` giữ kế hoạch, thứ tự, cổng,
+  trigger và decision; `AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật
+  ngắn/pointer, không lặp toàn bộ kế hoạch thành nguồn thứ hai. Chỉ
+  tuyên bố lưu bền sau PR docs QA PASS exact-head, Lead merge `main`
+  và có SHA.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã
@@ -1149,11 +1250,11 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | Watchdog | Đã chốt trong cấu hình gọn | Một phần cấu hình hiện hành 21/12/2026 cùng hook chính 60s/cron/helper; không rút ngắn cron. |
 | Duplicate hook | Đã tắt/không cài worker | Duplicate hook phía Lead tắt; không cài duplicate hook cho worker. |
 | Daemon Dev-Platform | Dormant/tắt | Chỉ xét lại khi persistence/wake chứng minh được qua vòng thật, không tăng trùng lặp. |
-| Event Bus/Inbox Queue | Chưa chốt | Ý tưởng giữ lại, chưa phải kiến trúc đang chạy. |
+| Event Bus/Inbox Queue | Cổng DGATE-3 | Chỉ mở thiết kế khi trigger metrics sau MuseKnock+watchdog vượt ngưỡng freeze trong pilot; chưa phải kiến trúc đang chạy. |
 | Helper Gemini xoay vòng/cooldown | Chưa chốt | Backlog hạ tầng cố vấn; bằng chứng Issue #98: Hydrogen 0/7 HTTP 503, fallback Flash thành công account 1/2/5, 3/6 trả 503, 4/7 timeout; cần xử lý 429/503/cooldown/backoff và quy tắc fallback trước khi coi là chuẩn. |
 | APK `main` hiện tại khi Hào muốn chơi | Đã chốt | Việc theo yêu cầu: lấy artifact CI đúng `main` kèm checksum; Hào không phải tester bắt buộc. |
 | About repo/license | Chưa chốt | Backlog rà soát mô tả repo/license/credit trước phát hành/thương mại; không tự quyết pháp lý. |
-| Manual dài | Dự phòng | Chỉ làm khi hướng đi đã chuẩn/ổn định; hiện ưu tiên ROADMAP/AGENTS/CONTRIBUTING ngắn, tránh manual dài dễ lỗi thời. |
+| Manual dài | Hoãn (DEFERRED-REOPEN) | Mở lại khi hướng vận hành đã chuẩn và pilot cho thấy bootstrap/contract chưa đủ. |
 
 ## Rủi ro và cổng giảm rủi ro
 
