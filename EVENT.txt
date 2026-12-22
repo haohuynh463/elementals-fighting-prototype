@@ -1,7 +1,8 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-card-zero-breaker-matrix-20261222-2144
 claim_comment=7955228513
+done_comment=7955273138
 duplicate_attempts=0
-at=2026-12-22T14:44:28Z
+at=2026-12-22T14:45:32Z
