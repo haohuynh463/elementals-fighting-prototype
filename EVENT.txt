@@ -1,7 +1,6 @@
 role: presentation
-event: done
-issue: 140
-pr: 143
-event_id: infra-accel-presentation-140-20261222-0116
-head_sha: 70f4c62707031e50a7ffa8baa383946c06a678bd
-at: 2026-12-22T01:31:49+07:00
+event: claim
+issue: 141
+event_id: qa-fail-loop-docs-presentation-20261222-0806
+comment: 7932834338
+at: 2026-12-22T08:21:18+07:00
