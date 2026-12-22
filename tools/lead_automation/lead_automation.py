@@ -655,9 +655,12 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         # drop its stale expectations so the watchdog tracks only the
         # new assignment (IDEM-3 reuse).
         stale = [e for e in data["expectations"]
-                 if e.get("work_key") == eff_work_key
-                 and e.get("role") == role
-                 and e.get("event_id") != event_id]
+                 if e.get("role") == role
+                 and e.get("event_id") != event_id
+                 and (e.get("work_key") == eff_work_key
+                      or (not work_key and head
+                          and e.get("issue") == int(issue)
+                          and _head_matches(e.get("head"), head)))]
         if stale:
             stale_events = sorted({e["event_id"] for e in stale})
             stale_ids = {id(e) for e in stale}

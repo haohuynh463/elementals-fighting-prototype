@@ -693,6 +693,23 @@ class LeadAutomationTest(unittest.TestCase):
                   if e.get("work_key") == "wk-1"}
         self.assertEqual(events, {"evt-c"})
 
+    def test_idem3_terminal_fresh_clears_stale_head_expectations(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a",
+                       work_key="qa-reverdict:pr153:c49c8e3",
+                       head="c49c8e3ba6e3")
+        coord.body = status_body(
+            999, "Dev-Platform: state:idle-after-done; assigned:none; "
+                 "exception:none; next:wait")
+        # Legacy caller, same head, work already proven finished:
+        # allowed, and the stale head-matched expectations are dropped.
+        reuse = self.do_assign(coord, event_id="evt-b",
+                               head="c49c8e3ba6e353e4264e4f50b4f99d554586c394")
+        self.assertNotIn("duplicate_existing", reuse)
+        events = {e["event_id"]
+                  for e in la.load_registry()["expectations"]}
+        self.assertEqual(events, {"evt-b"})
+
     def test_idem4_incident_replay_1717_1720_single_assignment(self):
         # Phát lại sự cố: hai lượt Lead nối tiếp giao QA re-verdict
         # PR #153 exact-head c49c8e3 lúc 17:17:19 và 17:18:07+07
