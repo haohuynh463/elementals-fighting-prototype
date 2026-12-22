@@ -1,10 +1,8 @@
 role=qa
-event=verdict
+event=claim
 issue=141
-pr=151
-event_id=qa-pr151-no-slowdown-hfa-verdict-20261222-1419
-exact_head=4a0869364a514ea348721b2073a023f1e56604b5
-claim_comment=7941184823
-verdict=PASS
-duplicate_attempts=0
-at=2026-12-22T07:23:42Z
+pr=152
+event_id=qa-pr152-slice-b-verdict-20261222-1544
+exact_head=643704098f111f60d4706adf3e63820c33cd7e16
+claim_comment=7943969716
+at=2026-12-22T08:46:53Z
