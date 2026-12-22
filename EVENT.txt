@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 141
 pr: 163
 event_id: presentation-speed-anti-stall-docs-20261223-0125
 head_sha: ec1c9b850ede1bfeeb22a4e7331dc9ad9ecbf671
-at: 2026-12-23T01:42:02+07:00
+at: 2026-12-23T01:48:41+07:00
