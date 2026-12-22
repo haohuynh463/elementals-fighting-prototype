@@ -162,7 +162,9 @@ def main():
     # in one shared mock GitHub: own marker, bell branch, state file.
     state8 = tempfile.mkdtemp(prefix="bell-roles-")
     for role, sig in [("platform", "Dev-Platform"), ("qa", "QA"),
-                      ("gameplay", "Dev-Gameplay")]:
+                      ("gameplay", "Dev-Gameplay"),
+                      ("presentation", "Dev-Presentation"),
+                      ("content", "Dev-Content")]:
         evr2 = f"role-{role}-event"
         rc, out = call(state8, "claim", evr2, f"[{sig}] CLAIM event_id: {evr2}",
                        extra=("--role", role))
@@ -181,8 +183,10 @@ def main():
     g = mock_github(state8)
     check("role-bells-isolated",
           set(g["bells"]) == {"agent-events-platform", "agent-events-qa",
-                              "agent-events-gameplay"}
-          and len(g["comments"]) == 6, f"bells={sorted(g['bells'])}")
+                              "agent-events-gameplay",
+                              "agent-events-presentation",
+                              "agent-events-content"}
+          and len(g["comments"]) == 10, f"bells={sorted(g['bells'])}")
     # RP-3 negative: unknown role posts/rings nothing.
     n = len(mock_github(state8)["comments"])
     rc, out = call(state8, "claim", "role-bad", "[QA] CLAIM event_id: role-bad",

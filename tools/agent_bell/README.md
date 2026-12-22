@@ -68,9 +68,9 @@ với `--role qa`, và `event_id`.
 
 ## Test (mock, RP-5)
 
-`test_agent_bell.py` 26 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
+`test_agent_bell.py` 28 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
 race, bell failure/recovery, marker variant, claim-after-done, thread
-600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (platform/qa/gameplay
+600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (cả 5 vai
 claim+done đúng marker/bell/state, bell các vai cô lập, ca âm role lạ,
 mismatch marker/state/bell đều fail-closed không post).
 
