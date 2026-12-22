@@ -261,3 +261,69 @@ PR #160/#161, 22/12/2026 23:24+07 — Lead kept #161, closed #160).
 reward/penalty window; reward is claimable only after the window end
 and only while clean — never early and never with a penalty incident
 open — and that window is no longer clean after #160/#161.
+
+## Production wiring + process report gate (Issue #141, 23/12/2026)
+
+`wiring.py` is the production wiring layer over `execution_lease.py`
+(event `platform-wire-execution-lease-20261223-0023`, amendment
+`platform-process-report-gate-20261223-0024` — one canonical PR, no
+separate CLAIM/DONE/PR for the amendment):
+
+- W1: `assign_with_lease` creates the lease + ack/heartbeat watchdog
+  expectations atomically before any comment/STATUS/signal writer
+  runs; a writer failure leaves them armed. `ingest_trace` feeds
+  CLAIM/checkpoint/PR-push (`kind="pr"`/`"pr_push"` = fenced
+  checkpoint with head as progress_hash)/DONE/verdict back so the
+  watchdog never
+  false-alerts on traced work (replay: false QA-heartbeat alert
+  23:45:32 22/12 because the verdict was never ingested; QA CLAIM
+  00:15:41 23/12, 8s after a Lead ping, suppresses further pings).
+- W2: `reconcile_wiring` stale guard — a STATUS body older than the
+  newest known seq deletes/recreates nothing, and a DONE/tombstoned
+  event is never recreated (replay: stale seq=325 deleting the
+  seq=326 QA expectation at 00:12:34/00:13:31 23/12). Assign-source
+  expectations are never cleared on mere STATUS absence.
+- W3: wired checkpoints require the owning worker and the fencing
+  generation; missing/wrong fence is rejected and an empty heartbeat
+  never extends the deadline.
+- W4: deterministic deadline + action for idle/assigned/pickup-late/
+  claimed/working/long-running/blocked/needs-help/done; overdue
+  resume at most twice with ping dedupe by `event+kind+deadline`,
+  then escalate to Lead. No wait-without-deadline state exists.
+- W5: card-plan guard + penalty gate on the wired path — unplanned
+  card-risk work is `BLOCKED_SYSTEM` before it runs; the incident
+  keeps pilot FAIL and reward not claimable.
+- W6/P4: per-assignment overhead (latency/request/token-proxy) via
+  `overhead_for_event`, plus `checksum_manifest()` /
+  `verify_manifest()` dry-run sync contract. Lead syncs the deployed
+  copy only after QA PASS exact-head + merge, copies exactly the
+  canonical files (`lead_automation.py`, `watchdog.py`,
+  `execution_lease.py`, `wiring.py`, `report_validator.py`), and
+  verifies every sha256; mismatch/missing blocks declaring wiring
+  deployed. The manifest check itself writes nothing.
+
+`report_validator.py` is the DONE/process gate (P1–P3, P6):
+`validate_done` recomputes `duplicate_attempts`/`duplicate_sources`
+from ASSIGN/CLAIM/DUPLICATE_NOTE/PR/DONE/CORRECTION evidence and
+rejects a DONE with wrong/missing duplicate numbers or
+`duplicate_sources` not set-equal to the computed sources, a missing
+LATE_PICKUP_REPORT when CLAIM was >60s after ASSIGN, a missing
+acceptance map, or missing/unmeasured overhead (None/non-numeric
+latency/requests/token-proxy) — workers never declare duplicate
+counts from memory. **Correction is not sufficient** (Hào, 23/12/2026
+00:23+07): a correction fixes the numbers only; it does not close
+the incident, clean the reward window, reverse pilot FAIL/heavy
+penalty, or prove non-recurrence. `process_verdict` therefore keeps
+incidents open after a correction, and QA verdicts must carry both
+`code_verdict` and `process_verdict` — code PASS never implies
+process PASS.
+
+Verify: `python3 -m unittest tools.lead_automation.test_wiring
+tools.lead_automation.test_report_validator` (fault-injection
+replays of the incidents above), `wiring.py --dry-run`,
+`wiring.py --checksum`, `report_validator.py --dry-run`. Not yet
+claimed: deployed-copy sync, pilot >= 20, rollout/game/AI-free —
+those follow QA verdict exact-head, Lead merge, checksum-verified
+sync, and measured pilot. The 22/12 23:19 → 23/12 17:00+07 reward
+window is not clean (duplicate PR #160/#161) and reward is not
+claimable.
