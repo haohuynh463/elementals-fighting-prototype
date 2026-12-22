@@ -835,6 +835,10 @@ class TestCgGemSliceA(unittest.TestCase):
         self.assertFalse(art["deterministic"]["llm_inference_used"])
         self.assertEqual(art["deterministic"]["t_script_claim_post"], self.NOW)
         self.assertEqual(art["deterministic"]["t_llm_start"], "not_observable")
+        # Lead decision 7940357908: no-slowdown evidence fields.
+        self.assertEqual(art["deterministic"]["network_requests"], 0)
+        self.assertEqual(art["deterministic"]["context_scan"], "pointer_only")
+        self.assertEqual(art["deterministic"]["token_usage"], "not_observable")
 
     def test_cg4_negative_pointers_rejected_before_claim(self):
         good = self.pointer()

@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HELPER_VERSION = "1.2.0"
-__checksum__ = "sha256:29ebdc536cc665571308109b25519af539e8afcccaf44e4b3b4791ef64e4c71a"
+__checksum__ = "sha256:e7890e2805043d020c434c19ea4e59b8823ae03a01a286a2b31d504a68608c54"
 STRUCTURED_BLOCK = "elementals-agent-event"
 WORK_ORDER_BLOCK = "elementals-work-order"
 PROMPT_METADATA_BLOCK = "elementals-prompt-metadata"
@@ -1654,7 +1654,14 @@ class ShadowCoordinator:
                            else "caller_did_not_observe_signal",
                            "t_script_claim_post": _iso_utc(now),
                            "t_llm_start": "not_observable",
-                           "t_first_code_action": "not_observable"})
+                           "t_first_code_action": "not_observable",
+                           # Lead decision 7940357908: enforcement must not
+                           # slow progress -- pointer-only, zero network.
+                           "network_requests": 0,
+                           "context_scan": "pointer_only",
+                           "token_usage": "not_observable",
+                           "decision_id":
+                               "machine-enforcement-no-slowdown-20261222-1352"})
 
     def authorize_write(self, *, assignment_key, claim_key, fence, now,
                         correlation_id="write-check"):

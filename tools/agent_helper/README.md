@@ -64,3 +64,7 @@ Slice A thêm logic **shadow** thuần deterministic vào helper (không LLM suy
 Ngoài slice A (slice B, chưa làm): GEM-4 fence trailer CI gate, CG-8 fault-injection đủ 8 ca + GEM-6 3 ca, CG-6/CG-7 watchdog/reconciliation shadow mở rộng, PoC2 trial, pilot ≥20.
 
 CI exact-head chạy riêng `TestCgGemSliceA` và upload `test-output.txt` làm artifact để QA đối chiếu.
+
+### Quyết định Lead 7940357908 — máy ép không được làm chậm tiến độ
+
+`machine-enforcement-no-slowdown-20261222-1352` áp dụng vào DONE/QA verdict slice A mà không đổi scope/target_files/TTL: artifact claim ghi `network_requests=0`, `context_scan=pointer_only` (không quét toàn bộ Issue comments), `token_usage=not_observable` (không bịa số token; proxy là số lượt model/assignment), cùng `t_recv_signal/t_script_claim_post`. Đo trước/sau bắt buộc gồm latency ACK/CLAIM/DONE, số request mạng và token/context mỗi assignment; median/tail xấu đi rõ rệt thì tối ưu hoặc rollback phần gây chậm. Sự cố slice A im lặng 13:28–13:48 là ca kiểm chứng: nhắc phụ không được kết thúc assignment chính, heartbeat/lease/watchdog phải phát hiện im lặng 1–2 phút và takeover an toàn (phần watchdog/takeover production thuộc slice B/CG-6/CG-7, slice A chỉ có shadow lease/fence + bằng chứng đo).
