@@ -292,6 +292,24 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   docs chỉ lưu bền sau QA PASS exact-head + Lead merge `main` kèm
   SHA.
 
+- Lead automation (Issue #141, event
+  `lead-automation-roadmap-docs-20261222-1546`): incident slice
+  A/B, nguyên nhân, giới hạn audit HFA, kiến trúc và cổng
+  LA-1..LA-5 chỉ ở `docs/ROADMAP.md` mục Lead automation; file
+  này không chép lại. Luật ngắn: Lead giao việc/ping/quyết định
+  chỉ qua `lead_automation.py` (expectation ACK 60 giây +
+  heartbeat 300 giây + DONE/verdict ghi trước
+  comment/STATUS/signal, lỗi vẫn giữ expectation), hook Lead
+  60 giây reconcile STATUS #15 tự tạo expectation cho assignment
+  lọt ngoài chương trình; cấm comment+STATUS+signal thủ công;
+  CLAIM không phải bằng chứng tiến triển. PR #152 slice B là
+  shadow enforcement trong repo, tách bạch Lead-local
+  automation, không trộn thành tuyên bố production. Chưa tuyên
+  bố sửa gốc trước QA exact-head + pilot ít nhất 20 assignment
+  (số lần Hào phát hiện thay hệ thống mục tiêu 0) + merge `main`
+  kèm SHA.
+
+
 ## Gemini Reviewer pilot
 
 - Gemini Reviewer là cố vấn ảo do Lead vận hành, không phải worker:
