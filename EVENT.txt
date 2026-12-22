@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-fix-pr161-qa-fail-f1-f2-20261222-2346
-at=2026-12-23T00:10:38+07:00
+event_id=platform-wire-execution-lease-20261223-0023
+at=2026-12-23T00:33:26+07:00
