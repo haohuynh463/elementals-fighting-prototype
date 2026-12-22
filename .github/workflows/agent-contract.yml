@@ -36,6 +36,15 @@ jobs:
       - name: Run docs-sync unit tests (contract mapping source)
         run: python3 -m unittest discover -s tools/docs_sync -p 'test_*.py' -v
 
+      # WD-5: watchdog + self-checking suites discovered exact-head,
+      # pipefail so failures are never masked (incident #138).
+      - name: Run watchdog + self-checking unit tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s tools/agent_watchdog -p 'test_*.py' -v 2>&1 | tee watchdog-test-output.txt
+          python3 -m unittest discover -s tests/self_checking -p 'test_*.py' -v 2>&1 | tee -a watchdog-test-output.txt
+
       - name: Validate prompt metadata (Issue #112)
         run: python3 tools/agent_contract/check_agent_contract.py --repo-root . --check-prompt-metadata
 

@@ -2,6 +2,10 @@
 
 Pure functions, no network: callers feed STATUS/comment/bell snapshots.
 Machine-enforced rules so workers do not rely on memory.
+
+Docs-sync: the machine-readable ``docs_sync`` declaration for changes to
+this module lives at line start in the PR body; architecture/gate docs
+are owned by the H3L-7 docs PR (Issue #141 freeze 7937213038).
 """
 from __future__ import annotations
 
@@ -287,7 +291,7 @@ def build_snapshot(reader, now_s):
     for a in status["assignments"]:
         comments = reader.list_comments(a["issue"]) if a.get("issue") else []
         traces = [c for c in comments if a["event_id"] in c.get("body", "")
-                  and re.match(r"\[" + re.escape(a["role"]) + r"\]\s+(CLAIM|ACK|DONE|PASS|FAIL)\b",
+                  and re.match(r"\[" + re.escape(a["role"]) + r"\]\s+(CLAIM|ACK|HEARTBEAT|BLOCKED\w*|DONE|PASS|FAIL)\b",
                                c.get("body", ""))]
         trace_ts = [t for t in (_ts(c.get("created_at")) for c in traces) if t]
         slug = ROLE_SLUG.get(a["role"], a["role"].lower())
@@ -367,6 +371,197 @@ class PublicApiReader:
         return [{"number": p["number"], "head_sha": p["head"]["sha"],
                  "comment": None, "bell": None}
                 for p in self._get("/pulls?state=open&per_page=20")]
+
+
+# --- Watchdog runtime (WD-1..WD-7, freeze 2026-12-22) ---
+# Expectation-driven runtime: assign/decision creates deadlines, traces
+# reset them, alerts need two consecutive confirmations and dedupe by
+# event_id:kind:deadline, lease/grace/fence governs takeover. Pure
+# functions; the 60s hook + cron fallback wiring is unchanged (WD-4),
+# rollback is dropping back to that wiring with no expectation state.
+LEASE_GRACE_S = 60
+CLOCK_SKEW_TOLERANCE_S = 5
+TRACE_KINDS = ("claim", "ack", "heartbeat", "done", "verdict", "blocked")
+TERMINAL_KINDS = ("done", "verdict")
+ROLLBACK_MODE = "hook-60s+cron-fallback"
+
+
+def expectation_from_assignment(assignment, assigned_s):
+    """WD-1: assign/decision auto-creates ACK60 + heartbeat120 deadlines."""
+    return {
+        "event_id": assignment["event_id"], "role": assignment["role"],
+        "issue": assignment.get("issue"), "state": "assigned",
+        "assigned_s": assigned_s, "ack_s": None, "last_trace_s": assigned_s,
+        "ack_deadline_s": assigned_s + ACK_LIMIT_S,
+        "heartbeat_deadline_s": assigned_s + SILENCE_LIMIT_S,
+        "lease_until_s": assigned_s + SILENCE_LIMIT_S,
+        "fence": int(assignment.get("fence", 1)),
+        "claim_comment_id": assignment.get("claim_comment_id"),
+        "trace_keys": [], "partial_traces": [], "takeover_of": None,
+    }
+
+
+def apply_decision(expectations, decision, at_s):
+    """WD-1: a decision supersedes/clears the old expectation; the old
+    event keeps no deadline, the new one gets fresh ACK/heartbeat ones."""
+    out = [dict(e) for e in expectations
+           if e["event_id"] not in (decision.get("supersedes"),
+                                    decision.get("clear"))]
+    if decision.get("assignment"):
+        out.append(expectation_from_assignment(decision["assignment"], at_s))
+    return out
+
+
+def _is_watchdog_echo(trace):
+    """WD-4: the watchdog's own ping/alert must never reset silence or
+    wake itself in a loop."""
+    return bool(trace.get("watchdog")) or trace.get("kind") in ("ping", "alert")
+
+
+def ingest_trace(expectation, trace):
+    """WD-2/WD-3/WD-7: ingest one comment/bell trace.
+
+    Wrong-role, stale-event, stale-fence and watchdog-echo traces are
+    rejected without resetting silence. A valid trace resets the
+    heartbeat deadline and extends the lease exactly once per trace key,
+    so comment-ok/bell-fail (or the reverse) partial failure neither
+    loses the deadline nor resets it twice; the missing side is recorded.
+    A revived old worker (stale fence) is told to exit silently.
+    """
+    exp = dict(expectation)
+    exp["trace_keys"] = list(exp.get("trace_keys", []))
+    exp["partial_traces"] = list(exp.get("partial_traces", []))
+    if _is_watchdog_echo(trace):
+        return exp, {"accepted": False, "reason": "watchdog_echo"}
+    if trace.get("event_id") != exp["event_id"]:
+        return exp, {"accepted": False, "reason": "stale_event"}
+    if trace.get("role") != exp["role"]:
+        return exp, {"accepted": False, "reason": "wrong_role"}
+    if int(trace.get("fence", exp["fence"])) < exp["fence"]:
+        return exp, {"accepted": False, "reason": "stale_fence",
+                     "action": "exit_silent"}
+    if trace.get("kind") not in TRACE_KINDS:
+        return exp, {"accepted": False, "reason": "unknown_kind"}
+    key = trace.get("trace_key") or (
+        f"{trace['kind']}:{trace.get('comment_id')}:{trace.get('bell_sha')}")
+    if key in exp["trace_keys"]:
+        return exp, {"accepted": False, "reason": "duplicate_trace"}
+    exp["trace_keys"].append(key)
+    at_s = trace["at_s"]
+    if trace["kind"] in ("claim", "ack") and exp.get("ack_s") is None:
+        exp["ack_s"] = at_s
+    if trace.get("comment_id"):
+        exp["claim_comment_id"] = exp.get("claim_comment_id") or trace["comment_id"]
+    exp["last_trace_s"] = max(exp.get("last_trace_s") or at_s, at_s)
+    exp["heartbeat_deadline_s"] = exp["last_trace_s"] + SILENCE_LIMIT_S
+    exp["lease_until_s"] = exp["heartbeat_deadline_s"]
+    if trace["kind"] in TERMINAL_KINDS:
+        exp["state"] = "done"
+    elif trace["kind"] == "blocked":
+        exp["state"] = "blocked"
+    else:
+        exp["state"] = "working"
+    missing = [side for side, present in
+               (("comment", trace.get("comment_id")), ("bell", trace.get("bell_sha")))
+               if not present]
+    if missing:
+        exp["partial_traces"].append({"trace_key": key, "missing": missing})
+    return exp, {"accepted": True, "reason": "ok", "missing": missing}
+
+
+def evaluate_expectations(expectations, now_s, state=None):
+    """WD-3: an overdue deadline alerts only after two consecutive polls
+    confirm it; dedupe key is event_id:kind:deadline, so a new deadline
+    (after a trace reset) can alert again while the same one cannot.
+    state: {"pending": {key: first_poll_s}, "alerted": set()} carried
+    between polls by the caller. One late poll alone never wakes."""
+    state = state if state is not None else {}
+    pending = state.setdefault("pending", {})
+    alerted = state.setdefault("alerted", set())
+    alerts, still_pending = [], {}
+    for exp in expectations:
+        if exp.get("state") == "done":
+            continue
+        overdue = []
+        if exp.get("ack_s") is None and now_s > exp["ack_deadline_s"]:
+            overdue.append(("ack_overdue", exp["ack_deadline_s"]))
+        if now_s > exp["heartbeat_deadline_s"]:
+            overdue.append(("silent_unknown", exp["heartbeat_deadline_s"]))
+        for kind, deadline in overdue:
+            key = f"{exp['event_id']}:{kind}:{deadline}"
+            if key in alerted:
+                continue
+            if key in pending:
+                alerted.add(key)
+                alerts.append({"event_id": exp["event_id"], "kind": kind,
+                               "deadline_s": deadline, "dedupe_key": key,
+                               "role": exp["role"], "issue": exp.get("issue"),
+                               "fence": exp["fence"],
+                               "trace_comment_ids": [exp["claim_comment_id"]]
+                               if exp.get("claim_comment_id") else []})
+            else:
+                still_pending[key] = now_s
+    state["pending"] = still_pending
+    return alerts, state
+
+
+def lease_status(expectation, now_s, confirmations=0):
+    """WD-7: active -> grace (lease passed, within grace+skew) ->
+    takeover_eligible only past lease+grace+skew with two watchdog
+    confirmations, so small clock skew never steals early."""
+    lease = expectation["lease_until_s"]
+    if now_s <= lease:
+        return "active"
+    if now_s <= lease + LEASE_GRACE_S + CLOCK_SKEW_TOLERANCE_S:
+        return "grace"
+    if confirmations >= 2:
+        return "takeover_eligible"
+    return "grace_unconfirmed"
+
+
+def takeover(expectation, now_s, confirmations=0, duplicate_attempts=0):
+    """WD-7: fallback takeover after lease+grace. The old CLAIM no longer
+    blocks; the new fence is the only one that may DONE/verdict/merge,
+    stale-fence results are rejected by ingest_trace."""
+    if lease_status(expectation, now_s, confirmations) != "takeover_eligible":
+        return None, {"accepted": False, "reason": "lease_not_expired"}
+    new = expectation_from_assignment(
+        {"event_id": expectation["event_id"], "role": expectation["role"],
+         "issue": expectation.get("issue"), "fence": expectation["fence"] + 1},
+        now_s)
+    new["takeover_of"] = expectation["event_id"]
+    new["previous_claim"] = expectation.get("claim_comment_id")
+    new["previous_fence"] = expectation["fence"]
+    return new, {"accepted": True, "reason": "ok",
+                 "takeover_of": new["takeover_of"],
+                 "previous_claim": new["previous_claim"],
+                 "fence": new["fence"],
+                 "duplicate_attempts": duplicate_attempts}
+
+
+def pilot_gate(records):
+    """WD-6: pilot metrics over real assignments; the 1-2 minute gate may
+    only be claimed after >=20 assignments, cross-checked on GitHub."""
+    records = list(records or [])
+    lat = sorted(r["detection_latency_s"] for r in records
+                 if r.get("detection_latency_s") is not None)
+    median = lat[len(lat) // 2] if lat else None
+    false_wakes = sum(1 for r in records if r.get("false_wake"))
+    duplicates = sum(int(r.get("duplicate_attempts") or 0) for r in records)
+    return {"n": len(records), "median_detection_latency_s": median,
+            "false_wakes": false_wakes, "duplicate_attempts": duplicates,
+            "claim_allowed": bool(len(records) >= 20 and median is not None
+                                  and median <= SILENCE_LIMIT_S
+                                  and false_wakes == 0)}
+
+
+def rollback_plan():
+    """WD-4: hook 60s + cron fallback stay as-is; rollback drops the
+    expectation state and returns to plain signal polling, no prompt,
+    schedule or worker-hook change."""
+    return {"mode": ROLLBACK_MODE, "prompt_change": False,
+            "schedule_change": False, "worker_hook_change": False}
+
 
 if __name__ == "__main__":
     import sys
