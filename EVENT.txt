@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 141
 pr: 149
 event_id: chatgpt-amendment-presentation-docs-20261222-1157
 head_sha: bc0e2ea1aaea7649a71d1e5c561f4eaca3dc6ec7
-at: 2026-12-22T12:27:10+07:00
+at: 2026-12-22T12:52:42+07:00
