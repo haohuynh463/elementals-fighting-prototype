@@ -1,11 +1,9 @@
 role=qa
-event=verdict
+event=claim
 issue=141
-event_id=qa-pr159-card-zero-breaker-docs-20261222-2203
-pr=159
-head_sha=a0f4fbec492ff513a10513e56a15ea8a58d03ba4
-verdict=PASS
-claim_comment=7956043383
-verdict_comment=7956104892
+pr=fork-3
+event_id=qa-fork-pr3-card-zero-breaker-20261222-2305
+exact_head=c505a1c00aa8623aab15dff6161d7ade73da7813
+claim_comment=7958103393
 duplicate_attempts=0
-at=2026-12-22T22:09:22+07:00
+at=2026-12-22T16:08:19Z
