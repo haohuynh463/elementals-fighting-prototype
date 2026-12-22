@@ -1,10 +1,7 @@
 role=qa
-event=verdict
-verdict=PASS
+event=claim
 issue=141
-pr=149
-event_id=qa-verdict-pr149-cg-gem-20261222-1240
-comment=7938879647
-head_sha=bc0e2ea1aaea7649a71d1e5c561f4eaca3dc6ec7
-duplicate_attempts=1
-at=2026-12-22T05:50:58Z
+event_id=cg-matrix-poc2-gate-qa-20261222-1255
+comment=7939038444
+token=q=10141
+at=2026-12-22T05:58:01Z
