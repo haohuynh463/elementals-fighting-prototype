@@ -1539,6 +1539,67 @@ incident slice A sau fault-injection + pilot đạt, và mọi tuyên bố
 latency/SLA phải kèm số đo median/tail, request mạng và
 token/context theo no-slowdown gate ở trên.
 
+### Lead automation — Đường duy nhất chống nghẽn im lặng (`lead-automation-roadmap-docs-20261222-1546`)
+
+Hào chốt 15:43 ngày 22/12/2026: không dựa AI tự nhớ, phải có
+chương trình tự động hoá rõ ràng để không phạm lại lỗi nghẽn im
+lặng; 15:45 Hào hỏi cập nhật hook đã lên roadmap chưa — tại thời
+điểm giao việc là chưa, mục này là bước lưu bền (Lead ASSIGN
+`7943944919` trên Issue #141). Mục này là nơi duy nhất giữ
+incident, kiến trúc và cổng kiểm chứng Lead automation;
+`AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật ngắn + pointer về đây.
+Docs chỉ lưu bền sau QA PASS exact-head + Lead merge `main` kèm
+SHA.
+
+- LA-1 Incident + nguyên nhân + giới hạn audit: Dev-Platform
+  nghẽn slice A khoảng 13:28–13:48 và slice B 14:27:39–15:13:45
+  rồi 15:13:45–15:28:11 ngày 22/12/2026; Lead không ping/báo Hào
+  kịp thời. Nguyên nhân trực tiếp: watchdog Lead-local có logic
+  cảnh báo nhưng expectation phải tạo thủ công và không được tạo
+  cho slice A/B; hook chỉ phản ứng khi có chuông mới nên im lặng
+  không thành cảnh báo; Lead coi CLAIM là bằng chứng tiến triển.
+  Audit lỗi ngầm HFA-1..HFA-8 trước đó là rà soát thiết kế/code
+  trong repo, chưa kiểm chứng end-to-end đường vận hành
+  Lead-local (hook/cron/expectations file/assignment path), nên
+  không bắt được khoảng trống wiring này; không tuyên bố audit
+  đã bao phủ toàn hệ thống.
+- LA-2 Kiến trúc + quy tắc đường duy nhất: chương trình
+  `lead_automation.py` là đường duy nhất Lead giao việc/ping/
+  quyết định (khóa singleton; ghi expectation ACK 60 giây +
+  heartbeat 300 giây + DONE/verdict trước comment/STATUS/signal;
+  token phân biệt tự sinh; audit log; lỗi vẫn giữ expectation).
+  Hook Lead 60 giây tự reconcile STATUS #15 (ETag/304) để tự tạo
+  expectation heartbeat 300 giây cho assignment lọt ngoài chương
+  trình và xóa event đã kết thúc. Lịch Lead 15 phút và chỉ thị
+  hook đã khóa đường này, cấm comment+STATUS+signal thủ công.
+  CLAIM không phải bằng chứng tiến triển; chỉ ACK/heartbeat/
+  DONE/verdict theo expectation mới tính. Bản canonical trong
+  repo đang ở PR #153 (Dev-Platform review riêng), chưa merge
+  tại thời điểm viết mục này.
+- LA-3 Bằng chứng hiện có, chưa phải cổng đạt: fault-injection
+  test 6/6 PASS gồm phát lại slice B (reconcile tự tạo
+  expectation, watchdog cảnh báo trước 14:34 thay vì 15:12),
+  assign ghi expectation trước signal, lỗi signal vẫn giữ
+  expectation, state done-awaiting không bị coi là active; hook
+  dry-run PASS 15:44:59+07 ngày 22/12/2026. Đây là Lead-local
+  automation, chưa phải pilot production đạt cổng.
+- LA-4 Tách hai lớp, không trộn tuyên bố: PR #152 slice B là
+  shadow enforcement trong repo (watchdog/reconciliation/
+  fault-injection/fence CI, chưa merge tại thời điểm viết),
+  tách bạch với Lead-local automation đã nối hook ở LA-2. Hai
+  lớp bổ trợ nhau nhưng không cộng lại thành một tuyên bố
+  production; mỗi lớp qua QA verdict exact-head và cổng riêng.
+- LA-5 Cổng kiểm chứng còn thiếu + tiêu chí tuyên bố sửa gốc:
+  QA verdict độc lập exact-head cho PR docs này; pilot ít nhất
+  20 assignment đo ACK/heartbeat/DONE latency, duplicate, cảnh
+  báo giả và số lần Hào phải phát hiện thay hệ thống (mục tiêu
+  0). Chỉ tuyên bố sửa gốc nghẽn im lặng khi pilot đạt các số
+  đo trên, mọi assignment (kể cả lọt ngoài chương trình) đều có
+  expectation tự tạo và im lặng quá heartbeat đều thành cảnh
+  báo, kèm QA PASS exact-head + merge `main` có SHA; trước đó
+  không tuyên bố không tái diễn, pilot-ready hay hạ tầng đạt
+  cổng.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã

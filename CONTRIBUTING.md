@@ -195,6 +195,21 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       phút/pilot-ready trước fault-injection + pilot đạt; docs chỉ
       lưu bền sau QA PASS exact-head + Lead merge `main` kèm SHA.
 
+- [ ] Lead automation (Issue #141, event
+      `lead-automation-roadmap-docs-20261222-1546`): đọc
+      incident/nguyên nhân/giới hạn audit HFA, kiến trúc và cổng
+      LA-1..LA-5 ở `docs/ROADMAP.md` mục Lead automation (một
+      nơi một luật; checklist này không chép lại). Lead chỉ giao
+      việc/ping/quyết định qua `lead_automation.py`, expectation
+      ACK 60 giây + heartbeat 300 giây ghi trước
+      comment/STATUS/signal và giữ khi lỗi; hook reconcile
+      STATUS tự tạo expectation cho assignment lọt ngoài chương
+      trình; cấm đường thủ công; CLAIM không tính là tiến
+      triển. PR #152 shadow trong repo tách bạch Lead-local
+      automation. Chưa tuyên bố sửa gốc trước QA exact-head +
+      pilot ít nhất 20 assignment + merge `main` kèm SHA.
+
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
