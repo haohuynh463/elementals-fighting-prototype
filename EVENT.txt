@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-fix-pr162-qa-fail-f1-f2-20261223-0116
-at=2026-12-23T01:22:25+07:00
+at=2026-12-23T01:41:45+07:00
