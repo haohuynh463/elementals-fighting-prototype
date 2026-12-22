@@ -53,7 +53,11 @@ jobs:
       - name: CG/GEM slice B fixtures
         shell: bash
         run: set -o pipefail; python3 -m unittest tools.agent_watchdog.test_watchdog.TestCgGemSliceB -v 2>&1 | tee -a test-output.txt
-      # GEM-4: event-scoped PR text must carry a valid Fence trailer.
+      # GEM-4: event-scoped PR text must carry `Fence: <int>` matching
+      # the `Lease-Fence: <int>` lease pointer in the same PR body
+      # (expected-fence source without scanning comments). Missing,
+      # zero, wrong, or unknown-expected fence fails loud (exit 1);
+      # QA FAIL PR #152 comment 7944078277.
       - name: Fence trailer gate (GEM-4)
         if: github.event_name == 'pull_request'
         env:
