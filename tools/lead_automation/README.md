@@ -360,3 +360,8 @@ seq=353/354 assignments and recreated a DONE event):
   nothing, no wake), and only then declare deployed. Dev-Platform
   cannot read the Lead deployed copy, so no sync is claimed here
   without Lead's hash evidence.
+
+Docs-sync note (PR #164): the PR body must carry the exact
+one-line field `docs_sync: updated` on its own line; the same
+text inside backticks or a bullet is not parsed and fails
+`docs-sync` even when this README is updated in the same PR.
