@@ -7,11 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-for _candidate in (Path(__file__).resolve().parent.parent / "lead-watchdog",
-                   Path(__file__).resolve().parent.parent / "agent_watchdog"):
+for _candidate in (Path(__file__).resolve().parent.parent / "agent_watchdog",
+                   Path(__file__).resolve().parent.parent / "lead-watchdog"):
     if (_candidate / "watchdog.py").exists():
         sys.path.insert(0, str(_candidate))
+# Canonical watchdog beside this test (repo) / deployed Lead copy wins.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lead_automation as la
 import watchdog
 
