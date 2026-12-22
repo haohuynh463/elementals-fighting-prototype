@@ -1,7 +1,7 @@
 role: presentation
-event: claim
+event: done
 issue: 155
 pr: 157
 event_id: presentation-fix-pr157-af3-20261222-1823
-head_sha: 6f3626cf7603789e6220e8226477b105891caa27
-at: 2026-12-22T18:36:37+07:00
+head_sha: e6266d43dbae5d1cd64fc47818b828defd973d1f
+at: 2026-12-22T18:41:39+07:00
