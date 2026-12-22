@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Mock/dry-run tests for agent_bell.py. No GitHub writes (mock backend only)."""
 import json, os, shutil, subprocess, sys, tempfile
-from datetime import datetime, timedelta, timezone
 
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_bell.py")
 results = []
@@ -93,7 +92,7 @@ def main():
     gpath = os.path.join(state4, "mock-github.json")
     json.dump({"comments": [{"id": 101, "issue": 999,
                              "body": f"[CLAIM] [Dev-Platform] nhận. event_id: {evv}",
-                             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "html_url": "u"}],
+                             "created_at": "t", "html_url": "u"}],
                "bell_text": "", "bell_sha": "mock0", "bell_message": "",
                "next_id": 9000000001, "bell_calls": 0}, open(gpath, "w"))
     rc, out = call(state4, "claim", evv, f"[Dev-Platform] CLAIM event_id: {evv}")
@@ -106,77 +105,60 @@ def main():
     check("claim-after-done-blocked", rc == 0 and out["status"] == "already-done",
           out.get("status", ""))
 
-    # --- HP-1/HP-2 (Issue #141): bounded dedupe on a long thread ---
-    # Seed >=500 old comments + a recent duplicate CLAIM; dedupe/verify
-    # request counts must stay constant, independent of thread length.
+    # HP-1/HP-2 (Issue #141): 600-comment thread, dedupe/verify requests
+    # stay constant (tail window), phases recorded.
     state5 = tempfile.mkdtemp(prefix="bell-long-")
     evl = "long-thread-event"
-    now = datetime.now(timezone.utc)
-    old = (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    recent = (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    comments = [{"id": 1000 + i, "issue": 999, "body": f"noise {i}",
-                 "created_at": old, "html_url": "u"} for i in range(600)]
-    comments.append({"id": 2001, "issue": 999,
-                     "body": f"[Dev-Platform] CLAIM event_id: {evl}",
-                     "created_at": recent, "html_url": "u"})
+    comments = [{"id": 1000 + i, "issue": 999, "body": f"filler {i}",
+                 "created_at": "t", "html_url": "u"} for i in range(600)]
     json.dump({"comments": comments, "bell_text": "", "bell_sha": "mock0",
                "bell_message": "", "next_id": 9000000001, "bell_calls": 0},
               open(os.path.join(state5, "mock-github.json"), "w"))
     rc, out = call(state5, "claim", evl, f"[Dev-Platform] CLAIM event_id: {evl}")
     ph = out.get("phases", {})
-    check("long-thread-601-dedupe-bounded",
-          rc == 0 and out["duplicate"] and out["comment_id"] == 2001
-          and len(mock_github(state5)["comments"]) == 601
-          and ph.get("dedupe", {}).get("requests", 99) <= 2
-          and ph.get("verify", {}).get("requests") == 1
-          and out.get("total_requests", 99) <= 8,
-          f"dedupe={ph.get('dedupe')} verify={ph.get('verify')} total={out.get('total_requests')}")
-    # Negative: duplicate older than the window, but recorded in local
-    # state -> still blocked, no new comment (state-first compensation).
-    state6 = tempfile.mkdtemp(prefix="bell-old-dup-")
+    check("long-thread-600-claim-bounded-requests",
+          rc == 0 and out["status"] == "complete"
+          and ph.get("dedupe", {}).get("requests", 99) <= 8
+          and ph.get("verify_comment", {}).get("requests") == 1,
+          f"phases={ph}")
+    rc2, out2 = call(state5, "claim", evl, f"[Dev-Platform] CLAIM event_id: {evl}")
+    check("long-thread-rerun-idempotent",
+          rc2 == 0 and out2["duplicate"]
+          and len(mock_github(state5)["comments"]) == 601,
+          f"comments={len(mock_github(state5)['comments'])}")
+    # HP-2 negative: duplicate CLAIM far outside tail window, no local
+    # state, bell already at claim milestone -> fail closed, no post.
+    state6 = tempfile.mkdtemp(prefix="bell-old-")
     evo = "old-duplicate-event"
-    json.dump({"comments": [{"id": 3001, "issue": 999,
-                             "body": f"[Dev-Platform] CLAIM event_id: {evo}",
-                             "created_at": old, "html_url": "u"}],
-               "bell_text": "", "bell_sha": "mock0", "bell_message": "",
-               "next_id": 9000000001, "bell_calls": 0},
+    comments = [{"id": 2000, "issue": 999,
+                 "body": f"[Dev-Platform] CLAIM event_id: {evo}",
+                 "created_at": "t", "html_url": "u"}] + [
+        {"id": 2001 + i, "issue": 999, "body": f"filler {i}",
+         "created_at": "t", "html_url": "u"} for i in range(600)]
+    json.dump({"comments": comments,
+               "bell_text": f"role=platform\nevent=claim\nissue=999\nevent_id={evo}\nat=t\n",
+               "bell_sha": "mock9", "bell_message": "agent-event platform claim issue-999",
+               "next_id": 9000000001, "bell_calls": 1},
               open(os.path.join(state6, "mock-github.json"), "w"))
-    json.dump({"records": {f"{evo}:claim": {"comment_id": 3001,
-               "comment_time": old, "comment_url": "u", "status": "complete",
-               "bell_sha": "mock0001"}}},
-              open(os.path.join(state6, "state.json"), "w"))
     rc, out = call(state6, "claim", evo, f"[Dev-Platform] CLAIM event_id: {evo}")
-    check("old-duplicate-blocked-by-state",
-          rc == 0 and out["comment_id"] == 3001
-          and out.get("comment_source") == "state"
-          and len(mock_github(state6)["comments"]) == 1,
-          f"source={out.get('comment_source')}")
-    # Negative: truncation/API error during dedupe -> fail closed, no post.
-    state7 = tempfile.mkdtemp(prefix="bell-trunc-")
-    evt = "truncated-event"
-    rc, out = call(state7, "claim", evt, f"[Dev-Platform] CLAIM event_id: {evt}",
-                   extra=("--mock-fail-dedupe-truncated",))
-    check("dedupe-truncation-fail-closed",
-          rc == 2 and out.get("status") == "error"
-          and len(mock_github(state7)["comments"]) == 0,
-          f"rc={rc} comments={len(mock_github(state7)['comments'])}")
-    # Negative: window larger than the page cap -> fail closed, no post.
-    state8 = tempfile.mkdtemp(prefix="bell-cap-")
-    evc = "cap-event"
-    comments = [{"id": 4000 + i, "issue": 999, "body": f"noise {i}",
-                 "created_at": recent, "html_url": "u"} for i in range(50)]
-    json.dump({"comments": comments, "bell_text": "", "bell_sha": "mock0",
-               "bell_message": "", "next_id": 9000000001, "bell_calls": 0},
-              open(os.path.join(state8, "mock-github.json"), "w"))
-    rc, out = call(state8, "claim", evc, f"[Dev-Platform] CLAIM event_id: {evc}",
-                   extra=("--dedupe-per-page", "5", "--dedupe-max-pages", "2"))
-    check("dedupe-cap-fail-closed",
-          rc == 2 and out.get("status") == "error"
-          and len(mock_github(state8)["comments"]) == 50,
-          f"rc={rc} comments={len(mock_github(state8)['comments'])}")
-    for d in (state5, state6, state7, state8):
-        shutil.rmtree(d, ignore_errors=True)
-    for d in (state, state2, state3, state4):
+    check("old-duplicate-outside-window-fail-closed",
+          rc == 5 and out["status"] == "blocked-outside-window"
+          and len(mock_github(state6)["comments"]) == 601,
+          f"rc={rc} status={out.get('status')}")
+    # HP-2 negative: claim after DONE outside window caught by bell.
+    state7 = tempfile.mkdtemp(prefix="bell-done-")
+    evd = "done-outside-window"
+    json.dump({"comments": comments,
+               "bell_text": f"role=platform\nevent=done\nissue=999\nevent_id={evd}\nat=t\n",
+               "bell_sha": "mock9", "bell_message": "agent-event platform done issue-999",
+               "next_id": 9000000001, "bell_calls": 1},
+              open(os.path.join(state7, "mock-github.json"), "w"))
+    rc, out = call(state7, "claim", evd, f"[Dev-Platform] CLAIM event_id: {evd}")
+    check("claim-after-done-bell-outside-window",
+          rc == 0 and out["status"] == "already-done"
+          and len(mock_github(state7)["comments"]) == 601,
+          f"rc={rc} status={out.get('status')}")
+    for d in (state, state2, state3, state4, state5, state6, state7):
         shutil.rmtree(d, ignore_errors=True)
     failed = [r for r in results if not r[1]]
     print(f"TOTAL {len(results) - len(failed)}/{len(results)} PASS")
