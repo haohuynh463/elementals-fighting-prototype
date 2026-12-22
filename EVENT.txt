@@ -1,6 +1,6 @@
 role=qa
 event=claim
 issue=141
-event_id=self-checking-pipeline-qa-20261222-0844
-comment=7933527885
-at=2026-12-22T08:49:29+07:00
+event_id=missing-plan-docs-qa-20261222-0855
+comment=7933791815
+at=2026-12-22T09:01:29+07:00
