@@ -442,6 +442,44 @@ class TestCgGemSliceB(unittest.TestCase):
         self.assertTrue(check_fence_trailer_text(
             "event_id: x\nFence: 2", expected_fence=2)["ok"])
         self.assertTrue(check_fence_trailer_text("docs only")["ok"])
+        # QA FAIL PR #152 (7944078277): wrong/zero/unknown-expected fence
+        # must fail loud exactly as CI runs it (no EXPECTED_FENCE env).
+        unknown = check_fence_trailer_text("event_id: x\nFence: 999")
+        self.assertFalse(unknown["ok"])
+        self.assertEqual(unknown["reason"], "expected_fence_unknown")
+        zero = check_fence_trailer_text(
+            "event_id: x\nFence: 0\nLease-Fence: 1")
+        self.assertFalse(zero["ok"])
+        self.assertEqual(zero["reason"], "invalid_fence_trailer")
+        wrong = check_fence_trailer_text(
+            "event_id: x\nFence: 999\nLease-Fence: 1")
+        self.assertFalse(wrong["ok"])
+        self.assertEqual(wrong["reason"], "wrong_fence_trailer")
+        self.assertTrue(check_fence_trailer_text(
+            "event_id: x\nFence: 1\nLease-Fence: 1")["ok"])
+
+    def test_gem4_fence_trailer_cli_exit_codes(self):
+        # CI-level: same CLI/env the workflow step runs.
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        script = Path(__file__).with_name("watchdog.py")
+        cases = [
+            ("event_id: x", 1),                              # missing
+            ("event_id: x\nFence: 999", 1),                  # unknown exp.
+            ("event_id: x\nFence: 0\nLease-Fence: 1", 1),    # zero
+            ("event_id: x\nFence: 999\nLease-Fence: 1", 1),  # wrong
+            ("event_id: x\nFence: 1\nLease-Fence: 1", 0),    # exact
+        ]
+        for body, want in cases:
+            env = {k: v for k, v in os.environ.items()
+                   if k != "EXPECTED_FENCE"}
+            env["PR_BODY"] = body
+            out = subprocess.run(
+                [sys.executable, str(script), "--check-fence-trailer"],
+                env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, want, body + out.stdout)
 
     def test_cg8_gem6_fault_injection_all_scenarios(self):
         from tools.agent_watchdog.watchdog import fault_injection, FAULT_SCENARIOS
@@ -490,6 +528,10 @@ class TestCgGemSliceB(unittest.TestCase):
         out = freeze_adjusted_lease(1000, [(100, 400), (500, 560)])
         self.assertEqual(out, {"lease_until_s": 1360,
                                "freeze_extension_s": 360})
+        # Overlapping windows merge first: 400, not 600 (QA PR #152).
+        overlap = freeze_adjusted_lease(1000, [(100, 400), (200, 500)])
+        self.assertEqual(overlap, {"lease_until_s": 1400,
+                                   "freeze_extension_s": 400})
 
     def test_hfa5_tick_and_progress_ttl(self):
         from tools.agent_watchdog.watchdog import progress_ttl_status
@@ -521,6 +563,16 @@ class TestCgGemSliceB(unittest.TestCase):
         self.assertFalse(status_reconciliation(
             {"state": "done", "head_sha": "deadbee"}, pr)["ok"])
         self.assertFalse(status_reconciliation({"state": "done"}, None)["ok"])
+        # QA FAIL PR #152: done without head, and head matching only the
+        # first 7 chars then diverging, must both fail closed.
+        missing = status_reconciliation({"state": "done"}, pr)
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["reason"], "status_done_missing_head_sha")
+        partial = status_reconciliation(
+            {"state": "done", "head_sha": "f337ac7XXXX"},
+            {"number": 152, "head_sha": "f337ac7827"})
+        self.assertFalse(partial["ok"])
+        self.assertEqual(partial["reason"], "status_head_mismatch")
 
     def test_no_slowdown_gate_and_artifact(self):
         from tools.agent_watchdog.watchdog import (
