@@ -47,3 +47,24 @@ Legacy chỉ qua `--legacy-work-order-reason <reason cụ thể>` trong thời h
 Payload DONE/verdict theo schema bắt buộc `acceptance_results` đủ đúng tập acceptance id đã bind (thiếu/trùng/lạ đều fail), `result` thuộc `pass/fail/deferred`, evidence cụ thể >=10 ký tự không generic; DONE chỉ hợp lệ khi mọi acceptance `pass` (có fail/deferred thì BLOCKED/escalation), QA PASS mọi acceptance pass, QA FAIL cần ít nhất một fail/deferred kèm evidence, `deferred` chỉ khi acceptance `allow_deferred=true` hoặc có Lead escalation ref.
 
 Prompt metadata: mỗi prompt 6 vai (v3.1.0) có một khối `elementals-prompt-metadata` (`role_id/prompt_version/contract_version/ownership_ref/forbidden/startup_steps/escalation`); `ownership_ref` là ref strict `#/roles/<role_id>/ownership_paths` trỏ vào contract, không lặp paths; `contract_version` là bản prompt đã verified, checker/helper chấp nhận contract hiện tại cùng major và >= bản đó, registry vẫn pin exact contract version/hash. File merge không tự áp dụng vào worker; rollout là đợt riêng.
+
+## CG/GEM helper slice A — shadow logic (Issue #141)
+
+Slice A thêm logic **shadow** thuần deterministic vào helper (không LLM suy luận, không post GitHub, không coi comment GitHub là lock nguyên tử, chưa cutover coordinator, không tuyên bố production atomicity/pilot-ready/<1 phút):
+
+- `cg-shadow --input-file <json> --role <role> --worker-id <id>` — đánh giá một operation (`claim` hoặc `cache`) từ JSON và in artifact máy kiểm tra được: `correlation_id, assignment_key, claim_key, timestamps_utc, verdict, reason` + `acceptance_ids`, `shadow_only=true`, `production_atomicity_claimed=false`.
+- **CG-2** ba khóa tách riêng: `delivery_key` (source+delivery id+after), `assignment_key` (issue+event_id+assignment_id, ổn định qua redelivery/token replay), `claim_key=assignment_key+lease_generation/fence`. Token vai chỉ là `role_token_label` định tuyến, không bao giờ là khóa dedupe; hai assignment cùng token không bị gộp.
+- **CG-3** suppression log có `filter_pass, dedupe_key, dedupe_result, suppression_reason`; timestamp chain đủ 11 chặng `push_commit_at→…→lead_action_at`, chặng không quan sát = `unknown`/`not_observable` (cấm suy đoán); artifact/log bị scan secret/token/header ký và fail-closed nếu phát hiện.
+- **CG-4/GEM-1** ACK-first pointer tối thiểu (`schema, correlation/assignment ID, generation, role, work-order comment ID, target_files, TTL, pointer_hash, work_order_rev, latest_instruction_comment_id`): pointer sai role/generation/assignment đã đóng/TTL hết hạn/hash lệch bị từ chối trước CLAIM; thứ tự sự kiện `pointer→claim→ack` trước nạp ngữ cảnh sâu; artifact ghi `t_recv_signal` (hoặc `not_observable` + lý do), `t_script_claim_post`, `t_llm_start/t_first_code_action=not_observable`, `llm_inference_used=false`.
+- **CG-5 (shadow)** `ShadowCoordinator`: hai claim đồng thời cùng assignment đúng 1 thắng, ghi `dual_claim_rejection_count`; takeover chỉ sau lease+grace với fence mới; write bằng fence cũ sau takeover bị từ chối ở tầng helper (`stale_write_rejection_count`).
+- **GEM-2** YIELD/UNCLAIM kèm mã lỗi (`ERR_SCOPE_MISMATCH`, `ERR_SUPERSEDED`, `ERR_DEPENDENCY_MISSING`, `ERR_STALE_POINTER`, `ERR_WRONG_ROLE`, `ERR_CONTEXT_INVALID`) trả lease, claim lại được với fence mới; yield/write bằng fence cũ bị từ chối.
+- **GEM-3** `work_order_rev` đơn điệu + `latest_instruction_comment_id`; pointer rev cũ bị từ chối/yield; sửa scope không bump rev bị phát hiện qua scope-hash/rev mismatch.
+- **GEM-5** quad-hash `StateKey=hash(contract_hash, prompt_registry_hash, base_repo_sha, work_order_rev_hash)` với ngưỡng QA chốt: contract/prompt/work-order hash đổi = invalidate; base lệch chạm `target_files`/core = nạp lại; content độc lập lệch tối đa 2 commit, ≥3 hoặc check lỗi = nạp lại toàn bộ; ngưỡng ghi trong artifact.
+
+Ngoài slice A (slice B, chưa làm): GEM-4 fence trailer CI gate, CG-8 fault-injection đủ 8 ca + GEM-6 3 ca, CG-6/CG-7 watchdog/reconciliation shadow mở rộng, PoC2 trial, pilot ≥20.
+
+CI exact-head chạy riêng `TestCgGemSliceA` và upload `test-output.txt` làm artifact để QA đối chiếu.
+
+### Quyết định Lead 7940357908 — máy ép không được làm chậm tiến độ
+
+`machine-enforcement-no-slowdown-20261222-1352` áp dụng vào DONE/QA verdict slice A mà không đổi scope/target_files/TTL: artifact claim ghi `network_requests=0`, `context_scan=pointer_only` (không quét toàn bộ Issue comments), `token_usage=not_observable` (không bịa số token; proxy là số lượt model/assignment), cùng `t_recv_signal/t_script_claim_post`. Đo trước/sau bắt buộc gồm latency ACK/CLAIM/DONE, số request mạng và token/context mỗi assignment; median/tail xấu đi rõ rệt thì tối ưu hoặc rollback phần gây chậm. Sự cố slice A im lặng 13:28–13:48 là ca kiểm chứng: nhắc phụ không được kết thúc assignment chính, heartbeat/lease/watchdog phải phát hiện im lặng 1–2 phút và takeover an toàn (phần watchdog/takeover production thuộc slice B/CG-6/CG-7, slice A chỉ có shadow lease/fence + bằng chứng đo).
