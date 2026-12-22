@@ -158,8 +158,11 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   không im lặng chờ, theo nguyên tắc không dựa trí nhớ AI cho các
   bước cặp đôi
   CLAIM/verdict/báo cáo/bell/decision ACK.
-- Queue/Durable Object/D1 chỉ xét khi số đo pilot chứng minh cơ
-  chế hiện tại không đủ. Tài liệu này giải thích cổng; schema máy
+- Queue/Durable Object/D1 lớn chỉ xét khi số đo pilot chứng minh cơ
+  chế hiện tại không đủ; ngoại lệ hẹp là PoC 3 Durable Object
+  coordinator shadow/non-production đã duyệt 09:39 ngày 22/12/2026
+  (`POC3-D1`..`POC3-D7` ở `docs/ROADMAP.md` mục POC2/POC3), không
+  cutover. Tài liệu này giải thích cổng; schema máy
   đọc được vẫn ở `docs/agents/contract.json`, thay đổi schema phải
   qua PR contract đúng ownership + QA exact-head, không tự bump
   contract bằng PR docs giải thích.
@@ -177,6 +180,49 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   Bằng chứng PR #142: 7 vòng QA FAIL trước fix8 PASS. File này chỉ
   giữ luật ngắn và pointer, không chép toàn văn R1-R5; chưa QA PASS
   exact-head + Lead merge `main` kèm SHA thì chưa coi là lưu bền.
+
+- Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141, decision
+  `missing-plan-and-deferred-gates-20261222-0855` + amendment
+  `github-account-split-deferred-20261222-0859`,
+  `PLAN17-SUPPLEMENT-20261222-0907`,
+  `research-scope-correction-20261222-0914`,
+  `plan-traceability-correction-20261222-0918`,
+  `poc-muse-network-do-coordinator-20261222-0939`): chi tiết
+  PLAN17-ROADMAP (5 giai đoạn/17 bước), PLAN-TRACE-1,
+  POC2/POC3 (`POC2-N1`..`POC2-N6`, `POC3-D1`..`POC3-D7`),
+  PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4, DEFERRED-REOPEN,
+  CRON-FLOOR, DOCS-ONE-PLACE, RESEARCH-SCOPE-1 và
+  RCHK-1..RCHK-10 chỉ ở
+  `docs/ROADMAP.md`; file này không chép lại kế hoạch. Luật ngắn:
+  mục PPLAN/DGATE/bước PLAN17 chưa tự thành việc đang chạy, chỉ
+  triển khai khi Lead giao work order riêng và trigger/cổng đạt;
+  tách tài khoản GitHub hoãn (`DEFERRED-GITHUB-ACCOUNT-SPLIT`,
+  DGATE-2 đã gỡ, không assessment hiện tại, chỉ Hào mở lại); không
+  rút ngắn cron để chữa pickup chậm (CRON-FLOOR); không tự bật
+  branch protection/ruleset, thêm Event Bus/vai dự phòng hay đổi
+  khóa/quyền ngoài cổng đã ghi. Nghiên cứu hạ tầng/quy trình cấm
+  kết luận tuyệt đối "không có cách/không thể/không hỗ trợ" khi chưa
+  rà đủ chính thức + cộng đồng + private/ẩn API có bằng chứng
+  (RESEARCH-SCOPE-1); viết "chưa tìm thấy trong phạm vi X" kèm phạm
+  vi/ngày kiểm chứng, và RCHK chỉ là hàng đợi kiểm chứng, không tự
+  triển khai đường private/rủi ro mới. PLAN-TRACE-1: kế hoạch Lead
+  báo Hào phải thành acceptance ID đối chiếu từng giai đoạn/bước
+  trong bảng map (bước -> acceptance ID -> vị trí diff ->
+  owner/cổng/trạng thái) trước QA verdict; acceptance tổng quát
+  không thay bản kế hoạch cụ thể, Lead tự đối chiếu diff trước
+  trigger QA verdict/merge, QA kiểm bảng map exact-head (CI xanh
+  không thay đối chiếu nội dung), thiếu/sai thứ tự một bước là
+  FAIL; chỉ tuyên bố đã note/lưu bền sau QA PASS exact-head + Lead
+  merge `main` + SHA merge. PoC 2 Muse Network một worker
+  Dev-Platform và PoC 3 Durable Object coordinator shadow là PoC có
+  kiểm soát sau QA pre-review + Lead freeze matrix (PoC 2
+  connection prerequisite Lead ↔ Dev-Platform đã thông 10:07+07
+  ngày 22/12/2026 theo evidence 7935309430, chưa trial/chưa PASS):
+  payload chỉ pointer tối thiểu, không secret/private
+  context, không cutover production/đổi secret-quyền/chi tiền/
+  rollout/game mới, GitHub STATUS/Issue là nguồn sự thật và
+  hook/cron fallback giữ nguyên; gate/acceptance chi tiết chỉ ở
+  `docs/ROADMAP.md` mục POC2/POC3.
 
 ## Gemini Reviewer pilot
 

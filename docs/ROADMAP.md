@@ -5,7 +5,15 @@
 > Issue/PR/CI bằng chứng + quyết định mới. Trạng thái hiện tại/hàng đợi nằm
 > ở STATUS Issue #15; luật làm việc nằm ở `AGENTS.md`/`CONTRIBUTING.md`.
 
-Cập nhật gần nhất: 2026-12-22 (Issue #141, chống vòng QA FAIL lặp:
+Cập nhật gần nhất: 2026-12-22 (Issue #141, kế hoạch phần còn thiếu +
+cổng phần hoãn: Hào duyệt 08:55 ngày 22/12/2026, decision_id
+`missing-plan-and-deferred-gates-20261222-0855`, amendment 08:59
+decision_id `github-account-split-deferred-20261222-0859` hoãn tách
+tài khoản GitHub và gỡ DGATE-2 khỏi kế hoạch hiện tại; chi tiết
+PPLAN-1..PPLAN-10/DGATE-1/DGATE-3/DGATE-4/DEFERRED ở mục riêng dưới
+đây, chưa coi là lưu bền cho tới khi PR docs qua QA PASS exact-head
+và Lead merge vào `main` kèm SHA. Trước đó cùng ngày Issue #141,
+chống vòng QA FAIL lặp:
 Hào duyệt 08:06 ngày 22/12/2026, decision_id
 `qa-fail-loop-prevention-20261222-0806`; bằng chứng PR #142 có 7
 vòng QA FAIL trước fix8 PASS; quy tắc R1-R5 ở mục Nguyên tắc vận
@@ -965,6 +973,364 @@ chứng khi triển khai, không phải bằng chứng đã ép được bằng 
 - Nhân vật thứ tư và ML/RL trải nghiệm là **quyết định chưa chốt**, không
   tự triển khai.
 
+## Kế hoạch phần còn thiếu + cổng phần hoãn (Issue #141, 22/12/2026)
+
+Decision `missing-plan-and-deferred-gates-20261222-0855` (Hào duyệt
+08:55 ngày 22/12/2026), amendment
+`github-account-split-deferred-20261222-0859` (08:59 cùng ngày),
+`PLAN17-SUPPLEMENT-20261222-0907`,
+`research-scope-correction-20261222-0914`,
+`plan-traceability-correction-20261222-0918` và
+`poc-muse-network-do-coordinator-20261222-0939` (Hào duyệt PoC
+phương án 2/3 lúc 09:39 ngày 22/12/2026; Lead comment 7934686280,
+work order Dev-Presentation 7934688998). Lượt
+này chỉ ghi kế hoạch/cổng vào roadmap; không tự thành việc đang chạy,
+không code hạ tầng, không đổi khóa/quyền và không chồng Phase A
+`self-checking-pipeline-platform-20261222-0844` của Dev-Platform.
+Mỗi mục chỉ triển khai khi Lead giao work order riêng theo thứ tự/cổng
+dưới đây, sau instrument/fix và pilot ít nhất 20 assignment ở cổng
+máy ép ba lớp nếu mục phụ thuộc số đo pilot.
+
+### PLAN17-ROADMAP — Kế hoạch triển khai 5 giai đoạn/17 bước
+
+Amendment `PLAN17-SUPPLEMENT-20261222-0907` (Lead comment 7934080767
+trên Issue #141, sau câu hỏi của Hào 09:07 ngày 22/12/2026): bảng
+dưới đây là note hợp nhất duy nhất ghi đủ 5 giai đoạn, 17 bước theo
+đúng thứ tự triển khai, phụ thuộc và cổng. Chi tiết từng mục vẫn ở
+PPLAN/DGATE/DEFERRED-REOPEN bên dưới hoặc Issue liên quan
+(DOCS-ONE-PLACE); bảng này không chép lại toàn bộ chi tiết và không
+tự biến bước chưa tới cổng thành việc đang chạy. Tách tài khoản
+GitHub vẫn hoãn (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, không assessment
+hiện tại); branch protection/ruleset, Event Bus và vai dự phòng chỉ
+là cổng đánh giá/trigger (DGATE-1/DGATE-3/DGATE-4), chưa triển khai
+ngay.
+
+| Bước | Nội dung | Owner | Cổng/phụ thuộc/trạng thái/pointer |
+| --- | --- | --- | --- |
+| **Giai đoạn 1 — máy ép ba lớp + wiring** | | | |
+| 1 | Acceptance matrix/test khó + QA pre-review | Lead/QA freeze, owner chạy negative cases | Đang ở Phase A Issue #141 (`self-checking-pipeline-platform-20261222-0844`); chưa code trước freeze; R1-R5 chống vòng QA FAIL; matrix gồm pre-review PoC 2/3 (`POC2-N1`..`POC2-N6`, `POC3-D1`..`POC3-D7`) trước trial/code |
+| 2 | Instrument timestamp + atomic claim + helper report/bell/ACK/heartbeat | Dev-Platform | Sau bước 1 freeze; chống CLAIM trùng/decision capture Issue #141; PoC 3 Durable Object coordinator chỉ shadow/non-production sau QA pre-review + Lead freeze matrix, không cutover (chi tiết `POC3-D1`..`POC3-D7` dưới đây) |
+| 3 | Helper Lead assign/accept/close/next-action | Dev-Platform, Lead dùng | Sau bước 2; pointer PPLAN-2 |
+| 4 | Lead wiring watchdog production | Lead + Dev-Platform | Sau bước 2-3; giữ hook 60 giây + cron fallback (CRON-FLOOR) |
+| 5 | QA verdict exact-head + merge | QA verdict độc lập, Lead merge | Cổng khép giai đoạn 1; không tự merge/verdict; FAIL >2 vòng áp R4 |
+| **Giai đoạn 2 — pilot và đo** | | | |
+| 6 | Pilot ít nhất 20 assignment | Toàn đội, Lead điều phối | Chỉ sau bước 5; pointer PPLAN-1 |
+| 7 | Đo pickup/Lead response/duplicate/wake thừa/QA FAIL/thẻ xác nhận/schema-prompt metadata/Gemini Reviewer/tải Dev-Platform | Lead/QA tổng hợp số đo | Trong pilot bước 6; pointer PPLAN-1/PPLAN-4/PPLAN-5 |
+| 8 | Đóng phép đo scheduler 28/12 hoặc dừng sớm | Lead/Dev-Platform | 11:44:58 ngày 28/12/2026 hoặc đủ 5 khoảng trống hook >180 giây; pointer PPLAN-6 |
+| **Giai đoạn 3 — MuseKnock toàn đội** | | | |
+| 9 | A6/cutover Dev-Platform, một phiên xác nhận gom | Dev-Platform + Hào xác nhận gom một đợt | Sau số đo giai đoạn 2 đủ tin cậy; giữ rollback tới A6 PASS; PoC 2 Muse Network một worker Dev-Platform so trực tiếp MuseKnock cùng vai `t` chỉ trial sau QA pre-review + Lead freeze (connection prerequisite Lead ↔ Dev-Platform đã thông 10:07+07 ngày 22/12/2026 theo evidence 7935309430, chưa trial/chưa PASS; chi tiết `POC2-N1`..`POC2-N6` dưới đây), kết quả PoC là đầu vào gate trước rollout bước 10, không tự cutover |
+| 10 | Rollout MuseKnock Dev-Gameplay/Dev-Presentation/Character/Content/QA | Dev-Platform hỗ trợ, từng tài khoản xác nhận gom | Sau bước 9; giữ hook/cron fallback; không nhân daemon |
+| 11 | QA #130 đo ít nhất 20 assignment khi đủ 6/6 ready | QA | Chỉ khi đủ 6/6 tài khoản ready; trước đó QA #130 gated |
+| **Giai đoạn 4 — bền vững + cổng hoãn + cleanup** | | | |
+| 12 | Helper/bootstrap toàn đội + CI gate mở rộng + reconciliation | Dev-Platform, Dev-Presentation docs | Sau pilot/rollout; pointer PPLAN-2/PPLAN-3, pilot false-positive trước hard-block |
+| 13 | Composio outbox/config drift/VM replacement/context-token budget | Dev-Platform/Dev-Presentation theo ownership | Pointer PPLAN-7/PPLAN-8; không tự đổi khóa/quyền |
+| 14 | DGATE-1/DGATE-3/DGATE-4 chỉ evaluate/trigger | Lead đánh giá, Hào quyết khi bật thật | Branch protection/Event Bus/vai dự phòng chưa triển khai ngay; trigger theo PPLAN-5 và metrics pilot |
+| 15 | Cleanup #139 gồm About/license/README/assets | Lead giao owner riêng | Pointer PPLAN-9; xóa/archive từng nhóm sau re-audit + QA + Lead xác nhận |
+| **Giai đoạn 5 — game** | | | |
+| 16 | QA/Playtest + Firebase Test Lab chọn lọc + Combat Feel + cân bằng/AI Issue #3 | QA/Dev-Gameplay/Dev-Presentation theo ownership | Chỉ sau cổng hạ tầng/milestone; pointer PPLAN-10 |
+| 17 | Nhân vật thứ tư/RL chỉ khi Hào chốt riêng | Hào quyết định, Lead giao sau | DEFERRED-REOPEN; chưa đưa vào triển khai hiện tại |
+
+### PLAN-TRACE-1 — đối chiếu kế hoạch Lead đã báo Hào
+
+Decision `plan-traceability-correction-20261222-0918` (Hào duyệt
+09:18 ngày 22/12/2026; Lead comment 7934191294 trên Issue #141).
+Lesson: acceptance ban đầu của PR docs này chỉ khóa
+PPLAN/DGATE/deferred gates, chưa khóa đúng bản kế hoạch
+5 giai đoạn/17 bước Lead đã báo Hào; nếu Hào không yêu cầu kiểm tra
+lại lúc 09:07 ngày 22/12/2026, PR có thể được QA verdict/merge khi
+PLAN17 chưa hợp nhất. Đây là lỗi acceptance/traceability, không
+phải lỗi owner docs/QA làm ngoài phạm vi đã giao.
+
+**PLAN-TRACE-1:**
+
+1. Mọi kế hoạch Lead báo Hào phải được chuyển thành acceptance ID
+   đối chiếu **từng giai đoạn và từng bước** với diff docs trước QA
+   verdict. Không dùng acceptance tổng quát như "đưa phần còn thiếu
+   vào roadmap" thay cho bản kế hoạch cụ thể đã báo.
+2. Work order/docs PR phải có bảng map: giai đoạn/bước ->
+   acceptance ID -> vị trí trong diff (`docs/ROADMAP.md` hoặc
+   pointer luật ngắn ở `AGENTS.md`/`CONTRIBUTING.md`) ->
+   owner/cổng-phụ thuộc/trạng thái. Thiếu một bước, sai thứ tự hoặc
+   chỉ nằm rải rác không đối chiếu được đều là FAIL/chưa sẵn sàng
+   verdict.
+3. Lead tự kiểm tra diff docs đối chiếu bản kế hoạch đã báo trước
+   khi trigger QA verdict/merge, không chờ Hào hỏi. Nếu phát hiện
+   thiếu, Lead ghi amendment + signal phân biệt cho owner/QA và giữ
+   PR chưa merge.
+4. QA verdict exact-head phải kiểm tra bảng map từng giai đoạn/bước,
+   không chỉ kiểm tra các acceptance phụ. CI xanh không thay thế
+   đối chiếu nội dung kế hoạch.
+5. Chỉ tuyên bố "đã note/lưu bền" khi QA PASS exact-head, Lead
+   merge vào `main` và ghi SHA merge. Trước mốc đó chỉ nói "đã ghi
+   decision/đang ở PR/chờ QA", không nói đã lưu bền.
+
+Bảng map PLAN17 theo PLAN-TRACE-1 (vị trí diff là hàng cùng số bước
+trong bảng PLAN17-ROADMAP ở trên; owner/cổng/trạng thái chi tiết ở
+hàng đó và pointer PPLAN/DGATE/Issue đi kèm):
+
+| Giai đoạn/bước | Acceptance ID | Vị trí trong diff | Owner/cổng-phụ thuộc/trạng thái |
+| --- | --- | --- | --- |
+| Giai đoạn 1, bước 1 | `PLAN17-S1-01` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 1 | Lead/QA freeze; Phase A Issue #141, chưa code trước freeze |
+| Giai đoạn 1, bước 2 | `PLAN17-S1-02` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 2 | Dev-Platform; sau bước 1 freeze |
+| Giai đoạn 1, bước 3 | `PLAN17-S1-03` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 3 | Dev-Platform, Lead dùng; sau bước 2, pointer PPLAN-2 |
+| Giai đoạn 1, bước 4 | `PLAN17-S1-04` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 4 | Lead + Dev-Platform; sau bước 2-3, CRON-FLOOR |
+| Giai đoạn 1, bước 5 | `PLAN17-S1-05` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 5 | QA verdict độc lập, Lead merge; cổng khép giai đoạn 1 |
+| Giai đoạn 2, bước 6 | `PLAN17-S2-06` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 6 | Toàn đội, Lead điều phối; chỉ sau bước 5, pointer PPLAN-1 |
+| Giai đoạn 2, bước 7 | `PLAN17-S2-07` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 7 | Lead/QA tổng hợp; trong pilot bước 6, pointer PPLAN-1/PPLAN-4/PPLAN-5 |
+| Giai đoạn 2, bước 8 | `PLAN17-S2-08` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 8 | Lead/Dev-Platform; đóng đo 28/12 hoặc dừng sớm, pointer PPLAN-6 |
+| Giai đoạn 3, bước 9 | `PLAN17-S3-09` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 9 | Dev-Platform + Hào xác nhận gom; sau số đo giai đoạn 2 |
+| Giai đoạn 3, bước 10 | `PLAN17-S3-10` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 10 | Dev-Platform hỗ trợ, từng tài khoản xác nhận gom; sau bước 9 |
+| Giai đoạn 3, bước 11 | `PLAN17-S3-11` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 11 | QA; chỉ khi đủ 6/6 ready, QA #130 gated trước đó |
+| Giai đoạn 4, bước 12 | `PLAN17-S4-12` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 12 | Dev-Platform, Dev-Presentation docs; sau pilot/rollout, pointer PPLAN-2/PPLAN-3 |
+| Giai đoạn 4, bước 13 | `PLAN17-S4-13` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 13 | Dev-Platform/Dev-Presentation; pointer PPLAN-7/PPLAN-8, không tự đổi khóa/quyền |
+| Giai đoạn 4, bước 14 | `PLAN17-S4-14` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 14 | Lead đánh giá, Hào quyết khi bật thật; DGATE-1/DGATE-3/DGATE-4 chỉ evaluate/trigger |
+| Giai đoạn 4, bước 15 | `PLAN17-S4-15` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 15 | Lead giao owner riêng; cleanup #139, pointer PPLAN-9 |
+| Giai đoạn 5, bước 16 | `PLAN17-S5-16` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 16 | QA/Dev-Gameplay/Dev-Presentation; chỉ sau cổng hạ tầng/milestone, pointer PPLAN-10 |
+| Giai đoạn 5, bước 17 | `PLAN17-S5-17` | `docs/ROADMAP.md` bảng PLAN17-ROADMAP hàng 17 | Hào quyết định, Lead giao sau; DEFERRED-REOPEN, chưa triển khai |
+
+### POC2/POC3 — PoC Muse Network + Durable Object coordinator (shadow)
+
+Decision `poc-muse-network-do-coordinator-20261222-0939` (Hào duyệt
+09:39 ngày 22/12/2026: "Duyệt PoC phương án 2 và 3"; Lead comment
+7934686280 trên Issue #141). Phạm vi là PoC có kiểm soát: không
+cutover production, không đổi secret/quyền, không chi tiền, không
+rollout/game mới. Xếp thứ tự không chồng Phase A: Dev-Platform hoàn
+tất `MATRIX_READY` Phase A trước; QA pre-review acceptance matrix
+PoC 2/3 và Lead freeze trước trial/code; GitHub STATUS/Issue vẫn là
+nguồn sự thật, hook Atom 60 giây + cron fallback giữ nguyên trong
+suốt PoC. Chỉ tuyên bố đã lưu bền sau QA PASS exact-head + Lead
+merge `main` + SHA merge (PLAN-TRACE-1).
+
+**PoC 2 — Muse Network, một worker Dev-Platform** (gắn PLAN17 bước
+1 pre-review và bước 9 trial/gate trước rollout bước 10). Mục tiêu
+so trực tiếp MuseKnock cùng vai `t`. Payload chỉ pointer tối thiểu:
+`assignment_id`, Issue/event, token phân biệt, thời gian; không
+secret/private context.
+
+- **POC2-N1:** xác minh kết nối đúng tài khoản Dev-Platform của Hào,
+  `worker_tasks` khả dụng, identity không mơ hồ.
+- **POC2-N2:** standing sharing rule chỉ cho pointer assignment; đo
+  số thẻ Hào phải bấm lúc setup và vận hành thường.
+- **POC2-N3:** tối thiểu 5 trial hợp lệ; timestamp signal tạo →
+  Lead connection xử lý → sharing review → worker nhận → ACK/CLAIM;
+  báo median/tail/max.
+- **POC2-N4:** cùng assignment qua Muse Network + MuseKnock +
+  hook/cron chỉ một CLAIM thắng; `duplicate_attempts` ghi thật.
+- **POC2-N5:** negative fixtures: sai vai, assignment
+  stale/superseded, draft bị giữ, mất connection, payload thiếu
+  `assignment_id`; không CLAIM sai/không lộ context.
+- **POC2-N6:** token/quota hai phía nếu quan sát được; không quan
+  sát được ghi `not_observable` + proxy số lượt model, không bịa.
+- **Gate ứng viên PoC 2:** kết nối được trong một đợt setup gom;
+  sau standing rule 0 thẻ vận hành thường; median signal→CLAIM
+  ≤60 giây, max trial ≤180 giây, duplicate CLAIM=0. Loại/hoãn nếu
+  identity mơ hồ, thẻ lặp, median >180 giây hoặc sharing review
+  chặn pointer hợp lệ.
+- **Trạng thái/điểm chặn:** connection prerequisite Lead ↔
+  Dev-Platform đã thông, trao đổi hai chiều 10:07+07 ngày
+  22/12/2026 (evidence Dev-Platform 7935309430), supersede trạng
+  thái kiểm tra 09:40 cùng ngày. Đây mới là prerequisite, chưa
+  phải trial/PASS; PoC chưa chạy, trial chỉ sau QA pre-review +
+  Lead freeze và giao riêng, giữ nguyên gate `POC2-N1`..`POC2-N6`;
+  không giả vờ đã trial, không tự đổi quyền/cutover.
+
+**PoC 3 — Durable Object coordinator + MuseKnock, shadow** (gắn
+PLAN17 bước 1 pre-review và bước 2 atomic claim; Dev-Platform
+owner). Chỉ shadow/non-production sau QA pre-review + Lead freeze
+matrix; GitHub + hook/cron fallback giữ nguyên. Đây là ngoại lệ
+hẹp so với mục "Queue + Durable Object + D1 lớn" ở
+DEFERRED-REOPEN: PoC shadow không mở kiến trúc lớn và không
+cutover.
+
+- **POC3-D1:** `assignment_id` + atomic lease/fencing; concurrent
+  claim chỉ một winner.
+- **POC3-D2:** ACK/CLAIM idempotent khi replay cùng
+  event/assignment; stale fence bị từ chối.
+- **POC3-D3:** alarm/watchdog phát hiện ACK/heartbeat trễ trong mục
+  tiêu 60–120 giây, re-bell có dedupe/rate limit.
+- **POC3-D4:** timestamp từng đoạn GitHub → coordinator →
+  MuseKnock → destination → ACK/CLAIM; đoạn không có nguồn ghi
+  `unknown`.
+- **POC3-D5:** partial failure GitHub/coordinator/MuseKnock/hook;
+  assignment không mất, fallback reconciliation từ GitHub.
+- **POC3-D6:** wrong-role, expired lease, duplicate delivery,
+  coordinator unavailable; không wake/CLAIM sai.
+- **POC3-D7:** rollback/disable shadow không ảnh hưởng production;
+  không secret/quyền/chi phí mới nếu chưa có quyết định riêng.
+- **Gate PoC 3:** toàn bộ negative fixtures đạt, một winner trong
+  concurrent test, alarm đúng ngưỡng, QA verdict exact-head. Chưa
+  cutover chỉ từ PoC shadow; cutover cần quyết định riêng sau bằng
+  chứng.
+
+**Thước đo chung PoC 2/3:** so Muse Network, MuseKnock, hook Atom
+60 giây và cron fallback bằng signal→ACK/CLAIM median/tail/max,
+duplicate/wake thừa/sai vai, số thẻ Hào phải bấm, số lượt
+model/token nếu quan sát được, setup/reauth và fallback khi đường
+chính lỗi. Baseline MuseKnock Dev-Platform: PoC CLAIM 12–21 giây;
+production signal→ACK median 21 giây, 53,3% dưới 60 giây, max 443
+giây.
+
+Bảng map PLAN-TRACE cho decision PoC (decision → acceptance ID →
+vị trí diff → owner/cổng/trạng thái):
+
+| Acceptance ID | Vị trí trong diff | Owner/cổng-phụ thuộc/trạng thái |
+| --- | --- | --- |
+| `POC2-N1`..`POC2-N6` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 2; PLAN17 hàng 1 (pre-review) và hàng 9 (trial/gate) | Dev-Platform trial một worker sau QA pre-review + Lead freeze; connection prerequisite đã thông 10:07+07 ngày 22/12/2026 (evidence 7935309430), chưa trial/chưa PASS |
+| Gate ứng viên/loại-hoãn PoC 2 | `docs/ROADMAP.md` mục POC2/POC3, bullet Gate ứng viên PoC 2 | Lead/QA đánh giá bằng số đo POC2-N3/N4; không tự cutover/rollout bước 10 |
+| `POC3-D1`..`POC3-D7` | `docs/ROADMAP.md` mục POC2/POC3, phần PoC 3; PLAN17 hàng 1 (pre-review) và hàng 2 (atomic claim) | Dev-Platform owner shadow sau `MATRIX_READY` + QA pre-review + Lead freeze; không code trước freeze |
+| Gate PoC 3 + thước đo chung | `docs/ROADMAP.md` mục POC2/POC3, bullet Gate PoC 3 và Thước đo chung | QA verdict exact-head độc lập; cutover cần quyết định riêng, hook/cron fallback giữ nguyên |
+| Luật ngắn/pointer PoC 2/3 | `AGENTS.md` và `CONTRIBUTING.md` bullet kế hoạch phần còn thiếu | Một nơi một luật (DOCS-ONE-PLACE); chi tiết chỉ ở mục này |
+
+### PPLAN — phần còn thiếu đưa vào kế hoạch
+
+- **PPLAN-1 Pilot schema/prompt metadata:** gắn vào pilot ít nhất 20
+  assignment; đo vòng sửa do hiểu sai, câu hỏi lại, token/work order
+  nếu quan sát được và tỉ lệ DONE/QA đối chiếu đủ acceptance ID. Chưa
+  bắt buộc toàn đội trước pilot.
+- **PPLAN-2 Helper Lead:** assign/accept/close/next-action máy ép, đối
+  chiếu nghiệm thu, chống giao trùng/merge sai head; mục tiêu giảm
+  Lead response thủ công, đo trong pilot.
+- **PPLAN-3 CI gate mở rộng + reconciliation:** `target_files`,
+  license/credit, secret scan, regression marker, QA verdict đúng
+  head SHA; script đối chiếu STATUS/Issue/PR/bell/registry. Pilot
+  false-positive trước hard-block mở rộng.
+- **PPLAN-4 Gemini Reviewer metrics:** quota, lỗi 503/timeout, chất
+  lượng điểm chấp nhận/bác bỏ, cooldown/xoay vòng chỉ khi số đo chứng
+  minh cần; Gemini không merge, không thay QA.
+- **PPLAN-5 Cân bằng tải Dev-Platform:** mốc đo queue/TTL/bottleneck
+  qua các đợt CI/helper/wake/deploy; chỉ xét tách
+  Platform/Tools-Automation hoặc vai dự phòng khi nút thắt kéo dài qua
+  nhiều đợt đo.
+- **PPLAN-6 Scheduler measurement closure:** đóng phép đo thụ động lúc
+  11:44:58 ngày 28/12/2026 hoặc dừng sớm khi đủ 5 khoảng trống hook
+  >180 giây; phân tích, gỡ khối đo, dry-run hook, báo độ tin cậy.
+- **PPLAN-7 Độ bền phụ thuộc:** Composio wrapper/outbox chống lỗi,
+  config drift, khôi phục sau VM replacement; không tự đổi
+  khóa/quyền.
+- **PPLAN-8 Context/token/behavioral gate:** context pack, token
+  budget, phân biệt đã nạp ngữ cảnh với đã hiểu đúng bằng test hành
+  vi/acceptance.
+- **PPLAN-9 Repo hygiene:** About/topics/license, README stale số
+  workflow CI, tối ưu `assets.tar.gz.b64`, rà license/credit asset
+  gắn cleanup #139; xóa/archive chỉ từng nhóm sau re-audit + QA +
+  Lead xác nhận riêng.
+- **PPLAN-10 QA/Playtest:** QA/Playtest mở rộng, checklist/telemetry
+  và Firebase Test Lab chọn lọc chỉ sau cổng hạ tầng/milestone; chưa
+  coi là đã chốt mở rộng nếu cần Hào quyết riêng.
+
+### DGATE — cổng đánh giá phần hoãn (chưa triển khai ngay)
+
+- **DGATE-1 Branch protection/ruleset:** chỉ evaluate/detection +
+  điều kiện/bằng chứng để xin Hào bật thật; đội không tự bật/tắt.
+- **DGATE-3 Event Bus:** chỉ mở thiết kế khi trigger metrics sau
+  MuseKnock+watchdog cho thấy trễ/thiếu/trùng vượt ngưỡng đã freeze
+  trong pilot; trước trigger không thêm lớp điều phối.
+- **DGATE-4 Vai dự phòng:** chỉ trigger theo số đo tải/nút thắt
+  Dev-Platform ở PPLAN-5; chưa thêm tài khoản/vai ngay.
+- **DEFERRED-GITHUB-ACCOUNT-SPLIT:** tách tài khoản GitHub **hoãn**;
+  DGATE-2 đã bị amendment 08:59 gỡ khỏi kế hoạch/cổng đánh giá hiện
+  tại, không giao assessment tách tài khoản và không đo rủi ro shared
+  identity như workstream hiện tại. Điều kiện mở lại duy nhất: Hào
+  quyết định mở lại sau này. Không đổi tài khoản/quyền/khóa.
+
+### DEFERRED-REOPEN — chưa đưa vào triển khai; điều kiện mở lại
+
+- Manual dài: mở lại khi hướng vận hành đã chuẩn và pilot cho thấy
+  bootstrap/contract chưa đủ.
+- Duplicate hook/watchdog 90 giây: mở lại khi watchdog 60 giây +
+  MuseKnock vẫn bỏ lượt có bằng chứng và chi phí wake/token được kiểm
+  soát.
+- Nhân daemon toàn đội: mở lại khi recovery sau VM
+  replacement/scheduler skip được chứng minh bền và helper/watchdog
+  chưa đủ.
+- ChatGPT cố vấn chính thức/Antigravity: mở lại khi Gemini Reviewer
+  không đáp ứng chất lượng/quota hoặc Hào chốt thêm cố vấn.
+- Queue + Durable Object + D1 lớn: mở lại khi instrument/atomic claim
+  tối thiểu chứng minh INBOX hiện có không đủ. Ngoại lệ hẹp đã duyệt
+  09:39 ngày 22/12/2026: PoC 3 Durable Object coordinator chỉ
+  shadow/non-production theo `POC3-D1`..`POC3-D7` ở mục POC2/POC3
+  trên; PoC shadow không mở kiến trúc lớn, không cutover.
+- Nhân vật thứ tư: mở lại sau cổng hạ tầng và Hào chốt riêng.
+- Reinforcement learning: mở lại khi Hào đổi quyết định; hiện giữ AI
+  kịch bản/game feel.
+
+### CRON-FLOOR + DOCS-ONE-PLACE
+
+- **CRON-FLOOR:** rút ngắn cron vẫn bị Hào cấm, không phải phương án
+  mở để chữa pickup chậm; giữ cron fallback hiện hành làm sàn, thay
+  đổi chu kỳ chỉ khi Hào quyết định riêng.
+- **DOCS-ONE-PLACE:** `docs/ROADMAP.md` giữ kế hoạch, thứ tự, cổng,
+  trigger và decision; `AGENTS.md`/`CONTRIBUTING.md` chỉ giữ luật
+  ngắn/pointer, không lặp toàn bộ kế hoạch thành nguồn thứ hai. Chỉ
+  tuyên bố lưu bền sau PR docs QA PASS exact-head, Lead merge `main`
+  và có SHA.
+
+### RESEARCH-SCOPE-1 + RECHECK-ABSOLUTE-20261222 — luật nghiên cứu
+
+Decision `research-scope-correction-20261222-0914` (Hào nhắc 09:14
+ngày 22/12/2026: biết là lỗi thì phải sửa; Lead comment 7934139266
+trên Issue #141). Lesson: nghiên cứu wake trước đây chủ yếu trong
+đường được hỗ trợ chính thức, bỏ sót MuseKnock cộng đồng/private
+API, rồi kết luận nghe tuyệt đối như "không có cách wake khác".
+MuseKnock không ép scheduler và không có SLA dưới 1 phút, nhưng là
+đường wake thật đã pilot; kết luận cũ phải sửa phạm vi.
+
+**RESEARCH-SCOPE-1:** khi kết luận "không có cách/không thể/không hỗ
+trợ" cho hạ tầng/quy trình, báo cáo/work order/roadmap phải tách rõ
+bốn lớp:
+
+1. **Chính thức/được hỗ trợ:** tài liệu, API/SDK, connector và điều
+   khoản công khai.
+2. **Không chính thức/cộng đồng:** repo cộng đồng, plugin, workaround
+   có bằng chứng chạy thật.
+3. **Private/ẩn API hoặc SDK:** chỉ ghi khi có bằng chứng
+   nguồn/code/test; nêu rõ không phải cam kết nhà cung cấp.
+4. **Chưa rõ/chưa rà:** ghi phạm vi đã tìm, nguồn đã kiểm, phần chưa
+   kiểm và độ tin cậy.
+
+Mỗi phương án ngoài đường chính thức phải nêu rủi ro ToS/license,
+bảo mật/secret, quyền/xác nhận, độ bền/version drift, chi phí/token,
+khả năng rollback và fallback. **Cấm kết luận tuyệt đối** nếu chưa rà
+đủ tài liệu chính thức + repo cộng đồng + API/SDK ẩn có bằng chứng;
+cách viết đúng là "chưa tìm thấy trong phạm vi X" kèm phạm vi/ngày
+kiểm chứng. Không tự triển khai đường private/rủi ro mới chỉ vì tìm
+thấy; đổi khóa/quyền/ToS/bảo mật vẫn cần quyết định Hào.
+
+**RECHECK-ABSOLUTE-20261222** là hàng đợi kiểm chứng lại các kết
+luận tuyệt đối cũ theo phạm vi rộng, không phải giấy phép triển khai:
+
+- **RCHK-1 Wake/scheduler:** "không ép scheduler/SLA" — rà official +
+  community/private wake, keepalive/priority/device/connection/Gadget
+  SDK; MuseKnock đã sửa một phần, vẫn giữ fallback, không tuyên bố
+  SLA.
+- **RCHK-2 Daemon/VM:** "daemon không wake tài khoản khác/không bền
+  24/7" — rà community/private trigger, khôi phục sau VM replacement,
+  giới hạn proxy/secret; không chép secret vào config.
+- **RCHK-3 Atomic claim/identity:** "shared GitHub nên CLAIM/danh tính
+  không khóa tuyệt đối" — rà Durable Object/coordinator, GitHub
+  conditional ref/ruleset/App/OIDC/signed commit; tách tài khoản
+  GitHub vẫn hoãn, không assessment/workstream hiện tại.
+- **RCHK-4 Bypass/direct-main/branch protection:** rà
+  ruleset/App/token scope/detection; bật thật/đổi quyền cần Hào quyết
+  (DGATE-1).
+- **RCHK-5 Token/quota observability:** "token từng assignment có thể
+  không quan sát" — rà official/community usage API/log/proxy đo
+  được; không bịa số.
+- **RCHK-6 Config/prompt/hook tự sửa:** giới hạn xác nhận trực tiếp và
+  config drift — rà API/bootstrap/helper chính thức + cộng đồng; không
+  vòng qua safeguard.
+- **RCHK-7 Composio dependency/one key:** rà alternative
+  MCP/API/outbox/retry/idempotency; không tự đổi khóa/đường vận hành
+  (PPLAN-7).
+- **RCHK-8 Webhook pause/resume/secret:** giới hạn API từng làm mất
+  secret — rà đường chính thức/cộng đồng an toàn; cấm update config
+  thiếu secret.
+- **RCHK-9 QA bell/helper:** prompt QA cấm commit/push nên bell thay
+  thế — kiểm chứng helper/bootstrap chung, không sửa riêng prompt QA.
+- **RCHK-10 CI quality judgment:** CI chỉ kiểm hình thức/test — rà
+  external reviewer/telemetry/playtest gate; không tuyên bố CI phán
+  đoán game feel.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã
@@ -1149,11 +1515,11 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | Watchdog | Đã chốt trong cấu hình gọn | Một phần cấu hình hiện hành 21/12/2026 cùng hook chính 60s/cron/helper; không rút ngắn cron. |
 | Duplicate hook | Đã tắt/không cài worker | Duplicate hook phía Lead tắt; không cài duplicate hook cho worker. |
 | Daemon Dev-Platform | Dormant/tắt | Chỉ xét lại khi persistence/wake chứng minh được qua vòng thật, không tăng trùng lặp. |
-| Event Bus/Inbox Queue | Chưa chốt | Ý tưởng giữ lại, chưa phải kiến trúc đang chạy. |
+| Event Bus/Inbox Queue | Cổng DGATE-3 | Chỉ mở thiết kế khi trigger metrics sau MuseKnock+watchdog vượt ngưỡng freeze trong pilot; chưa phải kiến trúc đang chạy. |
 | Helper Gemini xoay vòng/cooldown | Chưa chốt | Backlog hạ tầng cố vấn; bằng chứng Issue #98: Hydrogen 0/7 HTTP 503, fallback Flash thành công account 1/2/5, 3/6 trả 503, 4/7 timeout; cần xử lý 429/503/cooldown/backoff và quy tắc fallback trước khi coi là chuẩn. |
 | APK `main` hiện tại khi Hào muốn chơi | Đã chốt | Việc theo yêu cầu: lấy artifact CI đúng `main` kèm checksum; Hào không phải tester bắt buộc. |
 | About repo/license | Chưa chốt | Backlog rà soát mô tả repo/license/credit trước phát hành/thương mại; không tự quyết pháp lý. |
-| Manual dài | Dự phòng | Chỉ làm khi hướng đi đã chuẩn/ổn định; hiện ưu tiên ROADMAP/AGENTS/CONTRIBUTING ngắn, tránh manual dài dễ lỗi thời. |
+| Manual dài | Hoãn (DEFERRED-REOPEN) | Mở lại khi hướng vận hành đã chuẩn và pilot cho thấy bootstrap/contract chưa đủ. |
 
 ## Rủi ro và cổng giảm rủi ro
 

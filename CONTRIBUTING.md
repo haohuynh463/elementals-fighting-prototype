@@ -107,6 +107,40 @@ tuyên bố cổng đạt và không mở rộng rollout/game.
       exact-head + Lead merge `main` kèm SHA thì chưa tuyên bố
       lưu bền.
 
+- [ ] Kế hoạch phần còn thiếu/cổng phần hoãn (Issue #141,
+      `plan-traceability-correction-20261222-0918`,
+      `poc-muse-network-do-coordinator-20261222-0939`): đọc
+      PLAN17-ROADMAP (5 giai đoạn/17 bước), PLAN-TRACE-1,
+      POC2/POC3 (`POC2-N1`..`POC2-N6`, `POC3-D1`..`POC3-D7`),
+      PPLAN-1..PPLAN-10, DGATE-1/DGATE-3/DGATE-4,
+      DEFERRED-REOPEN, CRON-FLOOR, DOCS-ONE-PLACE,
+      RESEARCH-SCOPE-1, RCHK-1..RCHK-10 ở
+      `docs/ROADMAP.md` (một nơi một luật; checklist này không chép
+      kế hoạch). Không tự triển khai mục PPLAN/DGATE/bước PLAN17 khi
+      chưa có work order riêng và trigger/cổng chưa đạt; tách tài
+      khoản GitHub hoãn (`DEFERRED-GITHUB-ACCOUNT-SPLIT`, DGATE-2 đã
+      gỡ, không assessment hiện tại, chỉ Hào mở lại); không rút ngắn
+      cron; không tự bật branch protection/ruleset, thêm Event
+      Bus/vai dự phòng hay đổi khóa/quyền ngoài cổng roadmap. Báo
+      cáo nghiên cứu không kết luận tuyệt đối "không có cách" khi
+      chưa rà đủ chính thức/cộng đồng/private-ẩn API
+      (RESEARCH-SCOPE-1); RCHK là hàng đợi kiểm chứng, không phải
+      triển khai ngay. PLAN-TRACE-1: DONE/docs PR map từng giai
+      đoạn/bước của kế hoạch Lead đã báo Hào -> acceptance ID ->
+      vị trí diff -> owner/cổng/trạng thái; thiếu/sai thứ tự một
+      bước hoặc acceptance tổng quát thay bản kế hoạch cụ thể là
+      chưa sẵn sàng verdict, Lead tự đối chiếu diff trước trigger
+      QA/merge, CI xanh không thay đối chiếu nội dung; chưa QA PASS
+      exact-head + Lead merge `main` + SHA merge thì không tuyên bố
+      đã note/lưu bền. PoC 2 Muse Network một worker Dev-Platform
+      + PoC 3 Durable Object coordinator shadow chỉ chạy sau QA
+      pre-review + Lead freeze matrix (PoC 2 connection
+      prerequisite Lead ↔ Dev-Platform đã thông 10:07+07 ngày
+      22/12/2026 theo evidence 7935309430, chưa trial/chưa PASS,
+      không giả vờ đã trial); payload pointer tối thiểu, không cutover/secret/
+      quyền/chi tiền/rollout, hook/cron fallback giữ nguyên, gate
+      chi tiết ở `docs/ROADMAP.md` mục POC2/POC3.
+
 ## Contract máy đọc được (giai đoạn 1)
 
 - Hiện hành trên `main`: `contract_version` 1.2.0, `contract_hash`
