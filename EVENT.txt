@@ -1,8 +1,11 @@
 role=qa
-event=claim
+event=verdict
 issue=141
 pr=152
 event_id=qa-reverdict-pr152-20261222-1620
 exact_head=8a6b14bc25576d30656ccaf635657dd03baf4d46
 claim_comment=7945274029
-at=2026-12-22T09:26:32Z
+verdict=PASS
+verdict_comment=7945398290
+duplicate_attempts=0
+at=2026-12-22T09:29:19Z
