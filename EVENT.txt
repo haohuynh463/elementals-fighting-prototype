@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=cg-gem-helper-slice-a-20261222-1301
-at=2026-12-22T13:27:58+07:00
+at=2026-12-22T14:04:03+07:00
