@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-trial-observer-helper-fix-gate-20261223-1218
-at=2026-12-23T12:23:20+07:00
+at=2026-12-23T12:26:33+07:00
