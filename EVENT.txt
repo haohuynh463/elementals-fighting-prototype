@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-sync-agent-bell-v120-20261223-0905
-at=2026-12-23T09:21:29+07:00
+at=2026-12-23T09:22:19+07:00
