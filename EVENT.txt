@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-sync-agent-bell-v131-20261224-0355
-at=2026-12-24T04:02:09+07:00
+event_id=qa-instrumentation-pilot-readiness-20261224-0415
+at=2026-12-24T04:17:21+07:00
