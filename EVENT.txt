@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-pr175-postmerge-20261224-0545
-at=2026-12-24T05:47:55+07:00
+event_id=qa-verdict-pr176-idle-guard-20261224-0646
+at=2026-12-24T06:50:58+07:00
