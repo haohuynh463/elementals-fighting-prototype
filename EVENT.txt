@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-fix-pr168-mismatched-pair-20261223-1111
-at=2026-12-23T11:15:38+07:00
+at=2026-12-23T11:27:18+07:00
