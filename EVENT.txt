@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-simulator-p0-test-vectors-20261223-1253
-at=2026-12-23T13:06:30.191712+07:00
+event_id=gameplay-simulator-runner-reference-spec-20261223-1311
+at=2026-12-23T13:19:12.011542+07:00
