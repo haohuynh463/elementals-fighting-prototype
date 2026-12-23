@@ -106,3 +106,7 @@ helper không tự wiring watchdog trong PR này.
 6. `done` chặn (exit 3) nếu thiếu claim hoàn chỉnh + bell_claim cùng
    vai/event.
 7. Chuông lỗi sau post: exit 4 `bell-pending`, chạy lại bổ sung chuông.
+
+FI-4 (bell lỗi sau comment) giữ nguyên cơ chế `bell-pending` ở mục
+Quy trình ép buộc bước 7: chạy lại cùng lệnh chỉ bổ sung chuông,
+không đăng comment trùng.
