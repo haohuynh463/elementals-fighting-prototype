@@ -2,7 +2,7 @@
 """Worker CLAIM/DONE/BLOCKED + event-bell helper (Issues #75/#141).
 
 Single enforced path for worker lifecycle reports, parameterized by
---role (v1.2.1): each role signs with its own canonical marker (content
+--role (v1.2.1) with persistent ping expectations (v1.3.0): each role signs with its own canonical marker (content
 signs [Character/Content], not the legacy [Dev-Content]), rings only its own
 bell branch (EVENT.txt on agent-events-<role>) and keeps its own state
 file. Default role is platform for backward compatibility.
@@ -16,7 +16,7 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, json, os, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -284,6 +284,177 @@ def ping_decision(expectation, ping):
             return "duplicate", "ping already sent for event/kind/deadline"
     return "send", "first ping for event/kind/deadline"
 
+
+# ---------- persistent ping expectations (Issue #141, v1.3.0) ----------
+# Acceptance matrix (Lead ASSIGN 7977890698): key = work_key + event_id
+# + kind + deadline; two parallel Lead runs yield exactly one effective
+# assign/ping (flock serializes record_signal); stale STATUS never
+# creates/deletes an expectation; amendment/ping after CLAIM/DONE never
+# re-arms ACK; state/source enums validate fail-closed; restart/replay
+# is idempotent (state is re-read from disk on every operation, writes
+# are atomic tmp+replace, a replayed signal dedupes to "duplicate").
+EXPECTATION_STATES = ("assigned", "claimed", "done", "blocked")
+PING_SOURCES = ("assign", "ping", "amendment", "stale-status")
+
+def _validate_ping(ping):
+    if not isinstance(ping, dict):
+        raise HelperError("ping must be an object; refusing (fail-closed)")
+    for field in ("event_id", "work_key", "kind", "deadline", "source"):
+        if not isinstance(ping.get(field), str) or not ping[field]:
+            raise HelperError(f"ping.{field} must be a non-empty string; "
+                              "refusing (fail-closed)")
+    if ping["source"] not in PING_SOURCES:
+        raise HelperError(f"unknown ping source {ping['source']!r}; "
+                          f"expected one of {list(PING_SOURCES)}; "
+                          "refusing (fail-closed)")
+
+def _validate_expectation(exp):
+    if not isinstance(exp, dict):
+        raise HelperError("stored expectation is not an object; "
+                          "refusing (fail-closed)")
+    for field in ("event_id", "work_key"):
+        if not isinstance(exp.get(field), str) or not exp[field]:
+            raise HelperError(f"stored expectation.{field} invalid; "
+                              "refusing (fail-closed)")
+    if exp.get("state") not in EXPECTATION_STATES:
+        raise HelperError(f"stored expectation state {exp.get('state')!r} "
+                          f"not in {list(EXPECTATION_STATES)}; "
+                          "refusing (fail-closed)")
+    pings = exp.get("pings")
+    if not isinstance(pings, list) or any(
+            not isinstance(x, dict) or not x.get("kind")
+            or not x.get("deadline") for x in pings):
+        raise HelperError("stored expectation.pings invalid; "
+                          "refusing (fail-closed)")
+
+class ExpectationStore:
+    """Durable expectation records for Lead/watchdog ping dedupe.
+
+    One JSON file (expectations.json) in state_dir, keyed by work_key.
+    Every operation re-reads the file under an exclusive flock and
+    writes back atomically, so parallel Lead runs and restart/replay
+    cannot double-arm an ACK ping. Corrupt/invalid stored data raises
+    HelperError before any write (fail-closed, file left untouched).
+    """
+    def __init__(self, state_dir):
+        os.makedirs(state_dir, exist_ok=True)
+        self.dir = state_dir
+        self.path = os.path.join(state_dir, "expectations.json")
+        self.lock_path = os.path.join(state_dir, ".lock-expectations")
+
+    def _load(self):
+        if not os.path.exists(self.path):
+            return {"expectations": {}}
+        try:
+            data = json.load(open(self.path))
+        except (ValueError, OSError) as e:
+            raise HelperError(f"expectations file unreadable ({e}); "
+                              "refusing (fail-closed)")
+        if not isinstance(data, dict) or not isinstance(
+                data.get("expectations"), dict):
+            raise HelperError("expectations file shape invalid; "
+                              "refusing (fail-closed)")
+        for exp in data["expectations"].values():
+            _validate_expectation(exp)
+        return data
+
+    def _save(self, data):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1, ensure_ascii=False)
+            f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+
+    def _locked(self, fn):
+        lock_f = open(self.lock_path, "w")
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_EX)
+            return fn()
+        finally:
+            fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
+
+    @staticmethod
+    def _find(data, ping):
+        for exp in data["expectations"].values():
+            if exp["work_key"] == ping["work_key"] or \
+                    exp["event_id"] == ping["event_id"]:
+                return exp
+        return None
+
+    def record_signal(self, ping):
+        """Decide + persist one assign/ping/amendment/stale signal.
+
+        Returns (decision, reason, expectation-or-None). Only "send"
+        mutates state (creates the expectation on first signal, appends
+        the ping key); every other decision leaves the file unchanged,
+        so replaying the same signal after a restart is idempotent.
+        """
+        _validate_ping(ping)
+        def op():
+            data = self._load()
+            exp = self._find(data, ping)
+            decision, reason = ping_decision(exp, ping)
+            if decision != "send":
+                return decision, reason, exp
+            if exp is None:
+                exp = {"event_id": ping["event_id"],
+                       "work_key": ping["work_key"],
+                       "state": "assigned", "pings": []}
+                data["expectations"][ping["work_key"]] = exp
+            exp["pings"].append({"kind": ping["kind"],
+                                 "deadline": ping["deadline"],
+                                 "source": ping["source"],
+                                 "recorded_at": now_vn()})
+            exp["updated_at"] = now_vn()
+            self._save(data)
+            return decision, reason, exp
+        return self._locked(op)
+
+    def record_state(self, work_key, state):
+        """Persist a worker state transition; never re-arms ACK."""
+        if state not in EXPECTATION_STATES:
+            raise HelperError(f"unknown expectation state {state!r}; "
+                              f"expected one of {list(EXPECTATION_STATES)}; "
+                              "refusing (fail-closed)")
+        def op():
+            data = self._load()
+            exp = data["expectations"].get(work_key)
+            if exp is None:
+                raise HelperError(f"no expectation for work_key "
+                                  f"{work_key!r}; refusing (fail-closed)")
+            exp["state"] = state
+            exp["updated_at"] = now_vn()
+            self._save(data)
+            return exp
+        return self._locked(op)
+
+    def get(self, work_key):
+        return self._locked(lambda: self._load()["expectations"].get(work_key))
+
+def run_expectation(args):
+    """CLI wiring for Lead/watchdog: record one signal or state."""
+    store = ExpectationStore(args.state_dir)
+    if args.expectation_state:
+        if not args.work_key:
+            raise HelperError("--work-key required with --expectation-state")
+        exp = store.record_state(args.work_key, args.expectation_state)
+        print(json.dumps({"status": "complete", "helper_version": VERSION,
+                          "expectation": exp}, ensure_ascii=False, indent=1))
+        return 0
+    if not args.ping_json:
+        raise HelperError("expectation needs --ping-json or "
+                          "--expectation-state + --work-key")
+    try:
+        ping = json.loads(args.ping_json)
+    except ValueError as e:
+        raise HelperError(f"--ping-json invalid JSON ({e}); refusing")
+    decision, reason, exp = store.record_signal(ping)
+    print(json.dumps({"status": "complete", "helper_version": VERSION,
+                      "decision": decision, "reason": reason,
+                      "may_ping": decision == "send",
+                      "expectation": exp}, ensure_ascii=False, indent=1))
+    return 0
+
 def run(args):
     role = getattr(args, "role", None) or DEFAULT_ROLE
     if role not in ROLES:  # fail closed: unknown role posts/rings nothing
@@ -479,9 +650,9 @@ def run(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=sorted(ACTIONS))
-    p.add_argument("--issue", type=int, required=True)
-    p.add_argument("--event-id", required=True)
+    p.add_argument("action", choices=sorted(ACTIONS) + ["expectation"])
+    p.add_argument("--issue", type=int)
+    p.add_argument("--event-id")
     p.add_argument("--body-file"); p.add_argument("--body")
     p.add_argument("--role", default=DEFAULT_ROLE,
                    help="worker role: gameplay|presentation|platform|qa|content "
@@ -491,10 +662,20 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--mock", action="store_true", help="file-backed fake GitHub, no network")
     p.add_argument("--mock-fail-bell-once", action="store_true")
+    p.add_argument("--ping-json", help="expectation only: JSON ping "
+                   "{event_id, work_key, kind, deadline, source}")
+    p.add_argument("--expectation-state", help="expectation only: "
+                   "assigned|claimed|done|blocked")
+    p.add_argument("--work-key", help="expectation only: work_key")
     p.add_argument("--allow-bootstrap", action="store_true",
                    help="done only: claim predates helper (logged)")
     args = p.parse_args()
     try:
+        if args.action == "expectation":
+            return run_expectation(args)
+        if args.issue is None or not args.event_id:
+            raise HelperError("--issue and --event-id required for "
+                              "claim/done/blocked/needs-help/pr")
         return run(args)
     except HelperError as e:
         print(json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)); return 2
