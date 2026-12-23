@@ -82,7 +82,7 @@ Giới hạn dedupe đã biết (incident 23/12/2026): khi cửa sổ đuôi ch�
 
 ## Test (mock, RP-5)
 
-`test_agent_bell.py` 56 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
+`test_agent_bell.py` 61 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
 race, bell failure/recovery, marker variant, claim-after-done, thread
 600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (cả 5 vai
 claim+done đúng marker/bell/state, bell các vai cô lập, ca âm role lạ,
