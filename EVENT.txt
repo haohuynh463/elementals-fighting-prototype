@@ -1,5 +1,11 @@
 role=qa
-event=claim
+event=verdict
 issue=141
+pr=167
 event_id=qa-verdict-pr167-d83c4d5-20261223-1001
-at=2026-12-23T10:05:12+07:00
+exact_head=d83c4d5657f2ade63ed6e00aba87b221dfe4598e
+claim_comment=7977332727
+verdict=PASS-code-FAIL-process
+verdict_comment=7977415031
+duplicate_attempts=0
+at=2026-12-23T03:08:56Z
