@@ -164,7 +164,7 @@ def main():
     for role, sig in [("platform", "Dev-Platform"), ("qa", "QA"),
                       ("gameplay", "Dev-Gameplay"),
                       ("presentation", "Dev-Presentation"),
-                      ("content", "Dev-Content")]:
+                      ("content", "Character/Content")]:
         evr2 = f"role-{role}-event"
         rc, out = call(state8, "claim", evr2, f"[{sig}] CLAIM event_id: {evr2}",
                        extra=("--role", role))
@@ -223,10 +223,65 @@ def main():
                    extra=("--role", "qa"))
     check("role-bell-mismatch-fail-closed", rc == 2
           and len(mock_github(state9)["comments"]) == 0, f"rc={rc}")
+    # M1/M2 (Issue #141 v1.2.1): canonical [Character/Content]; legacy
+    # [Dev-Content] body rejected fail-closed, legacy comment dedupes.
+    n = len(mock_github(state8)["comments"])
+    rc, out = call(state8, "claim", "content-legacy-body",
+                   "[Dev-Content] CLAIM event_id: content-legacy-body",
+                   extra=("--role", "content"))
+    check("content-legacy-marker-body-fail-closed", rc == 2
+          and len(mock_github(state8)["comments"]) == n, f"rc={rc}")
+    state10 = tempfile.mkdtemp(prefix="bell-content-legacy-")
+    evc = "content-legacy-comment"
+    json.dump({"comments": [{"id": 4242, "issue": 999,
+                             "body": f"[Dev-Content] CLAIM event_id: {evc}",
+                             "created_at": "t", "html_url": "u"}],
+               "bell_text": "", "bell_sha": "mock0", "bell_message": "",
+               "next_id": 9000000001, "bell_calls": 0, "bells": {}},
+              open(os.path.join(state10, "mock-github.json"), "w"))
+    rc, out = call(state10, "claim", evc,
+                   f"[Character/Content] CLAIM event_id: {evc}",
+                   extra=("--role", "content"))
+    check("content-legacy-comment-dedupe-no-dup-post",
+          rc == 0 and out["duplicate"] and out["comment_id"] == 4242
+          and len(mock_github(state10)["comments"]) == 1,
+          f"comment={out.get('comment_id')}")
+    # FI-1..FI-3 (Issue #141): ping_decision fault injection, pure logic.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("agent_bell", HELPER)
+    ab = importlib.util.module_from_spec(spec); spec.loader.exec_module(ab)
+    exp = {"event_id": "ev-1", "work_key": "wk-1", "state": "assigned",
+           "pings": [{"kind": "ack-overdue", "deadline": "10:35"}]}
+    cases = [
+        ("fi-duplicate-assign-same-work-key", exp,
+         {"event_id": "ev-2", "work_key": "wk-1", "kind": "assign",
+          "deadline": "10:35", "source": "assign"}, "duplicate"),
+        ("fi-duplicate-ping-event-kind-deadline", exp,
+         {"event_id": "ev-1", "work_key": "wk-1", "kind": "ack-overdue",
+          "deadline": "10:35", "source": "ping"}, "duplicate"),
+        ("fi-first-ping-sends", exp,
+         {"event_id": "ev-1", "work_key": "wk-1", "kind": "ack-overdue",
+          "deadline": "11:35", "source": "ping"}, "send"),
+        ("fi-ping-after-claim-no-rearm", {**exp, "state": "claimed"},
+         {"event_id": "ev-1", "work_key": "wk-1", "kind": "ack-overdue",
+          "deadline": "11:35", "source": "ping"}, "already-acked"),
+        ("fi-amendment-after-done-no-rearm", {**exp, "state": "done"},
+         {"event_id": "ev-1", "work_key": "wk-1", "kind": "amendment",
+          "deadline": "11:35", "source": "amendment"}, "already-done"),
+        ("fi-stale-status-keeps-expectation", exp,
+         {"event_id": "ev-1", "work_key": "wk-1", "kind": "status",
+          "deadline": "09:00", "source": "stale-status"}, "stale-ignored"),
+        ("fi-stale-status-creates-nothing", None,
+         {"event_id": "ev-9", "work_key": "wk-9", "kind": "status",
+          "deadline": "09:00", "source": "stale-status"}, "stale-ignored"),
+    ]
+    for name, e, ping, want in cases:
+        got, _reason = ab.ping_decision(e, ping)
+        check(name, got == want, f"got={got} want={want}")
     # RP-2: default role stays platform (legacy state.json, checked above
     # via role-platform + all pre-v1.2.0 tests without --role).
     for d in (state, state2, state3, state4, state5, state6, state7,
-              state8, state9):
+              state8, state9, state10):
         shutil.rmtree(d, ignore_errors=True)
     failed = [r for r in results if not r[1]]
     print(f"TOTAL {len(results) - len(failed)}/{len(results)} PASS")

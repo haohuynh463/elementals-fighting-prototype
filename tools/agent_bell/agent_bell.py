@@ -2,7 +2,8 @@
 """Worker CLAIM/DONE/BLOCKED + event-bell helper (Issues #75/#141).
 
 Single enforced path for worker lifecycle reports, parameterized by
---role (v1.2.0): each role signs with its own marker, rings only its own
+--role (v1.2.1): each role signs with its own canonical marker (content
+signs [Character/Content], not the legacy [Dev-Content]), rings only its own
 bell branch (EVENT.txt on agent-events-<role>) and keeps its own state
 file. Default role is platform for backward compatibility.
   read comments -> dedupe by event_id -> post comment -> ring bell
@@ -15,7 +16,7 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, json, os, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -24,9 +25,14 @@ ROLES = {  # role -> comment signature; bell branch is agent-events-<role>
     "presentation": "Dev-Presentation",
     "platform": "Dev-Platform",
     "qa": "QA",
-    "content": "Dev-Content",
+    "content": "Character/Content",
 }
 DEFAULT_ROLE = "platform"
+# Legacy signatures recognized ONLY when deduping existing comments, so a
+# pre-v1.2.1 [Dev-Content] CLAIM/DONE still blocks a duplicate post.
+# Posting with a legacy marker is rejected fail-closed (canonical marker
+# is [Character/Content] per prompt/STATUS, Issue #141).
+LEGACY_SIGNATURES = {"content": ("Dev-Content",)}
 CLIENT = os.path.expanduser("~/workspace/custom-connectors/custom.composio/bin/client.py")
 ACTIONS = {  # action -> (comment marker, bell event)
     "claim": ("CLAIM", "claim"),
@@ -226,18 +232,57 @@ MARKER_ALIASES = {"NEEDS_HELP": ("NEEDS_HELP", "NEEDS-HELP"),
                   "BLOCKED": ("BLOCKED", "BLOCKED_CONFIRMATION",
                               "BLOCKED_SYSTEM")}
 
-def find_existing(comments, marker, event_id, signature="Dev-Platform"):
+def find_existing(comments, marker, event_id, signature="Dev-Platform", aliases=()):
     # Recognize marker variants from parallel runs of the SAME role
     # (Issue #75 lesson: "[Dev-Platform] CLAIM ..." vs
     # "[CLAIM] [Dev-Platform] ..." must dedupe). No bare "[CLAIM]"
     # variant: another role's claim must never be adopted as ours.
     variants = []
     for m in MARKER_ALIASES.get(marker, (marker,)):
-        variants += [f"[{signature}] {m}", f"[{m}] [{signature}]"]
+        for sig in (signature, *aliases):
+            variants += [f"[{sig}] {m}", f"[{m}] [{sig}]"]
     hits = [c for c in comments
             if any(v in (c.get("body") or "") for v in variants)
             and event_id in (c.get("body") or "")]
     return sorted(hits, key=lambda c: c["id"])  # smaller-id-wins
+
+def ping_decision(expectation, ping):
+    """Pure ACK-expectation dedupe (Issue #141 fault-injection FI-1..FI-3).
+
+    Canonical primitive for Lead/watchdog: decides whether an incoming
+    assign/ping/amendment/stale-STATUS signal may (re-)arm an ACK ping.
+    No I/O; the caller owns persistence. Returns (decision, reason) with
+    decision in {"send", "duplicate", "already-acked", "already-done",
+    "stale-ignored"}. Only "send" may ping/re-arm.
+    expectation: {"event_id", "work_key", "state":
+                  assigned|claimed|done|blocked,
+                  "pings": [{"kind", "deadline"}, ...]} or None.
+    ping: {"event_id", "work_key", "kind", "deadline",
+           "source": assign|ping|amendment|stale-status}.
+    """
+    if expectation is None:
+        if ping.get("source") == "stale-status":
+            return "stale-ignored", "stale STATUS never creates an expectation"
+        return "send", "first signal for this work_key/event"
+    same_work = bool(ping.get("work_key")) and \
+        ping["work_key"] == expectation.get("work_key")
+    same_event = ping.get("event_id") == expectation.get("event_id")
+    if not (same_work or same_event):
+        return "send", "different work_key and event_id"
+    if ping.get("source") == "stale-status":
+        return "stale-ignored", "stale STATUS never deletes/re-arms expectation"
+    state = expectation.get("state")
+    if state == "done":
+        return "already-done", "amendment/ping after DONE does not re-arm ACK"
+    if state in ("claimed", "blocked"):
+        return "already-acked", f"state={state}; ping/amendment does not re-arm ACK"
+    if ping.get("source") == "assign" and same_work:
+        return "duplicate", "duplicate assign for same work_key"
+    for sent in expectation.get("pings") or []:
+        if sent.get("kind") == ping.get("kind") and \
+                sent.get("deadline") == ping.get("deadline"):
+            return "duplicate", "ping already sent for event/kind/deadline"
+    return "send", "first ping for event/kind/deadline"
 
 def run(args):
     role = getattr(args, "role", None) or DEFAULT_ROLE
@@ -270,8 +315,15 @@ def run(args):
     body = open(args.body_file).read().strip() if args.body_file else (args.body or "")
     if f"[{signature}] {marker}" not in body or args.event_id not in body:
         raise HelperError(f"body must contain '[{signature}] {marker}' and event_id {args.event_id}")
+    for legacy in LEGACY_SIGNATURES.get(role, ()):
+        if f"[{legacy}] {marker}" in body:
+            raise HelperError(f"legacy marker [{legacy}] is dedupe-only; "
+                              f"canonical marker is [{signature}] {marker}; "
+                              "refusing to post/ring")
     for other_role, other_sig in ROLES.items():
-        if other_role != role and f"[{other_sig}] {marker}" in body:
+        other_sigs = (other_sig, *LEGACY_SIGNATURES.get(other_role, ()))
+        if other_role != role and any(f"[{os_}] {marker}" in body
+                                      for os_ in other_sigs):
             raise HelperError(f"marker/role mismatch: body signed [{other_sig}] "
                               f"but --role is {role}; refusing to post/ring")
 
@@ -333,7 +385,7 @@ def run(args):
             print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
         if (cur_pre.get("event") == bell_event and cur_pre.get("issue") == str(args.issue)
                 and cur_pre.get("event_id") == args.event_id
-                and not find_existing(comments, marker, args.event_id, signature)
+                and not find_existing(comments, marker, args.event_id, signature, LEGACY_SIGNATURES.get(role, ()))
                 and not rec.get("comment_id")):
             # Bell already rung for this milestone but the comment is
             # outside the tail window and unknown to local state: posting
@@ -344,7 +396,7 @@ def run(args):
             store.log({**result, "step": "outside-window-fail-closed"})
             print(json.dumps(result, ensure_ascii=False, indent=1)); return 5
         if args.action == "claim":
-            done_hits = find_existing(comments, "DONE", args.event_id, signature)
+            done_hits = find_existing(comments, "DONE", args.event_id, signature, LEGACY_SIGNATURES.get(role, ()))
             if done_hits:
                 # Never claim (or ring a claim bell over the done bell)
                 # after DONE exists for this event_id.
@@ -355,7 +407,7 @@ def run(args):
                 store.log({**result, "step": "claim-after-done-blocked"})
                 print(json.dumps(result, ensure_ascii=False, indent=1))
                 return 0
-        hits = find_existing(comments, marker, args.event_id, signature)
+        hits = find_existing(comments, marker, args.event_id, signature, LEGACY_SIGNATURES.get(role, ()))
         if hits:
             winner = hits[0]
             result.update(duplicate=True, duplicate_attempts=len(hits) - 1,
