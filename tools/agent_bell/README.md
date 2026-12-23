@@ -1,7 +1,13 @@
-# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0)
+# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0, ACK+CLAIM dedupe v1.3.1)
 
 Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông event qua một
-đường duy nhất cho mọi worker. Version 1.3.0: wiring persistence cho
+đường duy nhất cho mọi worker. Version 1.3.1: dedupe CLAIM nhận diện
+mọi trace claim-family cùng `event_id` của đúng vai, kể cả dạng ngắn
+`[Dev-Platform] ACK + CLAIM ... event_id ...` (replay comment
+`8006792522`), DONE/BLOCKED đã có cũng chặn CLAIM mới; comment Lead
+chỉ nhắc CLAIM/`event_id` không tính là trace worker (match neo đầu
+dòng + đúng signature vai). Body CLAIM helper đăng luôn có
+`wake_source` tường minh, thiếu thì ghi `unknown`. Version 1.3.0: wiring persistence cho
 `ping_decision` phía Lead/watchdog (`ExpectationStore` + CLI
 `expectation`, xem mục Expectation/ping dedupe). Version 1.2.1: marker canonical của vai content là
 `[Character/Content]` (M1, Issue #141; `[Dev-Content]` cũ chỉ còn được

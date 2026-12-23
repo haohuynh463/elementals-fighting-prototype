@@ -2,7 +2,8 @@
 """Worker CLAIM/DONE/BLOCKED + event-bell helper (Issues #75/#141).
 
 Single enforced path for worker lifecycle reports, parameterized by
---role (v1.2.1) with persistent ping expectations (v1.3.0): each role signs with its own canonical marker (content
+--role (v1.2.1) with persistent ping expectations (v1.3.0) and
+short ACK+CLAIM trace dedupe (v1.3.1): each role signs with its own canonical marker (content
 signs [Character/Content], not the legacy [Dev-Content]), rings only its own
 bell branch (EVENT.txt on agent-events-<role>) and keeps its own state
 file. Default role is platform for backward compatibility.
@@ -13,10 +14,10 @@ GitHub access goes only through the confirmed Composio MCP helper;
 no secret is embedded, read, or logged. State/log live next to this file
 (override with --state-dir, e.g. for mock tests).
 """
-import argparse, base64, fcntl, json, os, subprocess, sys, tempfile, time, uuid
+import argparse, base64, fcntl, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -251,13 +252,26 @@ def find_existing(comments, marker, event_id, signature="Dev-Platform", aliases=
     # (Issue #75 lesson: "[Dev-Platform] CLAIM ..." vs
     # "[CLAIM] [Dev-Platform] ..." must dedupe). No bare "[CLAIM]"
     # variant: another role's claim must never be adopted as ours.
-    variants = []
-    for m in MARKER_ALIASES.get(marker, (marker,)):
+    # v1.3.1 (Issue #141, replay of comment 8006792522): a short
+    # "[Dev-Platform] ACK + CLAIM ... event_id ..." trace (or a bare
+    # "[Dev-Platform] ACK ..." for the same event) is a claim-family
+    # trace and must block a duplicate canonical CLAIM post, exactly
+    # like a canonical CLAIM. Matching is anchored to the start of a
+    # line and requires this role's signature, so a Lead comment that
+    # merely mentions CLAIM/event_id is never counted as a worker
+    # trace, and a worker HEARTBEAT quoting the CLAIM is not adopted.
+    markers = MARKER_ALIASES.get(marker, (marker,))
+    if marker == "CLAIM":
+        markers = ("CLAIM", "ACK + CLAIM", "ACK+CLAIM", "ACK/CLAIM", "ACK")
+    patterns = []
+    for m in markers:
         for sig in (signature, *aliases):
-            variants += [f"[{sig}] {m}", f"[{m}] [{sig}]"]
+            patterns += [rf"\[{re.escape(sig)}\]\s+{re.escape(m)}\b",
+                         rf"\[{re.escape(m)}\]\s+\[{re.escape(sig)}\]"]
+    regexes = [re.compile(r"(?m)^[ \t]*(?:" + p + r")") for p in patterns]
     hits = [c for c in comments
-            if any(v in (c.get("body") or "") for v in variants)
-            and event_id in (c.get("body") or "")]
+            if event_id in (c.get("body") or "")
+            and any(rx.search(c.get("body") or "") for rx in regexes)]
     return sorted(hits, key=lambda c: c["id"])  # smaller-id-wins
 
 def ping_decision(expectation, ping):
@@ -533,6 +547,11 @@ def run(args):
         print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
 
     body = open(args.body_file).read().strip() if args.body_file else (args.body or "")
+    if args.action == "claim" and "wake_source" not in body:
+        # v1.3.1: the ACK/CLAIM the helper posts always carries an
+        # explicit wake_source (source + seq + wake time when the
+        # caller passes them), or "unknown" when it does not.
+        body += f"\n- wake_source: {args.wake_source or 'unknown'}"
     if f"[{signature}] {marker}" not in body or args.event_id not in body:
         raise HelperError(f"body must contain '[{signature}] {marker}' and event_id {args.event_id}")
     for legacy in LEGACY_SIGNATURES.get(role, ()):
@@ -627,6 +646,18 @@ def run(args):
                 store.log({**result, "step": "claim-after-done-blocked"})
                 print(json.dumps(result, ensure_ascii=False, indent=1))
                 return 0
+            blocked_hits = find_existing(comments, "BLOCKED", args.event_id, signature, LEGACY_SIGNATURES.get(role, ()))
+            if blocked_hits:
+                # v1.3.1: a BLOCKED trace for this event_id already
+                # owns the round; a later run exits silently instead
+                # of posting a competing canonical CLAIM.
+                result.update(status="already-blocked", duplicate=True,
+                              blocked_comment_id=blocked_hits[0]["id"],
+                              reason="BLOCKED already exists for this event_id; "
+                                     "no claim comment/bell posted")
+                store.log({**result, "step": "claim-after-blocked-blocked"})
+                print(json.dumps(result, ensure_ascii=False, indent=1))
+                return 0
         hits = find_existing(comments, marker, args.event_id, signature, LEGACY_SIGNATURES.get(role, ()))
         if hits:
             winner = hits[0]
@@ -706,7 +737,7 @@ def main():
     p.add_argument("--role", default=DEFAULT_ROLE,
                    help="worker role: gameplay|presentation|platform|qa|content "
                         "(default platform, v1.1.0 compatible)")
-    p.add_argument("--wake-source", default="manual")
+    p.add_argument("--wake-source", default="unknown")
     p.add_argument("--state-dir", default=os.path.dirname(os.path.abspath(__file__)))
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--mock", action="store_true", help="file-backed fake GitHub, no network")
