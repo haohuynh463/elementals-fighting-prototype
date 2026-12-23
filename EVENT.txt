@@ -1,8 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-online-tools-acceptance-20261223-1400
-claim_comment=7983506191
-done_comment=7983565640
-duplicate_attempts=0
-at=2026-12-23T14:17:38+07:00
+event_id=qa-pr171-packetv2-20261223-1424
+at=2026-12-23T14:30:06+07:00
