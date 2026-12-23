@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=141
 event_id=presentation-marker-docs-canonical-20261223-1028
-at=2026-12-23T10:36:42+07:00
+at=2026-12-23T11:08:02+07:00
