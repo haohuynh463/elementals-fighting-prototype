@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=141
 event_id=presentation-docs-text-packet-20261223-1211
-at=2026-12-23T12:22:10+07:00
+at=2026-12-23T12:24:38+07:00
