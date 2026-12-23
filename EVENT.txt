@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-marker-rootcause-faultinjection-20261223-0936
-at=2026-12-23T09:44:55+07:00
+at=2026-12-23T09:49:24+07:00
