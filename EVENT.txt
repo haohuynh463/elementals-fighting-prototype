@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-anti-stall-simulator-cases-20261223-1141
-at=2026-12-23T12:07:17+07:00
+event_id=content-cs-gs-fp-mapping-20261223-1211
+at=2026-12-23T12:21:11+07:00
