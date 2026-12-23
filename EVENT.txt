@@ -1,5 +1,7 @@
-role=presentation
-event=done
-issue=141
-event_id=presentation-pr170-postmerge-verify-20261223-1312
-at=2026-12-23T13:24:26+07:00
+role: presentation
+event: claim
+issue: 141
+pr: 170
+event_id: presentation-pr170-premerge-anchor-audit-20261223-1327
+head_sha: 8bd65a081b43a1dc010138af7326a324e89c7943
+at: 2026-12-23T13:37:29+07:00
