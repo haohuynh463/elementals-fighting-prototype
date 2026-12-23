@@ -1,7 +1,9 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-false-ping-audit-20261223-1152
 claim_comment=7980144836
+done_comment=7980160814
 helper_exception=truncated-data-preview
-at=2026-12-23T12:02:27+07:00
+duplicate_attempts=1
+at=2026-12-23T12:03:00+07:00
