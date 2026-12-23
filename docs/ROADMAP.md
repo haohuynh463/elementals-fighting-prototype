@@ -1738,15 +1738,15 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   `7963195601`, ASSIGN bổ sung A7 vào PR #163 `7963474891`) ·
   docs: mục này + luật ngắn `AGENTS.md`
   mục "Tốc độ / anti-stall + prompt ngắn" + checklist
-  `CONTRIBUTING.md` cùng tên · SHA merge `main`: _(để trống tới
-  khi merge)_.
+  `CONTRIBUTING.md` cùng tên · SHA merge `main`: `1f787f8`
+  (docs PR #163 đã merge; audit completeness 23/12/2026 đối chiếu
+  blob ba file docs trên `main` này).
 - Trạng thái hiện tại: PR #162 đã merge vào `main` `9e13246`
   (QA PASS code / FAIL process exact-head `c43e7f6`, comment
-  `7963417956`); process FAIL còn mở, mục này không tuyên bố
-  cổng đã đạt. Docs PR #163 chỉ lưu bền sau QA verdict
-  exact-head + merge `main` + SHA. Ba `target_files` trên
-  `main` `9e13246` trùng blob với base `31b2934` nên không cần
-  cập nhật base cho phần docs này.
+  `7963417956`); docs PR #163 đã merge `main` `1f787f8` nên phần
+  SA-1..SA-3/A5/A6/A7 đã lưu bền. Process FAIL còn mở (pickup đợt
+  sync agent_bell v1.2.1 là 185–630 giây), mục này không tuyên bố
+  cổng đã đạt.
 - SA-1 Thứ tự đánh đổi (bổ sung, không thay 4 tiêu chí AF-6 —
   tốc độ ngoài thời gian AI thật sự làm việc, token, mức Hào
   nhúng tay, máy ép nhẹ không hại tốc độ/token): (1) không nghẽn
@@ -1779,6 +1779,36 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   dài/nhiều nguồn, trường máy JSON/YAML, thuật ngữ canonical
   và số đo token/pickup/hiểu sai/rework. Chưa có validator tự
   động thì không tuyên bố đã máy ép schema.
+
+### Marker canonical + completeness còn thiếu (`presentation-marker-docs-canonical-20261223-1028`)
+
+- Chỉ mục: 23/12/2026 · marker canonical `[Character/Content]` +
+  completeness audit 09:56 (DONE `7977118756`, ASSIGN `7977897373`,
+  PING 1 `7978018312`) · PR #167 merge `main` `c26a397`, sync
+  `agent_bell` v1.2.1 local 5/5 vai (Lead ACCEPT `7977858263`).
+  Luật hiện hành một nơi ở `AGENTS.md` mục "Marker canonical và
+  helper `agent_bell` v1.2.1", checklist pointer ở
+  `CONTRIBUTING.md` cùng tên; mục này chỉ giữ trạng thái/bảng map,
+  không chép luật.
+- Bảng completeness (map mục → nơi lưu bền → phân loại):
+
+  | Mục | Nơi lưu bền | Loại | Enforcement / owner / evidence / review |
+  |---|---|---|---|
+  | Marker canonical 5 vai + `[Lead]`, `[Dev-Content]` legacy dedupe-only | `AGENTS.md` mục Marker canonical; helper `tools/agent_bell/README.md` | Nguyên tắc | Helper fail-closed / Dev-Platform helper, Dev-Presentation docs / PR #167, sync 5/5 / rà khi đổi version hoặc pilot 20 |
+  | Bắt buộc CLAIM/DONE/BLOCKED/PR qua helper `--role`, không bell thủ công | `AGENTS.md` mục Marker canonical; checklist `CONTRIBUTING.md` | Nhiệm vụ hiện hành | Helper dedupe+verify / từng worker / comment_id + bell_sha trên Issue / pilot 20 |
+  | Phân biệt agent_bell v1.2.1 với contract 1.2.0 pilot/not-rolled-out | `AGENTS.md` + `CONTRIBUTING.md` mục Marker canonical | Nguyên tắc | Docs + QA reject nhầm version / Dev-Presentation / audit `7977118756` / khi contract rollout đổi |
+  | SA-1..SA-3/A5/A6/A7 merge SHA | Mục Tốc độ/anti-stall ở trên (`1f787f8`) | Nhiệm vụ đã xong | Docs + QA / Dev-Presentation / PR #163 merge / pilot 20 |
+  | Pilot protocol AS-1..AS-12/FI-1..FI-8 + schema đo | Chưa lưu bền trong docs; mới ở comment QA (dry-run 23/12: NOT_READY) | Đề xuất chờ Lead freeze | Chưa enforcement / QA protocol, Lead freeze / QA DONE trên #141 / freeze trước pilot 20 |
+  | Trạng thái thực thi CZ-1..CZ-7, MuseKnock rollout từng vai, cleanup #139/Platform cleanup | Luật/kế hoạch đã có trong roadmap này; status/SHA từng mục chưa cập nhật sau 21–22/12 | Nhiệm vụ còn thiếu | Docs/gate / Lead giao owner, Dev-Platform thực thi / chưa có pointer mới / cập nhật ở cổng kế tiếp, không đọc status cũ thành hiện hành |
+  | `docs/agents/contract.json` có là nguồn máy đọc được cho marker/role không | Chưa xác nhận từng trường (audit chỉ xác nhận blob/size) | Đề xuất | Chưa enforcement / Dev-Platform contract, Dev-Presentation docs pointer / cần đọc contract đầy đủ / quyết trước khi thêm nguồn thứ hai |
+
+- Phân loại A6: `scope=long_term` cho marker/helper;
+  `storage`=bảng trên; `enforcement`=helper fail-closed + QA/Lead
+  đối chiếu (phần pilot/CZ/contract vẫn docs-only, không tuyên bố
+  máy ép); `owner` theo bảng; `evidence`=Issue #141 + PR #167 +
+  sync ACCEPT; `expiry/review`=pilot 20 assignment hoặc khi helper/
+  contract đổi version. Không chép log thô vào docs; số đo chi tiết
+  ở comment Issue.
 
 ## Việc đang làm / tiếp theo (2026-12-21)
 

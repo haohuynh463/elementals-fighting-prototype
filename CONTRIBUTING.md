@@ -25,6 +25,20 @@ người/AI và chỉ về contract, không chép luật thành bản thứ hai.
 6. Trước khi hết TTL phải comment tiến độ/heartbeat hoặc handoff; quá TTL
    không heartbeat, Lead trả việc về hàng đợi.
 
+## Marker canonical + helper `agent_bell` (checklist, Issue #141)
+
+- [ ] Ký đúng marker canonical của vai ở đầu comment/PR title theo bảng
+      duy nhất ở `AGENTS.md` mục "Marker canonical và helper
+      `agent_bell` v1.2.1" — vai content là `[Character/Content]`,
+      không đăng mới bằng `[Dev-Content]` cũ.
+- [ ] CLAIM/DONE/BLOCKED/NEEDS_HELP/PR qua helper
+      `tools/agent_bell/agent_bell.py --role <role>` v1.2.1, không
+      bell/comment thủ công song song; helper báo duplicate/
+      fail-closed thì lượt trùng thoát im lặng, không đăng vòng qua.
+- [ ] Không nhầm `agent_bell` v1.2.1 (đã sync local 5/5) với contract
+      1.2.0 (`enforcement_status=pilot`,
+      `rollout_pin.status=not-rolled-out`).
+
 ## Schema work order và cổng hạ tầng (pilot, Issue #109)
 
 - Work order mới theo quyết định 13:01 ngày 21/12/2026 gồm văn người

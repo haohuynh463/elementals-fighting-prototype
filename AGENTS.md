@@ -103,6 +103,47 @@ và AI kịch bản; chưa làm RL cho AI đối thủ (xem `docs/ROADMAP.md`,
   (rollback) mới fallback mapping built-in. Không hard-code mapping ở
   tài liệu này.
 
+## Marker canonical và helper `agent_bell` v1.2.1 (Issue #141)
+
+- **Nguyên tắc (long-term):** một vai một marker ký tên duy nhất ở đầu
+  comment/PR title; marker là khóa dedupe CLAIM/DONE theo `event_id`,
+  nên đăng sai marker là lỗi process, không phải lỗi trình bày.
+  Bảng canonical duy nhất ở mục này; `CONTRIBUTING.md`/`docs/ROADMAP.md`
+  chỉ pointer về đây, chi tiết vận hành helper ở
+  `tools/agent_bell/README.md`.
+
+  | `--role` | Marker canonical | Bell branch |
+  |---|---|---|
+  | `gameplay` | `[Dev-Gameplay]` | `agent-events-gameplay` |
+  | `presentation` | `[Dev-Presentation]` | `agent-events-presentation` |
+  | `platform` | `[Dev-Platform]` | `agent-events-platform` |
+  | `qa` | `[QA]` | `agent-events-qa` |
+  | `content` | `[Character/Content]` | `agent-events-content` |
+
+  `[Lead]` là marker điều phối, không qua helper worker. Marker cũ
+  `[Dev-Content]` chỉ còn được nhận diện khi dedupe comment đã đăng;
+  đăng mới bằng marker cũ bị helper từ chối fail-closed (M1, PR #167
+  merge `main` `c26a397`).
+- **Nhiệm vụ (hiện hành):** CLAIM/DONE/BLOCKED/NEEDS_HELP/PR của worker
+  đi qua helper canonical `tools/agent_bell/agent_bell.py --role <role>`
+  (v1.2.1, đồng bộ local 5/5 vai ngày 23/12/2026, Lead ACCEPT
+  `7977858263`), không bell/comment thủ công song song. Helper ép
+  dedupe cửa sổ đuôi + bell/state đúng vai, verify comment/bell rồi mới
+  complete; `done` thiếu claim/bell cùng vai/event bị chặn.
+- Phân biệt hai version dễ nhầm: `agent_bell` v1.2.1 (helper chuông,
+  đã sync 5/5) khác contract/helper/registry 1.2.0 ở mục trên
+  (`enforcement_status=pilot`, `rollout_pin.status=not-rolled-out`
+  vẫn là trạng thái của contract schema, không phải của agent_bell).
+- Phân loại A6: `scope=long_term`; `storage`=mục này +
+  `tools/agent_bell/README.md`; `enforcement`=helper fail-closed
+  (role/marker/state/bell lệch vai đều không post) + QA/Lead đối chiếu
+  comment/bell; `owner`=Dev-Platform giữ helper, Dev-Presentation giữ
+  docs marker, từng worker giữ bản local đã sync; `evidence`=PR #167
+  + sync 5/5 + CLAIM/DONE bell trên Issue; `expiry/review`=rà khi
+  helper đổi version/marker hoặc ở pilot 20 assignment. Pickup
+  185–630 giây ở đợt sync là process/pilot FAIL còn mở, mục này không
+  tuyên bố cổng đạt.
+
 ## Schema work order, prompt metadata và cổng hạ tầng (pilot)
 
 - Quyết định 13:01 ngày 21/12/2026 (kế hoạch/cổng ở
