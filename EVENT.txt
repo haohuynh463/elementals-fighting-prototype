@@ -1,6 +1,6 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-verdict-controlled-signal-20261224-0252
-claim_comment=8006726730
-at=2026-12-24T02:55:38+07:00
+verdict_comment=8006754785
+at=2026-12-24T02:56:37+07:00
