@@ -1,5 +1,8 @@
 role=qa
-event=blocked
+event=claim
 issue=141
-event_id=qa-gate-t-freeze-trial-observe-20261223-1227
-at=2026-12-23T13:22:34+07:00
+event_id=qa-verdict-pr170-8bd65a08-20261223-1327
+comment=7982290864
+pr=170
+head=8bd65a081b43a1dc010138af7326a324e89c7943
+at=2026-12-23T13:29:56+07:00
