@@ -1,7 +1,11 @@
-# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6)
+# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3)
 
 Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông event qua một
-đường duy nhất cho mọi worker. Version 1.2.0: tham số hoá `--role`
+đường duy nhất cho mọi worker. Version 1.2.1: marker canonical của vai content là
+`[Character/Content]` (M1, Issue #141; `[Dev-Content]` cũ chỉ còn được
+nhận diện khi dedupe comment đã đăng, đăng mới bằng marker cũ bị từ
+chối fail-closed) + primitive thuần `ping_decision` chống duplicate
+assign/ping/re-arm ACK (FI-1..FI-3). Version 1.2.0 tham số hoá `--role`
 (RP, Issue #141) để QA/worker khác dùng đúng vai, chấm dứt bell thủ
 công và nguy cơ đăng sai marker/ghi đè chuông vai khác. Đây là
 canonical source trong repo; bản local của từng worker đồng bộ từ đây
@@ -15,7 +19,7 @@ sau merge + QA verdict (event riêng, không rollout trong PR này).
 | `presentation` | `[Dev-Presentation]` | `agent-events-presentation` | `state-presentation.json` |
 | `platform` (mặc định) | `[Dev-Platform]` | `agent-events-platform` | `state.json` (legacy v1.1.0) |
 | `qa` | `[QA]` | `agent-events-qa` | `state-qa.json` |
-| `content` | `[Dev-Content]` | `agent-events-content` | `state-content.json` |
+| `content` | `[Character/Content]` | `agent-events-content` | `state-content.json` |
 
 - Không truyền `--role` = `platform`, tương thích v1.1.0 (marker, bell
   branch và state file legacy giữ nguyên).
@@ -68,11 +72,27 @@ với `--role qa`, và `event_id`.
 
 ## Test (mock, RP-5)
 
-`test_agent_bell.py` 28 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
+`test_agent_bell.py` 37 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
 race, bell failure/recovery, marker variant, claim-after-done, thread
 600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (cả 5 vai
 claim+done đúng marker/bell/state, bell các vai cô lập, ca âm role lạ,
-mismatch marker/state/bell đều fail-closed không post).
+mismatch marker/state/bell đều fail-closed không post) + v1.2.1
+(marker canonical `[Character/Content]`, body `[Dev-Content]` bị từ
+chối, comment legacy dedupe không đăng trùng, 7 ca fault-injection
+`ping_decision`: duplicate assign cùng `work_key`, ping trùng
+event/kind/deadline, ping đầu tiên được gửi, ping sau CLAIM và
+amendment sau DONE không re-arm ACK, stale STATUS không xóa/tạo
+expectation).
+
+## Expectation/ping dedupe (FI-1..FI-3)
+
+`ping_decision(expectation, ping)` là hàm thuần (không I/O) canonical
+cho Lead/watchdog: chỉ quyết định `send` mới được ping/re-arm ACK;
+duplicate assign cùng `work_key`, ping trùng event/kind/deadline,
+ping/amendment sau CLAIM/DONE và stale STATUS đều không re-arm, stale
+STATUS không xóa expectation đang có và không tạo expectation mới.
+Caller (Lead/watchdog) sở hữu persistence của expectation record;
+helper không tự wiring watchdog trong PR này.
 
 ## Quy trình ép buộc
 
