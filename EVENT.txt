@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-delay-budget-audit-20261223-1049
-at=2026-12-23T10:56:30+07:00
+event_id=qa-verdict-pr168-pr169-20261223-1058
+at=2026-12-23T11:02:37+07:00
