@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-helper-dedupe-ackclaim-20261224-0306
-at=2026-12-24T03:41:23+07:00
+at=2026-12-24T03:45:28+07:00
