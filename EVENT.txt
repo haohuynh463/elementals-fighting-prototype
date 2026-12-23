@@ -1,8 +1,5 @@
-role: presentation
-event: done
-issue: 141
-pr: 163
-event_id: presentation-speed-anti-stall-docs-20261223-0125
-supplement: a7
-head_sha: ba8fdb0fab3ae0cb077d6e46d3a5f94cf8f996dd
-at: 2026-12-23T01:58:46+07:00
+role=presentation
+event=claim
+issue=141
+event_id=presentation-sync-agent-bell-v120-20261223-0905
+at=2026-12-23T09:08:29+07:00
