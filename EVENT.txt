@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-verify-cleanup-deploy-dryrun-20261223-2118
-at=2026-12-23T21:28:31+07:00
+at=2026-12-23T21:33:05+07:00
