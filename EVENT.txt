@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=141
 event_id=presentation-online-tools-adoption-20261223-1400
-at=2026-12-23T14:06:21+07:00
+at=2026-12-23T14:08:33+07:00
