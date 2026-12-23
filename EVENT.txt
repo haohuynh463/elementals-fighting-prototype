@@ -1,7 +1,5 @@
 role=qa
-event=done
+event=blocked
 issue=141
 event_id=qa-gate-t-freeze-trial-observe-20261223-1227
-done_comment=7982106929
-duplicate_attempts=1
-at=2026-12-23T13:22:32+07:00
+at=2026-12-23T13:22:34+07:00
