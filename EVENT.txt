@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-pilot-antistall-protocol-20261223-0936
-at=2026-12-23T09:43:31+07:00
+event_id=qa-verdict-pr167-d83c4d5-20261223-1001
+at=2026-12-23T10:05:12+07:00
