@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-anti-stall-simulator-cases-20261223-1141
-at=2026-12-23T12:05:30+07:00
+at=2026-12-23T12:06:40+07:00
