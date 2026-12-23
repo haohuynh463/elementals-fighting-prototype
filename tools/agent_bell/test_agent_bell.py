@@ -411,6 +411,93 @@ def main():
           _raises(lambda: store.record_signal(dict(ping)))
           and open(store.path).read() == corrupt)
     shutil.rmtree(edir, ignore_errors=True)
+    # v1.3.1 (Issue #141): claim dedupe recognizes every claim-family
+    # trace for the same event_id, including the short ACK+CLAIM form
+    # (replay of comment 8006792522 -> no duplicate canonical CLAIM).
+    def seeded_state(seed_body, seed_id=8006792522):
+        d = tempfile.mkdtemp(prefix="bell-ackclaim-")
+        json.dump({"comments": [{"id": seed_id, "issue": 999,
+                                 "body": seed_body,
+                                 "created_at": "t", "html_url": "u"}],
+                   "bell_text": "", "bell_sha": "mock0", "bell_message": "",
+                   "next_id": 9000000001, "bell_calls": 0, "bells": {}},
+                  open(os.path.join(d, "mock-github.json"), "w"))
+        return d
+    ev_ack = "platform-helper-dedupe-ackclaim-test"
+    # Replay: short ACK + CLAIM already exists -> duplicate, no new post.
+    d = seeded_state(f"[Dev-Platform] ACK + CLAIM helper dedupe #141 — "
+                     f"event_id {ev_ack}, wake 03:12:19+07 seq602.")
+    rc, out = call(d, "claim", ev_ack, f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    check("ackclaim-short-trace-dedupe-replay-8006792522",
+          rc == 0 and out["duplicate"] and out["comment_id"] == 8006792522
+          and len(mock_github(d)["comments"]) == 1,
+          f"comment={out.get('comment_id')} comments={len(mock_github(d)['comments'])}")
+    shutil.rmtree(d, ignore_errors=True)
+    # Canonical CLAIM already exists -> duplicate, no new post.
+    d = seeded_state(f"[Dev-Platform] CLAIM event_id: {ev_ack}", seed_id=111)
+    rc, out = call(d, "claim", ev_ack, f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    check("ackclaim-canonical-claim-dedupe",
+          rc == 0 and out["duplicate"] and out["comment_id"] == 111
+          and len(mock_github(d)["comments"]) == 1,
+          f"comment={out.get('comment_id')}")
+    shutil.rmtree(d, ignore_errors=True)
+    # DONE already exists -> already-done, no claim post/bell.
+    d = seeded_state(f"[Dev-Platform] DONE event_id: {ev_ack}", seed_id=112)
+    rc, out = call(d, "claim", ev_ack, f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    check("ackclaim-done-trace-blocks-claim",
+          rc == 0 and out["status"] == "already-done"
+          and len(mock_github(d)["comments"]) == 1
+          and mock_github(d)["bell_calls"] == 0,
+          f"status={out.get('status')}")
+    shutil.rmtree(d, ignore_errors=True)
+    # BLOCKED already exists -> already-blocked, no claim post/bell.
+    d = seeded_state(f"[Dev-Platform] BLOCKED event_id: {ev_ack}", seed_id=113)
+    rc, out = call(d, "claim", ev_ack, f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    check("ackclaim-blocked-trace-blocks-claim",
+          rc == 0 and out["status"] == "already-blocked"
+          and len(mock_github(d)["comments"]) == 1
+          and mock_github(d)["bell_calls"] == 0,
+          f"status={out.get('status')}")
+    shutil.rmtree(d, ignore_errors=True)
+    # Different event_id trace does not block this event's CLAIM.
+    d = seeded_state("[Dev-Platform] ACK + CLAIM event_id: other-event",
+                     seed_id=114)
+    rc, out = call(d, "claim", ev_ack, f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    check("ackclaim-different-event-does-not-block",
+          rc == 0 and out["status"] == "complete" and not out["duplicate"]
+          and len(mock_github(d)["comments"]) == 2,
+          f"status={out.get('status')} comments={len(mock_github(d)['comments'])}")
+    shutil.rmtree(d, ignore_errors=True)
+    # Lead comment mentioning CLAIM + event_id is not a worker trace.
+    d = seeded_state(f"[Lead] PING: Dev-Platform CLAIM ngay event "
+                     f"`{ev_ack}`; chưa có ACK/CLAIM.", seed_id=115)
+    rc, out = call(d, "claim", ev_ack, f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    check("ackclaim-lead-mention-not-worker-trace",
+          rc == 0 and out["status"] == "complete" and not out["duplicate"]
+          and len(mock_github(d)["comments"]) == 2,
+          f"status={out.get('status')} comments={len(mock_github(d)['comments'])}")
+    # wake_source: helper appends explicit wake_source to a CLAIM body
+    # that lacks one (call() passes --wake-source test).
+    posted = mock_github(d)["comments"][-1]["body"]
+    check("ackclaim-wake-source-appended-explicit",
+          "wake_source: test" in posted, posted.replace("\n", " | ")[:120])
+    shutil.rmtree(d, ignore_errors=True)
+    # wake_source defaults to unknown when the caller passes none.
+    d = tempfile.mkdtemp(prefix="bell-wake-unknown-")
+    bf = os.path.join(d, "body.md")
+    open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    p = subprocess.run([sys.executable, HELPER, "claim", "--issue", "999",
+                        "--event-id", ev_ack, "--body-file", bf,
+                        "--state-dir", d, "--mock"],
+                       capture_output=True, text=True)
+    out = json.loads(p.stdout)
+    posted = mock_github(d)["comments"][-1]["body"]
+    check("ackclaim-wake-source-default-unknown",
+          p.returncode == 0 and out["wake_source"] == "unknown"
+          and "wake_source: unknown" in posted,
+          f"wake_source={out.get('wake_source')}")
+    shutil.rmtree(d, ignore_errors=True)
+
     # RP-2: default role stays platform (legacy state.json, checked above
     # via role-platform + all pre-v1.2.0 tests without --role).
     for d in (state, state2, state3, state4, state5, state6, state7,
