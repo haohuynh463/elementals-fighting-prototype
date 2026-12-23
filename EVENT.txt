@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=141
 event_id=presentation-sync-agent-bell-v120-20261223-0905
-at=2026-12-23T09:08:29+07:00
+at=2026-12-23T09:09:19+07:00
