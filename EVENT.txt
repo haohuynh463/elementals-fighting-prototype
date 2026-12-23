@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-breaker-auth-diagnosis-20261223-1950
-at=2026-12-23T19:58:36+07:00
+at=2026-12-23T20:01:16+07:00
