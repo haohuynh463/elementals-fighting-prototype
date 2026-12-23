@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-verdict-pr175-packet-runner-20261224-0535
-at=2026-12-24T05:39:49+07:00
+event_id=qa-pr175-postmerge-20261224-0545
+at=2026-12-24T05:45:31+07:00
