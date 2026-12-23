@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-sync-agent-bell-v121-20261223-1011
-at=2026-12-23T10:23:25+07:00
+event_id=content-ackfirst-readiness-20261223-1058
+at=2026-12-23T11:06:11+07:00
