@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-idle-guard-canonical-docs-plan-20261223-1141
-at=2026-12-23T12:07:25+07:00
+event_id=presentation-docs-text-packet-20261223-1211
+at=2026-12-23T12:22:10+07:00
