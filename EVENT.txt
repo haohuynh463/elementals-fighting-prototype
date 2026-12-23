@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-rearm-reset-20261223-2205
-at=2026-12-23T22:17:08+07:00
+at=2026-12-23T22:18:13+07:00
