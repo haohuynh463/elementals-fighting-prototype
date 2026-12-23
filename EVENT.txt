@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-simulator-gap-p0-freeze-20261223-1240
-at=2026-12-23T12:50:55+07:00
+at=2026-12-23T12:52:38+07:00
