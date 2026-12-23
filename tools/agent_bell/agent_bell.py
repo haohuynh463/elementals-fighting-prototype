@@ -142,9 +142,20 @@ class MockBackend:
         self.path = os.path.join(state_dir, "mock-github.json")
         self.fail_bell_once = fail_bell_once
         if not os.path.exists(self.path):
-            self._save({"comments": [], "bell_text": "", "bell_sha": "mock0",
-                        "bell_message": "", "next_id": 9000000001, "bell_calls": 0,
-                        "bells": {}})
+            # Atomic create-if-absent: parallel mock runs must never
+            # observe an empty/partial mock-github.json (CI race flake).
+            tmp = f"{self.path}.tmp{os.getpid()}"
+            with open(tmp, "w") as f:
+                json.dump({"comments": [], "bell_text": "",
+                           "bell_sha": "mock0", "bell_message": "",
+                           "next_id": 9000000001, "bell_calls": 0,
+                           "bells": {}}, f, indent=1)
+            try:
+                os.link(tmp, self.path)
+            except FileExistsError:
+                pass
+            finally:
+                os.unlink(tmp)
     def _bell(self, d):
         bells = d.setdefault("bells", {})
         if self.bell_branch not in bells:
@@ -163,7 +174,10 @@ class MockBackend:
     def _load(self):
         return json.load(open(self.path))
     def _save(self, d):
-        json.dump(d, open(self.path, "w"), indent=1)
+        tmp = f"{self.path}.tmp{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(d, f, indent=1)
+        os.replace(tmp, self.path)
     def list_recent_comments(self, issue, window=RECENT_WINDOW):
         self.requests += 1 + (min(window, len(self._load()["comments"])) + PAGE_SIZE - 1) // PAGE_SIZE
         return [c for c in self._load()["comments"] if c["issue"] == issue][-window:]
