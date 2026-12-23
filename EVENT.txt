@@ -1,5 +1,7 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-reverdict-pr168-b48a583-20261223-1130
-at=2026-12-23T11:40:24+07:00
+event_id=qa-false-ping-audit-20261223-1152
+claim_comment=7980144836
+helper_exception=truncated-data-preview
+at=2026-12-23T12:02:27+07:00
