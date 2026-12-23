@@ -1,5 +1,5 @@
 role=platform
-event=blocked
+event=claim
 issue=141
-event_id=platform-breaker-snapshot-20261223-1636
-at=2026-12-23T16:45:46+07:00
+event_id=platform-breaker-gaps-g1g3-20261223-1705
+at=2026-12-23T17:13:59+07:00
