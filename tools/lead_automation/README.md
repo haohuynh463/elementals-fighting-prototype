@@ -365,3 +365,44 @@ Docs-sync note (PR #164): the PR body must carry the exact
 one-line field `docs_sync: updated` on its own line; the same
 text inside backticks or a bullet is not parsed and fails
 `docs-sync` even when this README is updated in the same PR.
+
+## Idle-guard canonical (Issue #141, 24/12/2026)
+
+QA NOT_READY `8009254721` flagged the idle-guard as Lead-local only:
+an idle worker beside a ready queue could go unnoticed, or wake/comment
+redundantly, with no canonical contract or test. `idle_guard.py` is that
+contract, beside `lead_automation.py`/`watchdog.py`:
+
+- Deterministic and read-only: it evaluates a snapshot (`status_seq`,
+  per-role state, ready queue, active expectations) plus its own dedupe
+  state and returns alert *decisions*. It never assigns work and never
+  writes to GitHub; acting on an alert stays with Lead via
+  `lead_automation.py assign`.
+- Alert exactly once per dedupe key
+  `idle-guard:<role>:<work_key|event_id|issue>` when a queue item is
+  ready, its role is `idle`/`done`, and the role has no active
+  expectation. The key carries no STATUS seq, so re-polling a fresher
+  STATUS for the same ready work never re-alerts; a new work-key alerts
+  again.
+- Silence when the role is active (`assigned`/`claimed`/`working`/
+  `blocked`/`needs-help`, compound states read by leading token so
+  `working-idle-guard-...` is working, not idle), the queue is empty or
+  not ready, an active expectation exists, the alert already fired, or
+  the role state is unknown (fail-safe, no alert on ununderstood state).
+- Stale STATUS: `status_seq` below the persisted watermark is ignored
+  entirely — no alert, watermark never regresses — so a lagging fetch
+  cannot manufacture an idle alert for work a fresher STATUS assigned.
+- Overhead is measured, not guessed: every evaluation reports
+  `overhead_ms`; `idle_guard.py --benchmark` (100 ready+idle items,
+  200 rounds) measured median ~0.2–0.3 ms locally at introduction.
+- Wiring contract: the Lead hook feeds one snapshot per poll and
+  persists the returned state (`alerted`, `status_seq_watermark`);
+  `--dry-run` replays the contract fixture and writes nothing. The
+  deployed Lead copy syncs only after QA PASS exact-head + merge, like
+  the rest of this directory; no sync is claimed from this PR alone.
+
+Verify: `python3 -m unittest tools.lead_automation.test_idle_guard`
+(fault-injection: ready+idle alert once, active/empty/not-ready/
+expectation-active silence, dedupe across fresher seq, stale seq) and
+`python3 tools/lead_automation/idle_guard.py --dry-run`, both wired into
+`.github/workflows/lead-automation.yml`.
