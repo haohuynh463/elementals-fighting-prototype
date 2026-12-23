@@ -660,6 +660,23 @@ hiện tại và Issue work order là lệnh việc của từng assignment.
   chuyển ownership và không coi đây là bằng chứng MuseKnock đã an
   toàn cho mọi vai; rollout D7 vẫn phải giữ helper/claim gate và đo
   duplicate trong ít nhất 20 assignment production.
+- **Trial Muse Connection FAIL 0/5 + cổng breaker tiếp theo (Issue
+  #141, 23/12/2026):** manifest `a3b7364`, năm vòng r1–r5 được Lead
+  báo delivered lúc 16:03:46, 16:06:58, 16:10:18, 16:13:53 và
+  16:17:13+07 ngày 23/12/2026; kết quả 0/5 vòng có CLAIM GitHub
+  trong 180 giây, QA verdict FAIL ở comment `7987187640`.
+  Root-cause: **unknown** — bằng chứng hiện có không phân biệt được
+  pointer không tới nơi, tới nhưng không wake, hay wake nhưng bị
+  chặn trước CLAIM; không kết luận breaker hay Muse Connection
+  hỏng về bản chất. Đường chính tạm thời vẫn là hook 60 giây + cron
+  fallback; STATUS/Issue/PR GitHub là nguồn sự thật. Cổng tiếp theo
+  theo kế hoạch Dev-Platform comment `7987183022`: một phiên duy
+  nhất gồm setup secret scoped (giá trị secret không ghi vào
+  repo/Issue/PR), snapshot, verify-cleanup, deploy fork `12f3058`
+  giữ destination/secret/Durable Object, rearm/reset breaker và một
+  controlled signal để đo lại. Pilot ít nhất 20 assignment vẫn
+  chưa đạt; process FAIL/pilot FAIL vẫn mở, chưa tuyên bố độ trễ
+  hai chiều dưới 1 phút hay cổng hạ tầng/game đã mở.
 
 Tiêu chí bảo đảm tuân thủ (áp dụng cho mọi giai đoạn trên):
 
