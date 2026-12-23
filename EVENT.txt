@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-controlled-signal-20261223-2240
-at=2026-12-23T23:09:33+07:00
+event_id=platform-receipt-ledger-gap-20261223-2318
+at=2026-12-23T23:24:23+07:00
