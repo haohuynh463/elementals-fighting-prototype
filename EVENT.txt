@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-pr170-postmerge-audit-20261223-1346
-at=2026-12-23T13:53:52+07:00
+event_id=presentation-online-tools-adoption-20261223-1400
+at=2026-12-23T14:06:21+07:00
