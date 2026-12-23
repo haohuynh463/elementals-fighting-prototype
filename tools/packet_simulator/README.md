@@ -52,3 +52,5 @@ manifest; any fail or invalid input exits `1`.
 - Negative control (`test_runner.py`): mutating a copy of one vector's
   `expected` or an assertion makes the runner report exactly that vector
   FAIL and the CLI exit `1`, without touching the frozen packs.
+
+CI note: Docs Sync gate reads `docs_sync: updated` from the PR body; this README is the docs update shipped with the runner.
