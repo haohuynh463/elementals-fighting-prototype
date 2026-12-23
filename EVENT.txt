@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=blocked
 issue=141
 event_id=platform-breaker-snapshot-verify-20261223-1942
-at=2026-12-23T19:44:00+07:00
+at=2026-12-23T19:47:14+07:00
