@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=verdict
 issue=141
 event_id=qa-verdict-pr174-helper-dedupe-20261224-0350
-at=2026-12-24T03:49:58+07:00
+at=2026-12-24T03:53:22+07:00
