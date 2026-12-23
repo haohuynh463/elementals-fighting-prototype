@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-idle-guard-schema-freeze-packet-20261223-1125
-at=2026-12-23T11:38:35+07:00
+event_id=presentation-idle-guard-canonical-docs-plan-20261223-1141
+at=2026-12-23T12:07:03+07:00
