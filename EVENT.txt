@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-packet-simulator-runner-20261224-0422
-at=2026-12-24T05:31:11+07:00
+event_id=platform-idle-guard-canonicalize-20261224-0548
+at=2026-12-24T06:12:03+07:00
