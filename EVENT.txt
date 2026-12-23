@@ -1,9 +1,7 @@
 role=qa
-event=verdict
+event=claim
 issue=141
-event_id=qa-simulator-packet-pre-review-20261223-1347
-claim_comment=7982849424
-verdict=NOT_READY
-verdict_comment=7982909379
+event_id=qa-online-tools-acceptance-20261223-1400
+claim_comment=7983506191
 duplicate_attempts=0
-at=2026-12-23T13:52:56+07:00
+at=2026-12-23T14:15:25+07:00
