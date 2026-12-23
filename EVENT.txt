@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-cs-gs-fp-mapping-20261223-1211
-at=2026-12-23T12:24:29+07:00
+event_id=content-simulator-coverage-gap-20261223-1227
+at=2026-12-23T12:35:24+07:00
