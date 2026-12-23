@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-bootstrap-packet-spec-20261223-1118
-at=2026-12-23T11:38:28+07:00
+event_id=content-anti-stall-simulator-cases-20261223-1141
+at=2026-12-23T12:07:10+07:00
