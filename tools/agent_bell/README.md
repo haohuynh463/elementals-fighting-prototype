@@ -1,7 +1,9 @@
-# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3)
+# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0)
 
 Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông event qua một
-đường duy nhất cho mọi worker. Version 1.2.1: marker canonical của vai content là
+đường duy nhất cho mọi worker. Version 1.3.0: wiring persistence cho
+`ping_decision` phía Lead/watchdog (`ExpectationStore` + CLI
+`expectation`, xem mục Expectation/ping dedupe). Version 1.2.1: marker canonical của vai content là
 `[Character/Content]` (M1, Issue #141; `[Dev-Content]` cũ chỉ còn được
 nhận diện khi dedupe comment đã đăng, đăng mới bằng marker cũ bị từ
 chối fail-closed) + primitive thuần `ping_decision` chống duplicate
@@ -72,7 +74,7 @@ với `--role qa`, và `event_id`.
 
 ## Test (mock, RP-5)
 
-`test_agent_bell.py` 37 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
+`test_agent_bell.py` 48 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
 race, bell failure/recovery, marker variant, claim-after-done, thread
 600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (cả 5 vai
 claim+done đúng marker/bell/state, bell các vai cô lập, ca âm role lạ,
@@ -82,7 +84,11 @@ chối, comment legacy dedupe không đăng trùng, 7 ca fault-injection
 `ping_decision`: duplicate assign cùng `work_key`, ping trùng
 event/kind/deadline, ping đầu tiên được gửi, ping sau CLAIM và
 amendment sau DONE không re-arm ACK, stale STATUS không xóa/tạo
-expectation).
+expectation) + v1.3.0 (11 ca persistence: assign đầu send, duplicate
+assign một hiệu lực, 8 lượt Lead song song đúng một send nhờ flock,
+stale STATUS không tạo/không xóa expectation, restart/replay
+idempotent, amendment sau CLAIM/DONE không re-arm, state/source/
+field thiếu và state lưu hỏng đều fail-closed không ghi đè).
 
 ## Expectation/ping dedupe (FI-1..FI-3)
 
@@ -91,8 +97,35 @@ cho Lead/watchdog: chỉ quyết định `send` mới được ping/re-arm ACK;
 duplicate assign cùng `work_key`, ping trùng event/kind/deadline,
 ping/amendment sau CLAIM/DONE và stale STATUS đều không re-arm, stale
 STATUS không xóa expectation đang có và không tạo expectation mới.
-Caller (Lead/watchdog) sở hữu persistence của expectation record;
-helper không tự wiring watchdog trong PR này.
+Persistence (v1.3.0, Lead ASSIGN 7977890698): `ExpectationStore`
+lưu expectation record bền trong `expectations.json` ở state dir của
+Lead/watchdog, key theo `work_key`, mỗi ping lưu
+`kind`+`deadline`+`source`+`recorded_at` (khóa dedupe
+work_key+event_id+kind+deadline). Mọi thao tác đọc lại file dưới
+`flock` độc quyền và ghi atomic tmp+replace: hai lượt Lead song song
+chỉ một assign/ping hiệu lực (`send`), lượt còn lại `duplicate`;
+restart/replay cùng signal idempotent; stale STATUS không tạo,
+không xóa, không re-arm expectation; amendment/ping sau
+`claimed`/`done` trả `already-acked`/`already-done`, không re-arm
+ACK. State enum `assigned|claimed|done|blocked` và source enum
+`assign|ping|amendment|stale-status` validate fail-closed: giá trị
+lạ, thiếu field, hoặc file lưu hỏng đều raise trước khi ghi, file
+giữ nguyên. Chỉ decision `send` mới được ping/re-arm và mới ghi
+state; các decision còn lại không đổi file.
+
+```bash
+# Lead/watchdog ghi signal; chỉ ping khi may_ping=true
+python3 tools/agent_bell/agent_bell.py expectation --state-dir <lead-state-dir> \
+  --ping-json '{"event_id":"...","work_key":"...","kind":"assign","deadline":"...","source":"assign"}'
+# Worker đổi trạng thái (CLAIM/DONE/BLOCKED) -> không re-arm ACK
+python3 tools/agent_bell/agent_bell.py expectation --state-dir <lead-state-dir> \
+  --work-key <work_key> --expectation-state claimed
+```
+
+Giới hạn còn lại: persistence là file local của máy Lead/watchdog
+(không phải coordinator phân tán); mất file thì expectation mất —
+khi đó đối chiếu STATUS/Issue trước khi arm lại. Rollout bản local
+cho từng vai sau merge + QA verdict là event riêng.
 
 ## Quy trình ép buộc
 
