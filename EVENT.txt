@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-instrumentation-pilot-readiness-20261224-0415
-at=2026-12-24T04:17:21+07:00
+at=2026-12-24T04:20:05+07:00
