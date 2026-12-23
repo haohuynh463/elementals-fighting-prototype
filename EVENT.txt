@@ -1,5 +1,6 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-verdict-role-key-pr5-20261224-0109
-at=2026-12-24T01:18:10+07:00
+event_id=qa-verdict-controlled-signal-20261224-0252
+claim_comment=8006726730
+at=2026-12-24T02:55:38+07:00
