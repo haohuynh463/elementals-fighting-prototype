@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-ackfirst-readiness-20261223-1058
-at=2026-12-23T11:06:07+07:00
+event_id=gameplay-bootstrap-packet-spec-20261223-1118
+at=2026-12-23T11:36:37+07:00
