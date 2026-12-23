@@ -586,6 +586,19 @@ SA-1/SA-2; trước khi giao/nhận việc kiểm:
 - Ưu tiên asset miễn phí có sẵn; không tự vẽ khi đã có bản phù hợp.
 - Kiểm tra license trước khi dùng, ghi credit trong `CREDITS.md`; không
   dùng asset trả phí.
+- Đánh giá tool/asset online (Hào chốt 23/12/2026, Issue #141): ghi quota
+  free thực tế và số output dùng được; tool chỉ cho dùng thử vài lần,
+  credit ít hoặc free tier không đủ một vòng việc thật thì reject, không
+  đề xuất mua gói. Chỉ adopt/trial tool miễn phí bền vững
+  (local/open-source hoặc free tier đủ dùng); nhà cung cấp đổi quota làm
+  free tier không còn đủ thì tự động xét lại verdict.
+- Tải/cài đúng vai: Lead tải/cài thử lần đầu để đánh giá/chốt vai owner
+  rồi dọn bản thử sau bàn giao; sau đó chỉ vai owner tải/cài bản dùng
+  thật trên máy của vai, vai khác không tải trùng. Khi adopt ghi
+  nguồn/version/checksum/license/cách rollback (gỡ/cài lại) trong
+  packet/DONE của việc; gỡ tool/asset khỏi máy vai khi không còn dùng.
+  Asset tải về chưa đưa vào repo/game trước cổng hạ tầng và việc import
+  riêng do Lead giao.
 - Không đưa secret, khóa, keystore, credential hay build lớn vào repo,
   Issue, PR, code hoặc log. Mọi thao tác GitHub của đội qua Composio MCP.
 

@@ -677,6 +677,16 @@ Quyết định đầy đủ + acceptance CARD-1..3/BRK-1..2/PILOT ở
 - Kiểm tra license trước khi dùng và ghi credit đầy đủ trong `CREDITS.md`.
 - Không đưa asset trả phí, build lớn, secret, keystore hoặc credential vào
   repo.
+- Tool/asset "free" chỉ cho dùng thử vài lần, credit ít hoặc free tier
+  không đủ dùng thật rồi bắt trả tiền thì **reject**; chỉ adopt/trial tool
+  miễn phí bền vững (local/open-source hoặc free tier đủ cho quy trình
+  đội), không đề xuất mua gói để gỡ quota (Hào chốt 23/12/2026, Issue
+  #141).
+- Tải/cài đúng vai: Lead tải/cài thử lần đầu để đánh giá và chốt vai
+  owner, sau đó chỉ vai owner tải/cài bản dùng thật trên máy của vai,
+  không rải khắp đội; bản thử của Lead dọn sau bàn giao. Khi adopt ghi
+  nguồn/version/checksum/license/rollback; gỡ khi không còn dùng
+  (checklist ở `CONTRIBUTING.md` mục "Asset, license, secret").
 - Chỉ thêm nhân vật khi đủ animation, cùng tỉ lệ và phong cách pixel chi
   tiết; nhân vật thứ tư là quyết định chưa chốt, không tự triển khai.
 
