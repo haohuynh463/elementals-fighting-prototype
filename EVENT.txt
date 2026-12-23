@@ -1,11 +1,5 @@
 role=qa
-event=verdict
+event=done
 issue=141
-pr=166
-event_id=qa-verdict-pr166-d47310f-20261223-0648
-exact_head=d47310f444f0c41486aefbf9a70c12c59b3d6b58
-claim_comment=7972375156
-verdict=PASS-code-FAIL-process
-verdict_comment=7972462165
-duplicate_attempts=0
-at=2026-12-23T06:53:28+07:00
+event_id=qa-sync-agent-bell-v120-20261223-0905
+at=2026-12-23T09:09:13+07:00
