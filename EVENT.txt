@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-breaker-token-spec-docs-20261223-2005
-at=2026-12-23T20:06:22+07:00
+at=2026-12-23T20:12:13+07:00
