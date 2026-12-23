@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-sync-agent-bell-v121-20261223-1011
-at=2026-12-23T10:18:08+07:00
+event_id=qa-instrumentation-dryrun-20261223-1028
+at=2026-12-23T10:32:03+07:00
