@@ -690,3 +690,14 @@ Quyết định đầy đủ + acceptance CARD-1..3/BRK-1..2/PILOT ở
   diện/trình bày thì kèm ảnh chụp màn hình trong PR.
 - Ghi kết quả kiểm chứng thật trong PR/DONE, kể cả phần chưa kiểm chứng
   được và lý do.
+
+## Idle guard / next-queue (canonical, schema_version 1)
+
+- Queue item (Lead sở hữu): `work_key` (khóa chính), `event_id` (null khi chưa assigned), `role`, `state`, `issue`, `target_files[]`, `blocked_by[]` typed {kind: pr-head|qa-verdict|merge|decision|tool, ref, unblock_condition}, `priority`, `ready_since`, `ttl_deadline`, `stealable`, `supersedes`, `acceptance_ids[]`, `evidence{assign,claim,done,verdict,merge}`.
+- Expectation record (tạo nguyên tử cùng ASSIGN): `schema_version: 1`, `role`, `event_id`, `work_key`, `issue`, `state` (assigned|claimed|working|blocked|needs-help|done), `assign_time`, `ack_deadline` (=assign+60s), `ping_deadline`, `claim_comment_id`, `last_heartbeat`, `pings[]` {kind,deadline,sent_at}, `fencing_seq`, `updated_at`.
+- Khóa khớp là cặp exact (`event_id`, `work_key`): lệch một khóa, thiếu field bắt buộc, hỏng JSON hoặc `schema_version` lạ đều fail-closed, không ghi file, không append ping.
+- Transitions duy nhất: queue `blocked→ready` (mọi blocked_by gỡ + target_files trống), `ready→assigned` (chỉ Lead/cơ chế Lead ủy quyền, tạo expectation nguyên tử), `assigned→claimed` (CLAIM đầu thắng qua helper), `claimed→working|blocked|needs-help`, `working|blocked|needs-help→done` (DONE+bell cùng cặp khóa). `done` là terminal, không cạnh ra, không cạnh nào quay về `assigned`; event mới cùng work_key sau done là `already-done`, việc mới phải dùng work_key mới hoặc version mới do Lead freeze.
+- Token agent-status là wake hint, không phải assignment, không phải bằng chứng idle: token = số Issue khi vai có expectation mở (assigned/claimed/working/blocked/needs-help, kể cả report-only), = 0 chỉ khi không có expectation mở; `seq` đơn điệu, payload cũ hơn expectation thì không wake, không ping. Token 0 khi đang assigned là lỗi mã hóa phải sửa, không được hiểu là idle.
+- STATUS #15 là hiển thị một dòng/vai, không phải store; bell `agent-events-<role>` là chuông, không phải assignment. Ledger expectation của Lead/watchdog là nguồn quyết định ping duy nhất; worker không ghi ledger.
+- Watermark hai khóa: thoát sớm chỉ khi cả dòng vai lẫn mốc `updated:` không đổi. Ping dedupe theo (`event_id`, kind, deadline); ping/amendment sau CLAIM/DONE không re-arm ACK; heartbeat ≤300s, silent_unknown 15 phút mới escalate, ownership không tự chuyển khi quá lease.
+- Mục chưa máy ép ghi rõ "chưa máy ép" kèm owner/evidence/review ở `docs/ROADMAP.md`; docs-only không phải enforcement.

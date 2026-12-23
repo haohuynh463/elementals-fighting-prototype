@@ -2026,3 +2026,15 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 - Không ghi nhật ký từng comment, không ghi secret/khóa.
 - Việc đang chạy hằng ngày thuộc STATUS #15; luật thuộc
   `AGENTS.md`/`CONTRIBUTING.md`; file này chỉ giữ kế hoạch theo cổng.
+
+## Idle guard / next-queue — enforcement (A6)
+
+| Mục | Storage canonical | Enforcement | Owner | Evidence | Review trigger |
+|---|---|---|---|---|---|
+| SF-1/SF-2 schema + transitions | `AGENTS.md` + `tools/agent_bell/README.md` | Máy ép một phần (helper: cặp khóa exact, done terminal/already-done, record_state guard); queue transitions chưa máy ép | Dev-Platform code, QA matrix, Dev-Presentation docs | PR #168, QA verdict exact-head, FI test | QA verdict PR canonical; pilot đủ 20 assignment |
+| SF-3 token semantics | `AGENTS.md` + agent-status payload | Chưa máy ép (mã hóa token prep) | Lead/Dev-Platform | seq/payload log, false-wake count | Trial Muse Connection |
+| SF-4 expectation store | Ledger Lead/watchdog + `state-<role>.json` + bell branch | Máy ép một phần (ExpectationStore atomic/flock theo README helper); wiring watchdog chưa máy ép | Lead writer, Dev-Platform code | Hash-file FI, fencing log | Trước pilot |
+| SF-5 guards/ping | `AGENTS.md` + helper `ping_decision` | Máy ép một phần (FI-1..FI-3) | Dev-Platform/QA | ping log, pickup P90/max, heartbeat gap | Pilot |
+| SF-6 migration/rollback | Mục này | Human review + cờ cấu hình | Lead freeze, Dev-Presentation docs | PR docs CI exact-head + QA verdict | Mỗi lần đổi schema_version |
+
+Migration v1 additive: dual-read expectation + STATUS, lệch thì fail-closed + log, không tự sửa một trong hai. Rollback: tắt guard/ledger bằng cờ cấu hình, quay về STATUS gate + cron fallback; không xóa record done/expectation/bell/state, không re-arm event đã done. Chưa đủ pilot ≥20 assignment thì không tuyên bố đạt cổng ACK 60s.
