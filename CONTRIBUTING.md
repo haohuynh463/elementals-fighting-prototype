@@ -594,3 +594,7 @@ SA-1/SA-2; trước khi giao/nhận việc kiểm:
 Hào quyết định hướng lớn, xác nhận ngoại lệ và chơi thử khi muốn. Hào
 không phải tester bắt buộc, không chuyển lời giữa các agent và không kiểm
 tra từng worker; hệ thống không phụ thuộc Hào online thường xuyên.
+
+## Worker: CLAIM/DONE và idle guard
+
+Luật canonical ở mục "Idle guard / next-queue" trong `AGENTS.md`; contract máy ở `tools/agent_bell/README.md`. Worker chỉ CLAIM/DONE/BLOCKED qua helper canonical `python3 tools/agent_bell/agent_bell.py <claim|done|blocked> --role <role> ...`, một CLAIM và một báo cáo cuối cho mỗi (`event_id`, `work_key`), lượt trùng thoát im lặng. Pickup >60 giây bắt buộc `LATE_PICKUP_REPORT`; heartbeat ≤300s. Helper fail-closed (kể cả truncation `data_preview` khi dedupe) thì đăng một `BLOCKED_SYSTEM` kèm bằng chứng trên Issue việc, không tự vòng qua, không đổi connector; ngoại lệ thủ công chỉ khi Lead cấp cho đúng event đó.

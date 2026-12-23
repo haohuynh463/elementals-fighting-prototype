@@ -57,6 +57,8 @@ với `--role qa`, và `event_id`.
 - Kết quả/log ghi `phases`: `dedupe`, `bell_precheck`, `post`, `bell`,
   `verify_comment`, `verify_bell` — mỗi pha `ms` + `requests` đo thật.
 
+Giới hạn dedupe đã biết (incident 23/12/2026): khi cửa sổ đuôi chứa comment dài, Composio có thể trả `data_preview` truncated ngay cả với `per_page` nhỏ; helper fail-closed, không post CLAIM/DONE. Worker đăng một `BLOCKED_SYSTEM` kèm bằng chứng truncation trên Issue việc và chờ Lead cấp ngoại lệ thủ công cho đúng event đó (CLAIM/DONE qua Composio + bell, dedupe thủ công trang cuối) hoặc PR vá helper; không tự vòng qua, không hứa dedupe luôn chạy. Ngoại lệ thủ công chỉ áp dụng cho event Lead chỉ định, không thành đường thường trực.
+
 ## HP-2: chống trùng ngoài cửa sổ + fail-closed
 
 - Duplicate trong cửa sổ: dedupe theo marker đúng vai + `event_id`,
