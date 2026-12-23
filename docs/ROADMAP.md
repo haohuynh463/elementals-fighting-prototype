@@ -1967,6 +1967,19 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   Issue #98); chưa sửa tiếp độ trễ khi chưa có đường wake AI hợp lệ
   ngoài scheduler, và đợt này không đề xuất tách tài khoản hay sửa
   latency/daemon/duplicate/cron.
+- Quy tắc tool/asset online (Hào chốt 14:13/14:21/14:22/14:24 ngày
+  23/12/2026, Issue #141): tool mang danh free nhưng chỉ dùng thử vài
+  lần/credit ít/free tier không đủ dùng thật thì reject, chỉ
+  adopt/trial miễn phí bền vững, không mua gói gỡ quota; Lead
+  tải/cài thử lần đầu để đánh giá/chốt vai owner rồi dọn bản thử sau
+  bàn giao, sau đó chỉ vai owner tải/cài bản dùng thật, không rải
+  khắp đội; adopt phải ghi nguồn/version/checksum/license/rollback
+  và gỡ khi không còn dùng. Luật ngắn ở `AGENTS.md` mục Asset,
+  checklist ở `CONTRIBUTING.md` mục "Asset, license, secret". Áp dụng
+  đầu tiên: packet online-tools của Dev-Presentation (DONE bổ sung
+  comment 7983649885) và 3 pack ansimuz CC0 do Dev-Presentation tải
+  giữ local (DONE phase 1 comment 7984204012), chưa import vào
+  repo/game trước cổng hạ tầng.
 
 ### Chưa chốt
 
