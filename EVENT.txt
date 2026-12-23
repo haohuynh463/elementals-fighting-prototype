@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-breaker-snapshot-token-v2-20261223-2108
-at=2026-12-23T21:16:11+07:00
+event_id=platform-verify-cleanup-deploy-dryrun-20261223-2118
+at=2026-12-23T21:28:31+07:00
