@@ -2038,3 +2038,24 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 | SF-6 migration/rollback | Mục này | Human review + cờ cấu hình | Lead freeze, Dev-Presentation docs | PR docs CI exact-head + QA verdict | Mỗi lần đổi schema_version |
 
 Migration v1 additive: dual-read expectation + STATUS, lệch thì fail-closed + log, không tự sửa một trong hai. Rollback: tắt guard/ledger bằng cờ cấu hình, quay về STATUS gate + cron fallback; không xóa record done/expectation/bell/state, không re-arm event đã done. Chưa đủ pilot ≥20 assignment thì không tuyên bố đạt cổng ACK 60s.
+
+## Định hướng thú triệu hồi (summon) — deferred sau cổng hạ tầng
+
+Quyết định của Hào ngày 2026-12-23 (Issue #141, ASSIGN Lead
+`7982776645`): ghi định hướng vào file này, hạ tầng đội AI ổn rồi mới
+làm. Trạng thái: **deferred** — chưa triển khai, chưa import asset,
+chưa prototype/code/UI; chỉ bắt đầu sau khi cổng hạ tầng đội AI
+(infrastructure gate) ổn và Lead giao việc riêng.
+
+- Sau vòng chọn nhân vật có vòng chọn thú triệu hồi độc lập.
+- Thú triệu hồi có bộ chỉ số riêng.
+- Không cộng hưởng nguyên tố/chỉ số theo nhân vật, vì cộng hưởng sẽ
+  gán cặp nhân vật–thú cố định và làm mất tính độc lập của vòng chọn.
+- Prototype đầu tiên dự kiến gồm Fire/Wind/Stone, nhưng chỉ làm sau
+  khi cổng hạ tầng đội AI ổn.
+- Ứng viên asset phụ: Heroic Creature Pack của Aleksandr Makarov.
+  License cho phép dùng/sửa cho mục đích thương mại với credit;
+  không đóng gói, phân phối hoặc bán lại asset gốc hay asset đã sửa,
+  và không dùng cho NFT. Chưa import asset vào repo; khi triển khai
+  phải kiểm chứng lại license trên trang nguồn và ghi credit theo
+  quy tắc asset/license của đội trước khi dùng.
