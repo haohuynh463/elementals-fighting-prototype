@@ -1,6 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-verdict-controlled-signal-20261224-0252
-verdict_comment=8006754785
-at=2026-12-24T02:56:37+07:00
+event_id=qa-verdict-pr174-helper-dedupe-20261224-0350
+at=2026-12-24T03:49:58+07:00
