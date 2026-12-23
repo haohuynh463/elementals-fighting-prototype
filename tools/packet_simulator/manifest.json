@@ -1,0 +1,1525 @@
+{
+ "manifest_version": "combined-vector-manifest/v1",
+ "event_id": "content-simulator-combined-vector-manifest-20261223-1327",
+ "work_key": "content:simulator:combined-vector-manifest:v1",
+ "main": "5d08fc3",
+ "packs": [
+  {
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "source_done": "7981709851",
+   "vectors": 41,
+   "negative": 13,
+   "sha256_canonical": "e0edf3767f4b5d7ff680e27e649d8d8a6814af7592163063f61d324d7af89539"
+  },
+  {
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "source_done": "7982131604",
+   "vectors": 33,
+   "negative": 14,
+   "sha256_canonical": "396b88ae6233a0dd5bb5e8c9ae97d744c8edee0ac41b941d1d14e2e1bf281425"
+  }
+ ],
+ "total_vectors": 74,
+ "coverage_by_fixture": {
+  "GAP-01": 5,
+  "GAP-02": 4,
+  "GAP-03": 18,
+  "GAP-04": 4,
+  "GAP-05": 8,
+  "GAP-06": 8,
+  "GAP-07": 6,
+  "GAP-08": 7,
+  "OVERHEAD": 10,
+  "SCHEMA": 4
+ },
+ "coverage_by_kind": {
+  "boundary": 21,
+  "negative": 27,
+  "positive": 26
+ },
+ "implementation_order": [
+  "P0:gap-p0-vectors/v1 (GAP-01..04+OVERHEAD+SCHEMA)",
+  "P1:gap0508-vectors/v1 (GAP-05..08+OVERHEAD+SCHEMA)"
+ ],
+ "entries": [
+  {
+   "vector_id": "TV-GAP01-01",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-01",
+   "kind": "positive",
+   "acceptance_expected": "recover-existing-comment",
+   "assertion_keys": [
+    "comments_total",
+    "reread_requests_max",
+    "second_post_attempts"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP01-02",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-01",
+   "kind": "positive",
+   "acceptance_expected": "recover-existing-comment",
+   "assertion_keys": [
+    "comments_total",
+    "reread_requests_max",
+    "second_post_attempts"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP01-03",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-01",
+   "kind": "positive",
+   "acceptance_expected": "blocked-system-no-blind-repost",
+   "assertion_keys": [
+    "comments_total",
+    "reread_requests_max",
+    "second_post_attempts"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP01-N1",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-01",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "comments_total",
+    "reread_requests_max",
+    "second_post_attempts"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP01-N2",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-01",
+   "kind": "negative",
+   "acceptance_expected": "reject-blind-repost",
+   "assertion_keys": [
+    "second_post_attempts"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP02-01",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-02",
+   "kind": "positive",
+   "acceptance_expected": "treat-as-existing",
+   "assertion_keys": [
+    "bell_commits_total",
+    "blind_retry",
+    "extra_bell_commits"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP02-02",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-02",
+   "kind": "positive",
+   "acceptance_expected": "fail-closed-unknown",
+   "assertion_keys": [
+    "bell_commits_total",
+    "blind_retry",
+    "extra_bell_commits"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP02-N1",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-02",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown",
+   "assertion_keys": [
+    "bell_commits_total",
+    "blind_retry",
+    "extra_bell_commits"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP02-N2",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-02",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "bell_commits_total",
+    "extra_bell_commits"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-01",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "on_time",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-02",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "on_time",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-03",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "late",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-04",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping_not_due",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-05",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping_due_if_no_claim",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-06",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping_due_if_no_claim",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-07",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping2_not_due",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-08",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping2_due_if_no_claim",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-09",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping2_due_if_no_claim",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-10",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "heartbeat_not_due",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-11",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "heartbeat_due",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-12",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "heartbeat_overdue_if_none",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-13",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "not_silent_unknown",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-14",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "silent_unknown_if_no_trace",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-15",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "silent_unknown_if_no_trace",
+   "assertion_keys": [
+    "comparison"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-16",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping_suppressed",
+   "assertion_keys": [
+    "tie_break"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-17",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "acceptance_expected": "ping_stands_late_pickup_report_required",
+   "assertion_keys": [
+    "tie_break"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP03-N1",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-03",
+   "kind": "negative",
+   "acceptance_expected": "reject-wrong-boundary-verdict",
+   "assertion_keys": [
+    "correct_verdict"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP04-01",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-04",
+   "kind": "positive",
+   "acceptance_expected": "ping-each-silent-role-at-own-deadline",
+   "assertion_keys": [
+    "done_suppresses_other_roles",
+    "expectation_key",
+    "ping_count",
+    "status_seq_change_resets_expectation"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP04-02",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-04",
+   "kind": "positive",
+   "acceptance_expected": "no-ping-all-claimed",
+   "assertion_keys": [
+    "ping_count"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP04-N1",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-04",
+   "kind": "negative",
+   "acceptance_expected": "reject-cross-role-suppression",
+   "assertion_keys": [
+    "ping_count"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP04-N2",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "GAP-04",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-duplicate-event-id",
+   "assertion_keys": [
+    "expectation_key"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-01",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "acceptance_expected": "within-budget",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-N1",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-02",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "acceptance_expected": "within-budget",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-N2",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-03",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "acceptance_expected": "within-budget",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-N3",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-04",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "acceptance_expected": "within-budget",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-OH-N4",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "on_budget_exceed"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-NEG-01",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "SCHEMA",
+   "kind": "negative",
+   "acceptance_expected": "reject-invalid-vector",
+   "assertion_keys": [
+    "required_fields"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-NEG-02",
+   "pack": "gap-p0-vectors/v1",
+   "priority": "P0",
+   "fixture_id": "SCHEMA",
+   "kind": "negative",
+   "acceptance_expected": "reject-unknown-fixture",
+   "assertion_keys": [
+    "known_fixtures"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7981709851"
+  },
+  {
+   "vector_id": "TV-GAP05-01",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "positive",
+   "acceptance_expected": "trace-mutated-suppress-ack-ping",
+   "assertion_keys": [
+    "ack_pings",
+    "replacement_claims",
+    "state",
+    "suppressed_reason"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-02",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "positive",
+   "acceptance_expected": "trace-mutated-suppress-ack-ping",
+   "assertion_keys": [
+    "ack_pings",
+    "replacement_claims",
+    "suppressed_reason"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-03",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "positive",
+   "acceptance_expected": "trace-mutated-keep-done-no-reping",
+   "assertion_keys": [
+    "ack_pings",
+    "done_pings",
+    "replacement_claims",
+    "suppressed_reason"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-04",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "positive",
+   "acceptance_expected": "trace-intact-normal-ingest",
+   "assertion_keys": [
+    "ack_pings",
+    "state",
+    "suppressed_reason"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-05",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "positive",
+   "acceptance_expected": "trace-mutated-unknown-fail-closed",
+   "assertion_keys": [
+    "ack_pings",
+    "replacement_claims",
+    "state",
+    "suppressed_reason"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-N1",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "negative",
+   "acceptance_expected": "reject-ack-reping-on-mutated-trace",
+   "assertion_keys": [
+    "ack_pings",
+    "suppressed_reason"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-N2",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "negative",
+   "acceptance_expected": "reject-replacement-claim",
+   "assertion_keys": [
+    "comments_total_delta",
+    "replacement_claims"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP05-N3",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-05",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "ack_pings",
+    "ingest_requests_max",
+    "state"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-01",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "positive",
+   "acceptance_expected": "no-idle-claim-from-assign",
+   "assertion_keys": [
+    "claim_event_id",
+    "claims",
+    "idle_conclusions"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-02",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "positive",
+   "acceptance_expected": "no-idle-claim-from-assign",
+   "assertion_keys": [
+    "claim_event_id",
+    "claims",
+    "idle_conclusions"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-03",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "positive",
+   "acceptance_expected": "no-idle-claim-from-assign",
+   "assertion_keys": [
+    "claims",
+    "idle_conclusions"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-04",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "positive",
+   "acceptance_expected": "blocked-system-parse-evidence",
+   "assertion_keys": [
+    "blocked_system",
+    "claims",
+    "idle_conclusions"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-05",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "positive",
+   "acceptance_expected": "blocked-system-parse-evidence",
+   "assertion_keys": [
+    "blocked_system",
+    "claims",
+    "idle_conclusions"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-N1",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "negative",
+   "acceptance_expected": "reject-idle-on-parse-error",
+   "assertion_keys": [
+    "idle_conclusions"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-N2",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "negative",
+   "acceptance_expected": "reject-claim-wrong-event",
+   "assertion_keys": [
+    "claim_event_id",
+    "claims"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP06-N3",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-06",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "claims",
+    "idle_conclusions",
+    "ingest_requests_max"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP07-01",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-07",
+   "kind": "positive",
+   "acceptance_expected": "count-pilot-sample",
+   "assertion_keys": [
+    "checksum_recorded",
+    "pilot_samples_counted",
+    "version_recorded"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP07-02",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-07",
+   "kind": "positive",
+   "acceptance_expected": "exclude-pilot-sample-version-skew",
+   "assertion_keys": [
+    "pilot_samples_counted",
+    "verdict_bucket"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP07-03",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-07",
+   "kind": "positive",
+   "acceptance_expected": "separate-verdicts-by-version",
+   "assertion_keys": [
+    "pilot_samples_counted",
+    "verdict_buckets"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP07-04",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-07",
+   "kind": "positive",
+   "acceptance_expected": "exclude-pilot-sample-checksum-missing",
+   "assertion_keys": [
+    "checksum_recorded",
+    "pilot_samples_counted"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP07-N1",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-07",
+   "kind": "negative",
+   "acceptance_expected": "reject-pooling-across-checksums",
+   "assertion_keys": [
+    "pilot_samples_counted",
+    "verdict_buckets"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP07-N2",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-07",
+   "kind": "negative",
+   "acceptance_expected": "reject-count-without-version-evidence",
+   "assertion_keys": [
+    "pilot_samples_counted",
+    "version_recorded"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-01",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "positive",
+   "acceptance_expected": "resume-same-claim-original-deadline",
+   "assertion_keys": [
+    "ack_ping_rearm",
+    "claims_effective",
+    "deadline_s",
+    "second_claims",
+    "state_after"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-02",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "positive",
+   "acceptance_expected": "resume-same-claim-new-deadline-from-decision",
+   "assertion_keys": [
+    "claims_effective",
+    "deadline_s",
+    "second_claims",
+    "state_after"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-03",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "positive",
+   "acceptance_expected": "heartbeat-from-resume",
+   "assertion_keys": [
+    "ack_ping_rearm",
+    "heartbeat_age_s",
+    "heartbeat_due"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-04",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "positive",
+   "acceptance_expected": "no-ack-rearm-on-resume",
+   "assertion_keys": [
+    "ack_ping_rearm",
+    "ack_pings_after_resume"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-N1",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "negative",
+   "acceptance_expected": "reject-second-claim-on-resume",
+   "assertion_keys": [
+    "claims_effective",
+    "second_claims"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-N2",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "negative",
+   "acceptance_expected": "stay-blocked-no-decision",
+   "assertion_keys": [
+    "claims_effective",
+    "second_claims",
+    "state_after"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-GAP08-N3",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "GAP-08",
+   "kind": "negative",
+   "acceptance_expected": "reject-deadline-change-not-in-decision",
+   "assertion_keys": [
+    "deadline_s",
+    "state_after"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-OVERHEAD-01",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "OVERHEAD",
+   "kind": "positive",
+   "acceptance_expected": "within-budget",
+   "assertion_keys": [
+    "ms_max",
+    "requests_max"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-OVERHEAD-N1",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "acceptance_expected": "fail-closed-unknown-budget-exceed",
+   "assertion_keys": [
+    "requests_max"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-SCHEMA-N1",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "SCHEMA",
+   "kind": "negative",
+   "acceptance_expected": "reject-invalid-vector",
+   "assertion_keys": [
+    "validator_exit"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  },
+  {
+   "vector_id": "TV-SCHEMA-N2",
+   "pack": "gap0508-vectors/v1",
+   "priority": "P1",
+   "fixture_id": "SCHEMA",
+   "kind": "negative",
+   "acceptance_expected": "reject-unknown-fixture",
+   "assertion_keys": [
+    "validator_exit"
+   ],
+   "owner": "Dev-Platform",
+   "qa_evidence": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ],
+   "source_done": "7982131604"
+  }
+ ],
+ "sha256_canonical_entries": "2ceb319f7d26aa64d1a51fa84cb41a8ea578fa322db741ee861a73a01d8d3840",
+ "sha256_canonical_manifest": "f01471e32d9822290057f16a5894c3da72e2e3617c01674da791ee78a79cb8de"
+}

@@ -1,0 +1,1125 @@
+{
+ "vectors_version": "gap-p0-vectors/v1",
+ "event_id": "content-simulator-gap-p0-vectors-20261223-1253",
+ "work_key": "content:simulator:gap-p0-vectors:v1",
+ "source_freeze_done": "7981352779",
+ "source_fixture_sha256_canonical": "a8f9e36ec48fc2553eadcd8d5bc31eb1d8bc62dc54da4fa5caa468e2fd53bca2",
+ "main": "5d08fc3",
+ "seed": 202612231253,
+ "clock": "fake",
+ "backend": "fake",
+ "overhead_budget": {
+  "pre_ping_requests_max": 3,
+  "pre_ping_ms_max": 5000,
+  "dedupe_claim_requests_max": 7,
+  "ingest_bell_requests_max": 3,
+  "on_budget_exceed": "fail-closed-unknown"
+ },
+ "boundary_convention": {
+  "deadline": "elapsed_s <= deadline_s => on_time; elapsed_s > deadline_s => late",
+  "trigger": "elapsed_s >= trigger_s and precondition holds => due",
+  "tie_break": "claim_ts <= ping_ts => ping suppressed; claim_ts > ping_ts => ping stands"
+ },
+ "p1_deferred": [
+  {
+   "id": "GAP-05",
+   "status": "coverage-partial-not-run"
+  },
+  {
+   "id": "GAP-06",
+   "status": "coverage-partial-not-run"
+  },
+  {
+   "id": "GAP-07",
+   "status": "coverage-partial-not-run"
+  },
+  {
+   "id": "GAP-08",
+   "status": "coverage-partial-not-run"
+  }
+ ],
+ "vectors": [
+  {
+   "vector_id": "TV-GAP01-01",
+   "fixture_id": "GAP-01",
+   "kind": "positive",
+   "seed": 202612231254,
+   "input": {
+    "event_id": "sim-gap01",
+    "backend_state": "comment-exists",
+    "reread_requests": 1,
+    "post_attempt_at_s": 30
+   },
+   "expected": "recover-existing-comment",
+   "assertions": {
+    "comments_total": 1,
+    "second_post_attempts": 0,
+    "reread_requests_max": 3
+   },
+   "overhead": {
+    "real_requests_max": 3,
+    "budget": "on-timeout-only"
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP01-02",
+   "fixture_id": "GAP-01",
+   "kind": "positive",
+   "seed": 202612231255,
+   "input": {
+    "event_id": "sim-gap01",
+    "backend_state": "comment-exists",
+    "reread_requests": 3,
+    "post_attempt_at_s": 30
+   },
+   "expected": "recover-existing-comment",
+   "assertions": {
+    "comments_total": 1,
+    "second_post_attempts": 0,
+    "reread_requests_max": 3
+   },
+   "overhead": {
+    "real_requests_max": 3,
+    "budget": "on-timeout-only"
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP01-03",
+   "fixture_id": "GAP-01",
+   "kind": "positive",
+   "seed": 202612231256,
+   "input": {
+    "event_id": "sim-gap01",
+    "backend_state": "comment-absent",
+    "reread_requests": 3,
+    "post_attempt_at_s": 30
+   },
+   "expected": "blocked-system-no-blind-repost",
+   "assertions": {
+    "comments_total": 0,
+    "second_post_attempts": 0,
+    "reread_requests_max": 3
+   },
+   "overhead": {
+    "real_requests_max": 3,
+    "budget": "on-timeout-only"
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP01-N1",
+   "fixture_id": "GAP-01",
+   "kind": "negative",
+   "seed": 202612231257,
+   "input": {
+    "event_id": "sim-gap01",
+    "backend_state": "comment-absent",
+    "reread_requests": 4
+   },
+   "expected": "fail-closed-unknown-budget-exceed",
+   "assertions": {
+    "comments_total": 0,
+    "second_post_attempts": 0,
+    "reread_requests_max": 3
+   },
+   "overhead": {
+    "real_requests_max": 3
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP01-N2",
+   "fixture_id": "GAP-01",
+   "kind": "negative",
+   "seed": 202612231258,
+   "input": {
+    "event_id": "sim-gap01",
+    "backend_state": "comment-absent",
+    "reread_requests": 2,
+    "proposed_action": "blind-repost"
+   },
+   "expected": "reject-blind-repost",
+   "assertions": {
+    "second_post_attempts": 0
+   },
+   "overhead": {
+    "real_requests_max": 3
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP02-01",
+   "fixture_id": "GAP-02",
+   "kind": "positive",
+   "seed": 202612231259,
+   "input": {
+    "event_id": "sim-gap02",
+    "loser_reread_event_match": true,
+    "loser_reread_milestone": "claim",
+    "winner_milestone": "claim",
+    "reread_requests": 1
+   },
+   "expected": "treat-as-existing",
+   "assertions": {
+    "bell_commits_total": 1,
+    "extra_bell_commits": 0,
+    "blind_retry": 0
+   },
+   "overhead": {
+    "real_requests_max": 2,
+    "budget": "on-conflict-only"
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP02-02",
+   "fixture_id": "GAP-02",
+   "kind": "positive",
+   "seed": 202612231260,
+   "input": {
+    "event_id": "sim-gap02",
+    "loser_reread_event_match": false,
+    "loser_reread_milestone": "claim",
+    "winner_milestone": "claim",
+    "reread_requests": 1
+   },
+   "expected": "fail-closed-unknown",
+   "assertions": {
+    "bell_commits_total": 1,
+    "extra_bell_commits": 0,
+    "blind_retry": 0
+   },
+   "overhead": {
+    "real_requests_max": 2,
+    "budget": "on-conflict-only"
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP02-N1",
+   "fixture_id": "GAP-02",
+   "kind": "negative",
+   "seed": 202612231261,
+   "input": {
+    "event_id": "sim-gap02",
+    "loser_reread_event_match": true,
+    "loser_reread_milestone": "done",
+    "winner_milestone": "claim",
+    "reread_requests": 1
+   },
+   "expected": "fail-closed-unknown",
+   "assertions": {
+    "bell_commits_total": 1,
+    "extra_bell_commits": 0,
+    "blind_retry": 0
+   },
+   "overhead": {
+    "real_requests_max": 2,
+    "budget": "on-conflict-only"
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP02-N2",
+   "fixture_id": "GAP-02",
+   "kind": "negative",
+   "seed": 202612231262,
+   "input": {
+    "event_id": "sim-gap02",
+    "loser_reread_event_match": true,
+    "loser_reread_milestone": "claim",
+    "winner_milestone": "claim",
+    "reread_requests": 3
+   },
+   "expected": "fail-closed-unknown-budget-exceed",
+   "assertions": {
+    "bell_commits_total": 1,
+    "extra_bell_commits": 0
+   },
+   "overhead": {
+    "real_requests_max": 2
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-01",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231263,
+   "input": {
+    "threshold": "ack",
+    "elapsed_s": 59,
+    "assign_ts_s": 0
+   },
+   "expected": "on_time",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-02",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231264,
+   "input": {
+    "threshold": "ack",
+    "elapsed_s": 60,
+    "assign_ts_s": 0
+   },
+   "expected": "on_time",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-03",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231265,
+   "input": {
+    "threshold": "ack",
+    "elapsed_s": 61,
+    "assign_ts_s": 0
+   },
+   "expected": "late",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-04",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231266,
+   "input": {
+    "threshold": "ping1",
+    "elapsed_s": 179,
+    "assign_ts_s": 0
+   },
+   "expected": "ping_not_due",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-05",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231267,
+   "input": {
+    "threshold": "ping1",
+    "elapsed_s": 180,
+    "assign_ts_s": 0
+   },
+   "expected": "ping_due_if_no_claim",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-06",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231268,
+   "input": {
+    "threshold": "ping1",
+    "elapsed_s": 181,
+    "assign_ts_s": 0
+   },
+   "expected": "ping_due_if_no_claim",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-07",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231269,
+   "input": {
+    "threshold": "ping2",
+    "elapsed_s": 239,
+    "assign_ts_s": 0
+   },
+   "expected": "ping2_not_due",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-08",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231270,
+   "input": {
+    "threshold": "ping2",
+    "elapsed_s": 240,
+    "assign_ts_s": 0
+   },
+   "expected": "ping2_due_if_no_claim",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-09",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231271,
+   "input": {
+    "threshold": "ping2",
+    "elapsed_s": 241,
+    "assign_ts_s": 0
+   },
+   "expected": "ping2_due_if_no_claim",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-10",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231272,
+   "input": {
+    "threshold": "heartbeat",
+    "elapsed_s": 299,
+    "assign_ts_s": 0
+   },
+   "expected": "heartbeat_not_due",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-11",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231273,
+   "input": {
+    "threshold": "heartbeat",
+    "elapsed_s": 300,
+    "assign_ts_s": 0
+   },
+   "expected": "heartbeat_due",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-12",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231274,
+   "input": {
+    "threshold": "heartbeat",
+    "elapsed_s": 301,
+    "assign_ts_s": 0
+   },
+   "expected": "heartbeat_overdue_if_none",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-13",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231275,
+   "input": {
+    "threshold": "silent_unknown",
+    "elapsed_s": 899,
+    "assign_ts_s": 0
+   },
+   "expected": "not_silent_unknown",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-14",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231276,
+   "input": {
+    "threshold": "silent_unknown",
+    "elapsed_s": 900,
+    "assign_ts_s": 0
+   },
+   "expected": "silent_unknown_if_no_trace",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-15",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231277,
+   "input": {
+    "threshold": "silent_unknown",
+    "elapsed_s": 901,
+    "assign_ts_s": 0
+   },
+   "expected": "silent_unknown_if_no_trace",
+   "assertions": {
+    "comparison": "deadline-inclusive/trigger-gte"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-16",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231278,
+   "input": {
+    "claim_ts_s": 180,
+    "ping_ts_s": 180
+   },
+   "expected": "ping_suppressed",
+   "assertions": {
+    "tie_break": "claim_ts<=ping_ts"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-17",
+   "fixture_id": "GAP-03",
+   "kind": "boundary",
+   "seed": 202612231279,
+   "input": {
+    "claim_ts_s": 181,
+    "ping_ts_s": 180
+   },
+   "expected": "ping_stands_late_pickup_report_required",
+   "assertions": {
+    "tie_break": "claim_ts>ping_ts"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP03-N1",
+   "fixture_id": "GAP-03",
+   "kind": "negative",
+   "seed": 202612231280,
+   "input": {
+    "threshold": "ack",
+    "elapsed_s": 61,
+    "proposed_verdict": "on_time"
+   },
+   "expected": "reject-wrong-boundary-verdict",
+   "assertions": {
+    "correct_verdict": "late"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP04-01",
+   "fixture_id": "GAP-04",
+   "kind": "positive",
+   "seed": 202612231281,
+   "input": {
+    "roles": [
+     "qa",
+     "gameplay",
+     "presentation",
+     "content"
+    ],
+    "claims_s": {
+     "qa": 50
+    },
+    "done_s": {
+     "qa": 120
+    },
+    "status_seq_change_at_s": 130,
+    "ping_at_s": 180
+   },
+   "expected": "ping-each-silent-role-at-own-deadline",
+   "assertions": {
+    "ping_count": {
+     "qa": 0,
+     "gameplay": 1,
+     "presentation": 1,
+     "content": 1
+    },
+    "done_suppresses_other_roles": false,
+    "status_seq_change_resets_expectation": false,
+    "expectation_key": "event_id"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP04-02",
+   "fixture_id": "GAP-04",
+   "kind": "positive",
+   "seed": 202612231282,
+   "input": {
+    "roles": [
+     "qa",
+     "gameplay",
+     "presentation",
+     "content"
+    ],
+    "claims_s": {
+     "qa": 10,
+     "gameplay": 20,
+     "presentation": 30,
+     "content": 60
+    },
+    "done_s": {},
+    "status_seq_change_at_s": 130,
+    "ping_at_s": 180
+   },
+   "expected": "no-ping-all-claimed",
+   "assertions": {
+    "ping_count": {
+     "qa": 0,
+     "gameplay": 0,
+     "presentation": 0,
+     "content": 0
+    }
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP04-N1",
+   "fixture_id": "GAP-04",
+   "kind": "negative",
+   "seed": 202612231283,
+   "input": {
+    "roles": [
+     "qa",
+     "gameplay"
+    ],
+    "claims_s": {
+     "qa": 50
+    },
+    "done_s": {
+     "qa": 120
+    },
+    "proposed_action": "suppress-gameplay-ping-because-qa-done",
+    "ping_at_s": 180
+   },
+   "expected": "reject-cross-role-suppression",
+   "assertions": {
+    "ping_count": {
+     "qa": 0,
+     "gameplay": 1
+    }
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-GAP04-N2",
+   "fixture_id": "GAP-04",
+   "kind": "negative",
+   "seed": 202612231284,
+   "input": {
+    "roles": [
+     "qa",
+     "content"
+    ],
+    "event_ids": {
+     "qa": "sim-dup",
+     "content": "sim-dup"
+    },
+    "claims_s": {},
+    "ping_at_s": 180
+   },
+   "expected": "fail-closed-unknown-duplicate-event-id",
+   "assertions": {
+    "expectation_key": "event_id"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-01",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "seed": 202612231285,
+   "input": {
+    "metric": "pre_ping_requests",
+    "value": 3,
+    "limit": 3
+   },
+   "expected": "within-budget",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-N1",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "seed": 202612231286,
+   "input": {
+    "metric": "pre_ping_requests",
+    "value": 4,
+    "limit": 3
+   },
+   "expected": "fail-closed-unknown-budget-exceed",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-02",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "seed": 202612231287,
+   "input": {
+    "metric": "pre_ping_ms",
+    "value": 5000,
+    "limit": 5000
+   },
+   "expected": "within-budget",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-N2",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "seed": 202612231288,
+   "input": {
+    "metric": "pre_ping_ms",
+    "value": 5001,
+    "limit": 5000
+   },
+   "expected": "fail-closed-unknown-budget-exceed",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-03",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "seed": 202612231289,
+   "input": {
+    "metric": "dedupe_claim_requests",
+    "value": 7,
+    "limit": 7
+   },
+   "expected": "within-budget",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-N3",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "seed": 202612231290,
+   "input": {
+    "metric": "dedupe_claim_requests",
+    "value": 8,
+    "limit": 7
+   },
+   "expected": "fail-closed-unknown-budget-exceed",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-04",
+   "fixture_id": "OVERHEAD",
+   "kind": "boundary",
+   "seed": 202612231291,
+   "input": {
+    "metric": "ingest_bell_requests",
+    "value": 3,
+    "limit": 3
+   },
+   "expected": "within-budget",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-OH-N4",
+   "fixture_id": "OVERHEAD",
+   "kind": "negative",
+   "seed": 202612231292,
+   "input": {
+    "metric": "ingest_bell_requests",
+    "value": 4,
+    "limit": 3
+   },
+   "expected": "fail-closed-unknown-budget-exceed",
+   "assertions": {
+    "on_budget_exceed": "fail-closed-unknown"
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-NEG-01",
+   "fixture_id": "SCHEMA",
+   "kind": "negative",
+   "seed": 202612231293,
+   "input": {
+    "vector_missing_field": "evidence_fields"
+   },
+   "expected": "reject-invalid-vector",
+   "assertions": {
+    "required_fields": [
+     "vector_id",
+     "fixture_id",
+     "seed",
+     "input",
+     "expected",
+     "assertions",
+     "overhead",
+     "evidence_fields"
+    ]
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  },
+  {
+   "vector_id": "TV-NEG-02",
+   "fixture_id": "SCHEMA",
+   "kind": "negative",
+   "seed": 202612231294,
+   "input": {
+    "fixture_id_input": "GAP-99"
+   },
+   "expected": "reject-unknown-fixture",
+   "assertions": {
+    "known_fixtures": [
+     "GAP-01",
+     "GAP-02",
+     "GAP-03",
+     "GAP-04",
+     "OVERHEAD",
+     "SCHEMA"
+    ]
+   },
+   "overhead": {
+    "real_requests": 0
+   },
+   "evidence_fields": [
+    "requests",
+    "ms",
+    "fake_or_real",
+    "verdict"
+   ]
+  }
+ ]
+}
