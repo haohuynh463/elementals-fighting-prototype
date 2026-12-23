@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-marker-rootcause-faultinjection-20261223-0936
-at=2026-12-23T09:59:36+07:00
+event_id=platform-sync-agent-bell-v121-20261223-1011
+at=2026-12-23T10:14:40+07:00
