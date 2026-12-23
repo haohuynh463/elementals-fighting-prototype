@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-verdict-controlled-signal-20261223-2314
-at=2026-12-23T23:19:58+07:00
+event_id=qa-verdict-role-key-pr5-20261224-0109
+at=2026-12-24T01:13:34+07:00
