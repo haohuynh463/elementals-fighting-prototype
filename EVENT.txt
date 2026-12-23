@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-summon-direction-roadmap-20261223-1348
-at=2026-12-23T14:15:19+07:00
+event_id=content-packetv2-owner-confirm-20261223-1448
+at=2026-12-23T14:50:53+07:00
