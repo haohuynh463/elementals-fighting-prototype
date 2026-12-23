@@ -1,5 +1,5 @@
 role=content
 event=done
 issue=141
-event_id=content-sync-agent-bell-v120-20261223-0905
-at=2026-12-23T09:23:47+07:00
+event_id=content-sync-agent-bell-v121-20261223-1011
+at=2026-12-23T10:23:25+07:00
