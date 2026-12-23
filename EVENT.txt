@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-simulator-gap-p0-vectors-20261223-1253
-at=2026-12-23T13:05:13+07:00
+at=2026-12-23T13:07:12+07:00
