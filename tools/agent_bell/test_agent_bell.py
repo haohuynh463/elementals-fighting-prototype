@@ -340,13 +340,55 @@ def main():
     check("persist-amendment-after-claim-done-no-rearm",
           d7 == "already-acked" and d8 == "already-done"
           and len(e8["pings"]) == 2, f"d7={d7} d8={d8}")
-    # State enum + source enum validate fail-closed, file untouched.
-    before = open(store.path).read()
     def _raises(fn):
         try:
             fn(); return False
         except ab.HelperError:
             return True
+    # QA FAIL PR #168: mismatched event_id/work_key pair fail-closed.
+    # Same event_id, different work_key (state assigned): raise, file
+    # unchanged, no expectation created for the new work_key, ping not
+    # appended to the old expectation.
+    before_mismatch = open(store.path).read()
+    check("persist-mismatched-event-workkey-same-event-diff-work",
+          _raises(lambda: store.record_signal(
+              {"event_id": "ev-p2", "work_key": "wk-other",
+               "kind": "assign", "deadline": "11:35", "source": "assign"}))
+          and open(store.path).read() == before_mismatch
+          and store.get("wk-other") is None
+          and len(store.get("wk-p2")["pings"]) == 1)
+    # Same work_key, different event_id while still assigned: raise.
+    check("persist-mismatched-event-workkey-same-work-diff-event",
+          _raises(lambda: store.record_signal(
+              {"event_id": "ev-other", "work_key": "wk-p2",
+               "kind": "assign", "deadline": "11:35", "source": "assign"}))
+          and open(store.path).read() == before_mismatch
+          and store.get("wk-p2")["event_id"] == "ev-p2")
+    # Lead freeze: same work_key, new event_id after DONE stays
+    # already-done (no write, no re-arm; expiry deferred post-pilot).
+    d9, _r, e9 = store.record_signal(
+        {"event_id": "ev-new", "work_key": "wk-p1", "kind": "assign",
+         "deadline": "14:30", "source": "assign"})
+    check("persist-mismatched-event-workkey-after-done-already-done",
+          d9 == "already-done" and e9["state"] == "done"
+          and open(store.path).read() == before_mismatch,
+          f"decision={d9}")
+    # Transition guard: done is terminal, no re-arm to assigned/claimed.
+    check("persist-record-state-done-terminal-no-rearm",
+          _raises(lambda: store.record_state("wk-p1", "assigned"))
+          and _raises(lambda: store.record_state("wk-p1", "claimed"))
+          and open(store.path).read() == before_mismatch
+          and store.get("wk-p1")["state"] == "done")
+    # Transition guard: claimed -> assigned (re-arm) raises; same-state
+    # replay stays idempotent.
+    store.record_state("wk-p2", "claimed")
+    before_guard = open(store.path).read()
+    check("persist-record-state-backward-to-assigned-raises",
+          _raises(lambda: store.record_state("wk-p2", "assigned"))
+          and open(store.path).read() == before_guard
+          and store.record_state("wk-p2", "claimed")["state"] == "claimed")
+    # State enum + source enum validate fail-closed, file untouched.
+    before = open(store.path).read()
     check("persist-invalid-state-fail-closed",
           _raises(lambda: store.record_state("wk-p1", "working"))
           and open(store.path).read() == before)

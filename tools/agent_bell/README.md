@@ -84,11 +84,13 @@ chối, comment legacy dedupe không đăng trùng, 7 ca fault-injection
 `ping_decision`: duplicate assign cùng `work_key`, ping trùng
 event/kind/deadline, ping đầu tiên được gửi, ping sau CLAIM và
 amendment sau DONE không re-arm ACK, stale STATUS không xóa/tạo
-expectation) + v1.3.0 (11 ca persistence: assign đầu send, duplicate
+expectation) + v1.3.0 (16 ca persistence: assign đầu send, duplicate
 assign một hiệu lực, 8 lượt Lead song song đúng một send nhờ flock,
 stale STATUS không tạo/không xóa expectation, restart/replay
 idempotent, amendment sau CLAIM/DONE không re-arm, state/source/
-field thiếu và state lưu hỏng đều fail-closed không ghi đè).
+field thiếu, state lưu hỏng, cặp event_id/work_key lệch một khóa
+và transition trái guard (`done` terminal) đều fail-closed không
+ghi đè).
 
 ## Expectation/ping dedupe (FI-1..FI-3)
 
@@ -111,7 +113,16 @@ ACK. State enum `assigned|claimed|done|blocked` và source enum
 `assign|ping|amendment|stale-status` validate fail-closed: giá trị
 lạ, thiếu field, hoặc file lưu hỏng đều raise trước khi ghi, file
 giữ nguyên. Chỉ decision `send` mới được ping/re-arm và mới ghi
-state; các decision còn lại không đổi file.
+state; các decision còn lại không đổi file. Cặp `event_id`/`work_key`
+lệch một trong hai khóa so với expectation đã lưu (QA FAIL PR #168)
+raise fail-closed, không ghi file, không append ping vào expectation
+cũ và không tạo expectation cho `work_key` mới; ngoại lệ duy nhất:
+cùng `work_key`, `event_id` mới sau `done` giữ `already-done`
+(không ghi, không re-arm; expiry/delete expectation hoãn sau pilot).
+`record_state` có transition guard: `done` là terminal (không
+`done -> assigned/claimed/blocked`), không transition nào quay về
+`assigned`; replay cùng state idempotent; transition trái guard
+raise fail-closed, file giữ nguyên.
 
 ```bash
 # Lead/watchdog ghi signal; chỉ ping khi may_ping=true

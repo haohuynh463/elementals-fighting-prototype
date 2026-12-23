@@ -389,10 +389,29 @@ class ExpectationStore:
 
     @staticmethod
     def _find(data, ping):
+        # Pair integrity (QA FAIL PR #168, Lead freeze 7978961402):
+        # an expectation matches only when BOTH work_key and event_id
+        # match. Matching exactly one key is a mismatched pair: raise
+        # fail-closed before any write, so a ping is never appended to
+        # the wrong expectation and the caller never gets may_ping for
+        # a work_key with no durable expectation. Sole exception: same
+        # work_key with a new event_id after DONE stays already-done
+        # (no write; expiry/delete of expectations deferred post-pilot).
         for exp in data["expectations"].values():
-            if exp["work_key"] == ping["work_key"] or \
-                    exp["event_id"] == ping["event_id"]:
+            same_work = exp["work_key"] == ping["work_key"]
+            same_event = exp["event_id"] == ping["event_id"]
+            if same_work and same_event:
                 return exp
+            if same_work and exp.get("state") == "done":
+                return exp
+            if same_work or same_event:
+                raise HelperError(
+                    "mismatched event_id/work_key pair: stored "
+                    f"(event_id={exp['event_id']!r}, "
+                    f"work_key={exp['work_key']!r}) vs ping "
+                    f"(event_id={ping['event_id']!r}, "
+                    f"work_key={ping['work_key']!r}); "
+                    "refusing (fail-closed, file unchanged)")
         return None
 
     def record_signal(self, ping):
@@ -424,6 +443,16 @@ class ExpectationStore:
             return decision, reason, exp
         return self._locked(op)
 
+    # Transition guard (Lead freeze 7978961402): done is terminal and
+    # no transition returns to assigned (that would re-arm ACK).
+    # Same-state replay is idempotent.
+    _TRANSITIONS = {
+        "assigned": ("assigned", "claimed", "blocked", "done"),
+        "claimed": ("claimed", "blocked", "done"),
+        "blocked": ("blocked", "claimed", "done"),
+        "done": ("done",),
+    }
+
     def record_state(self, work_key, state):
         """Persist a worker state transition; never re-arms ACK."""
         if state not in EXPECTATION_STATES:
@@ -436,6 +465,12 @@ class ExpectationStore:
             if exp is None:
                 raise HelperError(f"no expectation for work_key "
                                   f"{work_key!r}; refusing (fail-closed)")
+            if state not in self._TRANSITIONS[exp["state"]]:
+                raise HelperError(
+                    f"expectation state transition "
+                    f"{exp['state']!r} -> {state!r} not allowed "
+                    f"(done is terminal, no re-arm to assigned); "
+                    "refusing (fail-closed, file unchanged)")
             exp["state"] = state
             exp["updated_at"] = now_vn()
             self._save(data)
