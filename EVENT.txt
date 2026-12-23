@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=pr
 issue=141
-event_id=platform-rootcause-queue-20261224-0258
-at=2026-12-24T03:04:22+07:00
+event_id=platform-helper-dedupe-ackclaim-20261224-0306
+at=2026-12-24T03:41:23+07:00
