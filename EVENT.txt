@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-role-key-fix-20261223-2338
-at=2026-12-24T01:06:11+07:00
+event_id=platform-controlled-signal-20261224-0121
+at=2026-12-24T01:29:31+07:00
