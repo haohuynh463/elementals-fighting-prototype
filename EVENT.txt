@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-docs-text-packet-20261223-1211
-at=2026-12-23T12:24:38+07:00
+event_id=presentation-idle-guard-docs-diff-20261223-1227
+at=2026-12-23T12:37:10+07:00
