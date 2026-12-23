@@ -1,11 +1,9 @@
 role=qa
 event=verdict
 issue=141
-pr=170
-event_id=qa-verdict-pr170-8bd65a08-20261223-1327
-exact_head=8bd65a081b43a1dc010138af7326a324e89c7943
-claim_comment=7982290864
-verdict=PASS
-verdict_comment=7982387449
+event_id=qa-simulator-packet-pre-review-20261223-1347
+claim_comment=7982849424
+verdict=NOT_READY
+verdict_comment=7982909379
 duplicate_attempts=0
-at=2026-12-23T13:33:31+07:00
+at=2026-12-23T13:52:56+07:00
