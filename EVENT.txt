@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-simulator-p0-runner-contract-20261223-1240
-at=2026-12-23T12:49:11.726487+07:00
+at=2026-12-23T12:50:55.985245+07:00
