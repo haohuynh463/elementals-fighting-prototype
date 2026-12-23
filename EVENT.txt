@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-controlled-signal-20261224-0121
-at=2026-12-24T02:47:22+07:00
+event_id=platform-rootcause-queue-20261224-0258
+at=2026-12-24T03:00:45+07:00
