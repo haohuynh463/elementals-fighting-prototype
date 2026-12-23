@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-instrumentation-dryrun-20261223-1028
-at=2026-12-23T10:35:50+07:00
+event_id=qa-delay-budget-audit-20261223-1049
+at=2026-12-23T10:51:45+07:00
