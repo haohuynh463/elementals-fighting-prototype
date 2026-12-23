@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-helper-truncation-acceptance-20261223-1208
-at=2026-12-23T12:15:16+07:00
+event_id=qa-trial-observer-helper-fix-gate-20261223-1218
+at=2026-12-23T12:23:20+07:00
