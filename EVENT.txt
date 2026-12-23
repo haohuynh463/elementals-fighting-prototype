@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-simulator-execution-spec-20261223-1208
-at=2026-12-23T12:22:24+07:00
+event_id=gameplay-simulator-fixture-pack-20261223-1227
+at=2026-12-23T12:35:52+07:00
