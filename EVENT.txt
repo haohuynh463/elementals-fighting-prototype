@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-simulator-gap-p0-freeze-20261223-1240
-at=2026-12-23T12:52:38+07:00
+event_id=content-simulator-gap-p0-vectors-20261223-1253
+at=2026-12-23T13:05:13+07:00
