@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-trial-manifest-freeze-20261223-1521
-at=2026-12-23T15:35:07+07:00
+event_id=gameplay-sync-agent-bell-v131-20261224-0355
+at=2026-12-24T04:04:28+07:00
