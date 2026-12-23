@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-trial-result-20261223-1621
-at=2026-12-23T16:24:47+07:00
+at=2026-12-23T16:26:24+07:00
