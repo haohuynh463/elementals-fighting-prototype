@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-breaker-deploy-plan-20261223-1621
-at=2026-12-23T16:26:15+07:00
+event_id=platform-breaker-snapshot-20261223-1636
+at=2026-12-23T16:43:55+07:00
