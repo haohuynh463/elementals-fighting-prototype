@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-simulator-combined-vector-manifest-20261223-1327
-at=2026-12-23T13:37:32+07:00
+event_id=content-summon-direction-roadmap-20261223-1348
+at=2026-12-23T14:05:43+07:00
