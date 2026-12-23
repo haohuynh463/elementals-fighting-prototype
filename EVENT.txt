@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-breaker-gaps-g1g3-20261223-1705
-at=2026-12-23T17:17:44+07:00
+event_id=platform-breaker-snapshot-verify-20261223-1942
+at=2026-12-23T19:44:00+07:00
