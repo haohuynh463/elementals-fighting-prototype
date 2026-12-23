@@ -278,6 +278,97 @@ def main():
     for name, e, ping, want in cases:
         got, _reason = ab.ping_decision(e, ping)
         check(name, got == want, f"got={got} want={want}")
+
+    # v1.3.0 (Issue #141): persistent ping expectations (Lead ASSIGN
+    # 7977890698 acceptance matrix). Fault injection on ExpectationStore.
+    import tempfile as _tf
+    edir = _tf.mkdtemp(prefix="expectations-")
+    store = ab.ExpectationStore(edir)
+    assign = {"event_id": "ev-p1", "work_key": "wk-p1", "kind": "assign",
+              "deadline": "11:30", "source": "assign"}
+    d1, _r, e1 = store.record_signal(assign)
+    check("persist-first-assign-sends", d1 == "send"
+          and e1["state"] == "assigned" and len(e1["pings"]) == 1,
+          f"decision={d1}")
+    # Two parallel Lead runs: same assign again -> exactly one effective.
+    d2, _r, e2 = ab.ExpectationStore(edir).record_signal(dict(assign))
+    check("persist-duplicate-assign-one-effective", d2 == "duplicate"
+          and len(e2["pings"]) == 1, f"decision={d2}")
+    # Concurrent record_signal from threads: flock -> one send total.
+    import threading as _th
+    results_conc = []
+    def _race():
+        results_conc.append(ab.ExpectationStore(edir).record_signal(
+            {"event_id": "ev-p2", "work_key": "wk-p2", "kind": "assign",
+             "deadline": "11:30", "source": "assign"})[0])
+    threads = [_th.Thread(target=_race) for _ in range(8)]
+    [t.start() for t in threads]; [t.join() for t in threads]
+    check("persist-parallel-lead-one-send",
+          results_conc.count("send") == 1
+          and results_conc.count("duplicate") == 7,
+          f"results={sorted(results_conc)}")
+    # Stale STATUS never creates an expectation.
+    d3, _r, e3 = store.record_signal(
+        {"event_id": "ev-p9", "work_key": "wk-p9", "kind": "status",
+         "deadline": "09:00", "source": "stale-status"})
+    check("persist-stale-status-creates-nothing", d3 == "stale-ignored"
+          and e3 is None and store.get("wk-p9") is None, f"decision={d3}")
+    # Stale STATUS never deletes/re-arms an existing expectation.
+    d4, _r, e4 = store.record_signal(
+        {"event_id": "ev-p1", "work_key": "wk-p1", "kind": "status",
+         "deadline": "09:00", "source": "stale-status"})
+    check("persist-stale-status-keeps-expectation", d4 == "stale-ignored"
+          and e4["state"] == "assigned" and len(e4["pings"]) == 1,
+          f"decision={d4}")
+    # First ack-overdue ping sends; replay after restart dedupes.
+    ping = {"event_id": "ev-p1", "work_key": "wk-p1",
+            "kind": "ack-overdue", "deadline": "10:35", "source": "ping"}
+    d5, _r, _e = store.record_signal(ping)
+    d6, _r, e6 = ab.ExpectationStore(edir).record_signal(dict(ping))
+    check("persist-restart-replay-idempotent", d5 == "send"
+          and d6 == "duplicate" and len(e6["pings"]) == 2,
+          f"d5={d5} d6={d6} pings={len(e6['pings'])}")
+    # Amendment/ping after CLAIM and after DONE never re-arms ACK.
+    store.record_state("wk-p1", "claimed")
+    d7, _r, e7 = store.record_signal(
+        {"event_id": "ev-p1", "work_key": "wk-p1", "kind": "amendment",
+         "deadline": "12:30", "source": "amendment"})
+    store.record_state("wk-p1", "done")
+    d8, _r, e8 = store.record_signal(
+        {"event_id": "ev-p1", "work_key": "wk-p1", "kind": "amendment",
+         "deadline": "13:30", "source": "amendment"})
+    check("persist-amendment-after-claim-done-no-rearm",
+          d7 == "already-acked" and d8 == "already-done"
+          and len(e8["pings"]) == 2, f"d7={d7} d8={d8}")
+    # State enum + source enum validate fail-closed, file untouched.
+    before = open(store.path).read()
+    def _raises(fn):
+        try:
+            fn(); return False
+        except ab.HelperError:
+            return True
+    check("persist-invalid-state-fail-closed",
+          _raises(lambda: store.record_state("wk-p1", "working"))
+          and open(store.path).read() == before)
+    check("persist-invalid-source-fail-closed",
+          _raises(lambda: store.record_signal(
+              {"event_id": "ev-x", "work_key": "wk-x", "kind": "k",
+               "deadline": "11:30", "source": "webhook"}))
+          and open(store.path).read() == before)
+    check("persist-missing-field-fail-closed",
+          _raises(lambda: store.record_signal(
+              {"event_id": "ev-x", "kind": "k", "deadline": "11:30",
+               "source": "ping"}))
+          and open(store.path).read() == before)
+    # Corrupt stored state enum -> fail-closed, no overwrite.
+    data = json.load(open(store.path))
+    data["expectations"]["wk-p1"]["state"] = "bogus"
+    json.dump(data, open(store.path, "w"))
+    corrupt = open(store.path).read()
+    check("persist-corrupt-stored-state-fail-closed",
+          _raises(lambda: store.record_signal(dict(ping)))
+          and open(store.path).read() == corrupt)
+    shutil.rmtree(edir, ignore_errors=True)
     # RP-2: default role stays platform (legacy state.json, checked above
     # via role-platform + all pre-v1.2.0 tests without --role).
     for d in (state, state2, state3, state4, state5, state6, state7,
