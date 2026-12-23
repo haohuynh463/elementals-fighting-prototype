@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-online-tools-adoption-20261223-1400
-at=2026-12-23T14:50:50+07:00
+event_id=presentation-trial-fail-docs-20261223-1636
+at=2026-12-23T16:35:48+07:00
