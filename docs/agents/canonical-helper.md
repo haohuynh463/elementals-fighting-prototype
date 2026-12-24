@@ -93,7 +93,11 @@ Comment hợp lệ cho cả 4 kind render đúng chữ ký vai
   FAIL/pilot FAIL/breaker gate vẫn mở.
 
 - PR body phải chứa field docs-sync dạng một dòng riêng đúng
-  `docs_sync: updated` (hoặc `docs_sync: not_required` kèm lý do);
-  dạng bullet kèm chú thích trong ngoặc không được gate parse và
-  làm job `docs-sync` fail dù tài liệu thật đã cập nhật (PR #191,
-  head `ea193c1`, run `51586449912`).
+  `docs_sync: updated` (hoặc `docs_sync: not_required` kèm
+  `docs_sync_reason` cụ thể); dạng bullet kèm chú thích trong ngoặc
+  không được gate parse và làm job `docs-sync` fail dù tài liệu thật
+  đã cập nhật (PR #191, head `ea193c1`, run `51586449912`). Khi docs
+  thật nằm trong target_files được giao nhưng file README mà mapping
+  gate đòi hỏi nằm ngoài target_files, dùng `not_required` kèm lý do
+  nêu rõ docs đã cập nhật ở đâu (pattern PR #190; PR #191 head
+  `533b08d` với `updated` vẫn fail mapping).
