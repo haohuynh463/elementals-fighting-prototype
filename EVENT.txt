@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-poc3-do-coordinator-shadow-20261224-2015
-at=2026-12-24T20:21:31+07:00
+at=2026-12-24T20:41:57+07:00
