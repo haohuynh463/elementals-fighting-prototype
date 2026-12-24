@@ -79,3 +79,19 @@ docs_sync: updated — bộ file `docs/agents/prompt-reset/` là tài liệu m�
 slice này; README/ROSTER gốc không đổi vì prompt canonical đang chạy chưa thay.
 Khi cắt chuyển thật, slice cắt chuyển phải cập nhật README/AGENTS/CONTRIBUTING
 trong cùng PR.
+
+## Đối chiếu merge PR #193 (2026-12-24)
+
+- PR #193 (prompt reset hai lớp, bản nháp) đã merge `main` tại
+  `219cd71` (head `d78e594`); đây là **prep**, chưa phải prompt
+  canonical đang chạy, chưa deploy/sync/trial/pilot.
+- Gate còn lại: `blocked_by_unresolved` — cắt chuyển thật chờ
+  Hào/Lead chốt và QA verdict exact-head độc lập PASS cho slice cắt
+  chuyển; owner Dev-Presentation (docs), Lead phê duyệt cắt chuyển.
+- deadline-review: khi Lead chốt cắt chuyển, hoặc 30 ngày kể từ
+  ngày merge bản nháp (2026-12-24), tùy mốc nào đến trước; quá hạn
+  chưa rà soát thì coi là tài liệu lịch sử.
+- Evidence gate khi cắt chuyển: onboarding-test đạt, CI docs-sync
+  xanh exact-head, README/AGENTS/CONTRIBUTING cập nhật cùng PR cắt
+  chuyển. Process FAIL/pilot FAIL/breaker gate vẫn mở; merge bản
+  nháp không tuyên bố cổng hạ tầng đạt.
