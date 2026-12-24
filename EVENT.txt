@@ -1,5 +1,5 @@
 role=presentation
-event=pr
+event=done
 issue=141
 event_id=presentation-docs-machine-enforcement-20261224-1722
-at=2026-12-24T17:24:13+07:00
+at=2026-12-24T17:30:35+07:00
