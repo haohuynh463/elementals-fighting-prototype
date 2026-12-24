@@ -646,13 +646,151 @@ class CoordinatorCg5(unittest.TestCase):
         actions, _, state, exps = coordinator_step(
             exps, state, NOW + 360)
         self.assertEqual(actions[0]["action"], "escalate_lead")
-        # Old-generation worker trace after takeover: rejected.
+        # Old-generation worker trace after takeover: rejected,
+        # and it must not come with an auto_ping for the new fence.
         hb = trace(id="hb-old", kind="heartbeat", fence=1,
                    timestamp_epoch=NOW + 370, body=heartbeat_body())
         actions2, obs2, state, exps = coordinator_step(
             exps, state, NOW + 370, traces=[hb])
+        self.assertEqual(actions2, [])
         self.assertIn("trace_stale_fence_no_extend", results(obs2))
+        self.assertIn("coordinator_awaiting_takeover", results(obs2))
         self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+        self.assertEqual(exps[0]["fence"], 2)
+
+    def escalated(self):
+        _, _, state, exps = coordinator_step([self.claimed()], {}, NOW)
+        _, _, state, exps = coordinator_step(exps, state, NOW + 180)
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 360)
+        self.assertEqual([a["action"] for a in actions],
+                         ["escalate_lead"])
+        self.assertEqual(exps[0]["fence"], 2)
+        self.assertTrue(exps[0]["coordinator_awaiting_takeover"])
+        return state, exps
+
+    def test_after_escalate_long_poll_no_ping_no_fence_churn(self):
+        state, exps = self.escalated()
+        total = []
+        # Same instant, then a full hour of silence polled every
+        # minute: zero further actions, fence never churns.
+        for offset in [360] + list(range(420, 360 + 3601, 60)):
+            actions, obs, state, exps = coordinator_step(
+                exps, state, NOW + offset)
+            total.extend(actions)
+            self.assertIn("coordinator_awaiting_takeover",
+                          results(obs))
+        self.assertEqual(total, [])
+        self.assertEqual(exps[0]["fence"], 2)
+        self.assertTrue(exps[0]["takeover_eligible"])
+
+    def test_legacy_escalated_without_awaiting_flag_still_waits(self):
+        state, exps = self.escalated()
+        # Expectations escalated before the awaiting flag existed.
+        del exps[0]["coordinator_awaiting_takeover"]
+        del exps[0]["coordinator_escalated_deadline_epoch"]
+        actions, obs, state, exps = coordinator_step(
+            exps, state, NOW + 3600)
+        self.assertEqual(actions, [])
+        self.assertIn("coordinator_awaiting_takeover", results(obs))
+        self.assertEqual(exps[0]["fence"], 2)
+
+    def test_takeover_new_fence_trace_resumes_ping_cycle(self):
+        state, exps = self.escalated()
+        hb = trace(id="hb-takeover", kind="heartbeat", fence=2,
+                   timestamp_epoch=NOW + 370,
+                   body=heartbeat_body(progress="takeover started"))
+        actions, obs, state, exps = coordinator_step(
+            exps, state, NOW + 370, traces=[hb])
+        self.assertEqual(actions, [])
+        self.assertIn("coordinator_within_deadline", results(obs))
+        self.assertFalse(exps[0]["coordinator_awaiting_takeover"])
+        self.assertFalse(exps[0]["takeover_eligible"])
+        # Silence past the renewed deadline pings afresh, fence 2.
+        actions2, _, _, _ = coordinator_step(
+            exps, state, NOW + 370 + 121)
+        self.assertEqual([(a["action"], a["ping_number"], a["fence"])
+                          for a in actions2],
+                         [("auto_ping", 1, 2)])
+
+    def test_lead_rearm_new_deadline_resumes_ping_cycle(self):
+        state, exps = self.escalated()
+        # Lead re-arms with a new deadline (already past by the
+        # time of this poll): ping 1 for the new fence/deadline,
+        # not another escalation.
+        exps[0]["last_trace_epoch"] = NOW + 200
+        actions, obs, state, exps = coordinator_step(
+            exps, state, NOW + 400)
+        self.assertEqual([(a["action"], a["ping_number"], a["fence"])
+                          for a in actions],
+                         [("auto_ping", 1, 2)])
+        self.assertFalse(exps[0]["coordinator_awaiting_takeover"])
+
+    def test_escalation_dedupe_recovers_fence_transition(self):
+        # Race/crash: escalate dedupe key persisted, expectation
+        # never fenced.  The transition must complete without
+        # re-emitting escalate_lead, then wait for takeover.
+        deadline = NOW - 180
+        prefix = f"{EVENT}:platform:cg5:v1:1:{deadline}"
+        key = f"{EVENT}:platform:cg5:v1:1"
+        state = {"coordinator": {
+            "sent": [f"{prefix}:ping:1", f"{prefix}:escalate"],
+            "pings": {key: {"deadline_epoch": deadline,
+                            "ping_count": 2,
+                            "last_ping_epoch": NOW - 180}}}}
+        actions, obs, state, exps = coordinator_step(
+            [self.claimed()], state, NOW)
+        self.assertEqual(actions, [])
+        deduped = [o for o in obs
+                   if o.get("result") == "escalation_deduplicated"]
+        self.assertTrue(deduped and deduped[0]["recovered_transition"])
+        self.assertEqual(deduped[0]["new_fence"], 2)
+        self.assertEqual(exps[0]["fence"], 2)
+        self.assertTrue(exps[0]["takeover_eligible"])
+        self.assertTrue(exps[0]["coordinator_awaiting_takeover"])
+        actions2, obs2, state, exps = coordinator_step(
+            exps, state, NOW + 1000)
+        self.assertEqual(actions2, [])
+        self.assertIn("coordinator_awaiting_takeover", results(obs2))
+        self.assertEqual(exps[0]["fence"], 2)
+
+    def test_malformed_coordinator_state_fail_safe_no_ping(self):
+        deadline = NOW - 180
+        key = f"{EVENT}:platform:cg5:v1:1"
+        record = {"deadline_epoch": deadline, "ping_count": 1,
+                  "last_ping_epoch": NOW - 180}
+        cases = [
+            {"coordinator": {"sent": "abc", "pings": {}}},
+            {"coordinator": {"sent": [], "pings": []}},
+            {"coordinator": "x"},
+            {"coordinator": {"sent": [123], "pings": {}}},
+            {"coordinator": {"sent": [], "pings": {key: "x"}}},
+            {"coordinator": {"sent": [], "pings": {
+                key: {**record, "ping_count": "x"}}}},
+            {"coordinator": {"sent": [], "pings": {
+                key: {**record, "last_ping_epoch": "x"}}}},
+            {"coordinator": {"sent": [], "pings": {
+                key: {**record, "deadline_epoch": "x"}}}},
+        ]
+        for bad_state in cases:
+            with self.subTest(state=bad_state):
+                actions, obs, state, exps = coordinator_step(
+                    [self.claimed()], bad_state, NOW)
+                self.assertEqual(actions, [])
+                self.assertIn("coordinator_state_malformed",
+                              results(obs))
+                coord = state["coordinator"]
+                self.assertIsInstance(coord, dict)
+                self.assertIsInstance(coord["sent"], list)
+                self.assertIsInstance(coord["pings"], dict)
+                self.assertEqual(exps[0]["fence"], 1)
+                # Normalized returned state resumes without crash.
+                actions2, _, _, exps2 = coordinator_step(
+                    exps, state, NOW)
+                self.assertEqual(
+                    [(a["action"], a["ping_number"])
+                     for a in actions2], [("auto_ping", 1)])
+                self.assertEqual(exps2[0]["fence"], 1)
 
     def test_done_blocked_close_coordinator_no_ping(self):
         for state_name in ["done", "blocked", "needs-help"]:

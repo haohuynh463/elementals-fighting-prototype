@@ -81,7 +81,21 @@ CG-5 contract (coordinator auto-ping/resume/fence, Issue #141
   schema-rejected heartbeat is not progress and never resets the
   ping count), the next interval boundary escalates to Lead once
   per fence with incident fields and issues a new fence
-  (generation+1) for takeover; the old fence is fenced off.
+  (generation+1) for takeover; the old fence is fenced off.  The
+  expectation then waits in ``coordinator_awaiting_takeover``: no
+  further auto-ping/escalation and no fence churn, however long it
+  is polled, until a valid trace carrying the new fence renews the
+  lease or Lead re-arms it with a new deadline (or explicitly
+  clears ``coordinator_awaiting_takeover``).  If the escalate
+  dedupe key was persisted but the expectation was not yet fenced
+  (racing coordinators / crash between the two files), the next
+  step completes the transition -- fence bumped,
+  ``takeover_eligible`` set -- without re-emitting the escalation.
+  Malformed persisted coordinator state (``coordinator``/``sent``/
+  ``pings``/record fields) never crashes the step and never
+  manufactures a ping: it yields a deterministic
+  ``coordinator_state_malformed`` observation and the returned
+  state is normalized so the next poll can resume.
 * A trace carrying a fence older than the expectation fence is
   rejected (``trace_stale_fence_no_extend``), a trace carrying an
   unissued newer fence is rejected
@@ -885,14 +899,129 @@ def coordinator_step(expectations, state, now, traces=None):
     ``event_id:work_key:fence:deadline:ping:N`` / ``...:escalate`` in
     persisted state, so replaying this step, or a second coordinator
     racing with the first one's recorded key, never duplicates.
+
+    After escalation the expectation is ``coordinator_awaiting_
+    takeover``: polling it (even with a rejected old-fence trace)
+    emits no further ping/escalation and never churns the fence,
+    until a valid new-fence trace renews the lease or Lead re-arms
+    it with a new deadline.  An escalate dedupe key persisted
+    without the fence transition (race/crash) is completed on the
+    next step without re-emitting ``escalate_lead``.  Malformed
+    persisted coordinator state fails safe: a deterministic
+    ``coordinator_state_malformed`` observation, no manufactured
+    ping, and normalized state in the return value.
     """
+    pre_observations = []
+    if expectations is not None and not isinstance(expectations, list):
+        pre_observations.append({
+            "result": "coordinator_state_malformed",
+            "field": "expectations",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "expectations is not a list; no ping "
+                      "manufactured"})
+        expectations = []
+    if state is not None and not isinstance(state, dict):
+        pre_observations.append({
+            "result": "coordinator_state_malformed", "field": "state",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "persisted state is not an object; normalized, "
+                      "no ping manufactured"})
+        state = {}
+    state = json.loads(json.dumps(state or {}))
+    # Ingest assumes these containers; a corrupt persisted value
+    # must fail safe here instead of crashing ingest_traces.
+    for field, kind in (("ingested_traces", list),
+                        ("late_trace_alerts", dict),
+                        ("candidates", dict),
+                        ("heartbeat_incidents", list)):
+        if field in state and not isinstance(state[field], kind):
+            pre_observations.append({
+                "result": "coordinator_state_malformed",
+                "field": field,
+                "next_action": "repair_coordinator_state",
+                "next_action_at": iso(now),
+                "reason": f"persisted {field} has the wrong type; "
+                          "normalized, no ping manufactured"})
+            state[field] = kind()
+    if traces is not None and not isinstance(traces, (list, tuple)):
+        pre_observations.append({
+            "result": "coordinator_state_malformed", "field": "traces",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "traces is not a list; ignored"})
+        traces = []
     expectations, observations, state = ingest_traces(
         expectations, state, traces or [], now)
-    coord = state.setdefault("coordinator", {})
-    sent = coord.setdefault("sent", [])
+    observations = pre_observations + observations
+
+    # Validate/normalize persisted coordinator state.  Structural
+    # corruption blocks every action this step (fail safe, no
+    # manufactured ping); the returned state is normalized so a
+    # caller that persists it resumes cleanly on the next poll.
+    state_malformed = bool(pre_observations)
+    coord = state.get("coordinator")
+    if coord is None:
+        coord = {}
+        state["coordinator"] = coord
+    elif not isinstance(coord, dict):
+        observations.append({
+            "result": "coordinator_state_malformed",
+            "field": "coordinator",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "persisted coordinator is not an object; "
+                      "normalized, no ping manufactured"})
+        coord = {}
+        state["coordinator"] = coord
+        state_malformed = True
+    sent = coord.get("sent")
+    if sent is None:
+        sent = []
+        coord["sent"] = sent
+    elif not isinstance(sent, list) \
+            or any(not isinstance(item, str) for item in sent):
+        observations.append({
+            "result": "coordinator_state_malformed", "field": "sent",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "persisted coordinator sent is not a list of "
+                      "dedupe keys; normalized, no ping manufactured"})
+        sent = [item for item in sent if isinstance(item, str)] \
+            if isinstance(sent, list) else []
+        coord["sent"] = sent
+        state_malformed = True
+    sent = list(dict.fromkeys(sent))
+    coord["sent"] = sent
     sent_set = set(sent)
-    ping_records = coord.setdefault("pings", {})
+    ping_records = coord.get("pings")
+    if ping_records is None:
+        ping_records = {}
+        coord["pings"] = ping_records
+    elif not isinstance(ping_records, dict):
+        observations.append({
+            "result": "coordinator_state_malformed", "field": "pings",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "persisted coordinator pings is not an object; "
+                      "normalized, no ping manufactured"})
+        ping_records = {}
+        coord["pings"] = ping_records
+        state_malformed = True
     actions = []
+
+    def complete_escalation(exp, fence, deadline, key):
+        """Fence off the old generation; wait for Lead takeover."""
+        new_fence = fence + 1
+        exp["fence"] = new_fence
+        if not exp.get("coordinator_escalated_at"):
+            exp["coordinator_escalated_at"] = iso(now)
+        exp["coordinator_escalated_deadline_epoch"] = deadline
+        exp["coordinator_awaiting_takeover"] = True
+        exp["takeover_eligible"] = True
+        ping_records.pop(key, None)
+        return new_fence
 
     for exp in expectations:
         if not isinstance(exp, dict) or not exp.get("event_id") \
@@ -927,6 +1056,56 @@ def coordinator_step(expectations, state, now, traces=None):
                                  "reason": "deadline malformed; no ping "
                                            "manufactured"})
             continue
+        # Escalated expectations wait for takeover: no ping, no
+        # re-escalation, no fence churn while the old (expired)
+        # deadline stands.  A valid new-fence trace renews the
+        # lease (new last_trace/deadline) and a Lead re-arm sets a
+        # new deadline; either resumes the normal ping cycle.
+        awaiting = exp.get("coordinator_awaiting_takeover")
+        if awaiting is None:
+            # Expectations escalated before the awaiting flag
+            # existed carry takeover_eligible + escalated_at.
+            awaiting = bool(exp.get("takeover_eligible")
+                            and exp.get("coordinator_escalated_at"))
+        if awaiting:
+            escalated_at = _parse_epoch(
+                exp.get("coordinator_escalated_at"))
+            escalated_deadline = _parse_epoch(
+                exp.get("coordinator_escalated_deadline_epoch"))
+            renewed = now <= deadline or (
+                escalated_deadline is not None
+                and deadline != escalated_deadline) or (
+                escalated_at is not None
+                and last_trace > escalated_at) or (
+                escalated_deadline is None
+                and escalated_at is not None
+                and deadline > escalated_at)
+            if not renewed:
+                observations.append({
+                    **base, "result": "coordinator_awaiting_takeover",
+                    "takeover_eligible": True,
+                    "escalated_at": exp.get(
+                        "coordinator_escalated_at"),
+                    "deadline_at": iso(deadline),
+                    "next_action": "lead_takeover_with_new_fence",
+                    "next_action_at": iso(escalated_at or now),
+                    "reason": "already escalated to Lead; no further "
+                              "auto-ping/escalation until a valid "
+                              "new-fence trace or Lead re-arm with "
+                              "a new deadline"})
+                continue
+            exp["coordinator_awaiting_takeover"] = False
+            exp["takeover_eligible"] = False
+            exp["coordinator_resumed_at"] = iso(now)
+        if state_malformed:
+            observations.append({
+                **base, "result": "coordinator_state_malformed",
+                "next_action": "repair_coordinator_state",
+                "next_action_at": iso(now),
+                "reason": "persisted coordinator state malformed; "
+                          "normalized in returned state, no ping "
+                          "manufactured this step"})
+            continue
         interval = _parse_epoch(exp.get("ping_interval_s",
                                         DEFAULT_PING_INTERVAL_S))
         if not interval or interval <= 0:
@@ -937,6 +1116,49 @@ def coordinator_step(expectations, state, now, traces=None):
                                max_pings if max_pings is not None
                                else MAX_AUTO_PINGS))
         record = ping_records.get(key)
+        if record is not None and not isinstance(record, dict):
+            observations.append({
+                **base, "result": "coordinator_state_malformed",
+                "field": "pings.record",
+                "next_action": "repair_coordinator_state",
+                "next_action_at": iso(now),
+                "reason": "persisted ping record is not an object; "
+                          "reset in returned state, no ping "
+                          "manufactured this step"})
+            ping_records[key] = {"deadline_epoch": deadline,
+                                 "ping_count": 0,
+                                 "last_ping_epoch": None}
+            continue
+        if isinstance(record, dict):
+            record_deadline = _parse_epoch(
+                record.get("deadline_epoch"))
+            ping_count_raw = record.get("ping_count", 0)
+            ping_count = _parse_epoch(ping_count_raw)
+            last_ping_raw = record.get("last_ping_epoch")
+            last_ping = _parse_epoch(last_ping_raw)
+            record_malformed = (
+                ("deadline_epoch" in record
+                 and record_deadline is None)
+                or ping_count is None
+                or ping_count < 0 or ping_count > MAX_AUTO_PINGS
+                or (last_ping_raw is not None and last_ping is None))
+            if record_malformed:
+                observations.append({
+                    **base, "result": "coordinator_state_malformed",
+                    "field": "pings.record",
+                    "next_action": "repair_coordinator_state",
+                    "next_action_at": iso(now),
+                    "reason": "persisted ping record fields "
+                              "malformed; reset in returned state, "
+                              "no ping manufactured this step"})
+                ping_records[key] = {"deadline_epoch": deadline,
+                                     "ping_count": 0,
+                                     "last_ping_epoch": None}
+                continue
+            record = {"deadline_epoch": record_deadline,
+                      "ping_count": ping_count,
+                      "last_ping_epoch": last_ping}
+            ping_records[key] = record
         if not isinstance(record, dict) \
                 or record.get("deadline_epoch") != deadline:
             record = {"deadline_epoch": deadline, "ping_count": 0,
@@ -1016,21 +1238,27 @@ def coordinator_step(expectations, state, now, traces=None):
             continue
         dedupe_key = f"{key}:{deadline}:escalate"
         if dedupe_key in sent_set:
+            # The escalation was recorded but this expectation was
+            # never fenced (racing coordinators, or a crash between
+            # persisting state and expectations): complete the
+            # transition without re-emitting escalate_lead, so
+            # takeover becomes eligible instead of deduplicating
+            # forever at the old fence.
+            new_fence = complete_escalation(exp, fence, deadline, key)
             observations.append({
                 **base, "result": "escalation_deduplicated",
                 "ping_count": ping_count, "dedupe_key": dedupe_key,
+                "new_fence": new_fence, "takeover_eligible": True,
+                "recovered_transition": True,
                 "next_action": "lead_takeover_with_new_fence",
                 "next_action_at": iso(now),
-                "reason": "escalation already recorded; not sent "
-                          "twice"})
+                "reason": "escalation already recorded; fence "
+                          "transition completed without re-sending, "
+                          "awaiting Lead takeover"})
             continue
         sent.append(dedupe_key)
         sent_set.add(dedupe_key)
-        new_fence = fence + 1
-        exp["fence"] = new_fence
-        exp["coordinator_escalated_at"] = iso(now)
-        exp["takeover_eligible"] = True
-        ping_records.pop(key, None)
+        new_fence = complete_escalation(exp, fence, deadline, key)
         action = {**base, "action": "escalate_lead",
                   "ping_count": ping_count,
                   "max_auto_pings": max_pings,
@@ -1053,6 +1281,7 @@ def coordinator_step(expectations, state, now, traces=None):
     coord["sent"] = sent[-MAX_INGESTED_TRACES:]
     state["updated_at"] = iso(now)
     return actions, observations, state, expectations
+
 
 
 def evaluate(expectations, state, bells, now, dry_run=False, traces=None):

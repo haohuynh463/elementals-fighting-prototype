@@ -554,6 +554,30 @@ exact-head + merge, as a separate event.
   (`escalate_lead`, incident fields: event/role/issue/work_key,
   ping_count, last_trace, deadline, age) and issues a new fence
   (generation+1) for takeover; the old generation is fenced off.
+  The expectation then waits in `coordinator_awaiting_takeover`
+  (`coordinator_awaiting_takeover` observation, next action
+  `lead_takeover_with_new_fence`): however long it is polled --
+  including with a rejected old-fence trace -- it emits no
+  further auto-ping/escalation and the fence never churns, so the
+  2-ping cap holds across the whole incident. It resumes the
+  normal ping cycle only when a valid trace carrying the new
+  fence renews the lease, or Lead re-arms it with a new deadline
+  (or explicitly clears `coordinator_awaiting_takeover`). If the
+  escalate dedupe key was persisted but the expectation was not
+  yet fenced (racing coordinators, crash between persisting
+  state and expectations), the next step completes the transition
+  (`escalation_deduplicated` with `recovered_transition: true`,
+  fence bumped, `takeover_eligible` set) without re-emitting
+  `escalate_lead`.
+- Malformed persisted coordinator state fails safe, never
+  crashes and never manufactures a ping: a non-object
+  `coordinator`, non-list/non-string `sent`, non-object `pings`,
+  or a ping record with unparseable `deadline_epoch`/
+  `ping_count`/`last_ping_epoch` yields a deterministic
+  `coordinator_state_malformed` observation (next action
+  `repair_coordinator_state`), no action that step, and
+  normalized state in the return value so the next poll resumes
+  (dedupe keys still protect against a duplicate ping).
 - Fence enforcement in `ingest_traces`: a trace with an older or
   malformed fence is `trace_stale_fence_no_extend`, an unissued
   newer fence is `trace_unissued_fence_no_extend`, and once an
@@ -572,5 +596,9 @@ Verify: `python3 -m unittest tools.lead_automation.test_watchdog`
 vanished-after-RECEIPT, empty/whitespace heartbeat never resets
 pings, valid heartbeat resets count, two-coordinator ping race
 dedupe, stale/missing/unissued fence rejection, escalation once
-per fence, done/blocked closes, deterministic next action) and
+per fence, post-escalate long poll with zero actions/no fence
+churn, old-fence trace after escalate without auto-ping,
+takeover/re-arm resume, escalation-dedupe fence recovery,
+malformed coordinator state fail-safe, done/blocked closes,
+deterministic next action) and
 `watchdog.py --dry-run` (CG-5 replay case included).
