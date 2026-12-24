@@ -1,5 +1,5 @@
 role=presentation
-event=pr
+event=done
 issue=141
 event_id=presentation-remediation-roadmap-20261224-0732
-at=2026-12-24T07:38:14+07:00
+at=2026-12-24T07:42:26+07:00
