@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-fix-pr178-trial-gate-20261224-0750
-at=2026-12-24T07:57:34+07:00
+event_id=presentation-docs-machine-enforcement-20261224-1722
+at=2026-12-24T17:21:59+07:00
