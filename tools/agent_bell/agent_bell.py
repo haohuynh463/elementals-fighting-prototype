@@ -1,23 +1,36 @@
 #!/usr/bin/env python3
-"""Worker CLAIM/DONE/BLOCKED + event-bell helper (Issues #75/#141).
+"""Worker CLAIM/HEARTBEAT/DONE/BLOCKED + event-bell helper (#75/#141).
 
 Single enforced path for worker lifecycle reports, parameterized by
---role (v1.2.1) with persistent ping expectations (v1.3.0) and
-short ACK+CLAIM trace dedupe (v1.3.1): each role signs with its own canonical marker (content
-signs [Character/Content], not the legacy [Dev-Content]), rings only its own
-bell branch (EVENT.txt on agent-events-<role>) and keeps its own state
-file. Default role is platform for backward compatibility.
-  read comments -> dedupe by event_id -> post comment -> ring bell
-  -> verify comment + bell -> log.
+--role (v1.2.1) with persistent ping expectations (v1.3.0),
+short ACK+CLAIM trace dedupe (v1.3.1) and heartbeat schema +
+continuation gate (v1.4.0, CG-1/CG-2): each role signs with its own
+canonical marker (content signs [Character/Content], not the legacy
+[Dev-Content]), rings only its own bell branch (EVENT.txt on
+agent-events-<role>) and keeps its own state file. Default role is
+platform for backward compatibility.
+  validate structured fields -> read comments -> dedupe by event_id
+  -> post comment -> ring bell -> verify comment + bell -> log.
+
+CG-1 (v1.4.0): CLAIM/HEARTBEAT/DONE are rendered from structured
+fields (--fields-json/--fields-file) or validated field lines in the
+body; a one-line CLAIM/HEARTBEAT/DONE or any missing required field
+is refused before anything is posted or rung. A heartbeat whose
+progress fingerprint is unchanged is refused. Heartbeat posts a
+comment only (no bell overwrite of the claim milestone).
+CG-2 (v1.4.0): ``continuation-check`` is the end-of-run gate: a run
+holding a CLAIM may only end cleanly with progress (accepted
+heartbeat), PR, DONE, BLOCKED or NEEDS_HELP recorded for the
+event_id; ACK/CLAIM alone exits non-zero with an incident record.
 
 GitHub access goes only through the confirmed Composio MCP helper;
 no secret is embedded, read, or logged. State/log live next to this file
 (override with --state-dir, e.g. for mock tests).
 """
-import argparse, base64, fcntl, json, os, re, subprocess, sys, tempfile, time, uuid
+import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -37,11 +50,28 @@ LEGACY_SIGNATURES = {"content": ("Dev-Content",)}
 CLIENT = os.path.expanduser("~/workspace/custom-connectors/custom.composio/bin/client.py")
 ACTIONS = {  # action -> (comment marker, bell event)
     "claim": ("CLAIM", "claim"),
+    "heartbeat": ("HEARTBEAT", "heartbeat"),
     "done": ("DONE", "done"),
     "blocked": ("BLOCKED", "blocked"),
     "needs-help": ("NEEDS_HELP", "needs-help"),
     "pr": ("PR", "pr"),
 }
+# CG-1 required structured fields per action. Heartbeat fields match
+# the watchdog validator (tools/lead_automation/watchdog.py) exactly.
+REQUIRED_FIELDS = {
+    "claim": ("target_files", "ttl_deadline", "current_step",
+              "next_checkpoint_at"),
+    "heartbeat": ("progress", "target_files", "current_step",
+                  "evidence", "next_step", "next_checkpoint_at",
+                  "blocker"),
+    "done": ("duplicate_attempts", "duplicate_sources",
+             "card_count_routine", "acceptance_map", "overhead",
+             "next_step"),
+}
+LATE_PICKUP_FIELDS = ("pickup_seconds", "wake_source", "evidence",
+                      "impact", "tried", "proposed_solution",
+                      "decision_needed_from_Lead")
+_PROGRESS_FIELDS = ("progress", "current_step", "evidence", "next_step")
 VN = timezone(timedelta(hours=7))
 
 def now_vn():
@@ -494,6 +524,152 @@ class ExpectationStore:
     def get(self, work_key):
         return self._locked(lambda: self._load()["expectations"].get(work_key))
 
+
+# ---------- CG-1 structured report schema (Issue #141, v1.4.0) ----------
+def _field_present(value):
+    return value not in (None, "", [], {})
+
+def parse_body_fields(body):
+    """``field: value`` lines from a report body (helper-rendered form)."""
+    fields = {}
+    for line in (body or "").splitlines():
+        if ":" not in line:
+            continue
+        name, _, value = line.partition(":")
+        name = name.strip().strip("-*` ").lower()
+        if name and value.strip() and name not in fields:
+            fields[name] = value.strip()
+    return fields
+
+def progress_fingerprint(fields):
+    parts = []
+    for name in _PROGRESS_FIELDS:
+        value = fields.get(name)
+        if isinstance(value, (list, tuple)):
+            value = ",".join(str(v) for v in value)
+        parts.append(f"{name}={str(value or '').strip()}")
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+def validate_report_fields(action, fields):
+    """Return list of schema errors; empty means the report may post."""
+    errors = []
+    for name in REQUIRED_FIELDS.get(action, ()):
+        # duplicate_sources may legitimately be [] (zero duplicates);
+        # it must be present and a list, not non-empty.
+        if name == "duplicate_sources":
+            if not isinstance(fields.get(name), (list, tuple, str)):
+                errors.append(f"missing_field:{name}")
+            continue
+        if not _field_present(fields.get(name)):
+            errors.append(f"missing_field:{name}")
+    target = fields.get("target_files")
+    if _field_present(target):
+        if isinstance(target, (list, tuple)):
+            if not [t for t in target if str(t).strip()]:
+                errors.append("empty_field:target_files")
+        elif not str(target).strip("[] ,"):
+            errors.append("empty_field:target_files")
+    if action == "done":
+        for name in ("duplicate_attempts", "card_count_routine"):
+            value = fields.get(name)
+            if _field_present(value):
+                try:
+                    if int(value) < 0 or str(value).strip() != str(int(value)):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    errors.append(f"malformed_field:{name}")
+        overhead = fields.get("overhead")
+        if _field_present(overhead):
+            if isinstance(overhead, dict):
+                for key in ("latency_ms", "requests", "token_proxy"):
+                    value = overhead.get(key)
+                    if isinstance(value, bool) or not isinstance(
+                            value, (int, float)) or value < 0:
+                        errors.append(f"overhead_unmeasured:{key}")
+            elif not all(k in str(overhead) for k in
+                         ("latency_ms", "requests", "token_proxy")):
+                errors.append("malformed_field:overhead")
+        acceptance = fields.get("acceptance_map")
+        if _field_present(acceptance) and isinstance(acceptance, dict) \
+                and not acceptance:
+            errors.append("empty_field:acceptance_map")
+    if action == "claim":
+        pickup = fields.get("pickup_seconds")
+        late = fields.get("late_pickup_report")
+        if pickup not in (None, ""):
+            try:
+                pickup_s = float(pickup)
+            except (TypeError, ValueError):
+                errors.append("malformed_field:pickup_seconds")
+                pickup_s = None
+            if pickup_s is not None and pickup_s > 60:
+                if not isinstance(late, dict):
+                    errors.append("missing_field:late_pickup_report")
+                else:
+                    for name in LATE_PICKUP_FIELDS:
+                        if not _field_present(late.get(name)):
+                            errors.append(
+                                f"missing_field:late_pickup_report.{name}")
+    return errors
+
+def render_report_body(action, signature, issue, event_id, fields):
+    """Deterministic CLAIM/HEARTBEAT/DONE body from structured fields."""
+    marker, _ = ACTIONS[action]
+    lines = [f"[{signature}] {marker} — Issue #{issue}",
+             f"event_id: {event_id}"]
+    for name in REQUIRED_FIELDS.get(action, ()):
+        value = fields.get(name)
+        if isinstance(value, (list, tuple)):
+            value = "[" + ", ".join(str(v) for v in value) + "]"
+        elif isinstance(value, dict):
+            value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        lines.append(f"{name}: {value}")
+    for name in ("wake_source", "pickup_seconds", "pr", "head", "base",
+                 "ci", "bell_claim", "bell_done", "eta"):
+        if _field_present(fields.get(name)):
+            lines.append(f"{name}: {fields[name]}")
+    late = fields.get("late_pickup_report")
+    if isinstance(late, dict):
+        lines.append("LATE_PICKUP_REPORT:")
+        for name in LATE_PICKUP_FIELDS:
+            lines.append(f"{name}: {late.get(name)}")
+    if action == "heartbeat":
+        lines.append(
+            f"progress_fingerprint: {progress_fingerprint(fields)}")
+    return "\n".join(lines)
+
+def continuation_check(store, event_id):
+    """CG-2 end-of-run gate over helper state records.
+
+    Clean only when PR/DONE/BLOCKED/NEEDS_HELP is complete for the
+    event, or an accepted heartbeat recorded progress after CLAIM.
+    ACK/CLAIM alone (or no record) is an open incident.
+    """
+    state = store.load_state()
+    records = state.get("records", {})
+    done_actions = [a for a in ("done", "blocked", "needs-help", "pr")
+                    if records.get(f"{event_id}:{a}", {}).get(
+                        "status") == "complete"]
+    heartbeats = [k for k, v in records.items()
+                  if k.startswith(f"{event_id}:heartbeat:")
+                  and v.get("status") == "complete"]
+    claim = records.get(f"{event_id}:claim", {})
+    if done_actions:
+        return {"status": "complete", "event_id": event_id,
+                "continuation": "clean", "closed_by": done_actions[0],
+                "helper_version": VERSION}
+    if heartbeats:
+        return {"status": "complete", "event_id": event_id,
+                "continuation": "progress-recorded",
+                "heartbeats": len(heartbeats),
+                "helper_version": VERSION}
+    return {"status": "continuation-incident", "event_id": event_id,
+            "continuation": "claim-only-silence" if claim else "no-claim",
+            "ping_required": True, "helper_version": VERSION,
+            "reason": "run may not end cleanly on ACK/CLAIM alone; "
+                      "record progress heartbeat, PR, DONE, BLOCKED "
+                      "or NEEDS_HELP first"}
+
 def run_expectation(args):
     """CLI wiring for Lead/watchdog: record one signal or state."""
     store = ExpectationStore(args.state_dir)
@@ -537,7 +713,8 @@ def run(args):
 
     if args.dry_run:
         result.update(status="dry-run",
-                      plan=[f"list recent {RECENT_WINDOW} comments issue #{args.issue} (tail window, HP-1)",
+                      plan=["validate structured report fields (CG-1)",
+                  f"list recent {RECENT_WINDOW} comments issue #{args.issue} (tail window, HP-1)",
                             f"dedupe marker '[{signature}] {marker}' + event_id",
                             "post comment (skip if exists)",
                             f"ring bell {bell_branch} EVENT.txt event={bell_event} "
@@ -546,7 +723,47 @@ def run(args):
         store.log({**result, "step": "dry-run"})
         print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
 
-    body = open(args.body_file).read().strip() if args.body_file else (args.body or "")
+    fields = None
+    if getattr(args, "fields_file", None):
+        fields = json.load(open(args.fields_file))
+    elif getattr(args, "fields_json", None):
+        try:
+            fields = json.loads(args.fields_json)
+        except ValueError as e:
+            raise HelperError(f"--fields-json invalid JSON ({e}); refusing")
+    if fields is not None and not isinstance(fields, dict):
+        raise HelperError("structured fields must be a JSON object; refusing")
+    if fields is not None:
+        if fields.get("event_id") not in (None, args.event_id):
+            raise HelperError("fields event_id does not match --event-id; "
+                              "refusing to post/ring")
+        errors = validate_report_fields(args.action, fields)
+        if errors:
+            raise HelperError(
+                f"{args.action} schema rejected, nothing posted: "
+                + ", ".join(errors))
+        body = render_report_body(args.action, signature, args.issue,
+                                  args.event_id, fields)
+        result["fields_validated"] = True
+    else:
+        body = open(args.body_file).read().strip() if args.body_file else (args.body or "")
+        if args.action in REQUIRED_FIELDS:
+            errors = validate_report_fields(
+                args.action, parse_body_fields(body))
+            if errors:
+                raise HelperError(
+                    f"{args.action} schema rejected, nothing posted: "
+                    + ", ".join(errors)
+                    + "; use --fields-json/--fields-file or full "
+                      "field lines")
+            result["fields_validated"] = True
+    if args.action == "heartbeat":
+        hb_fields = fields if fields is not None else parse_body_fields(body)
+        fingerprint = progress_fingerprint(hb_fields)
+        result["progress_fingerprint"] = fingerprint
+        key = f"{args.event_id}:heartbeat:{fingerprint[:16]}"
+        if "progress_fingerprint:" not in body:
+            body += f"\nprogress_fingerprint: {fingerprint}"
     if args.action == "claim" and "wake_source" not in body:
         # v1.3.1: the ACK/CLAIM the helper posts always carries an
         # explicit wake_source (source + seq + wake time when the
@@ -589,6 +806,16 @@ def run(args):
                 raise HelperError(f"state/role mismatch: record {_k} belongs to "
                                   f"role {_r['role']}, not {role}; refusing to post/ring")
 
+        if args.action == "heartbeat":
+            prior = [v for k, v in state["records"].items()
+                     if k.startswith(f"{args.event_id}:heartbeat:")
+                     and v.get("status") == "complete"]
+            if any(v.get("progress_fingerprint") ==
+                   result["progress_fingerprint"] for v in prior):
+                raise HelperError(
+                    "heartbeat progress unchanged (fingerprint already "
+                    "recorded); refusing to post a heartbeat that does "
+                    "not extend the lease")
         if args.action == "done" and not args.allow_bootstrap:
             claim = state["records"].get(f"{args.event_id}:claim", {})
             if claim.get("status") != "complete" or not claim.get("bell_sha"):
@@ -659,6 +886,25 @@ def run(args):
                 print(json.dumps(result, ensure_ascii=False, indent=1))
                 return 0
         hits = find_existing(comments, marker, args.event_id, signature, LEGACY_SIGNATURES.get(role, ()))
+        if args.action == "heartbeat":
+            if find_existing(comments, "DONE", args.event_id, signature,
+                             LEGACY_SIGNATURES.get(role, ())):
+                raise HelperError(
+                    "DONE already exists for this event_id; heartbeat "
+                    "after DONE refused, nothing posted")
+            claim_rec = state["records"].get(f"{args.event_id}:claim", {})
+            if claim_rec.get("status") != "complete" and not find_existing(
+                    comments, "CLAIM", args.event_id, signature,
+                    LEGACY_SIGNATURES.get(role, ())):
+                raise HelperError(
+                    "no CLAIM record/comment for this event_id; "
+                    "heartbeat before CLAIM refused, nothing posted")
+            hits = [c for c in hits
+                    if result["progress_fingerprint"] in (c.get("body") or "")]
+            if hits:
+                raise HelperError(
+                    "heartbeat progress unchanged (fingerprint already "
+                    f"on comment {hits[0]['id']}); refusing to post")
         if hits:
             winner = hits[0]
             result.update(duplicate=True, duplicate_attempts=len(hits) - 1,
@@ -679,7 +925,29 @@ def run(args):
             state["records"][key] = rec; store.save_state(state)  # partial state before bell
             store.log({**result, "step": "comment-posted"})
 
-        # 2) bell (idempotent; repairs comment-without-bell on rerun)
+        # 2) bell (idempotent; repairs comment-without-bell on rerun).
+        # Heartbeat is comment-only: ringing would overwrite the claim
+        # milestone in EVENT.txt and manufacture bell-trace progress.
+        if args.action == "heartbeat":
+            verified = phase("verify_comment",
+                             lambda: backend.get_comment(
+                                 args.issue, result["comment_id"]))
+            assert verified and verified.get("id") == result["comment_id"], \
+                "comment verify failed"
+            result.update(bell_source="not-rung-heartbeat",
+                          status="complete")
+            state["records"][key] = {
+                **state["records"].get(key, {}),
+                "comment_id": result["comment_id"],
+                "comment_time": result.get("comment_time"),
+                "comment_url": result.get("comment_url"),
+                "progress_fingerprint": result["progress_fingerprint"],
+                "status": "complete", "helper_log_id": log_id,
+                "role": role}
+            store.save_state(state)
+            store.log({**result, "step": "complete"})
+            print(json.dumps(result, ensure_ascii=False, indent=1))
+            return 0
         bell = bell_pre
         cur = parse_bell(bell["text"])
         if (cur.get("event") == bell_event and cur.get("issue") == str(args.issue)
@@ -730,10 +998,16 @@ def run(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=sorted(ACTIONS) + ["expectation"])
+    p.add_argument("action",
+                   choices=sorted(ACTIONS) + ["expectation",
+                                              "continuation-check"])
     p.add_argument("--issue", type=int)
     p.add_argument("--event-id")
     p.add_argument("--body-file"); p.add_argument("--body")
+    p.add_argument("--fields-file", help="JSON file of structured "
+                   "report fields (CG-1)")
+    p.add_argument("--fields-json", help="JSON object of structured "
+                   "report fields (CG-1)")
     p.add_argument("--role", default=DEFAULT_ROLE,
                    help="worker role: gameplay|presentation|platform|qa|content "
                         "(default platform, v1.1.0 compatible)")
@@ -753,6 +1027,18 @@ def main():
     try:
         if args.action == "expectation":
             return run_expectation(args)
+        if args.action == "continuation-check":
+            if not args.event_id:
+                raise HelperError("--event-id required for "
+                                  "continuation-check")
+            role = args.role or DEFAULT_ROLE
+            if role not in ROLES:
+                raise HelperError(f"unknown role {role!r}; expected "
+                                  f"one of {sorted(ROLES)}")
+            outcome = continuation_check(
+                Store(args.state_dir, role), args.event_id)
+            print(json.dumps(outcome, ensure_ascii=False, indent=1))
+            return 0 if outcome["status"] == "complete" else 6
         if args.issue is None or not args.event_id:
             raise HelperError("--issue and --event-id required for "
                               "claim/done/blocked/needs-help/pr")

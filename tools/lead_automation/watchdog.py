@@ -44,6 +44,28 @@ P1 contract (ack_rearmed idempotent + trace-ingest before alert):
   ``trace_malformed_timestamp``, ``trace_future_timestamp``), never crash
   the watchdog loop, never extend a deadline, and never swallow a real
   overdue alert.
+
+CG-1/CG-2 contract (heartbeat schema + continuation gate, Issue #141
+``platform-p1-heartbeat-schema-continuation-20261224-1152``):
+
+* A heartbeat extends an expectation only when it carries the full
+  machine-checkable schema (``event_id``, ``progress``,
+  ``target_files``, ``current_step``, ``evidence``, ``next_step``,
+  ``next_checkpoint_at``, ``blocker``) as structured trace fields or
+  ``field: value`` body lines, and its progress fingerprint differs
+  from the last accepted heartbeat.  A one-line heartbeat, a heartbeat
+  missing any required field, or one repeating unchanged progress is
+  rejected (``heartbeat_schema_rejected_no_extend`` /
+  ``heartbeat_progress_unchanged_no_extend``), never extends the lease,
+  records an incident in ``state["heartbeat_incidents"]`` and carries
+  ``ping_required: true`` so Lead pings deterministically instead of
+  treating the trace as progress.
+* ``continuation_gate`` is the end-of-run check: a claimed/working
+  expectation whose only progress is ACK/CLAIM (rank <= 1) past its
+  threshold, or whose heartbeat lease expired with no accepted
+  schema-valid heartbeat, is an open incident.  ACK/CLAIM/an empty or
+  rejected heartbeat never closes an expectation; only real progress
+  (accepted heartbeat/checkpoint), PR/DONE, BLOCKED or HANDOFF does.
 """
 from __future__ import annotations
 
@@ -290,6 +312,8 @@ def _trace_id(trace):
 def _is_empty_heartbeat(trace) -> bool:
     if str(trace.get("kind", "")).lower() != "heartbeat":
         return False
+    if isinstance(trace.get("fields"), dict) and trace["fields"]:
+        return False
     for field in ("body", "content", "text", "progress", "checkpoint"):
         value = trace.get(field)
         if isinstance(value, str):
@@ -298,6 +322,149 @@ def _is_empty_heartbeat(trace) -> bool:
         elif value not in (None, False):
             return False
     return True
+
+
+HEARTBEAT_REQUIRED_FIELDS = ("event_id", "progress", "target_files",
+                             "current_step", "evidence", "next_step",
+                             "next_checkpoint_at", "blocker")
+# Fields that must change for a heartbeat to count as new progress.
+_PROGRESS_FIELDS = ("progress", "current_step", "evidence", "next_step")
+
+
+def _heartbeat_fields(trace) -> dict:
+    """Structured heartbeat fields from trace dict and/or body lines.
+
+    Accepts a ``fields`` dict, top-level trace keys, and
+    ``field: value`` lines in body/content/text (the format the
+    canonical helper renders).  Structured values win over body lines.
+    """
+    fields = {}
+    body = ""
+    for key in ("body", "content", "text"):
+        if isinstance(trace.get(key), str) and trace[key].strip():
+            body = trace[key]
+            break
+    for line in body.splitlines():
+        if ":" not in line:
+            continue
+        name, _, value = line.partition(":")
+        name = name.strip().strip("-*` ").lower()
+        if name in HEARTBEAT_REQUIRED_FIELDS and value.strip():
+            fields.setdefault(name, value.strip())
+    for source in (trace.get("fields"), trace):
+        if isinstance(source, dict):
+            for name in HEARTBEAT_REQUIRED_FIELDS:
+                value = source.get(name)
+                if value not in (None, "", [], {}):
+                    fields[name] = value
+    return fields
+
+
+def progress_fingerprint(fields) -> str:
+    """Stable fingerprint of the progress-bearing heartbeat fields."""
+    parts = []
+    for name in _PROGRESS_FIELDS:
+        value = fields.get(name)
+        if isinstance(value, (list, tuple)):
+            value = ",".join(str(v) for v in value)
+        parts.append(f"{name}={str(value or '').strip()}")
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def validate_heartbeat(trace, exp=None):
+    """CG-1: (ok, errors, fields, fingerprint) for one heartbeat trace.
+
+    ``blocker`` must be present but may be ``none``; every other field
+    must be non-empty.  ``target_files`` must name at least one file
+    (list or bracketed/comma text).  ``next_checkpoint_at`` must parse
+    as a timestamp.  When ``exp`` is given the heartbeat event_id must
+    match the expectation.
+    """
+    fields = _heartbeat_fields(trace)
+    errors = []
+    for name in HEARTBEAT_REQUIRED_FIELDS:
+        value = fields.get(name)
+        if value in (None, "", [], {}):
+            errors.append(f"missing_field:{name}")
+    target = fields.get("target_files")
+    if target not in (None, "", [], {}):
+        if isinstance(target, (list, tuple)):
+            if not [t for t in target if str(t).strip()]:
+                errors.append("empty_field:target_files")
+        elif not str(target).strip("[] ,"):
+            errors.append("empty_field:target_files")
+    checkpoint = fields.get("next_checkpoint_at")
+    if checkpoint not in (None, "") \
+            and _parse_epoch(checkpoint) is None:
+        errors.append("malformed_field:next_checkpoint_at")
+    if exp is not None and fields.get("event_id") \
+            and str(fields["event_id"]) != str(exp.get("event_id")):
+        errors.append("event_id_mismatch")
+    # A body declaring a different event_id than the trace/expectation
+    # is a mismatch even though structured trace fields win above.
+    body = ""
+    for key in ("body", "content", "text"):
+        if isinstance(trace.get(key), str) and trace[key].strip():
+            body = trace[key]
+            break
+    for line in body.splitlines():
+        name, sep, value = line.partition(":")
+        if sep and name.strip().strip("-*` ").lower() == "event_id" \
+                and value.strip():
+            declared = value.strip()
+            expected = str((exp or {}).get("event_id")
+                           or trace.get("event_id") or "")
+            if expected and declared != expected \
+                    and "event_id_mismatch" not in errors:
+                errors.append("event_id_mismatch")
+            break
+    return (not errors, errors, fields, progress_fingerprint(fields))
+
+
+def continuation_gate(expectations, now):
+    """CG-2 end-of-run gate: open incidents for claim-only silence.
+
+    Returns one incident per active expectation that is past its
+    threshold with no progress beyond ACK/CLAIM (rank <= 1), or past
+    its heartbeat deadline with no accepted schema-valid heartbeat.
+    An expectation closed by DONE/BLOCKED/HANDOFF (terminal/blocked
+    state) or carrying accepted progress within threshold is clean.
+    ACK/CLAIM/an empty or rejected heartbeat never closes it: those
+    traces leave rank <= 1 and no ``last_progress_fingerprint``.
+    """
+    incidents = []
+    for exp in expectations or []:
+        if not isinstance(exp, dict) or not exp.get("event_id"):
+            continue
+        state_name = str(exp.get("state", "assigned")).lower()
+        if state_name in TERMINAL_STATES or state_name in {
+                "blocked", "needs-help", "handoff"}:
+            continue
+        last_trace, deadline = _expectation_deadline(exp)
+        if last_trace is None or deadline is None or now <= deadline:
+            continue
+        try:
+            rank = int(exp.get("progress_rank") or 0)
+        except (TypeError, ValueError):
+            rank = 0
+        if rank <= 1:
+            kind = "continuation_claim_only_silence"
+            reason = ("only ACK/CLAIM progress past threshold; run did "
+                      "not reach progress/PR/DONE/BLOCKED/HANDOFF")
+        elif not exp.get("last_progress_fingerprint"):
+            kind = "continuation_no_valid_heartbeat"
+            reason = ("heartbeat lease expired with no accepted "
+                      "schema-valid heartbeat")
+        else:
+            kind = "continuation_heartbeat_overdue"
+            reason = "accepted heartbeat lease expired without renewal"
+        incidents.append({
+            "event_id": exp.get("event_id"), "role": exp.get("role"),
+            "issue": exp.get("issue"), "kind": kind, "state": state_name,
+            "progress_rank": rank, "last_trace_at": iso(last_trace),
+            "deadline_at": iso(deadline), "age_s": now - last_trace,
+            "ping_required": True, "reason": reason})
+    return incidents
 
 
 def ingest_traces(expectations, state, traces, now,
@@ -385,8 +552,43 @@ def ingest_traces(expectations, state, traces, now,
             observations.append({**base,
                                  "result": "empty_heartbeat_no_extend",
                                  "trace_at": iso(ts),
+                                 "ping_required": True,
                                  "reason": "empty heartbeat never extends"})
+            state.setdefault("heartbeat_incidents", []).append({
+                **base, "trace_at": iso(ts),
+                "result": "empty_heartbeat_no_extend",
+                "errors": ["empty_heartbeat"]})
             continue
+        heartbeat_fingerprint = None
+        if kind == "heartbeat":
+            ok, errors, _fields, heartbeat_fingerprint = \
+                validate_heartbeat(trace, exp)
+            if not ok:
+                observations.append({
+                    **base,
+                    "result": "heartbeat_schema_rejected_no_extend",
+                    "trace_at": iso(ts), "errors": errors,
+                    "ping_required": True,
+                    "reason": "heartbeat missing/invalid schema fields; "
+                              "lease not extended"})
+                state.setdefault("heartbeat_incidents", []).append({
+                    **base, "trace_at": iso(ts),
+                    "result": "heartbeat_schema_rejected_no_extend",
+                    "errors": errors})
+                continue
+            if heartbeat_fingerprint == exp.get(
+                    "last_progress_fingerprint"):
+                observations.append({
+                    **base,
+                    "result": "heartbeat_progress_unchanged_no_extend",
+                    "trace_at": iso(ts), "ping_required": True,
+                    "reason": "progress fingerprint unchanged; "
+                              "lease not extended"})
+                state.setdefault("heartbeat_incidents", []).append({
+                    **base, "trace_at": iso(ts),
+                    "result": "heartbeat_progress_unchanged_no_extend",
+                    "errors": ["progress_unchanged"]})
+                continue
         # Bare "working" (lead_automation.assign stamp, no progress
         # evidence yet) must not imply rank 2 here either: a rank-1
         # ack/claim/blocked trace within deadline is the first real
@@ -421,6 +623,9 @@ def ingest_traces(expectations, state, traces, now,
         exp["last_trace_at"] = iso(exp["last_trace_epoch"])
         exp["progress_rank"] = max(current_rank, PROGRESS_RANK[kind])
         exp["last_trace_id"] = trace_id
+        if heartbeat_fingerprint:
+            exp["last_progress_fingerprint"] = heartbeat_fingerprint
+            exp["last_heartbeat_trace_id"] = trace_id
         exp["state"] = TRACE_STATE[kind]
         exp["updated_at"] = iso(now)
         if late:
@@ -444,6 +649,9 @@ def ingest_traces(expectations, state, traces, now,
                                  "reason": "trace within deadline ingested "
                                            "before alert decision"})
     state["ingested_traces"] = ingested[-MAX_INGESTED_TRACES:]
+    if state.get("heartbeat_incidents"):
+        state["heartbeat_incidents"] = \
+            state["heartbeat_incidents"][-MAX_INGESTED_TRACES:]
     return expectations, observations, state
 
 
@@ -564,6 +772,9 @@ def evaluate_with_expectations(expectations, state, bells, now,
             continue
 
         # Second consecutive overdue observation: alert once for deadline.
+        for incident in continuation_gate([exp], now):
+            obs["continuation_incident"] = incident["kind"]
+            obs["ping_required"] = True
         alerted.add(alert_key)
         candidates.pop(trace_key, None)
         late_alerts.pop(trace_key, None)
@@ -597,15 +808,25 @@ def benchmark(items: int = 50, rounds: int = 100) -> dict:
         "id": f"c{i}", "event_id": f"bench-{i}", "role": "platform",
         "kind": "claim", "timestamp_epoch": now - 10,
     } for i in range(items)]
+    heartbeat = {"id": "hb", "event_id": "bench-0", "role": "platform",
+                 "kind": "heartbeat", "timestamp_epoch": now - 10,
+                 "fields": {"event_id": "bench-0", "progress": "tests pass",
+                            "target_files": ["tools/lead_automation/watchdog.py"],
+                            "current_step": "benchmark",
+                            "evidence": "local", "next_step": "done",
+                            "next_checkpoint_at": now + 300,
+                            "blocker": "none"}}
     samples = []
-    for _ in range(rounds):
+    for _ in range(max(1, rounds)):
         started = time.perf_counter()
         evaluate_with_expectations(expectations, {}, {}, now, traces=traces)
+        validate_heartbeat(heartbeat)
         samples.append((time.perf_counter() - started) * 1000)
     samples.sort()
     return {"items": items, "rounds": rounds,
             "median_overhead_ms": round(samples[len(samples) // 2], 3),
             "max_overhead_ms": round(samples[-1], 3),
+            "heartbeat_validation": "included",
             "network_requests": 0}
 
 
@@ -631,10 +852,26 @@ def dry_run_replay() -> dict:
     _, _, state3, _ = evaluate_with_expectations([exp], {}, {}, now)
     alerts3, _, _, _ = evaluate_with_expectations([exp], state3, {}, now + 60)
     assert len(alerts3) == 1, alerts3
+    # CG-1: one-line heartbeat rejected, lease unchanged, incident kept.
+    hb_exp = {**exp, "kind": "heartbeat", "state": "working",
+              "progress_rank": 2}
+    exps4, obs4, state4 = ingest_traces(
+        [hb_exp], {}, [{"id": "hb1", "event_id": "e1", "role": "platform",
+                        "kind": "heartbeat", "timestamp_epoch": now - 10,
+                        "body": "still working"}], now)
+    assert exps4[0]["last_trace_epoch"] == now - 300, obs4
+    assert state4["heartbeat_incidents"], state4
+    # CG-2: claim-only silence past threshold is an open incident.
+    gate = continuation_gate(
+        [{**exp, "state": "claimed", "progress_rank": 1}], now)
+    assert gate and gate[0]["kind"] == \
+        "continuation_claim_only_silence", gate
     return {"source": "lead_watchdog_p1_dry_run", "ok": True,
             "cases": ["trace_within_deadline_no_alert",
                       "amendment_after_claim_no_rearm",
-                      "missing_trace_alert_second_poll"],
+                      "missing_trace_alert_second_poll",
+                      "heartbeat_schema_rejected_no_extend",
+                      "continuation_claim_only_silence"],
             "benchmark": benchmark(items=10, rounds=10)}
 
 

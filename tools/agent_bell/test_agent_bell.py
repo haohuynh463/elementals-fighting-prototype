@@ -5,9 +5,26 @@ import json, os, shutil, subprocess, sys, tempfile
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_bell.py")
 results = []
 
+CLAIM_FIELDS = ("\ntarget_files: [tools/agent_bell/agent_bell.py]"
+                "\nttl_deadline: 2027-01-15T18:00:00+07:00"
+                "\ncurrent_step: testing"
+                "\nnext_checkpoint_at: 2027-01-15T16:00:00+07:00")
+DONE_FIELDS = ("\nduplicate_attempts: 0\nduplicate_sources: []"
+               "\ncard_count_routine: 0"
+               "\nacceptance_map: {\"cg\": \"test\"}"
+               "\noverhead: {\"latency_ms\": 1, \"requests\": 0,"
+               " \"token_proxy\": 0}\nnext_step: QA verdict")
+
+def valid_body(action, body):
+    if action == "claim" and "target_files:" not in body:
+        return body + CLAIM_FIELDS
+    if action == "done" and "duplicate_attempts:" not in body:
+        return body + DONE_FIELDS
+    return body
+
 def call(state, action, event, body, extra=()):
     bf = os.path.join(state, f"body-{action}-{event}.md")
-    open(bf, "w").write(body)
+    open(bf, "w").write(valid_body(action, body))
     p = subprocess.run([sys.executable, HELPER, action, "--issue", "999",
                         "--event-id", event, "--body-file", bf,
                         "--state-dir", state, "--mock", "--wake-source", "test", *extra],
@@ -65,7 +82,7 @@ def main():
     # race: two processes, same action/event -> one comment, one bell
     state2 = tempfile.mkdtemp(prefix="bell-race-")
     evr = "race-event"
-    bf = os.path.join(state2, "body.md"); open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {evr}")
+    bf = os.path.join(state2, "body.md"); open(bf, "w").write(valid_body("claim", f"[Dev-Platform] CLAIM event_id: {evr}"))
     cmd = [sys.executable, HELPER, "claim", "--issue", "999", "--event-id", evr,
            "--body-file", bf, "--state-dir", state2, "--mock"]
     procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) for _ in range(2)]
@@ -485,7 +502,7 @@ def main():
     # wake_source defaults to unknown when the caller passes none.
     d = tempfile.mkdtemp(prefix="bell-wake-unknown-")
     bf = os.path.join(d, "body.md")
-    open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    open(bf, "w").write(valid_body("claim", f"[Dev-Platform] CLAIM event_id: {ev_ack}"))
     p = subprocess.run([sys.executable, HELPER, "claim", "--issue", "999",
                         "--event-id", ev_ack, "--body-file", bf,
                         "--state-dir", d, "--mock"],
@@ -497,6 +514,150 @@ def main():
           and "wake_source: unknown" in posted,
           f"wake_source={out.get('wake_source')}")
     shutil.rmtree(d, ignore_errors=True)
+
+    # ---- CG-1/CG-2 (v1.4.0): structured schema + continuation gate ----
+    def raw(state, action, event, extra=(), body=None):
+        args = [sys.executable, HELPER, action, "--issue", "999",
+                "--event-id", event, "--state-dir", state, "--mock",
+                *extra]
+        if body is not None:
+            bf = os.path.join(state, f"raw-{action}-{event}.md")
+            open(bf, "w").write(body)
+            args += ["--body-file", bf]
+        p = subprocess.run(args, capture_output=True, text=True)
+        try:
+            return p.returncode, json.loads(p.stdout)
+        except Exception:
+            return p.returncode, {"raw": p.stdout, "stderr": p.stderr}
+
+    cg = tempfile.mkdtemp(prefix="bell-cg-")
+    evcg = "cg-event"
+    # One-line CLAIM/HEARTBEAT/DONE are refused, nothing posted.
+    for action, marker in (("claim", "CLAIM"), ("heartbeat", "HEARTBEAT"),
+                           ("done", "DONE")):
+        rc, out = raw(cg, action, evcg,
+                      body=f"[Dev-Platform] {marker} event_id: {evcg}")
+        check(f"cg1-one-line-{action}-rejected",
+              rc == 2 and "schema rejected" in out.get("error", ""),
+              f"rc={rc} err={out.get('error', '')[:80]}")
+    check("cg1-rejected-posts-nothing",
+          not os.path.exists(os.path.join(cg, "mock-github.json"))
+          or len(mock_github(cg)["comments"]) == 0)
+    # Structured CLAIM missing a field is refused.
+    rc, out = raw(cg, "claim", evcg, extra=("--fields-json", json.dumps(
+        {"target_files": ["a.py"], "ttl_deadline": "2027-01-15T18:00:00+07:00",
+         "current_step": "code"})))
+    check("cg1-structured-claim-missing-field-rejected",
+          rc == 2 and "missing_field:next_checkpoint_at"
+          in out.get("error", ""), out.get("error", "")[:100])
+    # Late pickup without full LATE_PICKUP_REPORT is refused.
+    rc, out = raw(cg, "claim", evcg, extra=("--fields-json", json.dumps(
+        {"target_files": ["a.py"],
+         "ttl_deadline": "2027-01-15T18:00:00+07:00",
+         "current_step": "code",
+         "next_checkpoint_at": "2027-01-15T16:00:00+07:00",
+         "pickup_seconds": 334})))
+    check("cg1-late-pickup-report-required",
+          rc == 2 and "missing_field:late_pickup_report"
+          in out.get("error", ""), out.get("error", "")[:100])
+    # Structured CLAIM renders a full body and rings the claim bell.
+    claim_fields = {"target_files": ["tools/agent_bell/agent_bell.py"],
+                    "ttl_deadline": "2027-01-15T18:00:00+07:00",
+                    "current_step": "code CG-1",
+                    "next_checkpoint_at": "2027-01-15T16:00:00+07:00",
+                    "pickup_seconds": 334,
+                    "late_pickup_report": {
+                        "pickup_seconds": 334, "wake_source": "cron",
+                        "evidence": "assign/claim ids", "impact": "late",
+                        "tried": "ack only",
+                        "proposed_solution": "schema gate",
+                        "decision_needed_from_Lead": "none"}}
+    rc, out = raw(cg, "claim", evcg,
+                  extra=("--fields-json", json.dumps(claim_fields),
+                         "--wake-source", "cron"))
+    posted = mock_github(cg)["comments"][-1]["body"]
+    check("cg1-structured-claim-renders-fields",
+          rc == 0 and out["status"] == "complete"
+          and "target_files: [tools/agent_bell/agent_bell.py]" in posted
+          and "LATE_PICKUP_REPORT:" in posted
+          and "event=claim" in mock_github(cg)["bell_text"],
+          f"rc={rc}")
+    # CG-2: ending right after CLAIM is an incident, not clean.
+    rc, out = raw(cg, "continuation-check", evcg)
+    check("cg2-claim-only-end-is-incident",
+          rc == 6 and out["continuation"] == "claim-only-silence"
+          and out["ping_required"], f"rc={rc} {out.get('continuation')}")
+    # Heartbeat missing evidence is refused; valid heartbeat posts a
+    # comment only and does not overwrite the claim bell.
+    hb_fields = {"progress": "code written",
+                 "target_files": ["tools/agent_bell/agent_bell.py"],
+                 "current_step": "tests", "evidence": "mock run",
+                 "next_step": "PR",
+                 "next_checkpoint_at": "2027-01-15T16:30:00+07:00",
+                 "blocker": "none"}
+    bad_hb = {k: v for k, v in hb_fields.items() if k != "evidence"}
+    rc, out = raw(cg, "heartbeat", evcg,
+                  extra=("--fields-json", json.dumps(bad_hb)))
+    check("cg1-heartbeat-missing-evidence-rejected",
+          rc == 2 and "missing_field:evidence" in out.get("error", ""),
+          out.get("error", "")[:100])
+    bell_before = mock_github(cg)["bell_text"]
+    rc, out = raw(cg, "heartbeat", evcg,
+                  extra=("--fields-json", json.dumps(hb_fields)))
+    check("cg1-structured-heartbeat-comment-only",
+          rc == 0 and out["status"] == "complete"
+          and out["bell_source"] == "not-rung-heartbeat"
+          and mock_github(cg)["bell_text"] == bell_before
+          and "progress_fingerprint:" in
+          mock_github(cg)["comments"][-1]["body"], f"rc={rc}")
+    # Unchanged progress heartbeat is refused (no lease extension).
+    rc, out = raw(cg, "heartbeat", evcg,
+                  extra=("--fields-json", json.dumps(hb_fields)))
+    check("cg1-heartbeat-unchanged-progress-rejected",
+          rc == 2 and "progress unchanged" in out.get("error", ""),
+          out.get("error", "")[:100])
+    # Changed progress heartbeat is accepted.
+    rc, out = raw(cg, "heartbeat", evcg, extra=("--fields-json",
+                  json.dumps({**hb_fields, "progress": "tests pass"})))
+    check("cg1-heartbeat-changed-progress-accepted",
+          rc == 0 and out["status"] == "complete", f"rc={rc}")
+    # CG-2: progress recorded -> end-of-run gate is clean.
+    rc, out = raw(cg, "continuation-check", evcg)
+    check("cg2-progress-recorded-clean",
+          rc == 0 and out["continuation"] == "progress-recorded",
+          f"rc={rc} {out.get('continuation')}")
+    # Structured DONE requires measured overhead + acceptance map.
+    done_fields = {"duplicate_attempts": 0, "duplicate_sources": [],
+                   "card_count_routine": 0,
+                   "acceptance_map": {"CG-1": "tests", "CG-2": "tests"},
+                   "overhead": {"latency_ms": 1.5, "requests": 0,
+                                "token_proxy": 120},
+                   "next_step": "QA verdict"}
+    bad_done = {**done_fields,
+                "overhead": {"latency_ms": None, "requests": 0,
+                             "token_proxy": 0}}
+    rc, out = raw(cg, "done", evcg,
+                  extra=("--fields-json", json.dumps(bad_done)))
+    check("cg1-done-unmeasured-overhead-rejected",
+          rc == 2 and "overhead_unmeasured:latency_ms"
+          in out.get("error", ""), out.get("error", "")[:100])
+    rc, out = raw(cg, "done", evcg,
+                  extra=("--fields-json", json.dumps(done_fields)))
+    check("cg1-structured-done-renders-fields",
+          rc == 0 and out["status"] == "complete"
+          and "acceptance_map:" in mock_github(cg)["comments"][-1]["body"]
+          and "event=done" in mock_github(cg)["bell_text"], f"rc={rc}")
+    rc, out = raw(cg, "continuation-check", evcg)
+    check("cg2-done-closes-gate",
+          rc == 0 and out["closed_by"] == "done", f"rc={rc}")
+    # Heartbeat after DONE is refused.
+    rc, out = raw(cg, "heartbeat", evcg, extra=("--fields-json",
+                  json.dumps({**hb_fields, "progress": "more"})))
+    check("cg1-heartbeat-after-done-rejected",
+          rc == 2 and "after DONE" in out.get("error", ""),
+          out.get("error", "")[:100])
+    shutil.rmtree(cg, ignore_errors=True)
+
 
     # RP-2: default role stays platform (legacy state.json, checked above
     # via role-platform + all pre-v1.2.0 tests without --role).

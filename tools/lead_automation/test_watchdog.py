@@ -3,8 +3,9 @@
 import unittest
 
 from tools.lead_automation.watchdog import (
-    apply_amendment, benchmark, dry_run_replay, evaluate,
-    evaluate_with_expectations, ingest_traces,
+    apply_amendment, benchmark, continuation_gate, dry_run_replay,
+    evaluate, evaluate_with_expectations, ingest_traces,
+    validate_heartbeat,
 )
 
 NOW = 1_800_000_000
@@ -25,6 +26,18 @@ def trace(**over):
             "kind": "claim", "timestamp_epoch": NOW - 240}
     base.update(over)
     return base
+
+
+def heartbeat_body(progress="PR opened, CI running", **over):
+    fields = {"event_id": EVENT, "progress": progress,
+              "target_files": "[tools/lead_automation/watchdog.py]",
+              "current_step": "waiting CI", "evidence": "head abc123",
+              "next_step": "DONE after CI",
+              "next_checkpoint_at": "2027-01-15T16:00:00+07:00",
+              "blocker": "none"}
+    fields.update(over)
+    return "\n".join(f"{k}: {v}" for k, v in fields.items()
+                     if v is not None)
 
 
 def results(observations):
@@ -156,7 +169,7 @@ class TraceIngestBeforeAlert(unittest.TestCase):
                             progress_rank=2)
         alerts, obs, _, exps = evaluate_with_expectations(
             [heartbeat_exp], {}, {}, NOW - 100,
-            traces=[trace(kind="heartbeat", body="PR opened, CI running",
+            traces=[trace(kind="heartbeat", body=heartbeat_body(),
                           timestamp_epoch=NOW - 200)])
         self.assertEqual(alerts, [])
         self.assertEqual(exps[0]["last_trace_epoch"], NOW - 200)
@@ -208,7 +221,7 @@ class TraceIdempotencyAndFailSafe(unittest.TestCase):
         heartbeat_exp = exp(kind="heartbeat", state="working",
                             progress_rank=2, assigned_at_epoch=NOW - 300,
                             last_trace_epoch=NOW - 300)
-        hb = trace(kind="heartbeat", body="checkpoint: tests pass",
+        hb = trace(kind="heartbeat", body=heartbeat_body("tests pass"),
                    timestamp_epoch=NOW - 200)
         exps, obs, state = ingest_traces([heartbeat_exp], {}, [hb], NOW)
         self.assertEqual(exps[0]["last_trace_epoch"], NOW - 200)
@@ -273,6 +286,210 @@ class TraceIdempotencyAndFailSafe(unittest.TestCase):
         self.assertIn("trace_regression_no_extend", results(obs))
         self.assertEqual(exps[0]["state"], "done")
         self.assertEqual(exps[0]["last_trace_epoch"], NOW - 240)
+
+
+class HeartbeatSchemaCg1(unittest.TestCase):
+    """CG-1 fault injection: only schema-valid new progress extends."""
+
+    def hb_exp(self, **over):
+        base = {"kind": "heartbeat", "state": "working",
+                "progress_rank": 2, "threshold_s": 600}
+        base.update(over)
+        return exp(**base)
+
+    def test_one_line_heartbeat_rejected_no_extend_incident_ping(self):
+        exps, obs, state = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(kind="heartbeat", body="still working",
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("heartbeat_schema_rejected_no_extend", results(obs))
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+        self.assertTrue(obs[0]["ping_required"])
+        self.assertEqual(len(state["heartbeat_incidents"]), 1)
+        self.assertIn("missing_field:progress", obs[0]["errors"])
+
+    def test_missing_each_required_field_rejected(self):
+        for field in ("progress", "target_files",
+                      "current_step", "evidence", "next_step",
+                      "next_checkpoint_at", "blocker"):
+            with self.subTest(field=field):
+                body = heartbeat_body(**{field: None})
+                exps, obs, _ = ingest_traces(
+                    [self.hb_exp()], {},
+                    [trace(kind="heartbeat", body=body,
+                           timestamp_epoch=NOW - 10)], NOW)
+                self.assertIn("heartbeat_schema_rejected_no_extend",
+                              results(obs))
+                self.assertIn(f"missing_field:{field}", obs[0]["errors"])
+                self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+
+    def test_malformed_checkpoint_and_wrong_event_rejected(self):
+        for over, err in [
+                ({"next_checkpoint_at": "soon"},
+                 "malformed_field:next_checkpoint_at"),
+                ({"event_id": "other-event"}, "event_id_mismatch"),
+                ({"target_files": "[]"}, "empty_field:target_files")]:
+            with self.subTest(err=err):
+                exps, obs, _ = ingest_traces(
+                    [self.hb_exp()], {},
+                    [trace(kind="heartbeat", body=heartbeat_body(**over),
+                           timestamp_epoch=NOW - 10)], NOW)
+                self.assertIn(err, obs[0]["errors"])
+                self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+
+    def test_valid_heartbeat_extends_and_stores_fingerprint(self):
+        exps, obs, _ = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(kind="heartbeat", body=heartbeat_body(),
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("trace_ingested", results(obs))
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 10)
+        self.assertTrue(exps[0]["last_progress_fingerprint"])
+
+    def test_structured_fields_heartbeat_extends(self):
+        fields = {"event_id": EVENT, "progress": "code written",
+                  "target_files": ["tools/lead_automation/watchdog.py"],
+                  "current_step": "tests", "evidence": "local run",
+                  "next_step": "PR", "next_checkpoint_at": NOW + 300,
+                  "blocker": "none"}
+        exps, obs, _ = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(kind="heartbeat", fields=fields,
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("trace_ingested", results(obs))
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 10)
+
+    def test_unchanged_progress_rejected_no_extend(self):
+        first, _, state = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(id="hb1", kind="heartbeat", body=heartbeat_body(),
+                   timestamp_epoch=NOW - 200)], NOW)
+        self.assertEqual(first[0]["last_trace_epoch"], NOW - 200)
+        second, obs, state = ingest_traces(
+            first, state,
+            [trace(id="hb2", kind="heartbeat", body=heartbeat_body(),
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("heartbeat_progress_unchanged_no_extend",
+                      results(obs))
+        self.assertEqual(second[0]["last_trace_epoch"], NOW - 200)
+        self.assertTrue(state["heartbeat_incidents"])
+
+    def test_changed_progress_extends_again(self):
+        first, _, state = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(id="hb1", kind="heartbeat", body=heartbeat_body(),
+                   timestamp_epoch=NOW - 200)], NOW)
+        second, obs, _ = ingest_traces(
+            first, state,
+            [trace(id="hb2", kind="heartbeat",
+                   body=heartbeat_body("CI green"),
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("trace_ingested", results(obs))
+        self.assertEqual(second[0]["last_trace_epoch"], NOW - 10)
+
+    def test_duplicate_heartbeat_trace_never_extends_twice(self):
+        hb = trace(kind="heartbeat", body=heartbeat_body(),
+                   timestamp_epoch=NOW - 200)
+        exps, _, state = ingest_traces([self.hb_exp()], {}, [hb], NOW)
+        replay = dict(hb, timestamp_epoch=NOW - 10)
+        exps2, obs, _ = ingest_traces(exps, state, [replay], NOW)
+        self.assertIn("trace_duplicate", results(obs))
+        self.assertEqual(exps2[0]["last_trace_epoch"], NOW - 200)
+
+    def test_valid_heartbeat_within_deadline_observed_late_no_alert(self):
+        # Timestamped before deadline (NOW-180), observed at NOW:
+        # trace-ingest before alert, no false pickup-late alert.
+        alerts, obs, _, exps = evaluate_with_expectations(
+            [self.hb_exp()], {}, {}, NOW,
+            traces=[trace(kind="heartbeat", body=heartbeat_body(),
+                          timestamp_epoch=NOW - 240)])
+        self.assertEqual(alerts, [])
+        self.assertIn("trace_ingested", results(obs))
+
+    def test_late_valid_heartbeat_recorded_alert_not_swallowed(self):
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [self.hb_exp(threshold_s=120)], {}, {}, NOW,
+            traces=[trace(kind="heartbeat", body=heartbeat_body(),
+                          timestamp_epoch=NOW - 60)])
+        self.assertIn("trace_late_after_deadline", results(obs))
+        alerts2, _, _, _ = evaluate_with_expectations(
+            exps, state, {}, NOW + 60)
+        self.assertEqual(len(alerts2), 1)
+
+    def test_rejected_heartbeat_does_not_swallow_overdue_alert(self):
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [self.hb_exp(threshold_s=120)], {}, {}, NOW,
+            traces=[trace(kind="heartbeat", body="ping",
+                          timestamp_epoch=NOW - 10)])
+        self.assertIn("heartbeat_schema_rejected_no_extend", results(obs))
+        alerts2, _, _, _ = evaluate_with_expectations(
+            exps, state, {}, NOW + 60)
+        self.assertEqual(len(alerts2), 1)
+        self.assertTrue(alerts2[0]["ping_required"])
+
+    def test_validate_heartbeat_direct(self):
+        ok, errors, _, _ = validate_heartbeat(
+            {"body": heartbeat_body()}, {"event_id": EVENT})
+        self.assertTrue(ok, errors)
+        ok, errors, _, _ = validate_heartbeat({"body": "one line"})
+        self.assertFalse(ok)
+        self.assertGreaterEqual(len(errors), 8)
+
+
+class ContinuationGateCg2(unittest.TestCase):
+    """CG-2: ACK/CLAIM/empty heartbeat never closes an expectation."""
+
+    def test_claim_only_silence_is_incident(self):
+        gate = continuation_gate(
+            [exp(state="claimed", progress_rank=1)], NOW)
+        self.assertEqual(gate[0]["kind"],
+                         "continuation_claim_only_silence")
+        self.assertTrue(gate[0]["ping_required"])
+
+    def test_worker_stops_after_claim_alert_carries_incident(self):
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [exp()], {}, {}, NOW, traces=[trace(timestamp_epoch=NOW - 240)])
+        self.assertEqual(exps[0]["state"], "claimed")
+        # Silence after CLAIM: heartbeat expectation overdue.
+        hb_exp = dict(exps[0], kind="heartbeat", threshold_s=120)
+        _, _, state2, exps2 = evaluate_with_expectations(
+            [hb_exp], state, {}, NOW + 200)
+        alerts2, _, _, _ = evaluate_with_expectations(
+            exps2, state2, {}, NOW + 260)
+        self.assertEqual(len(alerts2), 1)
+        self.assertEqual(alerts2[0]["continuation_incident"],
+                         "continuation_claim_only_silence")
+
+    def test_empty_heartbeat_does_not_close_expectation(self):
+        exps, obs, _ = ingest_traces(
+            [exp(kind="heartbeat", state="working", progress_rank=2)],
+            {}, [trace(kind="heartbeat", timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("empty_heartbeat_no_extend", results(obs))
+        gate = continuation_gate(exps, NOW)
+        self.assertEqual(gate[0]["kind"],
+                         "continuation_no_valid_heartbeat")
+
+    def test_done_blocked_handoff_close_gate(self):
+        for state_name in ("done", "blocked", "needs-help", "handoff"):
+            with self.subTest(state=state_name):
+                self.assertEqual(continuation_gate(
+                    [exp(state=state_name, progress_rank=1)], NOW), [])
+
+    def test_valid_heartbeat_within_threshold_clean(self):
+        exps, _, _ = ingest_traces(
+            [exp(kind="heartbeat", state="working", progress_rank=2)],
+            {}, [trace(kind="heartbeat", body=heartbeat_body(),
+                       timestamp_epoch=NOW - 10)], NOW)
+        self.assertEqual(continuation_gate(exps, NOW), [])
+
+    def test_ack_trace_alone_never_closes(self):
+        exps, _, _ = ingest_traces(
+            [exp()], {}, [trace(kind="ack", timestamp_epoch=NOW - 240)],
+            NOW)
+        self.assertNotEqual(exps[0]["state"], "done")
+        gate = continuation_gate(exps, NOW + 600)
+        self.assertEqual(gate[0]["kind"],
+                         "continuation_claim_only_silence")
 
 
 class OverheadAndReplay(unittest.TestCase):
