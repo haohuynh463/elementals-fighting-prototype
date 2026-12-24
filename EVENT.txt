@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-poc3-do-coordinator-shadow-20261224-2015
-at=2026-12-24T20:41:57+07:00
+event_id=platform-fix-pr194-f1f3-20261224-2057
+at=2026-12-24T20:59:56+07:00
