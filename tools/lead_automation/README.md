@@ -509,3 +509,18 @@ Verify: `python3 -m unittest tools.lead_automation.test_idle_guard`
 trial/pilot/breaker never false-ready, active role/expectation
 suppression, STATUS ready line, malformed input keeping the last
 queue, producer → adapter alert on the second poll with exit 10).
+## Role-key fail-closed + receipt verification + instrumentation (Issue #141 P0)
+
+`role_key_instrumentation.py` is the canonical, deploy-free guard for the
+signal path; contract details live in `ROLE_KEY_INSTRUMENTATION.md`.
+Missing/empty/malformed/mismatched/unknown-role `role_key` fails closed
+before any send with a classified code and no fabricated receipt;
+post-deploy receipts must match role/event_id/seq exactly or raise a
+deterministic alert/BLOCKED; the assign→webhook→queue→send→destination→
+CLAIM timeline records timestamp + clock source per segment, with
+missing/malformed segments as explicit `unknown` (never inferred) and
+measurable overhead. Verify:
+`python3 -m unittest tools.lead_automation.test_role_key_instrumentation`
+(14 fault-injection tests, also in Lead Automation CI with a dry-run
+step). No deploy/signal/wiring is performed by this module; those stay
+Lead-gated under the breaker gate.
