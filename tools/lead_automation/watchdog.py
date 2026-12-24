@@ -1382,7 +1382,9 @@ def trace_from_comment(comment, comment_id=None, created_at=None):
         if token in upper:
             kind = candidate
             break
-    event = re.search(r"event_id\s*[:=]?\s*`?([A-Za-z0-9][A-Za-z0-9._:-]*)",
+    event = re.search(
+        r"event_id\s*[:=]?\s*`?"
+        r"([A-Za-z0-9](?:[A-Za-z0-9._:-]*[A-Za-z0-9_-])?)",
                       body)
     if kind is None or event is None:
         return None
