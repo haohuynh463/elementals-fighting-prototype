@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-trace-ingest-before-alert-20261224-1720
-at=2026-12-24T17:29:54+07:00
+at=2026-12-24T17:58:07+07:00
