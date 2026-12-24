@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-coordinator-wiring-acceptance-matrix-20261224-2210
-at=2026-12-24T22:15:37+07:00
+event_id=qa-verdict-pr195-196-197-20261224-2240
+at=2026-12-24T22:43:36+07:00
