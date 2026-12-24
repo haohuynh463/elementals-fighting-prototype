@@ -5,7 +5,8 @@
 > `8038890961` 23:06:20+07 và các AMEND Red Metal `8038927480`,
 > roster-sync/identity `8039111733`, combo counts `8039237609`,
 > nội tại/HUD `8039293263`, sửa trùng khuôn skill theo phản biện Gemini
-> `8039379069`). Chỉ gọi là đã triển khai/lưu bền khi có PR của
+> `8039379069`, animation/VFX Gemini `8039449669`, gần giống Gemini +
+> frame vẽ tay mới `8039618653`). Chỉ gọi là đã triển khai/lưu bền khi có PR của
 > Character/Content + QA PASS exact-head + Lead merge `main` kèm SHA.
 > Đây là ngoại lệ game do Hào trực tiếp yêu cầu trước cổng hạ tầng;
 > process FAIL / pilot FAIL / breaker gate vẫn mở, tài liệu này không
@@ -145,11 +146,13 @@ là QA FAIL. Chi tiết rule tích lũy/ngưỡng/thời lượng/tiêu hao-rese
   trong cửa sổ, reset khi hết cửa sổ/bị ngắt, Skill 1/Skill 2 từng
   nhân vật, tuyệt chiêu, HUD nội tại lúc kích hoạt–duy trì–hết hiệu
   lực, Red Metal nạp tia đứng yên/chậm và quá nhiệt mất phản lực/tia.
+- Preview/contact sheet phải gắn nhãn character/action/phase và
+  `frame_source=newly_hand_drawn` cho mọi frame dùng trong game.
 - Thiếu preview hoặc không đếm được số đòn thì không PASS phần
   preview/combo; blocker preview phải ghi cụ thể + owner + mốc bổ
   sung, không waive bằng mô tả.
 
-## Animation/VFX khi điều khiển (AMEND `8039449669`)
+## Animation/VFX khi điều khiển (AMEND `8039449669`, `8039618653`)
 
 Mỗi combo/Skill 1/Skill 2/tuyệt chiêu phải đọc được anticipation →
 active → recovery/follow-through, vệt hiệu ứng đúng nguyên tố/hình
@@ -157,6 +160,16 @@ tượng, và nội tại nhìn thấy đồng thời trên nhân vật/đối t
 (Dấu lửa nứt đỏ cam; Nhịp gió quanh cổ chân; Quán tính đá mảng đá bám
 thân; Nhiệt động cơ khe tản nhiệt đổi màu/xì khói khi quá nhiệt).
 Chi tiết từng nhân vật/action ở `docs/ROSTER_ANIMATION_SKILLS.md`
-mục "Animation/VFX spec theo mô tả Gemini". Preview game thật phải
-thể hiện các pha này; thiếu frame/VFX/action ghi missing/blocker,
-không dùng ảnh tĩnh giả lập để tuyên bố hoàn thành.
+mục "Animation/VFX spec theo mô tả Gemini". Mô tả Gemini là định
+hướng **gần giống cũng được**: không FAIL chỉ vì lệch chi tiết nhỏ
+nếu đọc rõ action, đủ pha chính và VFX đúng chất nhân vật. Mọi frame
+dùng trong game phải là frame vẽ tay mới
+(`frame_source=newly_hand_drawn`); frame gốc chỉ làm mẫu hình tượng,
+cấm kéo/duỗi, thu/phóng, lật, xoay, tween, warp/morph frame cũ để
+giả animation, và tween/VFX không được che thiếu tư thế. QA FAIL khi
+sai action, thiếu pha chính anticipation/active/recovery, VFX sai
+chất, lệch hình tượng rõ, preview không chứng minh được
+action/pha/nguồn frame, hoặc frame là transform của frame cũ.
+Preview game thật phải thể hiện các pha này; thiếu
+frame/VFX/action ghi missing/blocker, không dùng ảnh tĩnh giả lập
+để tuyên bố hoàn thành.

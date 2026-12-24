@@ -9,8 +9,13 @@
 > nhân vật gốc, skill phải liên quan hình tượng; 23:17+07 số đòn combo
 > đánh thường từng nhân vật; 23:18+07 nội tại đặc biệt từng nhân vật +
 > HUD; 23:22+07 sửa trùng khuôn skill/tương tác nội tại theo phản
-> biện Gemini. ASSIGN Lead `8038890961`, AMEND `8038927480`,
-> `8039111733`, `8039237609`, `8039293263`, `8039379069`.
+> biện Gemini; 23:25+07 animation/VFX theo mô tả Gemini;
+> 23:31–23:32+07 animation/VFX gần giống Gemini được, nhưng mọi
+> frame dùng trong game phải vẽ tay mới (`newly_hand_drawn`).
+> ASSIGN Lead `8038890961`, AMEND `8038927480`, `8039111733`,
+> `8039237609`, `8039293263`, `8039379069`, `8039449669`,
+> `8039618653` (thay tiêu chí exact-detail `8039536104` ở phần độ
+> giống).
 > Chỉ gọi là đã xong/lưu bền khi có PR triển khai của Character/Content
 > + QA PASS exact-head + Lead merge `main` kèm SHA. Đây là ngoại lệ
 > game do Hào trực tiếp yêu cầu trước cổng hạ tầng; process FAIL /
@@ -19,7 +24,7 @@
 ## Roster và định danh
 
 | Nhân vật | Id kỹ thuật | Hình tượng/nguyên tố | Combo đánh thường |
-| --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- | --- |
 | Fire Knight | `fire_knight` | Lửa, kiếm lửa, than/tàn tro | đúng 3 đòn |
 | Wind Hashashin | `wind_hashashin` | Gió, tốc độ, dao/lướt khí | đúng 4 đòn |
 | Ground Monk | `ground_monk` | Đất, đấm đá, chấn động | đúng 3 đòn |
@@ -51,18 +56,29 @@
   AI khác.
 - Mỗi nhân vật phải có nguồn đối chiếu: sprite/frame gốc + path/hash
   nếu lấy được; contact sheet side-by-side cùng tỉ lệ giữa gốc và
-  frame mới; ghi rõ frame nào có sẵn, vẽ thêm, tween hoặc VFX.
-- QA đối chiếu contact sheet + preview game thật. Frame mới lệch
-  thiết kế/palette/silhouette/tỉ lệ/trang phục/vũ khí là **FAIL**,
-  không waive bằng lý do "gần giống".
+  frame mới. Frame gốc/avatar/frame cũ chỉ làm mẫu hình tượng, tỉ
+  lệ, palette, trang phục/giáp, vũ khí và đặc điểm nhận diện.
+- **Hand-drawn gate (AMEND `8039618653`):** mọi frame animation dùng
+  trong game phải là frame vẽ tay mới theo tư thế action của frame
+  đó, nguồn ghi `frame_source=newly_hand_drawn`. Cấm lấy frame cũ
+  kéo/duỗi, thu/phóng, lật, xoay, tween, warp/morph hoặc biến dạng
+  khác để giả animation/thay frame vẽ mới. Tween/VFX chỉ bổ trợ
+  chuyển động/hiệu ứng quanh frame đã vẽ mới, không che thiếu tư thế
+  và không biến một frame cũ thành chuỗi frame. Phát hiện transform
+  frame cũ thay vẽ mới là **FAIL** phần tương ứng.
+- QA đối chiếu contact sheet + preview game thật. Frame mới lệch rõ
+  thiết kế/palette/silhouette/tỉ lệ/trang phục/vũ khí là **FAIL**.
+  Riêng độ giống mô tả Gemini: gần giống được chấp nhận (xem mục
+  Animation/VFX), không FAIL chỉ vì lệch chi tiết nhỏ.
 - Animation từng đòn phải có anticipation/active/recovery rõ; vệt
   hiệu ứng đúng nguyên tố/hình tượng của nhân vật.
 
 ## Bảng đồng bộ animation 4 nhân vật × 9 state
 
 Toàn roster phải đồng bộ tối thiểu 9 state sau nếu hệ hiện tại hỗ
-trợ. Thiếu state/frame thì bổ sung frame vẽ thêm đúng identity gate
-hoặc tween/VFX không làm đổi hình tượng; state nào hệ chưa hỗ trợ
+trợ. Thiếu state/frame thì bổ sung frame vẽ tay mới
+(`newly_hand_drawn`) đúng identity gate; tween/VFX chỉ bổ trợ quanh
+frame đã vẽ mới. State nào hệ chưa hỗ trợ
 phải ghi missing/blocker/owner/mốc bổ sung ở bảng cuối tài liệu,
 không tuyên bố đủ.
 
@@ -183,38 +199,62 @@ missing/blocker theo nhân vật/action vào bảng này trong PR triển
 khai, kèm owner và mốc bổ sung; không ghi animation/skill đã xong
 trước bằng chứng Content PR + QA PASS + merge main + SHA.
 
-## Animation/VFX spec theo mô tả Gemini (AMEND `8039449669`)
+## Animation/VFX spec theo mô tả Gemini (AMEND `8039449669`, `8039618653`)
 
-Hào chốt 23:25+07 24/12/2026: vẽ/chọn animation và VFX bám mô tả
-Gemini cho cả 4 nhân vật. Ưu tiên chọn/tái sử dụng frame animation
-gốc phù hợp; chỉ thiếu mới vẽ thêm, và frame vẽ thêm giữ nguyên 100%
-hình tượng gốc (identity gate ở trên). Không redesign nhân vật để
-khớp VFX. Mỗi combo/Skill 1/Skill 2/tuyệt chiêu/nội tại phải có
-anticipation rõ để đọc đòn, active đúng khoảnh khắc va chạm,
+Hào chốt 23:25+07 24/12/2026: animation và VFX bám mô tả Gemini cho
+cả 4 nhân vật. Hào nới/làm rõ 23:31–23:32+07 (AMEND `8039618653`,
+thay tiêu chí exact-detail `8039536104` ở phần độ giống): mô tả
+Gemini là **mục tiêu định hướng, gần giống cũng được**, không bắt
+buộc khớp từng chi tiết nhỏ. Frame vẽ mới gần giống Gemini được chấp
+nhận nếu đọc rõ action, đủ pha chính anticipation/active/recovery,
+VFX đúng chất nhân vật và giữ hình tượng gốc; không FAIL chỉ vì lệch
+chi tiết nhỏ. Bù lại, **mọi frame dùng trong game phải
+`newly_hand_drawn`** theo hand-drawn gate ở trên: frame gốc chỉ làm
+mẫu hình tượng, cấm transform frame cũ thay vẽ mới, cấm
+tween/VFX che thiếu tư thế. Không redesign nhân vật để khớp VFX.
+Mỗi combo/Skill 1/Skill 2/tuyệt chiêu/nội tại phải có anticipation
+rõ để đọc đòn, active đúng khoảnh khắc va chạm,
 recovery/follow-through có quán tính, vệt sáng/smear và tư thế nối
 combo. Nội tại phải nhìn thấy đồng thời trên nhân vật/đối thủ và HUD.
 
-| Nhân vật/action | Animation/VFX bắt buộc | Dấu hiệu nội tại trên nhân vật + HUD |
+Mapping nghiệm thu cho từng nhân vật/action/pha trong bảng dưới:
+mô tả Gemini định hướng → frame/VFX phải vẽ →
+`frame_source=newly_hand_drawn` → preview evidence → QA rule.
+QA chỉ **FAIL** khi sai action, thiếu pha chính
+anticipation/active/recovery, VFX sai chất nhân vật, lệch hình tượng
+rõ, preview không chứng minh được action/pha/nguồn frame, hoặc frame
+là transform của frame cũ thay vì newly hand-drawn. Lệch chi tiết
+nhỏ so với Gemini nhưng vẫn gần giống và đọc rõ action thì ghi nhận
+xét, không FAIL.
+
+| Nhân vật/action (pha anticipation/active/recovery) | Mô tả Gemini định hướng → frame/VFX phải vẽ | Dấu hiệu nội tại trên nhân vật + HUD | `frame_source` | Preview evidence | QA rule |
 | --- | --- | --- |
-| Fire Knight combo 3 đòn | Chém ngang vệt lửa mỏng ngang tầm vai; chém ngược vệt lửa cong lưỡi liềm; bổ kiếm hai tay qua đầu xuống đất tạo vòng lửa nhỏ + tia than + vệt than nóng | Dấu lửa: vạch nứt đỏ cam quanh ngực/vai đối thủ; kích nổ nháy sáng + tia lửa ngắn; HUD số dấu/thời gian cháy |
-| Fire Knight Skill 1/2, tuyệt chiêu | Lao kiếm lửa hạ trọng tâm, mũi kiếm như giáo, luồng khí nóng, phanh trượt chân; Sóng lửa cắm kiếm hai tay, làn lửa cao tầm đầu gối + cột nhiệt/khói tại gốc; Bão kiếm hỏa diệm xoay 3–4 vòng tạo lồng lửa rồi nhảy bổ cột lửa | Dấu lửa tích/kích nổ như trên |
-| Wind Hashashin combo 4 đòn | Chém dao gọn vệt trắng bạc mảnh; chém chéo đổi tay/xoay hông; xoay 360 độ vòng quét gió mỏng; đòn 4 thu người lướt xuyên với 2–3 dư ảnh mờ chỉ khi đòn trước trúng (trượt thì dừng trước mặt, hở sườn) | Nhịp gió: luồng gió xoáy quanh cổ chân/vải quấn tay, dày dần theo tích lũy, giật tung khi bị trúng; HUD mức nhịp |
-| Wind Hashashin Skill 1/2, tuyệt chiêu | Ảnh phong bộ gập người phóng theo hướng giữ, vệt gió xé khung hình; Lưỡi gió xoáy vung tay như ném đĩa, lưỡi gió dẹt xoay tròn, đổi hướng nhẹ theo phím giữ; Vũ điệu bão tố xuất hiện 4–5 góc chém chéo, kết thúc cột xoáy hất tung | Nhịp gió như trên |
-| Ground Monk combo 3 đòn | Đấm thẳng đá mỏng trên mu bàn tay + xung kích tròn nhỏ; quét cẳng tay phủ đá, mảnh đá văng; nện hai tay nứt đất + sóng đá gồ ghề, chuyển giáp Quán tính đá thành chấn động | Quán tính đá: mảng đá bám vai/cẳng tay/ống quyển; chịu đòn nhẹ đá rung/bật bụi; HUD lượng giáp |
-| Ground Monk Skill 1/2, tuyệt chiêu | Giáp đá/Quán tính đá ép tay vào ngực, vỏ đá khép quanh thân; Sóng chấn địa đấm nền tạo sóng đá nhô từng nhịp; Địa chấn sơn quyền nhảy cao nện xuống, hai cột đá lớn hai bên + chấn động sát mặt đất | Quán tính đá như trên; di chuyển không mất trắng giáp |
-| Red Metal combo 3 đòn | Đấm piston khuỷu tay bật duỗi + tia lửa khớp; quét tay ngang xoay thân trên + tia sáng khớp vai; nện hai tay đồng thời tạo vòng bụi/nhiệt dẹt; đánh thường tiêu hao nhiệt | Nhiệt động cơ: khe tản nhiệt lưng/vai/ngực xanh/trung tính → cam → đỏ rực; HUD nhiệt/ngưỡng/quá nhiệt |
-| Red Metal Skill 1/2, tuyệt chiêu | Phản lực xung kích phụt lửa sau lưng/bắp chân, khiên nhiệt trước vai/ngực; Tia năng lượng tay lòng bàn tay hướng trước, vòng sáng tụ năng lượng phình/rung khi giữ, nạp tia đứng yên/chậm rõ; Pháo lõi ngực hai tấm giáp ngực trượt mở lộ lõi, chùm năng lượng lớn, giật lùi khung máy | Quá nhiệt: khe tản nhiệt mở, xì khói, chuyển động khựng, hở sườn nhưng xả khói/nhiệt cự ly gần; mất phản lực/tia tới khi nguội |
+| Fire Knight combo 3 đòn | Chém ngang vệt lửa mỏng ngang tầm vai; chém ngược vệt lửa cong lưỡi liềm; bổ kiếm hai tay qua đầu xuống đất tạo vòng lửa nhỏ + tia than + vệt than nóng | Dấu lửa: vạch nứt đỏ cam quanh ngực/vai đối thủ; kích nổ nháy sáng + tia lửa ngắn; HUD số dấu/thời gian cháy | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Fire Knight Skill 1/2, tuyệt chiêu | Lao kiếm lửa hạ trọng tâm, mũi kiếm như giáo, luồng khí nóng, phanh trượt chân; Sóng lửa cắm kiếm hai tay, làn lửa cao tầm đầu gối + cột nhiệt/khói tại gốc; Bão kiếm hỏa diệm xoay 3–4 vòng tạo lồng lửa rồi nhảy bổ cột lửa | Dấu lửa tích/kích nổ như trên | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Wind Hashashin combo 4 đòn | Chém dao gọn vệt trắng bạc mảnh; chém chéo đổi tay/xoay hông; xoay 360 độ vòng quét gió mỏng; đòn 4 thu người lướt xuyên với 2–3 dư ảnh mờ chỉ khi đòn trước trúng (trượt thì dừng trước mặt, hở sườn) | Nhịp gió: luồng gió xoáy quanh cổ chân/vải quấn tay, dày dần theo tích lũy, giật tung khi bị trúng; HUD mức nhịp | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Wind Hashashin Skill 1/2, tuyệt chiêu | Ảnh phong bộ gập người phóng theo hướng giữ, vệt gió xé khung hình; Lưỡi gió xoáy vung tay như ném đĩa, lưỡi gió dẹt xoay tròn, đổi hướng nhẹ theo phím giữ; Vũ điệu bão tố xuất hiện 4–5 góc chém chéo, kết thúc cột xoáy hất tung | Nhịp gió như trên | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Ground Monk combo 3 đòn | Đấm thẳng đá mỏng trên mu bàn tay + xung kích tròn nhỏ; quét cẳng tay phủ đá, mảnh đá văng; nện hai tay nứt đất + sóng đá gồ ghề, chuyển giáp Quán tính đá thành chấn động | Quán tính đá: mảng đá bám vai/cẳng tay/ống quyển; chịu đòn nhẹ đá rung/bật bụi; HUD lượng giáp | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Ground Monk Skill 1/2, tuyệt chiêu | Giáp đá/Quán tính đá ép tay vào ngực, vỏ đá khép quanh thân; Sóng chấn địa đấm nền tạo sóng đá nhô từng nhịp; Địa chấn sơn quyền nhảy cao nện xuống, hai cột đá lớn hai bên + chấn động sát mặt đất | Quán tính đá như trên; di chuyển không mất trắng giáp | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Red Metal combo 3 đòn | Đấm piston khuỷu tay bật duỗi + tia lửa khớp; quét tay ngang xoay thân trên + tia sáng khớp vai; nện hai tay đồng thời tạo vòng bụi/nhiệt dẹt; đánh thường tiêu hao nhiệt | Nhiệt động cơ: khe tản nhiệt lưng/vai/ngực xanh/trung tính → cam → đỏ rực; HUD nhiệt/ngưỡng/quá nhiệt | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
+| Red Metal Skill 1/2, tuyệt chiêu | Phản lực xung kích phụt lửa sau lưng/bắp chân, khiên nhiệt trước vai/ngực; Tia năng lượng tay lòng bàn tay hướng trước, vòng sáng tụ năng lượng phình/rung khi giữ, nạp tia đứng yên/chậm rõ; Pháo lõi ngực hai tấm giáp ngực trượt mở lộ lõi, chùm năng lượng lớn, giật lùi khung máy | Quá nhiệt: khe tản nhiệt mở, xì khói, chuyển động khựng, hở sườn nhưng xả khói/nhiệt cự ly gần; mất phản lực/tia tới khi nguội | `newly_hand_drawn` | Preview/contact sheet game thật gắn nhãn character/action/phase/frame_source + head SHA | Near-match Gemini OK; FAIL theo QA rule ở trên |
 
 ### Preview gate animation/VFX
 
 - Preview video/GIF/contact sheet lấy từ game thật cho từng nhân
   vật/action, gồm anticipation/active/recovery và trạng thái nội
   tại trên nhân vật + HUD, kèm head SHA và lệnh tái tạo.
-- Bảng nộp kèm PR triển khai phải ghi từng nhân vật/action: frame
-  gốc tái sử dụng / frame vẽ thêm / missing, VFX đã có, preview/
-  contact sheet tương ứng.
+- Bảng nộp kèm PR triển khai phải ghi từng nhân vật/action/pha:
+  mô tả Gemini định hướng, frame/VFX đã vẽ,
+  `frame_source=newly_hand_drawn` (hoặc missing/blocker), preview/
+  contact sheet tương ứng gắn nhãn character/action/phase/
+  frame_source, và QA verdict. Frame gốc chỉ ghi vai trò mẫu hình
+  tượng, không ghi là frame dùng trong game.
 - Thiếu frame/VFX/action ghi missing/blocker/mốc bổ sung cụ thể;
-  không dùng ảnh tĩnh giả lập để tuyên bố animation hoàn thành.
-- QA FAIL khi frame vẽ thêm lệch hình tượng gốc, thiếu pha
-  anticipation/active/recovery, thiếu VFX bắt buộc, hoặc nội tại
-  không nhìn thấy trên nhân vật/HUD.
+  không dùng ảnh tĩnh giả lập hoặc transform frame cũ để tuyên bố
+  animation hoàn thành.
+- QA FAIL khi sai action, thiếu pha chính
+  anticipation/active/recovery, VFX sai chất nhân vật, lệch hình
+  tượng rõ, nội tại không nhìn thấy trên nhân vật/HUD, preview không
+  chứng minh được action/pha/nguồn frame, hoặc frame là transform
+  của frame cũ. Không FAIL chỉ vì lệch chi tiết nhỏ so với Gemini
+  nếu vẫn gần giống và đọc rõ action.
