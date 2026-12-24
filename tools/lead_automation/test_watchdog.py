@@ -67,6 +67,29 @@ class AckRearmedIdempotent(unittest.TestCase):
         self.assertTrue(obs["ack_rearmed"])
         self.assertEqual(after[0]["last_trace_epoch"], NOW)
 
+    def test_bare_working_assign_expectation_is_not_progress(self):
+        # Regression PR #183 CI: lead_automation.assign stamps fresh
+        # expectations state="working", last_trace == assigned, no
+        # progress_rank.  That must not satisfy ACK: missing trace
+        # still alerts on the second overdue poll, and an amendment
+        # before any real progress may still re-arm.
+        bare = exp(state="working")
+        alerts, obs, state, _ = evaluate_with_expectations(
+            [bare], {}, {}, NOW)
+        self.assertEqual(alerts, [])
+        self.assertIn("candidate_first_confirmation", results(obs))
+        self.assertNotIn("ack_satisfied_no_alert", results(obs))
+        alerts2, _, _, _ = evaluate_with_expectations(
+            [exp(state="working")], state, {}, NOW + 60)
+        self.assertEqual([(a["event_id"], a["kind"]) for a in alerts2],
+                         [(EVENT, "ack")])
+        after, amend_obs = apply_amendment(
+            [exp(state="working")],
+            {"event_id": EVENT, "role": "platform", "kind": "ack",
+             "amended_at_epoch": NOW, "amendment_id": "a3"}, NOW)
+        self.assertTrue(amend_obs["ack_rearmed"])
+        self.assertEqual(after[0]["state"], "assigned")
+
     def test_stale_status_never_creates_and_wrong_role_malformed_safe(self):
         after, obs = apply_amendment(
             [], {"event_id": EVENT, "role": "platform",
