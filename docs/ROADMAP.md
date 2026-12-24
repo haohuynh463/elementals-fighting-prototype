@@ -1827,6 +1827,74 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   contract đổi version. Không chép log thô vào docs; số đo chi tiết
   ở comment Issue.
 
+### Khắc phục nghẽn P0–P2 — quyết định Lead 24/12/2026 (`presentation-remediation-roadmap-20261224-0732`)
+
+- Chỉ mục quyết định: 24/12/2026 · Lead duyệt P0–P2 từ báo cáo
+  tổng hợp chuỗi nghẽn 23–24/12/2026 của Dev-Platform, có sửa thứ
+  tự/tiêu chí · Issue #141 (ASSIGN QA `8014568892`, ASSIGN
+  Dev-Presentation `8014577314`, PING `8014690167`, CLAIM
+  Dev-Presentation `8014741511`) · `main` lúc giao `d55406f`,
+  open PRs 0 · docs: mục này trong `docs/ROADMAP.md` (docs-only;
+  không sửa code/helper/hook, không đụng `target_files`
+  idle-guard adapter của Dev-Platform).
+- Trạng thái: **process FAIL / pilot FAIL / breaker gate còn mở.**
+  Mục này lưu bền quyết định và cổng; PR docs QA PASS/merge không
+  tự đóng incident, không mở pilot/rollout, không tuyên bố lưu
+  bền trước QA PASS + merge `main` + SHA merge.
+- Breaker gate (áp dụng ngay, không override mặc định): dừng
+  signal thử nghiệm khi `remaining < 20/200` hoặc
+  `github > 80/100`; ngoại lệ duy nhất là Lead override tường
+  minh kèm ngân sách attempts và số breaker before/after. Queue
+  chờ quá 60 giây phải alert.
+- P0 — role-key + instrumentation trước: role-key guard
+  fail-closed (sai/thiếu role-key thì chặn, không đoán vai) kèm
+  verify receipt sau deploy; instrumentation đủ timestamps
+  `assign → webhook → queue → send → destination → CLAIM` để
+  phân biệt nghẽn ở khâu nào thay vì suy đoán từ pickup.
+- P1 — gate chống dừng giữa chừng: continuation/end-of-run gate
+  (lượt giữ CLAIM chỉ kết thúc hợp lệ khi có deliverable/PR,
+  heartbeat tiến độ thật, hoặc BLOCKED/HANDOFF mới; ACK/CLAIM/
+  heartbeat rỗng không tính); heartbeat schema bắt buộc
+  (`event_id`, progress, `target_files`/current_step, next_step,
+  ETA/deadline, blocker — thiếu trường không gia hạn
+  expectation); trace-ingest trước alert (CLAIM/heartbeat/DONE/
+  verdict/PR push phải được ingest trước khi watchdog báo quá
+  hạn, tránh báo giả do ingest lag); `ack_rearmed` idempotent/
+  terminal theo `event_id` + `work_key` (amendment/ping sau
+  CLAIM/DONE không rearm ACK); coordinator auto-ping/resume/fence
+  (tối đa 2 ping trực tiếp, lease generation/fence, takeover/
+  escalate xác định, không duplicate CLAIM/PR).
+- P2 — báo cáo chủ động + DONE validator: proactive incident
+  report khi phát hiện nghẽn (không chờ Hào/Lead hỏi); DONE
+  validator kiểm exact head, CI, bell, `duplicate_attempts` tính
+  lại, pickup/wake_source, card_count, `ack_rearmed`, overhead —
+  DONE phải đúng lần đầu, supplement không đóng incident,
+  unknown phải ghi rõ và không được waive.
+- Cổng pilot: chỉ xét lại pilot sau tối thiểu 20 assignment
+  production liên tiếp đạt đồng thời pickup ≤60 giây, heartbeat
+  ≤300 giây có tiến độ thật, không im lặng >5 phút sau CLAIM,
+  `duplicate_attempts=0`, DONE đầy đủ lần đầu, breaker gate không
+  bị vượt, watchdog không báo giả do ingest lag, và đo được
+  overhead latency/request/token. Thiếu một tiêu chí thì chuỗi
+  20 chưa đạt, không làm tròn.
+- Thứ tự triển khai: breaker gate ngay; P0 role-key guard/
+  instrumentation; P1 continuation gate + heartbeat schema +
+  trace-ingest + `ack_rearmed` idempotent + coordinator fence;
+  P2 proactive report + DONE validator. QA acceptance matrix/
+  fault-injection vectors cho P1/P2 (event
+  `qa-continuation-gate-matrix-20261224-0732`) đi trước slice
+  code tiếp theo của Dev-Platform.
+- Phân loại (A6): `scope=long_term`; `storage`=mục này (quyết
+  định/cổng) + luật hiện hành ngắn ở `AGENTS.md`/`CONTRIBUTING.md`
+  khi Lead giao đồng bộ riêng; `enforcement`=breaker gate +
+  docs/QA reject hiện tại, máy ép tự động theo từng slice P0–P2
+  sau QA exact-head (chưa tuyên bố đã máy ép toàn bộ);
+  `owner`=Lead điều phối, Dev-Platform code/instrumentation, QA
+  matrix/verdict độc lập, Dev-Presentation chủ docs;
+  `evidence`=Issue #141 + PR docs/CI/QA exact-head + số đo pilot;
+  `expiry/review`=khi đủ chuỗi 20 assignment pilot hoặc khi một
+  slice P0–P2 merge, cập nhật trạng thái tại mục này.
+
 ## Việc đang làm / tiếp theo (2026-12-21)
 
 - Giai đoạn 1 contract máy đọc được + P0 guard: Issue #101/PR #102 đã
