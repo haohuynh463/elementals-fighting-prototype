@@ -726,6 +726,87 @@ class CoordinatorCg5(unittest.TestCase):
                          [("auto_ping", 1, 2)])
         self.assertFalse(exps[0]["coordinator_awaiting_takeover"])
 
+    def assert_second_cycle_waits(self, state, exps, escalate_at):
+        # Long poll after the second escalation (QA probe offsets):
+        # zero actions, fence never churns, still awaiting takeover.
+        for offset in [escalate_at + 1, 2000, 5000]:
+            actions, obs, state, exps = coordinator_step(
+                exps, state, NOW + offset)
+            self.assertEqual(actions, [])
+            self.assertIn("coordinator_awaiting_takeover",
+                          results(obs))
+            self.assertEqual(exps[0]["fence"], 3)
+            self.assertTrue(exps[0]["coordinator_awaiting_takeover"])
+        # An old-fence (cycle-two generation) trace is rejected and
+        # must not come with an auto_ping for the new fence.
+        hb = trace(id="hb-old-cycle2", kind="heartbeat", fence=2,
+                   timestamp_epoch=NOW + 5010,
+                   body=heartbeat_body(progress="stale generation"))
+        actions, obs, state, exps = coordinator_step(
+            exps, state, NOW + 5010, traces=[hb])
+        self.assertEqual(actions, [])
+        self.assertIn("trace_stale_fence_no_extend", results(obs))
+        self.assertIn("coordinator_awaiting_takeover", results(obs))
+        self.assertEqual(exps[0]["fence"], 3)
+        return state, exps
+
+    def test_second_cycle_takeover_resume_escalates_and_waits(self):
+        # Full two cycles, takeover path: escalate -> new-fence
+        # trace resumes -> ping/ping/escalate -> long poll waits.
+        state, exps = self.escalated()
+        first_escalated_at = exps[0]["coordinator_escalated_at"]
+        hb = trace(id="hb-takeover-cycle2", kind="heartbeat", fence=2,
+                   timestamp_epoch=NOW + 370,
+                   body=heartbeat_body(progress="takeover started"))
+        actions, obs, state, exps = coordinator_step(
+            exps, state, NOW + 370, traces=[hb])
+        self.assertEqual(actions, [])
+        self.assertFalse(exps[0]["coordinator_awaiting_takeover"])
+        self.assertNotIn("coordinator_escalated_at", exps[0])
+        self.assertNotIn("coordinator_escalated_deadline_epoch",
+                         exps[0])
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 491)
+        self.assertEqual([(a["action"], a["ping_number"], a["fence"])
+                          for a in actions], [("auto_ping", 1, 2)])
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 671)
+        self.assertEqual([(a["action"], a["ping_number"], a["fence"])
+                          for a in actions], [("auto_ping", 2, 2)])
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 851)
+        self.assertEqual([(a["action"], a["new_fence"])
+                          for a in actions], [("escalate_lead", 3)])
+        self.assertNotEqual(exps[0]["coordinator_escalated_at"],
+                            first_escalated_at)
+        self.assert_second_cycle_waits(state, exps, 851)
+
+    def test_second_cycle_lead_rearm_escalates_and_waits(self):
+        # Full two cycles, Lead re-arm path: escalate -> re-arm new
+        # deadline resumes -> ping/ping/escalate -> long poll waits.
+        state, exps = self.escalated()
+        first_escalated_at = exps[0]["coordinator_escalated_at"]
+        exps[0]["last_trace_epoch"] = NOW + 200
+        actions, obs, state, exps = coordinator_step(
+            exps, state, NOW + 400)
+        self.assertEqual([(a["action"], a["ping_number"], a["fence"])
+                          for a in actions], [("auto_ping", 1, 2)])
+        self.assertFalse(exps[0]["coordinator_awaiting_takeover"])
+        self.assertNotIn("coordinator_escalated_at", exps[0])
+        self.assertNotIn("coordinator_escalated_deadline_epoch",
+                         exps[0])
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 580)
+        self.assertEqual([(a["action"], a["ping_number"], a["fence"])
+                          for a in actions], [("auto_ping", 2, 2)])
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 760)
+        self.assertEqual([(a["action"], a["new_fence"])
+                          for a in actions], [("escalate_lead", 3)])
+        self.assertNotEqual(exps[0]["coordinator_escalated_at"],
+                            first_escalated_at)
+        self.assert_second_cycle_waits(state, exps, 760)
+
     def test_escalation_dedupe_recovers_fence_transition(self):
         # Race/crash: escalate dedupe key persisted, expectation
         # never fenced.  The transition must complete without
