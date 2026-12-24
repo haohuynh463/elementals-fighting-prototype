@@ -48,7 +48,7 @@ function keyOf(eventId, workKey) {
 }
 
 function isNonEmptyString(v) {
-  return typeof v === "string" && v.length > 0;
+  return typeof v === "string" && v.trim().length > 0;
 }
 
 // Timestamps are ms-epoch numbers or null (unreported). Anything else

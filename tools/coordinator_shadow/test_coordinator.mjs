@@ -168,7 +168,7 @@ test("assign is idempotent per event_id+work_key", () => {
 
 
 test("F1: invalid actor never gets a lease; exactly one valid lease after", () => {
-  for (const actor of [null, undefined, "", 0, false, {}, []]) {
+  for (const actor of [null, undefined, "", "   ", 0, false, {}, []]) {
     const { core } = harness();
     core.assign({ ...A, role: "platform" });
     const bad = core.claim({ ...A, actor });
