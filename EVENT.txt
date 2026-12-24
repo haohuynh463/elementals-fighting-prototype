@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-p2-canonical-helper-done-validator-20261224-1922
-at=2026-12-24T19:37:20+07:00
+at=2026-12-24T19:56:35+07:00
