@@ -47,6 +47,31 @@
       "description": "Camera shake self-test passes (trigger trauma/non-zero offset, decay to zero, toggle/intensity 0 off, clean reset)",
       "id": "camera_shake_selftest",
       "pattern": "\\[CAMERA_SHAKE_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Red Metal is in the roster with idle preview frames loaded",
+      "id": "roster_red_metal",
+      "pattern": "\\[FRAMES_LOADED\\] red_metal idle=[1-9][0-9]*"
+    },
+    {
+      "description": "Roster sync markers report combo counts Fire=3 Wind=4 Ground=3 Red=3",
+      "id": "roster_sync_combo_counts",
+      "pattern": "\\[ROSTER_SYNC\\] wind_hashashin combo=4"
+    },
+    {
+      "description": "Controls marker reports one normal button plus Skill1/Skill2/ultimate",
+      "id": "controls_marker",
+      "pattern": "\\[CONTROLS\\] normal=J skill1=K skill2=L ultimate=U"
+    },
+    {
+      "description": "Combo self-test passes (counts, skill states, window)",
+      "id": "combo_selftest",
+      "pattern": "\\[COMBO_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Red Metal marker reports jet dash, hand beam, chest beam and heat",
+      "id": "red_metal_marker",
+      "pattern": "\\[RED_METAL\\] id=red_metal combo=3"
     }
   ],
   "version": 1

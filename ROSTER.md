@@ -4,8 +4,9 @@
 - Fire Knight (chierit) — chọn được
 - Wind Hashashin (chierit) — chọn được
 - Ground Monk (chierit) — chọn được
+- Red Metal (prototype nội bộ từ avatar Lead, Issue #141) — chọn được
 
-Người chơi chọn một trong ba nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
+Người chơi chọn một trong bốn nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
 
 ## Ground Monk — đã tích hợp (Issue #12, PR #17)
 
@@ -84,6 +85,30 @@ Cả hai có sprite/canvas nhỏ hơn hẳn chuẩn nhân vật Elementals đang
 4. **Ít cơ chế phụ phải thêm nhất** trong nhóm đủ bộ: Metal Bladekeeper kéo theo projectile/trap, Leaf Ranger kéo theo projectile/beam tầm xa; Ground Monk là cận chiến, khớp khung điều khiển hiện tại. Crystal Mauler là lựa chọn dự phòng thứ hai (12 animation FREE đủ bộ, cùng series).
 
 Water Priestess sẽ hoàn thiện bộ bốn nguyên tố gốc (Ground/Wind/Water/Fire) về mặt chủ đề, nhưng thiếu `run`/`roll` đúng tên nên xếp sau Ground Monk theo tiêu chí animation đã chốt.
+
+## Đồng bộ roster + Red Metal (Issue #141, 24/12/2026)
+
+Hào yêu cầu trực tiếp 23:01–23:17+07 ngày 24/12/2026: thêm nhân vật giáp máy **Red Metal** giữ hình tượng avatar hiện tại của Lead (giáp đỏ-vàng, mặt nạ vàng, mắt/mạch/lõi ngực xanh, đèn tay xanh), thân tầm trung linh hoạt; đổi điều khiển toàn roster thành 1 nút ĐÁNH nối combo + Skill 1 + Skill 2 + tuyệt chiêu riêng; đồng bộ animation/skill toàn roster, frame vẽ thêm phải giống 100% nhân vật gốc; số đòn combo: Fire Knight 3, Wind Hashashin 4, Ground Monk 3, Red Metal 3.
+
+### Audit state (frame gốc có sẵn / phái sinh / tween-VFX)
+
+| Nhân vật | idle | move | jump | block-or-roll | normal-combo | Skill 1 | Skill 2 | ultimate | hit-or-KO |
+|---|---|---|---|---|---|---|---|---|---|
+| Fire Knight | gốc 8 | run gốc 8 | jump_up/down gốc 3+3 | defend 10 + roll 8 gốc | attack1/2/3 gốc = 3 đòn | Flame Slash (frame attack2 gốc) | Flame Burst (frame attack3 gốc) | special gốc 18 | hurt 6 + death 13 gốc |
+| Wind Hashashin | gốc 8 | run gốc 8 | jump_up/down gốc 3+3 | defend 8 + roll 6 gốc | attack1/2/3 + attack4 dùng lại frame attack1 gốc, marker/damage riêng = 4 đòn | Wind Dash Slash (frame attack2 gốc) | Cyclone Knives (frame attack3 gốc) | special gốc 30 | hurt 6 + death 19 gốc |
+| Ground Monk | gốc 6 | run gốc 8 | jump_up/down gốc 3+3 | defend 13 + roll 6 gốc | attack1/2/3 gốc = 3 đòn | Stone Palm (frame attack2 gốc) | Earth Shock (frame attack3 gốc) | special gốc 25 | hurt 6 + death 18 gốc |
+| Red Metal | cutout 6 | run cutout 8 | jump_up/down cutout 3+3 | defend 4 + roll 6 cutout | attack1/2/3 cutout = 3 đòn | Jet Dash cutout 6 + trail VFX | Hand Beam cutout 8 + beam VFX | Chest Beam special cutout 10 + beam VFX | hurt 4 + death 8 cutout |
+
+- Ba nhân vật cũ không vẽ thêm frame trong lát này: Skill 1 dùng frame `attack2` gốc, Skill 2 dùng frame `attack3` gốc, Wind combo đòn 4 dùng frame `attack1` gốc với state/marker/sát thương riêng — giữ identity gate 100% (không redesign/palette/silhouette/trang phục/vũ khí).
+- Skill gắn hình tượng: Fire Knight lửa/kiếm lửa, Wind Hashashin gió/tốc độ/dao, Ground Monk đất/đấm đá/chấn động, Red Metal máy móc/phản lực/tia năng lượng/nhiệt. Không còn nhãn Đánh 1/2/3 trong HUD/help/nút cảm ứng.
+- Contact sheet đối chiếu gốc vs frame phái sinh + manifest hash: `assets/roster_sync/contact_sheet.png.b64`, `assets/roster_sync/manifest.json` (giải mã contact sheet bằng `tools/unpack_assets.py`).
+
+### Red Metal — nguồn và giới hạn phát hành
+
+- Asset nguồn Lead staging branch `lead/mech-avatar-source-20261224`, commit `b4a3d2a46c85d284b637d5982a9536e9ac271fab`, file `assets/mech_avatar/avatar_source.webp.b64`; ảnh WebP gốc 1600x1600, 682340 byte, SHA-256 `11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5`.
+- Xử lý kỹ thuật duy nhất: tách nền trắng bằng flood-fill từ biên ảnh, trim bbox (263,64)–(1440,1557), scale thân cao 60px trên canvas 288x128, transform translate/tilt/stretch theo state thành 93 frame PNG trong `assets.tar.gz.b64` dưới `assets/red_metal/<anim>/00.png...`; không vẽ lại thành nhân vật khác, không đổi mặt nạ/màu/lõi.
+- Đây là **prototype nội bộ theo yêu cầu Hào ngày 24/12/2026, Hào không có ý định phát hành**. Repo hiện public nên asset vẫn lộ trên GitHub. Không tuyên bố asset hết bản quyền; nếu đổi ý phát hành/thương mại phải thay hoặc nguyên bản hoá asset trước phát hành.
+
 
 ## Nguyên tắc
 Ưu tiên asset miễn phí có sẵn, tôn trọng license/credit, không tự vẽ khi đã có bản phù hợp. Chỉ thêm nhân vật khi animation đủ bộ (idle/run/jump/roll/attack1-3/special/defend/hurt/death) và cùng tỉ lệ pixel chi tiết.

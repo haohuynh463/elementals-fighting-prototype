@@ -1,10 +1,10 @@
 # Elementals Fighting Prototype
 
-Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin** hoặc **Ground Monk**, CPU điều khiển nhân vật kế tiếp trong danh sách, hướng tới điện thoại và PC.
+Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin**, **Ground Monk** hoặc **Red Metal** (prototype nội bộ, xem `ROSTER.md`/`CREDITS.md`), CPU điều khiển nhân vật kế tiếp trong danh sách (vòng tròn), hướng tới điện thoại và PC.
 
 ## Chạy source
 
-Repo lưu 535 file PNG trong `assets.tar.gz.b64` vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
+Repo lưu 628 file PNG trong `assets.tar.gz.b64` (gồm 93 frame Red Metal phái sinh từ avatar nguồn) vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
 
 ```bash
 python3 tools/unpack_assets.py
@@ -16,7 +16,7 @@ Sau đó mở `project.godot` bằng Godot 4.3+ và chạy scene chính. Godot s
 
 Màn hình chọn nhân vật (hiển thị khi mở game):
 
-- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight, Wind Hashashin và Ground Monk
+- A/D hoặc ←/→: chuyển lựa chọn vòng tròn giữa Fire Knight, Wind Hashashin, Ground Monk và Red Metal
 - Enter hoặc J: xác nhận và vào trận (CPU là nhân vật kế tiếp trong danh sách)
 - Chuột/cảm ứng: chạm/click vào thẻ nhân vật để chọn và vào trận ngay
 
@@ -26,17 +26,20 @@ Trong trận:
 - W / Space: nhảy
 - S / ↓: đỡ (giảm sát thương)
 - Shift: lăn (miễn nhiễm trong lúc lăn)
-- J / K / L: Attack 1 / 2 / 3
-- U: tuyệt chiêu (cần 50 nộ)
+- J: **ĐÁNH** — một nút đánh thường duy nhất, bấm lặp trong cửa sổ combo 0,95s để nối chuỗi (Fire Knight 3 đòn, Wind Hashashin 4 đòn, Ground Monk 3 đòn, Red Metal 3 đòn); hết cửa sổ, trúng đòn, lăn, nhảy hoặc dùng skill thì reset về đòn đầu. Trên không J là air attack.
+- K: **Skill 1** riêng theo nhân vật (cooldown/nộ hiển thị trên HUD)
+- L: **Skill 2** riêng theo nhân vật (cooldown/nộ hiển thị trên HUD)
+- U: tuyệt chiêu riêng (cần 50 nộ)
+- Red Metal: Skill 1 Jet Dash (lướt phản lực), Skill 2 Hand Beam (tia tay), tuyệt chiêu Chest Beam (tia ngực); skill/tuyệt chiêu tăng nhiệt 25/35/50, nhiệt tự nguội, quá nhiệt (≥100) khóa Skill 1/Skill 2/tuyệt chiêu 3s nhưng ĐÁNH vẫn dùng được. Đòn thường khởi động/hồi chiêu nặng, đứng yên khi nạp tia.
 - F: bật/tắt rung màn hình khi trúng đòn (camera shake)
 - G: bật/tắt hitstop (đóng băng ngắn 40–90 ms khi đòn trúng thật, đòn nặng đóng băng lâu hơn đòn nhẹ, đỡ đòn ngắn nhất; đánh hụt không đóng băng, HUD/nút cảm ứng/đồng hồ trận vẫn chạy)
 - R: đấu lại (giữ nguyên nhân vật đã chọn)
 - Esc hoặc C: về màn hình chọn nhân vật
-- Điện thoại/web cảm ứng: nút trên màn hình (nút CHỌN NV để về màn hình chọn nhân vật)
+- Điện thoại/web cảm ứng: nút ĐÁNH / SKILL 1 / SKILL 2 / TUYỆT CHIÊU trên màn hình (nút CHỌN NV để về màn hình chọn nhân vật)
 
 ## Tính năng MVP
 
-Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 4 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, một nút ĐÁNH nối combo + Skill 1 + Skill 2 + tuyệt chiêu riêng + air attack, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
 
 ## Export
 

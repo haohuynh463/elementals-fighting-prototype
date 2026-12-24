@@ -1,0 +1,325 @@
+{
+  "issue": 141,
+  "event_id": "content-mech-avatar-prototype-controls-20261224-2306",
+  "characters": {
+    "fire_knight": {
+      "name": "Fire Knight",
+      "normal_combo_count": 3,
+      "states": {
+        "air_attack": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "edad3866df6154b711eb70afc9a95d63998a58b2009f3fb6314af033b8100854"
+        },
+        "attack1": {
+          "frames": 11,
+          "mid_frame": "05.png",
+          "mid_frame_sha256": "e97b473f31a7510b0d4501779ec4eabc51494079a9d2c96130ce90fd95b3cad1"
+        },
+        "attack2": {
+          "frames": 19,
+          "mid_frame": "09.png",
+          "mid_frame_sha256": "38eacb42a79345999058d1c9c6bf276c5f0b41704332440e0a21bf10b50df70d"
+        },
+        "attack3": {
+          "frames": 28,
+          "mid_frame": "14.png",
+          "mid_frame_sha256": "265d323b7560c4dea682320dee115d9d7258e16013610a7fe5ac209d112a1c3e"
+        },
+        "death": {
+          "frames": 13,
+          "mid_frame": "06.png",
+          "mid_frame_sha256": "5ff229d6d9e418633ba9f4743aacb5d96af54ec1364accc9e62955a142eeb8fd"
+        },
+        "defend": {
+          "frames": 10,
+          "mid_frame": "05.png",
+          "mid_frame_sha256": "4090760039b15d72b63b900d9d681ed0f4b1303a354c148e7b579b68179c3349"
+        },
+        "hurt": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "fe9c0e0daa8a71743dc8164727ece2a2056180cf9794d19f6ebc54f47d6a1287"
+        },
+        "idle": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "50bdb90e372db349e2864eeea7e9766f43304ec11845bf8b9f316da87a6b6c15"
+        },
+        "jump_down": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "3ae99e4daa7f0be000867e12b648e571a2f5ead084a67ff59b69bf0a44677fc7"
+        },
+        "jump_up": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "97735c7684971040bf1b1439c480f8829f732468d8f008c40020090f2ed0e367"
+        },
+        "roll": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "742070f242a73072853e8c8ca6ba3f9d95d0812beb63da558b6cdba198971073"
+        },
+        "run": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "4b4bc67ec0cf5856e77e472e465b5443a3ae0caab0da6b98eef387913b22b4f6"
+        },
+        "special": {
+          "frames": 18,
+          "mid_frame": "09.png",
+          "mid_frame_sha256": "f120bd8a2be8a75d7458c53010ad9596a6ef8c9ea2bc1aceed03a98f53ba35d0"
+        }
+      }
+    },
+    "wind_hashashin": {
+      "name": "Wind Hashashin",
+      "normal_combo_count": 4,
+      "states": {
+        "air_attack": {
+          "frames": 7,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "788fa91005ff4a1f6f57d4f72a9487dec8665a47ff383093c004e73e2e95450e"
+        },
+        "attack1": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "9fd3a2e1706e526d26c843f35dac685d5d68c72263dc6b5d6447dbeab34d676b"
+        },
+        "attack2": {
+          "frames": 18,
+          "mid_frame": "09.png",
+          "mid_frame_sha256": "0f184e67c5758e4896742b67cc473c37cd307ca9c5cd3b57a5bf009e4f6ece8a"
+        },
+        "attack3": {
+          "frames": 26,
+          "mid_frame": "13.png",
+          "mid_frame_sha256": "3187aab4dea2d476f6097f7aab9257ce36eb5de7108bce2a9ecbdb86f6067730"
+        },
+        "death": {
+          "frames": 19,
+          "mid_frame": "09.png",
+          "mid_frame_sha256": "7e994aea8c6763a26a5b805ffcf202c45ecd87dd422c962323ac085a66442412"
+        },
+        "defend": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "611bf062ff537f76c6a156af8dd97af4eab9729c7bd0091414b2c9c7cdb8620a"
+        },
+        "hurt": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "a2d68a481b0e1d2e866e9fe22c785f1c975d93a6301a102d8b321c291810617e"
+        },
+        "idle": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "a041e3dd44b8172c194e682d71b183a2ea1f47b520447d7624961ba2c46ea62d"
+        },
+        "jump_down": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "19a70d8abd2f6fa624c3b4fb0b0cec815b000866f3bfa620f005edd9ffaf114a"
+        },
+        "jump_up": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "992d73eeb5571b630fa10e516a107f00507010c6265fcf758f266aa426624643"
+        },
+        "roll": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "e7171c087228070b1da0e68c8e3f3411b2fe22151c951c5b199af32c102f6c69"
+        },
+        "run": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "f6cb394d78587843949615b256bc6ff2c7fdae2c27c7ce69210a8e9bc5315aef"
+        },
+        "special": {
+          "frames": 30,
+          "mid_frame": "15.png",
+          "mid_frame_sha256": "79c2941f8676265b5a498912596427ecff5dfe92f8bfbde0492bb4ef1d76e4d1"
+        }
+      }
+    },
+    "ground_monk": {
+      "name": "Ground Monk",
+      "normal_combo_count": 3,
+      "states": {
+        "air_attack": {
+          "frames": 7,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "6c2ffcf011514b124483301bf7c8a30ac6b43241e1f422c559fb75df6ea8ccb9"
+        },
+        "attack1": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "ea58f9eeb5560dfb6db2fa6e4d93ed4ed0a8425a68c6910ff621fc62fe7687b3"
+        },
+        "attack2": {
+          "frames": 12,
+          "mid_frame": "06.png",
+          "mid_frame_sha256": "234c7667dbe93e2bc051978b528ccb28d61e03fac5e41f2457fea7b10260206d"
+        },
+        "attack3": {
+          "frames": 23,
+          "mid_frame": "11.png",
+          "mid_frame_sha256": "11a5681d762c1d6484cfda8fb1e03f6f6366887d05b16a68e8545027da85a26f"
+        },
+        "death": {
+          "frames": 18,
+          "mid_frame": "09.png",
+          "mid_frame_sha256": "e9a570b367c7f25cc2e56aaa90ccac2309744007936fbe85bd64764487e69aaa"
+        },
+        "defend": {
+          "frames": 13,
+          "mid_frame": "06.png",
+          "mid_frame_sha256": "6ff49d5630e38e505faa5a8f0181a9f856324ddf704aa3eeb2413588292b425a"
+        },
+        "hurt": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "aeccf7529fec4447bcaf03bbd4416f6cbbf7ea501a13615d227d57023f5591b7"
+        },
+        "idle": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "245b69a3f8e24e1942b5323f8200775d167525e02b4101dec2507fc9d1fc334b"
+        },
+        "jump_down": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "129855efeb32f47a6d9b2875e78c8199b29b082ddd28fc5f60f34be41c06bf3e"
+        },
+        "jump_up": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "4d1f898511d6e21ecea5de709e15350561f67f10491889b2d251e399b83b4c17"
+        },
+        "meditate": {
+          "frames": 16,
+          "mid_frame": "08.png",
+          "mid_frame_sha256": "6b2f09e6801244333648069b71d325ad3b09ebd2049f8f56d1ccc7cae9747382"
+        },
+        "roll": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "30f0f330ee5934a0428628e47afa83bd9e8969e2ace36fa069adde75f86e89c3"
+        },
+        "run": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "68f8862acdc70b0b487c23bb1770b3197c98f2045c4c15301e0f034bff571868"
+        },
+        "special": {
+          "frames": 25,
+          "mid_frame": "12.png",
+          "mid_frame_sha256": "893793375d96a93060acc92776e5a8eaf8a29b46af208b531b0b33810bf32880"
+        }
+      }
+    },
+    "red_metal": {
+      "name": "Red Metal",
+      "normal_combo_count": 3,
+      "states": {
+        "air_attack": {
+          "frames": 5,
+          "mid_frame": "02.png",
+          "mid_frame_sha256": "388c456215b6a1769f710290717045cec142bf3565320e2328f65ce4c717b6dc"
+        },
+        "attack1": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "c5b256b60725da1b6d9df3610e759875ce023e76a2cb21a4a6d83c241d7a913b"
+        },
+        "attack2": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "ffdf058145ae5af285972b069996ed54df8740007fb5683a345f2de5e4ada09b"
+        },
+        "attack3": {
+          "frames": 9,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "834355042a6be977e46a431b275bb736899a46701ee4265f936f79a479265f17"
+        },
+        "death": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "557301a97cee25b728c26d5a0b08c10475e17fac0f368ac124b4639cfe2869bd"
+        },
+        "defend": {
+          "frames": 4,
+          "mid_frame": "02.png",
+          "mid_frame_sha256": "9573ab43cc1faf9bf341d7758a60688866d9f68407850661f8ddc95477c785d7"
+        },
+        "hurt": {
+          "frames": 4,
+          "mid_frame": "02.png",
+          "mid_frame_sha256": "cf6d268ed7934e7efa1fbb39a2af13a99e4a687353b2d093b476e107399f5adf"
+        },
+        "idle": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "3d36e682beb2491aed1963ac6e5ed241b0977ad9be0d4b48da6eb96229fad3db"
+        },
+        "jump_down": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "fee3489d53cf43d79b725fe8315d60f551d3f4c3eafead6ec1fef8323d7ca434"
+        },
+        "jump_up": {
+          "frames": 3,
+          "mid_frame": "01.png",
+          "mid_frame_sha256": "428c64dedb897001c678650e4a3f9db83f8abe741350a4173fee5accbec8fe18"
+        },
+        "roll": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "7d5f1c412b5547acd95ccb2dca7ee5a6a370cdb525c89e4392983e2dcf5920d2"
+        },
+        "run": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "3d509c1997be7cfb5f35861edee5b23a2e4bf7c7e7d0b7bd7f2d2cbc8825432d"
+        },
+        "skill1": {
+          "frames": 6,
+          "mid_frame": "03.png",
+          "mid_frame_sha256": "9950c66bff4fa2b30143b838ba07076fcc72b7e602da8d18884e93e9c2a597a3"
+        },
+        "skill2": {
+          "frames": 8,
+          "mid_frame": "04.png",
+          "mid_frame_sha256": "43185c23318797b4e3695523ca2559bd956e6f804ed5e407b6ba82adfe6cc202"
+        },
+        "special": {
+          "frames": 10,
+          "mid_frame": "05.png",
+          "mid_frame_sha256": "1d60905419695f922532df7bd1b3b9fe93eb9648f65da272b5c4675228a58c6d"
+        }
+      }
+    }
+  },
+  "red_metal_source": {
+    "staging_branch": "lead/mech-avatar-source-20261224",
+    "staging_commit": "b4a3d2a46c85d284b637d5982a9536e9ac271fab",
+    "source_path": "assets/mech_avatar/avatar_source.webp.b64",
+    "source_webp_sha256": "11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5",
+    "source_webp_bytes": 682340,
+    "source_size": [
+      1600,
+      1600
+    ],
+    "cutout_bbox": [
+      263,
+      64,
+      1440,
+      1557
+    ],
+    "method": "flood-fill near-white background from image borders, trim, scale body height 60px on 288x128 canvas, per-state translate/tilt/stretch transforms of the same cutout; no redraw, no palette/silhouette redesign",
+    "identity_gate": "same cutout pixels transformed; contact sheet side-by-side for QA"
+  },
+  "identity_gate": "Existing characters reuse original chierit frames for combo/Skill1/Skill2/ultimate (skill1=attack2 frames, skill2=attack3 frames, Wind combo4=attack1 frames); no new drawn frames for Fire/Wind/Ground in this slice."
+}
