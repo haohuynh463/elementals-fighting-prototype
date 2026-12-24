@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-fix-pr185-whitespace-20261224-1305
-at=2026-12-24T13:17:57+07:00
+at=2026-12-24T13:21:49+07:00
