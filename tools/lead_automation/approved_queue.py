@@ -395,6 +395,15 @@ def validate_approved_queue(queue, evidence=None, status=None,
         # F3/B5: QA PASS is not a merge. Done + evidence merged=False
         # never counts as done-merged, even with a merge_sha on the
         # item; done + QA FAIL likewise fails closed (B10).
+        # Evidence-schema slice (Issue #141, QA note on PR #195): a
+        # done item must carry explicit evidence merged=True. An
+        # evidence entry without the merged field (merge_sha + QA
+        # PASS only), or no evidence entry at all, fails closed
+        # instead of passing by implication.
+        if item_status in DONE_STATUSES and (
+                entry is None or "merged" not in entry):
+            fail("done_evidence_merged_missing", work_key, index,
+                 "done item needs evidence with explicit merged=true")
         if item_status in DONE_STATUSES and entry is not None:
             if entry.get("merged") is False:
                 fail("done_but_evidence_not_merged", work_key, index,
