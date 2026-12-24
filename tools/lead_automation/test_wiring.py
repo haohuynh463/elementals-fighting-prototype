@@ -431,5 +431,92 @@ class TestSrStaleReconcileAmendment(unittest.TestCase):
         self.assertEqual(out["result"], "unknown_event")
 
 
+
+
+class TestCoordinatorAutoEscalateWiring(unittest.TestCase):
+    """Auto-ping max 2 + one Muse Connection escalate intent >300s."""
+
+    def test_assigned_unclaimed_pings_cap_then_escalates_once(self):
+        reg, _ = assigned(now=0)
+        self.assertEqual(wiring.coordinator_decision(
+            reg, event_id="e", now=59)["reason"], "not_due")
+        p1 = wiring.coordinator_decision(reg, event_id="e", now=60)
+        self.assertEqual(p1["intent"]["dedupe_key"], "e:ping:1")
+        self.assertEqual(p1["intent"]["channel"], "worker-direct")
+        self.assertFalse(p1["intent"]["sent"])
+        self.assertEqual(wiring.coordinator_decision(
+            reg, event_id="e", now=61)["reason"], "not_due")
+        p2 = wiring.coordinator_decision(reg, event_id="e", now=120)
+        self.assertEqual(p2["intent"]["dedupe_key"], "e:ping:2")
+        capped = wiring.coordinator_decision(reg, event_id="e", now=180)
+        self.assertEqual(capped["reason"], "ping_cap_wait_escalate")
+        esc = wiring.coordinator_decision(reg, event_id="e", now=301)
+        self.assertEqual(esc["result"], "escalate")
+        self.assertEqual(esc["intent"]["channel"], "muse-connection")
+        self.assertEqual(esc["intent"]["dedupe_key"], "e:escalate")
+        replay = wiring.coordinator_decision(reg, event_id="e", now=999)
+        self.assertEqual(replay["reason"], "escalate_replay")
+        self.assertEqual(replay["intent"], esc["intent"])
+        self.assertGreaterEqual(esc["overhead"]["latency_ms"], 0)
+        self.assertEqual(esc["overhead"]["requests"], 0)
+        self.assertGreater(esc["overhead"]["token_proxy"], 0)
+
+    def test_real_progress_resets_empty_heartbeat_does_not(self):
+        reg, _ = assigned(now=0)
+        wiring.ingest_trace(reg, event_id="e", kind="claim", now=10,
+                            worker="w1")
+        empty = wiring.ingest_trace(
+            reg, event_id="e", kind="heartbeat", now=200, worker="w1",
+            generation=1, progress=False)
+        self.assertEqual(empty["result"], "heartbeat_empty_no_reset")
+        self.assertEqual(wiring.coordinator_decision(
+            reg, event_id="e", now=311)["result"], "escalate")
+        reg2, _ = assigned(now=0)
+        wiring.ingest_trace(reg2, event_id="e", kind="claim", now=10,
+                            worker="w1")
+        wiring.ingest_trace(reg2, event_id="e", kind="checkpoint",
+                            now=200, worker="w1", generation=1,
+                            progress_hash="h1", evidence="pushed")
+        self.assertEqual(wiring.coordinator_decision(
+            reg2, event_id="e", now=311)["result"], "ping")
+        self.assertEqual(wiring.coordinator_decision(
+            reg2, event_id="e", now=501)["result"], "escalate")
+
+    def test_stale_fence_cannot_ping_escalate_or_resume(self):
+        reg, _ = assigned(now=0)
+        wiring.ingest_trace(reg, event_id="e", kind="claim", now=10,
+                            worker="w1")
+        for out in (
+                wiring.coordinator_decision(
+                    reg, event_id="e", now=400, actor="w2",
+                    generation=1),
+                wiring.resume_worker(reg, event_id="e", now=400,
+                                     actor="w1", generation=99),
+                wiring.resume_worker(reg, event_id="e", now=400,
+                                     actor="", generation=1)):
+            self.assertEqual(out["result"], "stale_fence")
+        state = reg["coordinator"]["e"]
+        self.assertEqual(state["ping_intents"], [])
+        self.assertIsNone(state["escalate_intent"])
+        esc = wiring.resume_worker(reg, event_id="e", now=400,
+                                   actor="w1", generation=1)
+        self.assertEqual(esc["result"], "escalate")
+
+    def test_malformed_clock_and_state_fail_closed(self):
+        reg, _ = assigned(now=100)
+        for bad_now in (float("nan"), -1, float("inf"), "301", True):
+            out = wiring.coordinator_decision(
+                reg, event_id="e", now=bad_now)
+            self.assertEqual(out["result"], "invalid_argument")
+        skew = wiring.coordinator_decision(reg, event_id="e", now=50)
+        self.assertEqual(skew["reason"], "clock_skew")
+        reg["coordinator"]["e"]["ping_intents"] = [{"bogus": True}]
+        out = wiring.coordinator_decision(reg, event_id="e", now=500)
+        self.assertEqual(out["result"], "malformed_state")
+        self.assertEqual(out["fallback"], "github-status")
+        self.assertEqual(wiring.coordinator_decision(
+            reg, event_id="missing", now=500)["result"],
+            "unknown_event")
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,10 @@ export const STATES = Object.freeze([
 
 const TERMINAL = new Set(["done", "blocked", "escalated"]);
 export const MAX_PING_DECISIONS = 2;
+// Wiring slice (event platform-coordinator-auto-escalate-wiring-20261224-2210):
+// escalate only after >300s without *real* progress. Ping/escalate are
+// shadow intent records (sent:false) with dedupe keys; nothing is sent.
+export const ESCALATE_AFTER_MS = 300_000;
 export const ALARM_MIN_MS = 60_000;
 export const ALARM_MAX_MS = 120_000;
 
@@ -63,7 +67,43 @@ function isValidHistoryEntry(h) {
     && typeof h.at === "number" && Number.isFinite(h.at) && h.at >= 0
     && (h.actor === undefined || isNonEmptyString(h.actor))
     && (h.fence === undefined || (Number.isInteger(h.fence) && h.fence >= 1))
-    && (h.n === undefined || (Number.isInteger(h.n) && h.n >= 1));
+    && (h.n === undefined || (Number.isInteger(h.n) && h.n >= 1))
+    && (h.progress === undefined || typeof h.progress === "boolean");
+}
+
+function isValidIntent(v, eventId, kind, attempt) {
+  return v && typeof v === "object" && !Array.isArray(v)
+    && v.kind === kind
+    && v.event_id === eventId
+    && v.attempt === attempt
+    && v.dedupe_key === (kind === "ping"
+      ? `${eventId}:ping:${attempt}` : `${eventId}:escalate`)
+    && v.channel === (kind === "ping" ? "worker-direct" : "muse-connection")
+    && v.shadow === true && v.sent === false
+    && typeof v.at === "number" && Number.isFinite(v.at) && v.at >= 0;
+}
+
+function makeIntent(record, kind, attempt, at) {
+  return {
+    kind,
+    channel: kind === "ping" ? "worker-direct" : "muse-connection",
+    dedupe_key: kind === "ping"
+      ? `${record.event_id}:ping:${attempt}` : `${record.event_id}:escalate`,
+    event_id: record.event_id, work_key: record.work_key,
+    role: record.role, attempt, at, shadow: true, sent: false,
+  };
+}
+
+// Measured per-decision overhead (acceptance: ms/request/token-proxy).
+// Shadow decisions make zero network requests; token_proxy estimates
+// the intent payload at ~4 chars/token. Never fabricated as a send.
+function decisionOverhead(started, intent) {
+  const payload = intent ? JSON.stringify(intent).length : 0;
+  return {
+    latency_ms: Math.max(0, performance.now() - started),
+    requests: 0,
+    token_proxy: Math.ceil(payload / 4),
+  };
 }
 
 // Full persisted-record schema (F2). Every field the core reads is
@@ -101,6 +141,25 @@ function isValidRecord(r, eventId, workKey) {
     if (!Number.isInteger(v.fence) || v.fence <= r.fence) return false;
     if (!(typeof v.at === "number" && Number.isFinite(v.at) && v.at >= 0)) return false;
     if (r.lease_owner !== null) return false; // reserve XOR live lease
+  }
+  // Wiring fields: optional on pre-wiring persisted records (migrated
+  // in #load), strictly validated when present.
+  if (r.last_progress_at !== undefined
+      && !isTimestampOrNull(r.last_progress_at)) return false;
+  if (r.last_progress_hash !== undefined
+      && !(r.last_progress_hash === null
+           || isNonEmptyString(r.last_progress_hash))) return false;
+  if (r.ping_intents !== undefined) {
+    if (!Array.isArray(r.ping_intents)
+        || r.ping_intents.length > MAX_PING_DECISIONS) return false;
+    for (const [i, intent] of r.ping_intents.entries()) {
+      if (!isValidIntent(intent, r.event_id, "ping", i + 1)) return false;
+    }
+    if (r.ping_intents.length !== r.ping_decisions) return false;
+  }
+  if (r.escalate_intent !== undefined && r.escalate_intent !== null
+      && !isValidIntent(r.escalate_intent, r.event_id, "escalate", 1)) {
+    return false;
   }
   if (!Array.isArray(r.history) || r.history.length === 0) return false;
   if (!r.history.every(isValidHistoryEntry)) return false;
@@ -180,6 +239,21 @@ export class CoordinatorCore {
       // to GitHub STATUS, which stays authoritative in shadow mode.
       return { record: null, malformed: true, fallback: "github-status" };
     }
+    // Migrate pre-wiring records in memory; persisted on next save.
+    if (raw.last_progress_at === undefined) {
+      raw.last_progress_at = raw.last_heartbeat_at ?? raw.claimed_at
+        ?? raw.assigned_at ?? null;
+    }
+    if (raw.last_progress_hash === undefined) raw.last_progress_hash = null;
+    if (raw.ping_intents === undefined) {
+      // Rebuild intent records for pings decided before this slice so
+      // dedupe keys stay stable across restart/replay.
+      raw.ping_intents = Array.from(
+        { length: raw.ping_decisions },
+        (_, i) => makeIntent(raw, "ping", i + 1,
+          raw.last_alarm_epoch ?? raw.assigned_at ?? 0));
+    }
+    if (raw.escalate_intent === undefined) raw.escalate_intent = null;
     return { record: raw };
   }
 
@@ -214,6 +288,8 @@ export class CoordinatorCore {
       state: "assigned", fence: 0, lease_owner: null,
       assigned_at, wake_at, ack_at: null, claimed_at: null,
       last_heartbeat_at: null, ping_decisions: 0,
+      last_progress_at: assigned_at ?? t, last_progress_hash: null,
+      ping_intents: [], escalate_intent: null,
       // Assigned-stall alarm: an unclaimed assignment gets the same
       // ping/escalate treatment as a silent claimed one. The pickup
       // deadline runs from the reported assign time when known.
@@ -291,6 +367,7 @@ export class CoordinatorCore {
       ack_at: record.ack_at ?? t,
       claimed_at: t,
       last_heartbeat_at: t,
+      last_progress_at: t,
       alarm_deadline: t + ALARM_MIN_MS,
       history: [...record.history, { state: "claimed", at: t, actor, fence }],
     };
@@ -329,9 +406,17 @@ export class CoordinatorCore {
   // Fence-checked transition (heartbeat / done / blocked). A stale
   // fence — from a previous lease generation or a duplicate run that
   // lost the claim — is rejected and mutates nothing.
-  transition({ event_id, work_key, actor, fence, to } = {}) {
+  transition({ event_id, work_key, actor, fence, to,
+               progress, progress_hash } = {}) {
     if (!validIds(event_id, work_key) || !isNonEmptyString(actor)
         || !Number.isInteger(fence) || fence < 0) {
+      return invalidArgument();
+    }
+    if (progress !== undefined && typeof progress !== "boolean") {
+      return invalidArgument();
+    }
+    if (progress_hash !== undefined && progress_hash !== null
+        && !isNonEmptyString(progress_hash)) {
       return invalidArgument();
     }
     if (!["heartbeat", "done", "blocked"].includes(to)) {
@@ -348,77 +433,184 @@ export class CoordinatorCore {
     }
     const t = this.#now();
     if (t === null) return invalidArgument();
+    // Real progress resets the escalate clock; an empty heartbeat
+    // (progress:false, or an unchanged progress_hash) does not.
+    // Omitting both keeps the legacy heartbeat = progress behaviour.
+    const hashChanged = isNonEmptyString(progress_hash)
+      && progress_hash !== record.last_progress_hash;
+    const realProgress = to !== "heartbeat" || progress === true
+      || hashChanged
+      || (progress === undefined && progress_hash === undefined);
+    if (to === "heartbeat" && !realProgress) {
+      const noted = {
+        ...record,
+        history: [...record.history,
+          { state: "heartbeat-empty", at: t, actor, fence, progress: false }],
+      };
+      try {
+        this.#save(noted);
+      } catch {
+        return { ok: false, reason: "storage-failure", fallback: "github-status" };
+      }
+      return { ok: true, decision: "heartbeat-empty",
+               progress: false, record: noted };
+    }
     const next = {
       ...record,
       state: to,
       last_heartbeat_at: to === "heartbeat" ? t : record.last_heartbeat_at,
+      last_progress_at: to === "heartbeat" ? t : record.last_progress_at,
+      last_progress_hash: hashChanged
+        ? progress_hash : record.last_progress_hash,
       alarm_deadline: to === "heartbeat" ? t + ALARM_MIN_MS : null,
-      history: [...record.history, { state: to, at: t, actor, fence }],
+      history: [...record.history,
+        { state: to, at: t, actor, fence, progress: true }],
     };
     try {
       this.#save(next);
     } catch {
       return { ok: false, reason: "storage-failure", fallback: "github-status" };
     }
-    return { ok: true, record: next };
+    return { ok: true, progress: to === "heartbeat", record: next };
+  }
+
+  // Fence-checked resume: only the current lease holder may ask the
+  // coordinator to re-evaluate ping/escalate for its assignment. A
+  // losing/stale run cannot ping, escalate, or commit through here;
+  // transition() already fence-checks commits (done/blocked).
+  resume({ event_id, work_key, actor, fence } = {}) {
+    if (!validIds(event_id, work_key) || !isNonEmptyString(actor)
+        || !Number.isInteger(fence) || fence < 0) {
+      return invalidArgument();
+    }
+    const { record, malformed, fallback } = this.#load(event_id, work_key);
+    if (malformed) return { ok: false, reason: "malformed-state", fallback };
+    if (!record) {
+      return { ok: false, reason: "unknown-assignment", fallback: "github-status" };
+    }
+    if (record.lease_owner !== actor || record.fence !== fence) {
+      return { ok: false, reason: "stale-fence",
+               current_fence: record.fence, record };
+    }
+    return this.alarm({ event_id, work_key, actor, fence });
   }
 
   // Alarm handler (DO `alarm()` in production; called directly in
-  // shadow/tests). Fires when the heartbeat deadline passes: each
-  // distinct deadline epoch yields at most one ping decision, at most
-  // MAX_PING_DECISIONS pings total, then the assignment escalates.
-  // Replaying the same alarm (same epoch) is idempotent. The alarm
-  // interval is clamped to 60–120s per the work order.
-  alarm({ event_id, work_key } = {}) {
+  // shadow/tests). Wiring semantics:
+  //   - at most MAX_PING_DECISIONS (2) direct ping intents per
+  //     event_id, deduped by `event_id:ping:<attempt>`; a third
+  //     evaluation never creates another ping;
+  //   - after >ESCALATE_AFTER_MS (300s) without real progress,
+  //     exactly one Muse Connection escalate *intent* (shadow,
+  //     sent:false) deduped by `event_id:escalate`;
+  //   - assigned-but-unclaimed stalls follow the same path;
+  //   - replay/restart returns the stored intent, never a duplicate;
+  //   - optional actor+fence: a stale/losing run is rejected and
+  //     creates no ping/escalate intent;
+  //   - clock skew (now before last real progress) fails closed.
+  alarm({ event_id, work_key, actor, fence } = {}) {
+    const started = performance.now();
     if (!validIds(event_id, work_key)) return invalidArgument();
+    if (actor !== undefined && !isNonEmptyString(actor)) {
+      return invalidArgument();
+    }
+    if (fence !== undefined && (!Number.isInteger(fence) || fence < 0)) {
+      return invalidArgument();
+    }
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     if (!record) return { ok: false, reason: "unknown-assignment", fallback: "github-status" };
-    if (TERMINAL.has(record.state)) {
-      return { ok: true, decision: "none", reason: `state-${record.state}`, record };
+    if (actor !== undefined
+        && (record.lease_owner !== actor || record.fence !== fence)) {
+      return { ok: false, reason: "stale-fence",
+               current_fence: record.fence, record,
+               overhead: decisionOverhead(started, null) };
     }
-    // Live states (assigned/claimed/heartbeat) always carry a finite
-    // alarm_deadline per isValidRecord, so an unclaimed assignment
-    // past its pickup deadline pings/escalates like any other stall
-    // instead of silently returning "none".
+    if (TERMINAL.has(record.state)) {
+      // Replay after escalate returns the same deduped intent.
+      return { ok: true, decision: "none", reason: `state-${record.state}`,
+               duplicate: record.escalate_intent !== null,
+               intent: record.escalate_intent, record,
+               overhead: decisionOverhead(started, record.escalate_intent) };
+    }
     const t = this.#now();
     if (t === null) return invalidArgument();
+    const lastProgress = record.last_progress_at
+      ?? record.last_heartbeat_at ?? record.claimed_at
+      ?? record.assigned_at;
+    if (lastProgress !== null && t < lastProgress) {
+      return { ok: true, decision: "none", reason: "clock-skew",
+               record, overhead: decisionOverhead(started, null) };
+    }
     if (t < record.alarm_deadline) {
-      return { ok: true, decision: "none", reason: "not-due", record };
+      return { ok: true, decision: "none", reason: "not-due", record,
+               overhead: decisionOverhead(started, null) };
     }
-    const epoch = record.alarm_deadline;
-    if (record.last_alarm_epoch === epoch) {
-      // Alarm replay for an already-decided epoch: no double ping.
-      return { ok: true, decision: "none", reason: "alarm-replay", record };
-    }
-    if (record.ping_decisions >= MAX_PING_DECISIONS) {
+    const silenceMs = lastProgress === null ? null : t - lastProgress;
+    if (silenceMs !== null && silenceMs > ESCALATE_AFTER_MS) {
+      if (record.escalate_intent) {
+        return { ok: true, decision: "none", reason: "escalate-replay",
+                 duplicate: true, intent: record.escalate_intent, record,
+                 overhead: decisionOverhead(started, record.escalate_intent) };
+      }
+      const intent = makeIntent(record, "escalate", 1, t);
       const escalated = {
         ...record, state: "escalated", alarm_deadline: null,
-        last_alarm_epoch: epoch,
+        last_alarm_epoch: record.alarm_deadline,
+        escalate_intent: intent,
         history: [...record.history, { state: "escalated", at: t }],
       };
       try {
         this.#save(escalated);
       } catch {
+        // Partial failure: no intent persisted, retry decides once.
         return { ok: false, reason: "storage-failure", fallback: "github-status" };
       }
-      return { ok: true, decision: "escalate", record: escalated };
+      return { ok: true, decision: "escalate", intent,
+               record: escalated,
+               overhead: decisionOverhead(started, intent) };
     }
+    const epoch = record.alarm_deadline;
+    if (record.last_alarm_epoch === epoch) {
+      return { ok: true, decision: "none", reason: "alarm-replay", record,
+               overhead: decisionOverhead(started, null) };
+    }
+    if (record.ping_decisions >= MAX_PING_DECISIONS) {
+      // Ping cap reached but 300s silence not yet elapsed: wait for
+      // the escalate instant instead of pinging a third time or
+      // escalating early.
+      const waitUntil = lastProgress === null
+        ? t + ALARM_MIN_MS : lastProgress + ESCALATE_AFTER_MS + 1;
+      const waiting = { ...record, alarm_deadline: waitUntil,
+                        last_alarm_epoch: epoch };
+      try {
+        this.#save(waiting);
+      } catch {
+        return { ok: false, reason: "storage-failure", fallback: "github-status" };
+      }
+      return { ok: true, decision: "none",
+               reason: "ping-cap-wait-escalate", record: waiting,
+               overhead: decisionOverhead(started, null) };
+    }
+    const n = record.ping_decisions + 1;
+    const intent = makeIntent(record, "ping", n, t);
     const interval = Math.min(ALARM_MAX_MS, Math.max(ALARM_MIN_MS, ALARM_MIN_MS));
     const pinged = {
       ...record,
-      ping_decisions: record.ping_decisions + 1,
+      ping_decisions: n,
+      ping_intents: [...record.ping_intents, intent],
       last_alarm_epoch: epoch,
       alarm_deadline: t + interval,
       history: [...record.history,
-        { state: "ping-decision", at: t, n: record.ping_decisions + 1 }],
+        { state: "ping-decision", at: t, n }],
     };
     try {
       this.#save(pinged);
     } catch {
       return { ok: false, reason: "storage-failure", fallback: "github-status" };
     }
-    return { ok: true, decision: "ping", n: pinged.ping_decisions, record: pinged };
+    return { ok: true, decision: "ping", n, intent, record: pinged,
+             overhead: decisionOverhead(started, intent) };
   }
 
   // Pickup-latency segments with honest unknowns: a segment is only
