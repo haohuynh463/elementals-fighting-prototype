@@ -54,7 +54,8 @@ class ValidTraceTests(unittest.TestCase):
                  rec("heartbeat_progress", 100, 400,
                      {"progress": "module written", "tests": "12 pass"}),
                  rec("checkpoint", 150, 450, {"progress": "pr open"}),
-                 rec("done", 200, None, {"pr": 190}),
+                 rec("done", 200, None,
+                     {"pr": 190, "acceptance_map": {"valid": "pass"}}),
                  rec("run_end", 205, None)]
         self.assertTrue(rl.validate_trace(trace)["valid"])
         result = rl.classify_trace(trace, now=at(9999))
@@ -89,7 +90,8 @@ class ValidTraceTests(unittest.TestCase):
                      {"handoff": True, "progress": "branch pushed"}),
                  rec("wake", 120, 420, run_id="run-2", fence=2),
                  rec("claim", 130, 900, run_id="run-2", fence=2),
-                 rec("done", 200, None, {"pr": 190},
+                 rec("done", 200, None,
+                     {"pr": 190, "acceptance_map": {"handoff": "pass"}},
                      run_id="run-2", fence=2)]
         self.assertTrue(rl.validate_trace(trace)["valid"],
                         rl.validate_trace(trace))
@@ -370,6 +372,216 @@ class QaFailF1F2F3Tests(unittest.TestCase):
             self.assertEqual(
                 rl.classify_trace(trace, now=at(401))["classification"],
                 "heartbeat_then_silence", evidence)
+
+
+
+class ContinuationFaultInjectionTests(unittest.TestCase):
+    """ASSIGN 8037360905: every fault case has expected
+    classification + next_action + next_action_deadline."""
+
+    def check(self, trace, now, classification, next_action):
+        result = rl.classify_trace(trace, now=now)
+        self.assertEqual(result["classification"], classification, result)
+        self.assertEqual(result["next_action"], next_action, result)
+        if classification == "completed":
+            self.assertIsNone(result["next_action_deadline"], result)
+        else:
+            self.assertIsNotNone(result["next_action_deadline"], result)
+            # deadline must be a real aware ISO-8601 timestamp
+            parsed = datetime.fromisoformat(
+                result["next_action_deadline"].replace("Z", "+00:00"))
+            self.assertIsNotNone(parsed.tzinfo, result)
+        return result
+
+    def test_claim_then_silent_over_300s_inside_long_lease(self):
+        trace = [rec("claim", 0, 3600)]
+        result = self.check(trace, at(301), "claim_only_silence",
+                            "escalate_to_lead")
+        self.assertTrue(result["heartbeat_overdue"])
+        self.assertEqual(result["silence_seconds"], 301)
+        self.assertFalse(result["lease_expired"])
+        # exactly 300s is still healthy
+        self.check(trace, at(300), "healthy_working",
+                   "heartbeat_by_deadline")
+
+    def test_claim_silent_over_900s_escalate_and_fence(self):
+        self.check([rec("claim", 0, 3600)], at(901),
+                   "claim_only_silence", "escalate_and_fence")
+
+    def test_heartbeat_then_silent_over_300s(self):
+        trace = [rec("claim", 0, 3600),
+                 rec("heartbeat_progress", 100, 400,
+                     {"progress": "coding"})]
+        result = self.check(trace, at(401), "heartbeat_then_silence",
+                            "escalate_to_lead")
+        self.assertEqual(result["silence_seconds"], 301)
+
+    def test_empty_heartbeat_does_not_reset_silence_clock(self):
+        trace = [rec("claim", 0, 3600),
+                 rec("heartbeat_progress", 250, 550, {"progress": False}),
+                 rec("checkpoint", 280, 580, {})]
+        result = self.check(trace, at(301), "claim_only_silence",
+                            "escalate_to_lead")
+        self.assertEqual(result["silence_seconds"], 301)
+        self.assertIn("empty_heartbeat",
+                      [e["code"] for e in result["errors"]])
+        self.assertIn("empty_checkpoint",
+                      [e["code"] for e in result["errors"]])
+
+    def test_duplicate_loser_acts_after_higher_fence(self):
+        trace = [rec("claim", 0, 900),
+                 rec("checkpoint", 100, 400,
+                     {"handoff": True, "progress": "branch pushed"}),
+                 rec("wake", 120, 420, run_id="run-2", fence=2),
+                 rec("claim", 130, 900, run_id="run-2", fence=2),
+                 # loser run-1 (fence 1) acts after takeover
+                 rec("heartbeat_progress", 140, 440,
+                     {"progress": "loser still working"})]
+        result = self.check(trace, at(150), "interrupted_unknown",
+                            "fence_duplicate_loser")
+        self.assertIn("stale_fence",
+                      [e["code"] for e in result["errors"]])
+
+    def test_duplicate_loser_after_done_fenced(self):
+        trace = [rec("claim", 0, 900, run_id="run-2", fence=2),
+                 rec("done", 100, None,
+                     {"acceptance_map": {"x": "pass"}},
+                     run_id="run-2", fence=2),
+                 rec("claim", 110, 900, run_id="run-1", fence=1)]
+        self.check(trace, at(120), "interrupted_unknown",
+                   "fence_duplicate_loser")
+
+    def test_malformed_naive_negative_nan_timestamps_fail_closed(self):
+        bad_values = ["not-a-time", "2026-12-24T19:00:00", "NaN",
+                      "inf", -300, float("nan"), float("inf"), None, ""]
+        for bad in bad_values:
+            trace = [rec("claim", 0, 300, timestamp=bad)]
+            result = self.check(trace, at(9999), "interrupted_unknown",
+                                "escalate_to_lead")
+            self.assertFalse(result["valid"], bad)
+            self.assertIn("malformed_timestamp",
+                          [e["code"] for e in result["errors"]], bad)
+        # malformed next_deadline must not mask an expired lease
+        for bad in ("NaN", -1, float("nan"), "2026-12-24T19:05:00"):
+            trace = [rec("claim", 0, 300, next_deadline=bad)]
+            result = rl.classify_trace(trace, now=at(9999))
+            self.assertEqual(result["classification"],
+                             "interrupted_unknown", bad)
+            self.assertIn("malformed_next_deadline",
+                          [e["code"] for e in result["errors"]], bad)
+            self.assertEqual(result["next_action"], "escalate_to_lead")
+
+    def test_negative_nan_inf_progress_not_progress(self):
+        for evidence in ({"progress": -1}, {"progress": float("nan")},
+                         {"progress": float("inf")},
+                         {"files_changed": -3}, {"tests": float("nan")}):
+            trace = [rec("claim", 0, 3600),
+                     rec("heartbeat_progress", 100, 400, evidence)]
+            self.assertIn("empty_heartbeat", codes(trace), evidence)
+            self.check(trace, at(401), "claim_only_silence",
+                       "escalate_to_lead")
+
+    def test_malformed_now_negative_nan_fail_closed(self):
+        trace = [rec("claim", 0, 300)]
+        for bad_now in (-1, float("nan"), float("inf"), "NaN"):
+            result = rl.classify_trace(trace, now=bad_now)
+            self.assertEqual(result["classification"],
+                             "interrupted_unknown", bad_now)
+            self.assertIn("malformed_now",
+                          [e["code"] for e in result["errors"]], bad_now)
+            self.assertEqual(result["next_action"], "escalate_to_lead")
+            self.assertIsNotNone(result["next_action_deadline"])
+
+    def test_out_of_order_trace_escalates_not_healthy(self):
+        trace = [rec("claim", 100, 3600),
+                 rec("heartbeat_progress", 90, 390,
+                     {"progress": "coding"})]
+        result = self.check(trace, at(150), "interrupted_unknown",
+                            "escalate_to_lead")
+        self.assertIn("timestamp_regression",
+                      [e["code"] for e in result["errors"]])
+        # with a recorded reason it stays valid/healthy
+        ok = [rec("claim", 100, 3600),
+              rec("heartbeat_progress", 90, 390,
+                  {"progress": "replay",
+                   "clock_skew_reason": "buffered record"})]
+        self.check(ok, at(150), "healthy_working",
+                   "heartbeat_by_deadline")
+
+    def test_done_without_acceptance_map_rejected(self):
+        for evidence in ({}, {"pr": 1}, {"acceptance_map": {}},
+                         {"acceptance_map": {"x": False}},
+                         {"acceptance_map": {"x": 0}},
+                         {"acceptance_map": {"x": float("nan")}},
+                         {"acceptance_map": "all pass"}):
+            trace = [rec("claim", 0, 900), rec("done", 100, None, evidence)]
+            self.assertIn("done_missing_acceptance_map",
+                          codes(trace), evidence)
+            self.check(trace, at(200), "interrupted_unknown",
+                       "reject_done_request_acceptance_map")
+
+    def test_done_with_acceptance_map_completed_none_action(self):
+        trace = [rec("claim", 0, 900),
+                 rec("done", 100, None,
+                     {"pr": 1, "acceptance_map": {"a": "pass",
+                                                  "b": "42/42"}})]
+        result = self.check(trace, at(9999), "completed", "none")
+        self.assertTrue(result["valid"])
+
+    def test_blocked_await_lead_decision_with_deadline(self):
+        trace = [rec("claim", 0, 900),
+                 rec("blocked", 60, None, {"reason": "system gate"})]
+        result = self.check(trace, at(9999), "blocked",
+                            "await_lead_decision")
+        # blocked at +60, decision deadline +60+900
+        self.assertEqual(result["next_action_deadline"],
+                         at(960).isoformat())
+
+    def test_run_ended_without_terminal_fence_action(self):
+        trace = [rec("claim", 0, 900), rec("run_end", 50, None)]
+        self.check(trace, at(60), "run_ended_without_terminal",
+                   "fence_and_escalate_to_lead")
+
+    def test_silence_ping_before_escalate_threshold(self):
+        # lease expired but silence since claim <=300s: ping first
+        trace = [rec("claim", 0, 120)]
+        self.check(trace, at(121), "claim_only_silence", "ping_worker")
+
+    def test_every_classification_has_next_action(self):
+        cases = [
+            ([rec("claim", 0, 900),
+              rec("done", 10, None,
+                  {"acceptance_map": {"x": "pass"}})], at(20)),
+            ([rec("claim", 0, 900),
+              rec("blocked", 10, None, {"reason": "x"})], at(20)),
+            ([rec("claim", 0, 900)], at(100)),
+            ([rec("claim", 0, 120)], at(121)),
+            ([rec("claim", 0, 900), rec("run_end", 10, None)], at(20)),
+            ([rec("claim", 0, 900), rec("interrupted", 10, 310)], at(20)),
+            (None, at(20)),
+            ([], at(20)),
+        ]
+        for trace, now in cases:
+            result = rl.classify_trace(trace, now=now)
+            self.assertTrue(result["next_action"], result)
+            if result["classification"] != "completed":
+                self.assertIsNotNone(result["next_action_deadline"],
+                                     result)
+
+    def test_cli_done_without_acceptance_map_nonzero(self):
+        trace = [rec("claim", 0, 900), rec("done", 100, None, {"pr": 1})]
+        script = Path(__file__).resolve().parent / "run_lifecycle.py"
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as fh:
+            json.dump({"trace": trace}, fh)
+            name = fh.name
+        proc = subprocess.run([sys.executable, str(script),
+                               "--input", name],
+                              capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["next_action"],
+                         "reject_done_request_acceptance_map")
 
 
 if __name__ == "__main__":

@@ -42,15 +42,24 @@ fields, malformed timestamps, identity drift (event/work/role change
 mid-trace), timestamp regression without a recorded reason, invalid
 phase transitions, ``run_end`` after claim without a terminal/handoff,
 empty heartbeats/checkpoints (progress evidence must be real:
-false/0/empty/unrelated evidence is not progress; a heartbeat may
-not lease more than 300 seconds), a supplied malformed/naive ``now``, stale (regressing) fence, a fence
-change without a preceding handoff/end, and two runs live under the
-same fence at once.
+false/0/negative/NaN/inf/empty/unrelated evidence is not progress; a
+heartbeat may not lease more than 300 seconds), a supplied
+malformed/naive/negative/NaN ``now``, stale (regressing) fence, a fence
+change without a preceding handoff/end, two runs live under the same
+fence at once, a duplicate loser acting after a higher fence took
+over, and a ``done`` record without a non-empty ``acceptance_map``.
+
+Every classification also carries a deterministic ``next_action`` and
+``next_action_deadline`` (ping / escalate / fence / await-decision /
+heartbeat-by / none) so no state hangs indefinitely: silence over
+300 seconds since the last claim or evidence-bearing progress is a
+fault even inside a longer TTL lease, escalating past 900 seconds.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import json
 import sys
 import time
@@ -70,6 +79,14 @@ PROGRESS_PHASES = {"heartbeat_progress", "checkpoint"}
 # A heartbeat-progress lease may cover at most 300 seconds (ASSIGN
 # contract: heartbeat-progress tối đa 300 giây/lần).
 MAX_HEARTBEAT_LEASE_SECONDS = 300
+# Silence since the last claim / evidence-bearing progress: over
+# 300s is a fault (heartbeat-progress contract), over 900s escalates
+# to fence (silent_unknown contract).  Ping deadline is 180s.
+SILENCE_FAULT_SECONDS = 300
+SILENCE_FENCE_SECONDS = 900
+PING_DEADLINE_SECONDS = 180
+ESCALATE_DEADLINE_SECONDS = 300
+BLOCKED_DECISION_SECONDS = 900
 
 # Allowed next phases per phase.  Anything not listed is an invalid
 # transition (e.g. heartbeat before claim, claim after done, a second
@@ -130,7 +147,9 @@ def _non_empty(value) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
-        return value != 0
+        # Negative, NaN and inf counts are not progress evidence:
+        # {"progress": -1} / {"progress": NaN} must fail closed.
+        return math.isfinite(value) and value > 0
     return value is not None
 
 
@@ -172,6 +191,70 @@ def _is_handoff(record) -> bool:
     return (record.get("phase") == "checkpoint"
             and isinstance(evidence, dict)
             and evidence.get("handoff") is True)
+
+
+def _has_acceptance_map(record) -> bool:
+    """A done record must map every acceptance item to evidence.
+
+    ``evidence.acceptance_map`` must be a non-empty dict whose values
+    are all real (non-empty, not false/0/negative/NaN).  A DONE
+    without it is not a completed run.
+    """
+    evidence = record.get("evidence")
+    if not isinstance(evidence, dict):
+        return False
+    amap = evidence.get("acceptance_map")
+    if not isinstance(amap, dict) or not amap:
+        return False
+    return all(_non_empty(key) and _non_empty(value)
+               for key, value in amap.items())
+
+
+def _iso(dt):
+    return dt.isoformat() if dt is not None else None
+
+
+def _next_action(classification, codes, base, deadline, anchor=None):
+    """Deterministic (next_action, next_action_deadline) per class.
+
+    ``base`` is the decision time (explicit ``now`` or last record
+    timestamp); ``deadline`` is the last record's next_deadline.
+    Deadlines are absolute ISO-8601, or None only for ``completed``
+    (no action) and for a trace with no usable timestamp at all
+    (action is immediate escalation).
+    """
+    def at(seconds):
+        return _iso(base + timedelta(seconds=seconds)) if base else None
+    def anchored(seconds):
+        # Anchored to the last record, not to a far-future `now`:
+        # a blocked/run-ended trace must not gain a fresh deadline
+        # just because it was classified late.
+        ref = anchor or base
+        return _iso(ref + timedelta(seconds=seconds)) if ref else None
+    if classification == "completed":
+        return "none", None
+    if codes & {"stale_fence", "duplicate_run_same_fence",
+                "duplicate_live_run", "fence_change_without_release"}:
+        return "fence_duplicate_loser", at(0)
+    if codes & {"done_missing_acceptance_map",
+                "malformed_acceptance_map"}:
+        return "reject_done_request_acceptance_map", anchored(
+            ESCALATE_DEADLINE_SECONDS)
+    if classification == "blocked":
+        return "await_lead_decision", _iso(deadline) or anchored(
+            BLOCKED_DECISION_SECONDS)
+    if classification == "healthy_working":
+        return "heartbeat_by_deadline", _iso(
+            deadline or (base + timedelta(
+                seconds=SILENCE_FAULT_SECONDS) if base else None))
+    if classification in ("claim_only_silence",
+                          "heartbeat_then_silence"):
+        # Caller refines ping vs escalate by silence duration.
+        return "ping_worker", at(PING_DEADLINE_SECONDS)
+    if classification == "run_ended_without_terminal":
+        return "fence_and_escalate_to_lead", anchored(
+            ESCALATE_DEADLINE_SECONDS)
+    return "escalate_to_lead", anchored(ESCALATE_DEADLINE_SECONDS)
 
 
 def _error(errors, index, code, message):
@@ -326,6 +409,11 @@ def validate_trace(trace) -> dict:
             handoff_since_claim = False
             live_run, live_fence = None, None
 
+        if phase == "done" and not _has_acceptance_map(record):
+            _error(errors, index, "done_missing_acceptance_map",
+                   "done evidence must carry a non-empty "
+                   "acceptance_map dict with real values")
+
         # Heartbeat must carry real progress and lease <= 300s; an
         # empty heartbeat must never extend a lease.
         if phase == "checkpoint" and not _has_progress_evidence(record):
@@ -367,13 +455,25 @@ def classify_trace(trace, now=None) -> dict:
         "last_phase": None,
         "lease_expired": False,
         "records": validation["records"],
+        "next_action": "escalate_to_lead",
+        "next_action_deadline": None,
+        "silence_seconds": None,
+        "heartbeat_overdue": False,
     }
     if not isinstance(trace, list) or not trace:
         result["reasons"].append("empty_or_malformed_trace")
+        now_dt0, malformed0 = _resolve_now(now)
+        action, dl = _next_action(result["classification"], set(),
+                                  None if malformed0 else now_dt0, None)
+        result["next_action"], result["next_action_deadline"] = action, dl
         return result
     records = [r for r in trace if isinstance(r, dict)]
     if not records:
         result["reasons"].append("no_dict_records")
+        now_dt0, malformed0 = _resolve_now(now)
+        action, dl = _next_action(result["classification"], set(),
+                                  None if malformed0 else now_dt0, None)
+        result["next_action"], result["next_action_deadline"] = action, dl
         return result
     last = records[-1]
     result["last_phase"] = last.get("phase")
@@ -386,15 +486,46 @@ def classify_trace(trace, now=None) -> dict:
             "message": "now must be ISO-8601 with timezone or an "
                        "aware datetime"}]
         result["reasons"].append("malformed_now")
+        action, dl = _next_action(
+            result["classification"], {"malformed_now"},
+            _parse_timestamp(last.get("timestamp")), None)
+        result["next_action"], result["next_action_deadline"] = action, dl
         return result
 
     # Structural faults that make any healthy/terminal reading unsafe.
     fatal = {"empty_or_malformed_trace", "malformed_record",
-             "missing_field", "unknown_phase", "malformed_timestamp",
-             "identity_mismatch", "stale_fence",
-             "duplicate_run_same_fence", "duplicate_live_run"}
+             "missing_field", "empty_field", "malformed_field",
+             "unknown_phase", "malformed_evidence", "malformed_fence",
+             "malformed_timestamp", "malformed_next_deadline",
+             "identity_mismatch", "timestamp_regression",
+             "invalid_start_phase", "invalid_transition",
+             "stale_fence", "duplicate_run_same_fence",
+             "duplicate_live_run", "fence_change_without_release",
+             "done_missing_acceptance_map"}
+    codes = {e["code"] for e in validation["errors"]}
     fatal_codes = [e["code"] for e in validation["errors"]
                    if e["code"] in fatal]
+    last_ts = _parse_timestamp(last.get("timestamp"))
+    deadline = _parse_timestamp(last.get("next_deadline"))
+    base = now_dt if now_dt is not None else last_ts
+
+    def finish():
+        action, dl = _next_action(result["classification"], codes,
+                                  base, deadline, anchor=last_ts)
+        if result["classification"] in ("claim_only_silence",
+                                        "heartbeat_then_silence"):
+            silence = result["silence_seconds"] or 0
+            if silence > SILENCE_FENCE_SECONDS:
+                action = "escalate_and_fence"
+                dl = _iso(base + timedelta(
+                    seconds=ESCALATE_DEADLINE_SECONDS)) if base else None
+            elif silence > SILENCE_FAULT_SECONDS:
+                action = "escalate_to_lead"
+                dl = _iso(base + timedelta(
+                    seconds=PING_DEADLINE_SECONDS)) if base else None
+        result["next_action"] = action
+        result["next_action_deadline"] = dl
+        return result
     phases = [r.get("phase") for r in records]
     claimed_ever = "claim" in phases
     # Only evidence-bearing progress counts: an empty heartbeat is a
@@ -403,17 +534,40 @@ def classify_trace(trace, now=None) -> dict:
     progress_ever = any(
         r.get("phase") in PROGRESS_PHASES and _has_progress_evidence(r)
         for r in records)
+    # Last real activity: claim, or evidence-bearing progress.  An
+    # empty heartbeat/checkpoint never resets the silence clock.
+    activity_ts = None
+    for r in records:
+        if (r.get("phase") == "claim"
+                or (r.get("phase") in PROGRESS_PHASES
+                    and _has_progress_evidence(r))):
+            ts_r = _parse_timestamp(r.get("timestamp"))
+            if ts_r is not None:
+                activity_ts = ts_r
+    silence_base = now_dt if now_dt is not None else last_ts
+    if activity_ts is not None and silence_base is not None:
+        result["silence_seconds"] = max(
+            0, int((silence_base - activity_ts).total_seconds()))
+    result["heartbeat_overdue"] = bool(
+        result["silence_seconds"] is not None
+        and result["silence_seconds"] > SILENCE_FAULT_SECONDS
+        and last.get("phase") not in TERMINAL_PHASES
+        and last.get("phase") != "run_end")
 
     # run_end after claim without terminal/handoff is its own class,
     # even though the validator also flags it.
+    if codes & {"stale_fence", "duplicate_run_same_fence",
+                "duplicate_live_run"}:
+        result["reasons"].append("duplicate_loser_after_fence")
+        return finish()
     if any(e["code"] == "run_end_without_terminal"
            for e in validation["errors"]):
         result["classification"] = "run_ended_without_terminal"
         result["reasons"].append("run_end_after_claim_without_terminal")
-        return result
+        return finish()
     if fatal_codes:
         result["reasons"].append("malformed_trace:" + ",".join(fatal_codes))
-        return result
+        return finish()
 
     # Terminal readings require a clean-enough trace: a done/blocked
     # reached through an invalid transition is not a false PASS.
@@ -429,50 +583,54 @@ def classify_trace(trace, now=None) -> dict:
             result["classification"] = ("completed" if terminal == "done"
                                         else "blocked")
             result["reasons"].append(f"terminal_{terminal}")
-            return result
+            return finish()
 
     if last.get("phase") == "interrupted":
         result["reasons"].append("interrupted_record")
-        return result
+        return finish()
     if last.get("phase") == "run_end":
         # run_end without a prior claim (claimed case handled above),
         # or after a resume that never re-claimed.
         result["reasons"].append("run_end_without_claim")
-        return result
+        return finish()
 
-    # Silence: explicit unknown_silence, or lease expiry at `now`.
-    last_ts = _parse_timestamp(last.get("timestamp"))
-    deadline = _parse_timestamp(last.get("next_deadline"))
-    if now_dt is None:
-        now_dt = last_ts
-    lease_expired = bool(now_dt is not None and deadline is not None
-                         and now_dt > deadline)
+    # Silence: explicit unknown_silence, lease expiry at `now`, or
+    # >300s since last claim/progress (heartbeat overdue) even
+    # inside a longer TTL lease.
+    effective_now = now_dt if now_dt is not None else last_ts
+    lease_expired = bool(effective_now is not None and deadline is not None
+                         and effective_now > deadline)
     result["lease_expired"] = lease_expired
-    silent = lease_expired or last.get("phase") == "unknown_silence"
+    silent = (lease_expired or last.get("phase") == "unknown_silence"
+              or result["heartbeat_overdue"])
     if silent:
         if progress_ever:
             result["classification"] = "heartbeat_then_silence"
             result["reasons"].append(
                 "progress_then_lease_expired" if lease_expired
+                else "progress_then_silence_over_300s"
+                if result["heartbeat_overdue"]
                 else "progress_then_unknown_silence")
         elif claimed_ever:
             result["classification"] = "claim_only_silence"
             result["reasons"].append(
                 "claim_then_lease_expired" if lease_expired
+                else "claim_then_silence_over_300s"
+                if result["heartbeat_overdue"]
                 else "claim_then_unknown_silence")
         else:
             result["reasons"].append("silence_without_claim")
-        return result
+        return finish()
 
     if not validation["valid"]:
         result["reasons"].append("invalid_trace_not_healthy")
-        return result
+        return finish()
     if claimed_ever or last.get("phase") in ("assigned", "wake"):
         result["classification"] = "healthy_working"
         result["reasons"].append("inside_lease")
-        return result
+        return finish()
     result["reasons"].append("no_claim_no_terminal")
-    return result
+    return finish()
 
 
 def _sample_trace():
@@ -490,7 +648,8 @@ def _sample_trace():
     return [rec("assigned", 0, 300), rec("wake", 5, 300),
             rec("claim", 10, 900),
             rec("heartbeat_progress", 100, 400, {"progress": "coding"}),
-            rec("done", 200, 200, {"pr": 1})]
+            rec("done", 200, 200,
+                {"pr": 1, "acceptance_map": {"sample": "pass"}})]
 
 
 def main(argv=None) -> int:
