@@ -321,5 +321,19 @@
     "method": "flood-fill near-white background from image borders, trim, scale body height 60px on 288x128 canvas, per-state translate/tilt/stretch transforms of the same cutout; no redraw, no palette/silhouette redesign",
     "identity_gate": "same cutout pixels transformed; contact sheet side-by-side for QA"
   },
-  "identity_gate": "Existing characters reuse original chierit frames for combo/Skill1/Skill2/ultimate (skill1=attack2 frames, skill2=attack3 frames, Wind combo4=attack1 frames); no new drawn frames for Fire/Wind/Ground in this slice."
+  "identity_gate": "Existing characters reuse original chierit frames for combo/Skill1/Skill2/ultimate (skill1=attack2 frames, skill2=attack3 frames, Wind combo4=attack1 frames); no new drawn frames for Fire/Wind/Ground in this slice.",
+  "frame_source_audit": {
+    "fire_knight": "original_reused",
+    "wind_hashashin": "original_reused",
+    "ground_monk": "original_reused",
+    "red_metal": "transformed_old_frame",
+    "newly_hand_drawn": "missing",
+    "note": "Hand-drawn gate 2026-12-24 23:31+07 not met by PR #200 frames; do not claim newly_hand_drawn."
+  },
+  "passives": {
+    "fire_knight": "fire_marks",
+    "wind_hashashin": "wind_rhythm",
+    "ground_monk": "stone_momentum",
+    "red_metal": "engine_heat"
+  }
 }

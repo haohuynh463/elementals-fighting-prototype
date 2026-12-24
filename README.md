@@ -30,6 +30,7 @@ Trong trận:
 - K: **Skill 1** riêng theo nhân vật (cooldown/nộ hiển thị trên HUD)
 - L: **Skill 2** riêng theo nhân vật (cooldown/nộ hiển thị trên HUD)
 - U: tuyệt chiêu riêng (cần 50 nộ)
+- Nội tại: Fire Knight Dấu lửa (tích dấu/cháy/kích nổ combo 3), Wind Hashashin Nhịp gió (tốc chạy/hồi Skill 1, combo 4 chỉ xuyên sau lưng khi đòn trước trúng), Ground Monk Quán tính đá (giáp giảm sát thương/kháng ngắt/chuyển chấn động), Red Metal Nhiệt động cơ (đánh thường xả nhiệt, quá nhiệt xả khói gần). HUD hiện trạng thái nội tại.
 - Red Metal: Skill 1 Jet Dash (lướt phản lực), Skill 2 Hand Beam (tia tay), tuyệt chiêu Chest Beam (tia ngực); skill/tuyệt chiêu tăng nhiệt 25/35/50, nhiệt tự nguội, quá nhiệt (≥100) khóa Skill 1/Skill 2/tuyệt chiêu 3s nhưng ĐÁNH vẫn dùng được. Đòn thường khởi động/hồi chiêu nặng, đứng yên khi nạp tia.
 - F: bật/tắt rung màn hình khi trúng đòn (camera shake)
 - G: bật/tắt hitstop (đóng băng ngắn 40–90 ms khi đòn trúng thật, đòn nặng đóng băng lâu hơn đòn nhẹ, đỡ đòn ngắn nhất; đánh hụt không đóng băng, HUD/nút cảm ứng/đồng hồ trận vẫn chạy)

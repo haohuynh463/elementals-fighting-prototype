@@ -103,6 +103,23 @@ Hào yêu cầu trực tiếp 23:01–23:17+07 ngày 24/12/2026: thêm nhân v�
 - Skill gắn hình tượng: Fire Knight lửa/kiếm lửa, Wind Hashashin gió/tốc độ/dao, Ground Monk đất/đấm đá/chấn động, Red Metal máy móc/phản lực/tia năng lượng/nhiệt. Không còn nhãn Đánh 1/2/3 trong HUD/help/nút cảm ứng.
 - Contact sheet đối chiếu gốc vs frame phái sinh + manifest hash: `assets/roster_sync/contact_sheet.png.b64`, `assets/roster_sync/manifest.json` (giải mã contact sheet bằng `tools/unpack_assets.py`).
 
+### Nội tại đặc biệt + tương tác Gemini (Issue #141)
+
+| Nhân vật | Nội tại | Tích lũy | Hiệu lực/tương tác | Tiêu hao/reset |
+|---|---|---|---|---|
+| Fire Knight | Dấu lửa | Đòn/skill trúng +1 dấu (tối đa 5) lên đối thủ | ≥3 dấu: cháy 2 HP/s trong 3s; combo đòn 3 để vệt than nóng 2,2s, Skill 2 cột nhiệt 2,6s phạt đứng/nhảy trong vùng | Combo đòn 3 trúng kích nổ +2+dấu sát thương rồi reset dấu/cháy |
+| Wind Hashashin | Nhịp gió | Đánh trúng hoặc Skill 1 +1 nhịp (tối đa 5) | Mỗi nhịp +6% tốc chạy, Skill 1 hồi nhanh hơn 12%/nhịp; combo đòn 4 chỉ lướt xuyên sau lưng khi đòn trước trúng, trượt dừng trước mặt + recovery dài; Skill 2 lưỡi gió đổi hướng theo W/S giữ | Bị trúng mất 2 nhịp; mỗi 4s không tích mất 1 nhịp |
+| Ground Monk | Quán tính đá | Đứng yên +8/s, đỡ +14/s giáp (tối đa 50); di chuyển không mất trắng | Giáp giảm tối đa 40% sát thương, ≥20 kháng ngắt đòn nhẹ; combo đòn cuối/Skill 1 chuyển giáp thành +18% giáp sát thương; sóng đá làm chậm | Combo cuối/Skill 1 tiêu hao nửa giáp; Skill 2 tiêu hao 10 giáp |
+| Red Metal | Nhiệt động cơ | Skill 1/2/tuyệt chiêu +25/+35/+50 nhiệt | Đánh thường tiêu hao 10 nhiệt để +3 sát thương; quá nhiệt xả khói/nhiệt cự ly gần | Nhiệt nguội 18/s sau 0,8s; ≥100 quá nhiệt khóa skill/tuyệt chiêu 3s + chậm 35%, nguội về 35 |
+
+HUD hiện combo/cooldown/nội tại hai phía và marker nội tại trên đầu nhân vật. Animation anticipation/active/recovery dùng frame hiện có + VFX nguyên tố (vệt than/cột nhiệt, dư ảnh gió/lưỡi gió xoay, sóng đá, trail phản lực/beam); xem audit frame-source dưới đây.
+
+### Audit frame-source theo hand-drawn gate (23:31+07)
+
+- Fire Knight/Wind Hashashin/Ground Monk: `frame_source=original_reused` (frame chierit gốc).
+- Red Metal: `frame_source=transformed_old_frame` (cutout avatar transform).
+- `newly_hand_drawn`: **missing** — chưa có frame vẽ tay mới trong PR này; không tuyên bố đạt hand-drawn gate. Cần Lead chốt phạm vi vẽ tay khả thi (số frame/action tối thiểu, artist/tool, mốc) trước khi thay toàn bộ ~628 frame đang dùng.
+
 ### Red Metal — nguồn và giới hạn phát hành
 
 - Asset nguồn Lead staging branch `lead/mech-avatar-source-20261224`, commit `b4a3d2a46c85d284b637d5982a9536e9ac271fab`, file `assets/mech_avatar/avatar_source.webp.b64`; ảnh WebP gốc 1600x1600, 682340 byte, SHA-256 `11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5`.

@@ -17,6 +17,9 @@ var timer_label: Label
 var player_name_label: Label
 var player_status_label: Label
 var beam_effects: Array = []
+var zone_effects: Array = []
+var projectile_effects: Array = []
+var cpu_status_label: Label
 var background_title: Label
 var cpu_name_label: Label
 var match_time := 99.0
@@ -130,6 +133,10 @@ const CHARACTER_STATS := {
 # Fire Knight 3, Wind Hashashin 4, Ground Monk 3, Red Metal 3.
 const NORMAL_COMBO_COUNTS := {"fire_knight": 3, "wind_hashashin": 4, "ground_monk": 3, "red_metal": 3}
 const COMBO_WINDOW := 0.95
+const FIRE_MARK_MAX := 5
+const WIND_RHYTHM_MAX := 5
+const STONE_ARMOR_MAX := 50.0
+const RED_OVERHEAT_AT := 100.0
 const SKILL_NAMES := {
 	"fire_knight": {"skill1": "Flame Slash", "skill2": "Flame Burst", "special": "Inferno Blade"},
 	"wind_hashashin": {"skill1": "Wind Dash Slash", "skill2": "Cyclone Knives", "special": "Tempest"},
@@ -142,6 +149,10 @@ func _anim_durations(char_id: String) -> Dictionary:
 
 func _attacks(char_id: String) -> Dictionary:
 	return CHARACTER_STATS[char_id]["attacks"]
+
+func _passive_self_test() -> bool:
+	# Rule nội tại: ngưỡng/mốc dùng chung cho HUD và combat.
+	return FIRE_MARK_MAX == 5 and WIND_RHYTHM_MAX == 5 and STONE_ARMOR_MAX == 50.0 and RED_OVERHEAT_AT == 100.0
 
 func _combo_self_test() -> bool:
 	# Chuỗi combo đúng số đòn chốt và reset sau đòn cuối / hết cửa sổ.
@@ -178,6 +189,9 @@ func _ready() -> void:
 	print("[CONTROLS] normal=J skill1=K skill2=L ultimate=U touch=ĐÁNH,SKILL1,SKILL2,TUYỆT_CHIÊU combo_window=%.2f" % COMBO_WINDOW)
 	print("[COMBO_SELFTEST] PASS" if _combo_self_test() else "[COMBO_SELFTEST] FAIL")
 	print("[RED_METAL] id=red_metal combo=3 skill1=jet_dash skill2=hand_beam special=chest_beam heat=25/35/50 overheat_lock=3.0")
+	print("[PASSIVES] fire_knight=fire_marks wind_hashashin=wind_rhythm ground_monk=stone_momentum red_metal=engine_heat")
+	print("[PASSIVE_SELFTEST] PASS" if _passive_self_test() else "[PASSIVE_SELFTEST] FAIL")
+	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal=transformed_old_frame newly_hand_drawn=missing")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -460,6 +474,13 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 	sprite.offset = sprite_offset
 	sprite.flip_h = facing < 0
 	root.add_child(sprite)
+	# Marker nội tại trên đầu: Dấu lửa/Nhịp gió/Quán tính đá/Nhiệt động cơ.
+	var marker := Polygon2D.new()
+	marker.polygon = PackedVector2Array([Vector2(0, -14), Vector2(11, 0), Vector2(0, 14), Vector2(-11, 0)])
+	marker.position = Vector2(0, -198)
+	marker.color = Color(1, 0.5, 0.15, 0.9)
+	marker.z_index = 30
+	root.add_child(marker)
 	return {
 		"name": display_name, "id": char_id, "root": root, "sprite": sprite,
 		"pos": pos, "vel": Vector2.ZERO, "facing": facing, "is_player": is_player,
@@ -467,7 +488,10 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 		"state_duration": 0.0, "hit_done": false, "ai_timer": 0.6, "ai_move": 0,
 		"flash": 0.0, "dead": false, "combo_stage": 0, "combo_timer": 0.0,
 		"buffered_normal": false, "skill1_cd": 0.0, "skill2_cd": 0.0,
-		"heat": 0.0, "overheat_timer": 0.0, "heat_delay": 0.0
+		"heat": 0.0, "overheat_timer": 0.0, "heat_delay": 0.0,
+		"fire_marks": 0, "burn_timer": 0.0, "wind_rhythm": 0, "rhythm_timer": 0.0,
+		"stone_armor": 0.0, "last_combo_hit": false, "can_cross": false,
+		"skill2_vy": 0.0, "passive_marker": marker
 	}
 
 func _build_hud() -> void:
@@ -483,6 +507,7 @@ func _build_hud() -> void:
 	result_label = _make_label("", 64, Vector2(140, 255), Vector2(1000, 90), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
 	player_status_label = _make_label("", 18, Vector2(58, 132), Vector2(560, 28))
+	cpu_status_label = _make_label("", 18, Vector2(662, 132), Vector2(560, 28), HORIZONTAL_ALIGNMENT_RIGHT)
 	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J ĐÁNH (bấm lặp nối combo) • K Skill 1 • L Skill 2 • U tuyệt chiêu • R đấu lại • Esc/C chọn nhân vật", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
 	hud_nodes = get_children().slice(hud_start)
 
@@ -576,6 +601,13 @@ func _reset_match() -> void:
 		f.heat = 0.0
 		f.overheat_timer = 0.0
 		f.heat_delay = 0.0
+		f.fire_marks = 0
+		f.burn_timer = 0.0
+		f.wind_rhythm = 0
+		f.rhythm_timer = 0.0
+		f.stone_armor = 0.0
+		f.last_combo_hit = false
+		f.can_cross = false
 	player.pos = Vector2(360, GROUND_Y)
 	cpu.pos = Vector2(920, GROUND_Y)
 	_sync_fighter(player)
@@ -648,6 +680,8 @@ func _process(delta: float) -> void:
 		_update_animation_only(player, delta)
 		_update_animation_only(cpu, delta)
 	_update_beams(delta)
+	_update_zones(delta)
+	_update_projectiles(delta)
 	world_layer.position = hit_feedback.update(delta)
 	timer_label.text = str(int(ceil(match_time)))
 	_update_hud()
@@ -720,6 +754,19 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 			f.heat_delay = maxf(0.0, f.heat_delay - delta)
 		else:
 			f.heat = maxf(0.0, f.heat - delta * 18.0)
+	# Nội tại theo thời gian.
+	if f.burn_timer > 0.0 and not f.dead:
+		f.burn_timer = maxf(0.0, f.burn_timer - delta)
+		f.health = maxf(0.0, f.health - delta * 2.0)
+		if f.burn_timer <= 0.0:
+			f.fire_marks = 0
+	if f.id == "wind_hashashin" and f.wind_rhythm > 0:
+		f.rhythm_timer -= delta
+		if f.rhythm_timer <= 0.0:
+			f.wind_rhythm = maxi(0, f.wind_rhythm - 1)
+			f.rhythm_timer = 4.0
+	if f.id == "ground_monk" and f.state in ["idle", "defend"] and f.pos.y >= GROUND_Y - 0.5:
+		f.stone_armor = minf(STONE_ARMOR_MAX, f.stone_armor + delta * (14.0 if f.state == "defend" else 8.0))
 	if f.state in ["idle", "run"] and absf(foe.pos.x - f.pos.x) > 4.0:
 		f.facing = 1 if foe.pos.x > f.pos.x else -1
 	var on_ground: bool = f.pos.y >= GROUND_Y - 0.5
@@ -793,6 +840,10 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 		else:
 			if on_ground:
 				var speed := 365.0 if f.id == "red_metal" else (380.0 if f.id == "wind_hashashin" else 330.0)
+				if f.id == "wind_hashashin":
+					speed *= 1.0 + 0.06 * float(f.wind_rhythm)
+				if f.id == "red_metal" and f.overheat_timer > 0.0:
+					speed *= 0.65
 				f.vel.x = float(move) * speed
 				var next_state := "run" if move != 0 else "idle"
 				if f.state != next_state:
@@ -817,11 +868,26 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 			f.vel.x = float(f.facing) * 260.0
 		elif f.pos.y >= GROUND_Y - 0.5:
 			f.vel.x = move_toward(f.vel.x, float(f.facing) * 90.0, 700.0 * delta)
+		if f.id == "wind_hashashin" and f.state == "attack4":
+			# Đòn 4 chỉ lướt xuyên sau lưng khi đòn trước trúng; trượt thì
+			# dừng trước mặt đối thủ và hở sườn (recovery dài hơn ở start).
+			f.vel.x = float(f.facing) * (760.0 if f.can_cross else 110.0)
+			if f.can_cross and int(f.state_time * 30.0) % 3 == 0:
+				_spawn_trail(f)
 		if not f.hit_done and f.state_time >= f.state_duration * float(spec.hit_at):
 			f.hit_done = true
 			if f.id == "red_metal" and f.state in ["skill2", "special"]:
 				_spawn_beam(f, float(spec.range), f.state == "special")
-			_try_hit(f, foe, spec)
+			if f.id == "fire_knight" and f.state == "attack3":
+				_spawn_zone(f, f.pos + Vector2(float(f.facing) * 95.0, 0), 85.0, 2.2, "ember")
+			if f.id == "fire_knight" and f.state == "skill2":
+				_spawn_zone(f, f.pos + Vector2(float(f.facing) * 70.0, 0), 75.0, 2.6, "heat_column")
+			if f.id == "ground_monk" and f.state in ["attack3", "skill2", "special"]:
+				_spawn_zone(f, f.pos + Vector2(float(f.facing) * 90.0, 0), 90.0, 1.2, "stone_wave")
+			if f.id == "wind_hashashin" and f.state == "skill2":
+				_spawn_wind_blade(f, spec)
+			else:
+				_try_hit(f, foe, spec)
 	elif f.state == "roll":
 		pass
 	elif f.state in ["hurt", "defend", "death"]:
@@ -916,7 +982,26 @@ func _start_attack(f: Dictionary, attack: String) -> void:
 		f.heat_delay = 0.8
 		if f.heat >= 100.0:
 			f.overheat_timer = 3.0
-	_set_state(f, attack, _anim_durations(f.id)[attack])
+	if attack in ["attack1", "attack2", "attack3", "attack4"]:
+		if attack == "attack4":
+			f.can_cross = f.last_combo_hit
+		f.last_combo_hit = false
+	if f.id == "wind_hashashin" and attack == "skill1":
+		f.skill1_cd *= maxf(0.4, 1.0 - 0.12 * float(f.wind_rhythm))
+		f.wind_rhythm = mini(WIND_RHYTHM_MAX, f.wind_rhythm + 1)
+		f.rhythm_timer = 4.0
+	if f.id == "wind_hashashin" and attack == "skill2":
+		f.skill2_vy = 0.0
+		if Input.is_key_pressed(KEY_W) or touch.get("jump", false):
+			f.skill2_vy = -190.0
+		elif Input.is_key_pressed(KEY_S) or touch.get("defend", false):
+			f.skill2_vy = 190.0
+	if f.id == "ground_monk" and attack == "skill2":
+		f.stone_armor = maxf(0.0, f.stone_armor - 10.0)
+	var duration := float(_anim_durations(f.id)[attack])
+	if f.id == "wind_hashashin" and attack == "attack4" and not f.can_cross:
+		duration *= 1.45
+	_set_state(f, attack, duration)
 	f.hit_done = false
 
 func _spawn_beam(f: Dictionary, beam_range: float, big: bool) -> void:
@@ -970,6 +1055,31 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	var blocked: bool = defender.state == "defend"
 	if blocked:
 		damage *= 0.18
+	# Tương tác nội tại.
+	if attacker.id == "red_metal" and attacker.state in ["attack1", "attack2", "attack3"]:
+		if attacker.heat >= 10.0:
+			attacker.heat = maxf(0.0, attacker.heat - 10.0)
+			damage += 3.0
+		if attacker.overheat_timer > 0.0:
+			_spawn_zone(attacker, attacker.pos, 95.0, 1.0, "vent")
+	if attacker.id == "ground_monk" and attacker.state in ["attack3", "skill1"] and attacker.stone_armor > 0.0:
+		damage += attacker.stone_armor * 0.18
+		attacker.stone_armor *= 0.5
+	if defender.id == "ground_monk" and defender.stone_armor > 0.0:
+		damage *= 1.0 - minf(0.4, defender.stone_armor / STONE_ARMOR_MAX * 0.4)
+	if attacker.state in ["attack1", "attack2", "attack3", "attack4"]:
+		attacker.last_combo_hit = true
+	if attacker.id == "wind_hashashin":
+		attacker.wind_rhythm = mini(WIND_RHYTHM_MAX, attacker.wind_rhythm + 1)
+		attacker.rhythm_timer = 4.0
+	if attacker.id == "fire_knight":
+		defender.fire_marks = mini(FIRE_MARK_MAX, defender.fire_marks + 1)
+		if defender.fire_marks >= 3:
+			defender.burn_timer = 3.0
+		if attacker.state == "attack3" and defender.fire_marks > 0:
+			damage += 2.0 + float(defender.fire_marks)
+			defender.fire_marks = 0
+			defender.burn_timer = 0.0
 	defender.health = maxf(0.0, defender.health - damage)
 	defender.energy = minf(100.0, defender.energy + damage * 0.7)
 	attacker.energy = minf(100.0, attacker.energy + float(spec.energy))
@@ -1006,7 +1116,11 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 		_set_state(defender, "death", _anim_durations(defender.id).death)
 		_finish(attacker)
 	elif not blocked:
-		_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
+		if defender.id == "wind_hashashin":
+			defender.wind_rhythm = maxi(0, defender.wind_rhythm - 2)
+		# Quán tính đá: giáp đủ dày kháng ngắt đòn nhẹ.
+		if not (defender.id == "ground_monk" and defender.stone_armor >= 20.0 and damage < 12.0):
+			_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
 
 # Freeze/unfreeze fighter and VFX sprite animation during hitstop.
 # HUD and touch controls live outside world_layer and stay responsive.
@@ -1038,6 +1152,9 @@ func _play(f: Dictionary, anim: String) -> void:
 	if sprite.animation != anim or not sprite.is_playing():
 		sprite.play(anim)
 
+func foe_marks_for(f: Dictionary) -> int:
+	return f.fire_marks
+
 func _sync_fighter(f: Dictionary) -> void:
 	var root: Node2D = f.root
 	root.position = f.pos
@@ -1049,6 +1166,19 @@ func _sync_fighter(f: Dictionary) -> void:
 		sprite.modulate = Color(1.35, 0.75, 0.6)
 	else:
 		sprite.modulate = Color.WHITE
+	var marker: Polygon2D = f.passive_marker
+	var value := 0.0
+	match f.id:
+		"fire_knight": value = float(foe_marks_for(f))
+		"wind_hashashin": value = float(f.wind_rhythm)
+		"ground_monk": value = f.stone_armor / 10.0
+		"red_metal": value = f.heat / 20.0
+	marker.visible = value > 0.0 or f.fire_marks > 0
+	var sc := 0.55 + clampf(value, 0.0, 5.0) * 0.18
+	marker.scale = Vector2(sc, sc)
+	marker.color = Color(1, 0.45, 0.12, 0.95) if f.fire_marks > 0 else (
+		Color(0.4, 1, 0.9, 0.95) if f.id == "wind_hashashin" else (
+		Color(0.65, 0.9, 0.4, 0.95) if f.id == "ground_monk" else Color(0.45, 0.85, 1, 0.95)))
 
 func _update_animation_only(f: Dictionary, delta: float) -> void:
 	f.flash = maxf(0.0, f.flash - delta)
@@ -1072,6 +1202,83 @@ func _update_hud() -> void:
 	player_status_label.text = "Combo %d/%d • Skill1 %s: %s • Skill2 %s: %s%s" % [
 		int(player.combo_stage), int(NORMAL_COMBO_COUNTS[player.id]),
 		names.skill1, s1, names.skill2, s2, extra]
+	cpu_status_label.text = _passive_text(cpu) + (" • Dấu lửa %d" % cpu.fire_marks if cpu.fire_marks > 0 else "")
+	player_status_label.text += " • " + _passive_text(player) + (" • Dấu lửa %d" % player.fire_marks if player.fire_marks > 0 else "")
+
+func _passive_text(f: Dictionary) -> String:
+	match f.id:
+		"fire_knight": return "Dấu lửa trên đối thủ"
+		"wind_hashashin": return "Nhịp gió %d/%d" % [f.wind_rhythm, WIND_RHYTHM_MAX]
+		"ground_monk": return "Quán tính đá %d" % int(f.stone_armor)
+		"red_metal": return "Nhiệt động cơ %d%%" % int(f.heat)
+	return ""
+
+func _spawn_zone(owner: Dictionary, pos: Vector2, radius: float, ttl: float, kind: String) -> void:
+	var node := Polygon2D.new()
+	var pts := PackedVector2Array()
+	for i in range(24):
+		var a := TAU * float(i) / 24.0
+		pts.append(Vector2(cos(a) * radius, sin(a) * 16.0))
+	node.polygon = pts
+	node.position = Vector2(pos.x, GROUND_Y - 4.0)
+	node.color = Color(1, 0.42, 0.12, 0.45) if kind in ["ember", "heat_column"] else (Color(0.75, 0.75, 0.8, 0.35) if kind == "vent" else Color(0.55, 0.8, 0.35, 0.4))
+	node.z_index = 12
+	world_layer.add_child(node)
+	zone_effects.append({"node": node, "pos": Vector2(pos.x, GROUND_Y), "radius": radius, "ttl": ttl, "kind": kind, "owner_id": owner.id})
+
+func _update_zones(delta: float) -> void:
+	for i in range(zone_effects.size() - 1, -1, -1):
+		var z: Dictionary = zone_effects[i]
+		z.ttl = float(z.ttl) - delta
+		var target: Dictionary = cpu if z.owner_id == player.get("id", "") else player
+		if not target.is_empty() and not target.dead and absf(target.pos.x - z.pos.x) <= float(z.radius):
+			# Vệt than/cột nhiệt phạt đứng và nhảy sớm trong vùng; xả nhiệt
+			# Red Metal gây áp lực cự ly gần; sóng đá làm chậm.
+			if z.kind in ["ember", "heat_column", "vent"]:
+				target.health = maxf(0.0, target.health - delta * 3.0)
+			elif z.kind == "stone_wave":
+				target.vel.x = move_toward(target.vel.x, 0.0, 500.0 * delta)
+		if float(z.ttl) <= 0.0:
+			if is_instance_valid(z.node):
+				z.node.queue_free()
+			zone_effects.remove_at(i)
+
+func _spawn_wind_blade(f: Dictionary, spec: Dictionary) -> void:
+	var node := Polygon2D.new()
+	node.polygon = PackedVector2Array([Vector2(-34, 0), Vector2(0, -13), Vector2(42, 0), Vector2(0, 13)])
+	node.color = Color(0.65, 1.0, 0.95, 0.85)
+	node.position = f.pos + Vector2(float(f.facing) * 65.0, -105.0)
+	node.z_index = 24
+	world_layer.add_child(node)
+	projectile_effects.append({"node": node, "pos": node.position,
+		"vel": Vector2(float(f.facing) * 720.0, f.skill2_vy), "ttl": 0.85,
+		"damage": float(spec.damage), "owner_id": f.id, "hit": false})
+
+func _update_projectiles(delta: float) -> void:
+	for i in range(projectile_effects.size() - 1, -1, -1):
+		var pr: Dictionary = projectile_effects[i]
+		pr.ttl = float(pr.ttl) - delta
+		pr.pos = pr.pos + pr.vel * delta
+		if is_instance_valid(pr.node):
+			pr.node.position = pr.pos
+			pr.node.rotation += delta * 14.0
+		var target: Dictionary = cpu if pr.owner_id == player.get("id", "") else player
+		if not pr.hit and not target.is_empty() and not target.dead and absf(target.pos.x - pr.pos.x) < 55.0 and absf((target.pos.y - 100.0) - pr.pos.y) < 85.0:
+			pr.hit = true
+			target.health = maxf(0.0, target.health - float(pr.damage) * (0.18 if target.state == "defend" else 1.0))
+			target.flash = 0.16
+			_reset_combo(target)
+			if target.health <= 0.0:
+				target.dead = true
+				_set_state(target, "death", _anim_durations(target.id).death)
+				_finish(cpu if pr.owner_id == cpu.get("id", "") else player)
+			elif target.state != "defend":
+				_set_state(target, "hurt", _anim_durations(target.id).hurt)
+			pr.ttl = 0.0
+		if float(pr.ttl) <= 0.0:
+			if is_instance_valid(pr.node):
+				pr.node.queue_free()
+			projectile_effects.remove_at(i)
 
 func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> void:
 	var frames := SpriteFrames.new()

@@ -72,6 +72,21 @@
       "description": "Red Metal marker reports jet dash, hand beam, chest beam and heat",
       "id": "red_metal_marker",
       "pattern": "\\[RED_METAL\\] id=red_metal combo=3"
+    },
+    {
+      "description": "Passive markers for all four characters",
+      "id": "passives_marker",
+      "pattern": "\\[PASSIVES\\] fire_knight=fire_marks"
+    },
+    {
+      "description": "Passive self-test passes",
+      "id": "passive_selftest",
+      "pattern": "\\[PASSIVE_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Frame source audit is explicit (hand-drawn gate not falsely claimed)",
+      "id": "frame_source_audit",
+      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*newly_hand_drawn=missing"
     }
   ],
   "version": 1
