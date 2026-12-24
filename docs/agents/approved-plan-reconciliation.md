@@ -150,10 +150,14 @@ Rules, each with a deterministic per-item error code:
   `complete` without a merge/main SHA on the item or its evidence is
   `done_missing_merge_sha`; merged evidence without a SHA is
   `evidence_missing_main`. QA `PASS` is not a merge: a done item
-  whose evidence says `merged: false` is
-  `done_but_evidence_not_merged` even with a `merge_sha` on the item,
-  a done item with QA `FAIL` evidence is `done_but_qa_fail`, and an
-  item/evidence SHA disagreement is `done_merge_sha_mismatch`.
+  must carry explicit evidence `merged: true` — no evidence entry,
+  or an entry without the `merged` field (only `merge_sha` + QA
+  `PASS`), is `done_evidence_missing_merged` and fails closed
+  instead of passing by omission. A done item whose evidence says
+  `merged: false` is `done_but_evidence_not_merged` even with a
+  `merge_sha` on the item, a done item with QA `FAIL` evidence is
+  `done_but_qa_fail`, and an item/evidence SHA disagreement is
+  `done_merge_sha_mismatch`.
 - **Gated work is never auto-opened.** Gated names are recognised by
   segment — `trial:x`, `trial/x`, `x:trial`, and the same shapes for
   pilot/prompt-reset/breaker/gated, plus the legacy
@@ -214,7 +218,10 @@ blockers, duplicate `work_key`, gated items, malformed inputs, queue
 age and CLI exit codes. The QA FAIL F1–F4 fixes add adversarial tests
 for blocked/ready `blocked_by` cycles, missing STATUS evidence,
 NaN/string/bool/float `status_seq`, done with `merged: false` + QA
-`PASS`, unknown fields, `trial:x`-style gated names, assigned with an
+`PASS`, done with evidence missing the `merged` field (or no
+evidence entry) failing closed as `done_evidence_missing_merged`
+while `merged: true` + QA `PASS` + matching SHA passes, unknown
+fields, `trial:x`-style gated names, assigned with an
 unsatisfied blocker, duplicate item id, determinism/purity/order,
 malformed evidence and boundary/scale queues (acceptance B1–B12).
 
