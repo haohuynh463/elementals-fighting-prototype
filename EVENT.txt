@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=pr
 issue=141
 event_id=content-run-lifecycle-trace-20261224-1855
-at=2026-12-24T19:06:13+07:00
+at=2026-12-24T19:27:24+07:00
