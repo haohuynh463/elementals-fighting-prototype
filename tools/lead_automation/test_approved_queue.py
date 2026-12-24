@@ -354,6 +354,61 @@ class QaFailFixTest(unittest.TestCase):
         self.assertGreaterEqual(result["overhead_ms"], 0)
 
 
+class EvidenceSchemaTest(unittest.TestCase):
+    """Evidence-schema slice: done needs explicit merged=true."""
+
+    def validate(self, items, **kwargs):
+        return validate_approved_queue(items, **kwargs)
+
+    def done_item(self):
+        return [{"work_key": "a:v1", "status": "done",
+                 "merge_sha": "abc1234", "blocked_by": []}]
+
+    def test_done_evidence_missing_merged_field_fails(self):
+        result = self.validate(
+            self.done_item(),
+            evidence={"a:v1": {"merge_sha": "abc1234",
+                               "qa_verdict": "PASS"}})
+        self.assertFalse(result["ok"])
+        self.assertIn("done_evidence_merged_missing",
+                      codes(result, "a:v1"))
+
+    def test_done_without_evidence_entry_fails(self):
+        result = self.validate(self.done_item())
+        self.assertFalse(result["ok"])
+        self.assertIn("done_evidence_merged_missing",
+                      codes(result, "a:v1"))
+
+    def test_done_evidence_merged_false_fails(self):
+        result = self.validate(
+            self.done_item(),
+            evidence={"a:v1": {"merged": False,
+                               "merge_sha": "abc1234",
+                               "qa_verdict": "PASS"}})
+        self.assertFalse(result["ok"])
+        self.assertIn("done_but_evidence_not_merged",
+                      codes(result, "a:v1"))
+        self.assertNotIn("done_evidence_merged_missing",
+                         codes(result, "a:v1"))
+
+    def test_done_evidence_merged_true_pass_sha_match_passes(self):
+        result = self.validate(
+            self.done_item(),
+            evidence={"a:v1": {"merged": True,
+                               "merge_sha": "abc1234",
+                               "qa_verdict": "PASS"}})
+        self.assertTrue(result["ok"], result["errors"])
+
+    def test_done_evidence_sha_mismatch_fails(self):
+        result = self.validate(
+            self.done_item(),
+            evidence={"a:v1": {"merged": True,
+                               "merge_sha": "def5678",
+                               "qa_verdict": "PASS"}})
+        self.assertFalse(result["ok"])
+        self.assertIn("done_merge_sha_mismatch", codes(result, "a:v1"))
+
+
 class CliTest(unittest.TestCase):
     def run_cli(self, queue, evidence=None, status=None):
         module = Path(__file__).resolve().parent / "approved_queue.py"
