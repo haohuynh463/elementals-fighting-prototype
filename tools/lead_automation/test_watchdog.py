@@ -177,9 +177,12 @@ class TraceIngestBeforeAlert(unittest.TestCase):
         self.assertIn("within_threshold", results(obs))
 
     def test_late_trace_recorded_but_alert_still_fires_second_poll(self):
+        # Late non-terminal progress on a *heartbeat* expectation: the
+        # missed heartbeat deadline still alerts.  (A CLAIM satisfying
+        # the ack expectation is the replay case below: no false alert.)
         late = trace(timestamp_epoch=NOW - 60)  # after deadline NOW-180
-        alerts, obs, state, exps = evaluate_with_expectations([exp()], {}, {}, NOW,
-                                            traces=[late])
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [exp(kind="heartbeat")], {}, {}, NOW, traces=[late])
         self.assertEqual(alerts, [])  # first confirmation only
         self.assertIn("trace_late_after_deadline", results(obs))
         self.assertIn("candidate_first_confirmation", results(obs))
@@ -892,6 +895,155 @@ class CoordinatorCg5(unittest.TestCase):
         self.assertTrue(actions[0]["next_action_at"])
         self.assertLessEqual(actions[0]["ping_number"], 2)
 
+
+
+class TraceIngestMultiExpectationReplay(unittest.TestCase):
+    """24/12/2026 17:06 assign -> 17:09 CLAIM -> 17:12 false alert ->
+    17:14 verdict: one event_id arms ack + heartbeat expectations and
+    one trace must reach both before any alert decision."""
+
+    T = NOW - 3600
+
+    def pair(self, **over):
+        base = {"state": "working", "assigned_at_epoch": self.T,
+                "last_trace_epoch": self.T}
+        base.update(over)
+        return [exp(kind="ack", threshold_s=60, **base),
+                exp(kind="heartbeat", threshold_s=300, **base)]
+
+    def test_replay_incident_claim_then_verdict_no_false_alert(self):
+        claim = trace(id="8029244586", role="platform", kind="claim",
+                      timestamp_epoch=self.T + 185)
+        # 17:12:45 poll (age 401s, heartbeat lease ended T+300): CLAIM
+        # ingested first satisfies ack + renews heartbeat from T+185.
+        alerts, obs, state, exps = evaluate_with_expectations(
+            self.pair(), {}, {}, self.T + 401, traces=[claim])
+        self.assertEqual(alerts, [])
+        self.assertEqual([e["state"] for e in exps],
+                         ["claimed", "claimed"])
+        self.assertEqual([e["last_trace_epoch"] for e in exps],
+                         [self.T + 185, self.T + 185])
+        self.assertIn("ack_satisfied_no_alert", results(obs))
+        # Next poll, still silent but inside renewed lease: no alert,
+        # duplicate CLAIM does not extend again.
+        alerts, obs, state, exps = evaluate_with_expectations(
+            exps, state, {}, self.T + 461, traces=[claim])
+        self.assertEqual(alerts, [])
+        self.assertIn("trace_duplicate", results(obs))
+        # Verdict closes every expectation exactly once.
+        verdict = trace(id="8029396225", kind="verdict",
+                        timestamp_epoch=self.T + 517)
+        alerts, obs, state, exps = evaluate_with_expectations(
+            exps, state, {}, self.T + 517, traces=[verdict])
+        self.assertEqual(alerts, [])
+        self.assertEqual([e["state"] for e in exps], ["done", "done"])
+        alerts, obs, state, exps = evaluate_with_expectations(
+            exps, state, {}, self.T + 1200, traces=[verdict])
+        self.assertEqual(alerts, [])
+        self.assertIn("trace_duplicate", results(obs))
+        self.assertEqual([e["state"] for e in exps], ["done", "done"])
+        # Amendment/ping after DONE never re-arms ack.
+        after, amend = apply_amendment(
+            exps, {"event_id": EVENT, "role": "platform",
+                   "amended_at_epoch": self.T + 1300,
+                   "amendment_id": "ping-after-done"}, self.T + 1300)
+        self.assertFalse(amend["ack_rearmed"])
+        self.assertEqual([e["state"] for e in after], ["done", "done"])
+
+    def test_real_silence_still_alerts(self):
+        alerts, obs, state, exps = evaluate_with_expectations(
+            self.pair(), {}, {}, self.T + 401)
+        self.assertEqual(alerts, [])  # first confirmation
+        alerts, obs, state, exps = evaluate_with_expectations(
+            exps, state, {}, self.T + 461)
+        self.assertTrue(alerts)
+        self.assertEqual({a["kind"] for a in alerts},
+                         {"ack", "heartbeat"})
+
+    def test_pr_blocked_checkpoint_traces_ingest_before_alert(self):
+        for kind, want in [("pr", "working"), ("checkpoint", "working"),
+                           ("blocked", "blocked"), ("done", "done")]:
+            with self.subTest(kind=kind):
+                alerts, obs, state, exps = evaluate_with_expectations(
+                    self.pair(), {}, {}, self.T + 401,
+                    traces=[trace(id=f"t-{kind}", kind=kind,
+                                  timestamp_epoch=self.T + 185)])
+                self.assertEqual(alerts, [])
+                self.assertEqual([e["state"] for e in exps],
+                                 [want, want])
+
+    def test_valid_heartbeat_extends_both_empty_extends_neither(self):
+        claim = trace(id="c-claim", kind="claim",
+                      timestamp_epoch=self.T + 100)
+        exps, _, state = ingest_traces(self.pair(), {}, [claim],
+                                       self.T + 100)
+        empty = trace(id="hb-empty", kind="heartbeat", body="   ",
+                      timestamp_epoch=self.T + 200)
+        exps, obs, state = ingest_traces(exps, state, [empty],
+                                         self.T + 200)
+        self.assertIn("empty_heartbeat_no_extend", results(obs))
+        self.assertEqual([e["last_trace_epoch"] for e in exps],
+                         [self.T + 100, self.T + 100])
+        good = trace(id="hb-good", kind="heartbeat",
+                     body=heartbeat_body("trace-ingest fix written"),
+                     timestamp_epoch=self.T + 250)
+        exps, obs, state = ingest_traces(exps, state, [good],
+                                         self.T + 250)
+        self.assertEqual([e["last_trace_epoch"] for e in exps],
+                         [self.T + 250, self.T + 250])
+
+    def test_wrong_role_event_stale_fence_extend_neither(self):
+        cases = [
+            (trace(id="w1", role="qa", timestamp_epoch=self.T + 100),
+             "trace_wrong_role"),
+            (trace(id="w2", event_id="other",
+                   timestamp_epoch=self.T + 100), "trace_wrong_event"),
+            (trace(id="w3", fence=0, timestamp_epoch=self.T + 100),
+             "trace_stale_fence_no_extend"),
+        ]
+        for bad, expected in cases:
+            with self.subTest(expected=expected):
+                exps, obs, _ = ingest_traces(self.pair(), {}, [bad],
+                                             self.T + 401)
+                self.assertIn(expected, results(obs))
+                self.assertEqual([e["last_trace_epoch"] for e in exps],
+                                 [self.T, self.T])
+
+    def test_amendment_multi_expectation_ack_rearm_rules(self):
+        # Progress on the heartbeat sibling suppresses ack re-arm even
+        # though the ack sibling itself still looks bare.
+        pair = self.pair()
+        pair[1].update(state="claimed", progress_rank=1,
+                       last_trace_epoch=self.T + 185)
+        after, obs = apply_amendment(
+            pair, {"event_id": EVENT, "role": "platform",
+                   "amended_at_epoch": self.T + 400,
+                   "amendment_id": "ping-1"}, self.T + 400)
+        self.assertFalse(obs["ack_rearmed"])
+        self.assertEqual(after[0]["last_trace_epoch"], self.T)
+        # No progress anywhere: amendment re-arms ack only, heartbeat
+        # lease untouched.
+        after, obs = apply_amendment(
+            self.pair(), {"event_id": EVENT, "role": "platform",
+                          "amended_at_epoch": self.T + 400,
+                          "amendment_id": "ping-2"}, self.T + 400)
+        self.assertTrue(obs["ack_rearmed"])
+        self.assertEqual(after[0]["last_trace_epoch"], self.T + 400)
+        self.assertEqual(after[1]["last_trace_epoch"], self.T)
+
+    def test_coordinator_claim_satisfies_ack_pings_heartbeat_only(self):
+        claim = trace(id="c-coord", kind="claim",
+                      timestamp_epoch=self.T + 185)
+        actions, obs, state, exps = coordinator_step(
+            self.pair(), {}, self.T + 401, traces=[claim])
+        self.assertEqual(actions, [])
+        self.assertIn("coordinator_ack_satisfied", results(obs))
+        # Silence past the renewed heartbeat lease (T+185+300): exactly
+        # one ping, for the heartbeat expectation, never for ack.
+        actions, obs, state, exps = coordinator_step(
+            exps, state, self.T + 486)
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0]["action"], "auto_ping")
 
 class OverheadAndReplay(unittest.TestCase):
     def test_benchmark_measurable_no_network(self):

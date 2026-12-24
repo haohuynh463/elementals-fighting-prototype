@@ -542,6 +542,24 @@ exact-head + merge, as a separate event.
   CLAIM-then-silence, a run that vanished after RECEIPT (assigned,
   no trace), and empty/whitespace/schema-rejected heartbeats are not
   progress and never reset or swallow a ping.
+- Trace-ingest before alert (event
+  `platform-trace-ingest-before-alert-20261224-1720`, replay 24/12/2026
+  17:06 assign / 17:09 CLAIM / 17:12 false ack-heartbeat alert / 17:14
+  verdict): one assign arms ack + heartbeat expectations under a single
+  `event_id`, and `ingest_traces` applies one trace to *every*
+  expectation of the event before the alert/ping decision. A valid
+  CLAIM satisfies the ack expectation (`ack_satisfied_no_alert` /
+  `coordinator_ack_satisfied`, never an ack ping) and renews the
+  heartbeat lease from the CLAIM timestamp; checkpoint/heartbeat
+  (schema-valid, changed progress)/`pr` renew both; DONE/`verdict`/
+  BLOCKED closes every expectation exactly once (duplicate trace id is
+  `trace_duplicate`, no second extension, no fence churn). Amendment/
+  ping after CLAIM/checkpoint/DONE on any sibling expectation keeps
+  `ack_rearmed: false`; an amendment with no progress re-arms only the
+  ack expectation. Wrong role/event, stale/missing/unissued fence,
+  malformed/future timestamps and empty/whitespace/schema-rejected
+  heartbeats extend nothing and never swallow a real overdue alert;
+  real silence still alerts/pings deterministically.
 - Overdue with no real progress: ping 1 directly to the worker at
   the deadline, ping 2 one `ping_interval_s` later (default 180s),
   never more than 2 auto-pings (`max_auto_pings` is capped at 2).
