@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-p1-ack-rearmed-trace-ingest-20261224-1013
-at=2026-12-24T10:56:54+07:00
+event_id=platform-p1-fix-pr183-qa-fail-20261224-1112
+at=2026-12-24T11:15:31+07:00
