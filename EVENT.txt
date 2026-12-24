@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=pr
 issue=141
 event_id=presentation-mech-avatar-roadmap-controls-docs-20261224-2306
-at=2026-12-24T23:22:12+07:00
+at=2026-12-24T23:28:55+07:00
