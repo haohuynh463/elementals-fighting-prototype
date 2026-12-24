@@ -18,10 +18,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Lead automation fault-injection tests
         shell: bash
-        run: set -o pipefail; python3 -m unittest tools.lead_automation.test_lead_automation tools.lead_automation.test_execution_lease tools.lead_automation.test_wiring tools.lead_automation.test_report_validator tools.lead_automation.test_idle_guard -v 2>&1 | tee test-output.txt
+        run: set -o pipefail; python3 -m unittest tools.lead_automation.test_lead_automation tools.lead_automation.test_execution_lease tools.lead_automation.test_wiring tools.lead_automation.test_report_validator tools.lead_automation.test_idle_guard tools.lead_automation.test_role_key_instrumentation -v 2>&1 | tee test-output.txt
       - name: Execution lease dry-run replay (Issue #141)
         run: python3 tools/lead_automation/execution_lease.py --dry-run > /dev/null && python3 tools/lead_automation/execution_lease.py --checksum
       - name: Idle-guard dry-run replay (Issue #141)
         run: python3 tools/lead_automation/idle_guard.py --dry-run > /dev/null && python3 tools/lead_automation/idle_guard.py --benchmark
       - name: Wiring + report validator dry-run replay (Issue #141)
         run: python3 tools/lead_automation/wiring.py --dry-run > /dev/null && python3 tools/lead_automation/wiring.py --checksum && python3 tools/lead_automation/report_validator.py --dry-run > /dev/null
+      - name: Role-key/instrumentation dry-run replay (Issue #141)
+        run: python3 tools/lead_automation/role_key_instrumentation.py --dry-run > /dev/null && python3 tools/lead_automation/role_key_instrumentation.py --checksum
