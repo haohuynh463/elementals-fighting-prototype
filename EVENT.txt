@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-sync-agent-bell-v131-20261224-0355
-at=2026-12-24T04:09:06+07:00
+event_id=presentation-remediation-roadmap-20261224-0732
+at=2026-12-24T07:36:08+07:00
