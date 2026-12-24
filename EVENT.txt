@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-preview-capture-harness-20261224-2306
-at=2026-12-24T23:17:34+07:00
+at=2026-12-25T00:48:42+07:00
