@@ -32,6 +32,7 @@ not a guess (see ``benchmark``).
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import re
@@ -196,6 +197,367 @@ def benchmark(items: int = 100, rounds: int = 200) -> dict:
             "max_overhead_ms": samples[-1]}
 
 
+# --- Approved-plan reconciliation gate (Issue #141) -------------------
+# An approved decision must not fall out of the queue (the PoC3 Durable
+# Object coordinator incident), a ready item must not be alerted while
+# its blocked_by is unsatisfied, and an approved item past its
+# deadline/review_at without an assignment must surface as a stale
+# alert instead of silence.  This gate is pure and deterministic: it
+# validates queue items against the canonical schema, never guesses a
+# missing field, and returns decisions only -- Lead still assigns.
+
+QUEUE_ITEM_STATUSES = {
+    "approved", "pending", "queued", "ready", "assigned", "claimed",
+    "working", "blocked", "needs-help", "done", "completed",
+    "complete", "closed", "cancelled", "canceled",
+}
+TERMINAL_QUEUE_STATUSES = {
+    "done", "completed", "complete", "closed", "cancelled", "canceled",
+}
+# Approved/ready work in one of these states past its deadline or
+# review_at is stale: it was approved but never assigned (or finished).
+STALE_CANDIDATE_STATUSES = {"approved", "pending", "queued", "ready",
+                            "blocked"}
+
+
+def _parse_timestamp(raw):
+    """ISO-8601 string / date / epoch seconds -> aware UTC datetime.
+
+    Returns None for anything unparseable; callers fail safe with a
+    deterministic error code instead of guessing.
+    """
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        try:
+            return datetime.datetime.fromtimestamp(
+                float(raw), tz=datetime.timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(raw, datetime.datetime):
+        parsed = raw
+    elif isinstance(raw, str) and raw.strip():
+        text = raw.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def _item_status(item: dict) -> str:
+    return str(item.get("status", item.get("state")) or "").strip().lower()
+
+
+def _item_owner(item: dict) -> str:
+    return str(item.get("owner") or item.get("role")
+               or item.get("assignee") or "").strip()
+
+
+def _blocker_key(entry):
+    if isinstance(entry, str) and entry.strip():
+        return entry.strip()
+    if isinstance(entry, dict):
+        key = entry.get("work_key") or entry.get("id")
+        if isinstance(key, str) and key.strip():
+            return key.strip()
+    return None
+
+
+def _blocker_satisfied(entry, by_key: dict) -> bool:
+    """A blocker is satisfied only on positive evidence: an explicit
+    satisfied flag / terminal status on the entry, or the referenced
+    queue item in a terminal status.  Unknown blockers fail safe as
+    unsatisfied, so ready work is never alerted past its gate."""
+    if isinstance(entry, dict):
+        if entry.get("satisfied") is True:
+            return True
+        if str(entry.get("status") or "").strip().lower() \
+                in TERMINAL_QUEUE_STATUSES:
+            return True
+    key = _blocker_key(entry)
+    referenced = by_key.get(key) if key else None
+    return bool(referenced
+                and _item_status(referenced) in TERMINAL_QUEUE_STATUSES)
+
+
+def validate_queue_item(item, index=None) -> list:
+    """Canonical approved-plan queue schema -> deterministic errors.
+
+    Required: work_key, owner (or role/assignee), status, blocked_by
+    list, deadline or review_at (parseable), evidence_gate.  Every
+    missing/invalid field yields one error with a stable code; nothing
+    is inferred.
+    """
+    if not isinstance(item, dict):
+        return [{"code": "queue_item_not_object", "index": index,
+                 "work_key": None, "field": None}]
+    work_key = item.get("work_key")
+    work_key = work_key.strip() if isinstance(work_key, str) \
+        and work_key.strip() else None
+    errors = []
+
+    def err(code, field):
+        errors.append({"code": code, "index": index,
+                       "work_key": work_key, "field": field})
+
+    if work_key is None:
+        err("missing_work_key", "work_key")
+    if not _item_owner(item):
+        err("missing_owner", "owner")
+    status = _item_status(item)
+    if not status:
+        err("missing_status", "status")
+    elif status not in QUEUE_ITEM_STATUSES:
+        err("unknown_status", "status")
+    blocked_by = item.get("blocked_by")
+    if blocked_by is None:
+        err("missing_blocked_by", "blocked_by")
+    elif not isinstance(blocked_by, list):
+        err("blocked_by_not_list", "blocked_by")
+    else:
+        for entry in blocked_by:
+            if _blocker_key(entry) is None:
+                err("blocked_by_entry_invalid", "blocked_by")
+            elif _blocker_key(entry) == work_key and work_key:
+                err("self_blocked", "blocked_by")
+    deadline = item.get("deadline")
+    review_at = item.get("review_at")
+    if deadline is None and review_at is None:
+        err("missing_deadline_or_review_at", "deadline")
+    if deadline is not None and _parse_timestamp(deadline) is None:
+        err("invalid_deadline", "deadline")
+    if review_at is not None and _parse_timestamp(review_at) is None:
+        err("invalid_review_at", "review_at")
+    gate = item.get("evidence_gate")
+    if isinstance(gate, str):
+        gate_ok = bool(gate.strip())
+    elif isinstance(gate, dict):
+        gate_ok = bool(gate.get("name") or gate.get("id")
+                       or gate.get("kind"))
+    else:
+        gate_ok = False
+    if not gate_ok:
+        err("missing_evidence_gate", "evidence_gate")
+    return errors
+
+
+def _due_at(item: dict):
+    """Earliest of deadline/review_at as (datetime, field), or None."""
+    candidates = []
+    for field in ("deadline", "review_at"):
+        parsed = _parse_timestamp(item.get(field))
+        if parsed is not None:
+            candidates.append((parsed, field))
+    return min(candidates) if candidates else None
+
+
+def reconcile_approved_plan(queue, approved=None, now=None,
+                            state: dict | None = None) -> dict:
+    """Reconcile the approved plan against the live queue. Pure.
+
+    queue:    live queue items (list, or wrapper dict).
+    approved: approved-plan items expected in the queue; when given,
+              an approved non-terminal item missing from the queue is
+              a dropped alert (PoC3 case).  When omitted, the queue
+              itself is the approved plan.
+    now:      epoch seconds or ISO-8601; defaults to current UTC.
+    state:    {stale_alerted: [dedupe_key], dropped_alerted: [...]}
+              for alert dedupe across polls; the returned state is
+              the caller's to persist.
+
+    Returns {valid, errors, ready_items, blocked_items, stale_alerts,
+    dropped_alerts, observations, state, overhead_ms}.  An item is in
+    ready_items only when it is schema-valid, status=ready and every
+    blocked_by entry is satisfied on positive evidence.
+    """
+    started = time.perf_counter()
+    state = json.loads(json.dumps(state or {}))
+    stale_alerted = set(state.get("stale_alerted", []))
+    dropped_alerted = set(state.get("dropped_alerted", []))
+    errors: list[dict] = []
+    observations: list[dict] = []
+
+    now_dt = (datetime.datetime.now(datetime.timezone.utc)
+              if now is None else _parse_timestamp(now))
+    if now_dt is None:
+        errors.append({"code": "invalid_now", "index": None,
+                       "work_key": None, "field": "now"})
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+
+    try:
+        queue_items = _unwrap_list(
+            queue, ("queue", "items", "next_queue", "next-queue",
+                    "data"), "queue")
+    except ValueError:
+        queue_items = []
+        errors.append({"code": "malformed_queue", "index": None,
+                       "work_key": None, "field": "queue"})
+    if approved is None:
+        approved_items = queue_items
+    else:
+        try:
+            approved_items = _unwrap_list(
+                approved, ("approved", "items", "queue", "data"),
+                "approved")
+        except ValueError:
+            approved_items = []
+            errors.append({"code": "malformed_approved_plan",
+                           "index": None, "work_key": None,
+                           "field": "approved"})
+
+    def index_items(items, source):
+        by_key, seen, invalid = {}, {}, set()
+        for idx, item in enumerate(items):
+            item_errors = validate_queue_item(item, index=idx)
+            for error in item_errors:
+                errors.append({**error, "source": source})
+            if item_errors:
+                invalid.add(idx)
+            if not isinstance(item, dict):
+                continue
+            work_key = item.get("work_key")
+            if not isinstance(work_key, str) or not work_key.strip():
+                continue
+            work_key = work_key.strip()
+            if work_key in seen:
+                errors.append({"code": "duplicate_work_key",
+                               "index": idx, "work_key": work_key,
+                               "field": "work_key", "source": source})
+                # Reject both copies: which one is canonical is
+                # ambiguous, so neither may alert as ready/stale.
+                invalid.add(idx)
+                invalid.add(seen[work_key])
+            else:
+                seen[work_key] = idx
+                by_key[work_key] = item
+        return by_key, invalid
+
+    queue_by_key, queue_invalid = index_items(queue_items, "queue")
+    if approved is None:
+        approved_by_key, approved_invalid = queue_by_key, queue_invalid
+    else:
+        approved_by_key, approved_invalid = index_items(
+            approved_items, "approved")
+
+    ready_items, blocked_items = [], []
+    for idx, item in enumerate(queue_items):
+        if not isinstance(item, dict):
+            continue
+        work_key = item.get("work_key")
+        work_key = work_key.strip() if isinstance(work_key, str) \
+            else None
+        status = _item_status(item)
+        obs = {"work_key": work_key, "status": status or None,
+               "source": "queue"}
+        if idx in queue_invalid:
+            obs["result"] = "invalid_item"
+        elif status != "ready":
+            obs["result"] = "not_ready"
+        else:
+            unsatisfied = [
+                _blocker_key(entry) for entry in item["blocked_by"]
+                if not _blocker_satisfied(entry, queue_by_key)]
+            if unsatisfied:
+                obs["result"] = "blocked_by_unsatisfied"
+                obs["unsatisfied_blocked_by"] = unsatisfied
+                blocked_items.append({
+                    "work_key": work_key, "owner": _item_owner(item),
+                    "status": status,
+                    "unsatisfied_blocked_by": unsatisfied})
+            else:
+                obs["result"] = "ready"
+                ready_items.append({
+                    "work_key": work_key, "owner": _item_owner(item),
+                    "role": _item_owner(item), "status": status,
+                    "blocked_by": [_blocker_key(e)
+                                   for e in item["blocked_by"]],
+                    "deadline": item.get("deadline"),
+                    "review_at": item.get("review_at"),
+                    "evidence_gate": item.get("evidence_gate"),
+                    "event_id": item.get("event_id"),
+                    "issue": item.get("issue")})
+        observations.append(obs)
+
+    stale_alerts = []
+    for idx, item in enumerate(approved_items):
+        if idx in approved_invalid or not isinstance(item, dict):
+            continue
+        if _item_status(item) not in STALE_CANDIDATE_STATUSES:
+            continue
+        queued = queue_by_key.get(item["work_key"].strip())
+        if queued is not None and _item_status(queued) not in \
+                STALE_CANDIDATE_STATUSES:
+            continue  # live queue already assigned/finished it
+        due = _due_at(item)
+        if due is None or due[0] > now_dt:
+            continue
+        work_key = item["work_key"].strip()
+        dedupe = (f"approved-plan-stale:{work_key}:"
+                  f"{due[0].isoformat()}")
+        if dedupe in stale_alerted:
+            continue
+        stale_alerted.add(dedupe)
+        stale_alerts.append({
+            "kind": "approved_plan_stale", "work_key": work_key,
+            "owner": _item_owner(item), "status": _item_status(item),
+            "due_field": due[1], "due_at": due[0].isoformat(),
+            "evidence_gate": item.get("evidence_gate"),
+            "dedupe_key": dedupe,
+            "recommended_action":
+                "lead_assign_review_or_close_approved_item"})
+
+    dropped_alerts = []
+    if approved is not None:
+        for idx, item in enumerate(approved_items):
+            if idx in approved_invalid or not isinstance(item, dict):
+                continue
+            if _item_status(item) in TERMINAL_QUEUE_STATUSES:
+                continue
+            work_key = item["work_key"].strip()
+            if work_key in queue_by_key:
+                continue
+            due = _due_at(item)
+            dedupe = (f"approved-plan-dropped:{work_key}:"
+                      f"{due[0].isoformat() if due else 'no-due'}")
+            if dedupe in dropped_alerted:
+                continue
+            dropped_alerted.add(dedupe)
+            dropped_alerts.append({
+                "kind": "approved_item_missing_from_queue",
+                "work_key": work_key, "owner": _item_owner(item),
+                "status": _item_status(item),
+                "due_at": due[0].isoformat() if due else None,
+                "evidence_gate": item.get("evidence_gate"),
+                "dedupe_key": dedupe,
+                "recommended_action":
+                    "lead_restore_approved_item_to_queue_or_close"})
+
+    sort_key = lambda a: a["dedupe_key"]  # noqa: E731 - deterministic
+    return {
+        "valid": not errors,
+        "errors": errors,
+        "ready_items": sorted(ready_items,
+                              key=lambda i: i["work_key"]),
+        "blocked_items": sorted(blocked_items,
+                                key=lambda i: i["work_key"]),
+        "stale_alerts": sorted(stale_alerts, key=sort_key),
+        "dropped_alerts": sorted(dropped_alerts, key=sort_key),
+        "observations": observations,
+        "state": {
+            "stale_alerted": sorted(stale_alerted),
+            "dropped_alerted": sorted(dropped_alerted),
+        },
+        "overhead_ms": round((time.perf_counter() - started) * 1000, 3),
+    }
+
+
 def dry_run_replay() -> dict:
     """Replay the contract cases; writes nothing, alerts are decisions."""
     ready_idle = {
@@ -211,11 +573,25 @@ def dry_run_replay() -> dict:
     first = evaluate(ready_idle, {})
     second = evaluate({**ready_idle, "status_seq": 627}, first["state"])
     stale = evaluate({**ready_idle, "status_seq": 620}, second["state"])
+    poc3 = {
+        "work_key": "platform:poc3-do-coordinator:v1",
+        "owner": "platform", "status": "approved", "blocked_by": [],
+        "review_at": "2026-12-24T00:00:00+07:00",
+        "evidence_gate": "qa-verdict-exact-head",
+    }
+    reconciliation = reconcile_approved_plan(
+        [], approved=[poc3], now="2026-12-24T12:00:00+07:00")
     return {
         "first_alerts": first["alerts"],
         "second_alerts": second["alerts"],
         "stale_alerts": stale["alerts"],
         "stale": stale["stale"],
+        "reconciliation": {
+            "valid": reconciliation["valid"],
+            "ready_items": reconciliation["ready_items"],
+            "stale_alerts": reconciliation["stale_alerts"],
+            "dropped_alerts": reconciliation["dropped_alerts"],
+        },
         "benchmark": benchmark(),
     }
 
@@ -308,9 +684,17 @@ def normalize_queue(raw) -> list:
     when its status is exactly "ready" (a present non-ready status wins
     over a stray ready flag); without a status, a truthy ready flag is
     honoured. Malformed items raise: the adapter fails safe silent."""
+    raw_items = _unwrap_list(raw, ("queue", "items", "next_queue",
+                                   "next-queue", "data"), "queue")
+    by_key = {}
+    for item in raw_items:
+        if isinstance(item, dict):
+            key = item.get("work_key")
+            if isinstance(key, str) and key.strip() \
+                    and key.strip() not in by_key:
+                by_key[key.strip()] = item
     items = []
-    for item in _unwrap_list(raw, ("queue", "items", "next_queue",
-                                   "next-queue", "data"), "queue"):
+    for item in raw_items:
         if not isinstance(item, dict):
             raise ValueError("queue item is not an object")
         role = normalize_role(item.get("role") or item.get("owner")
@@ -322,12 +706,30 @@ def normalize_queue(raw) -> list:
             ready = str(status).strip().lower() == "ready"
         else:
             ready = bool(item.get("ready"))
+        blocked_by = item.get("blocked_by")
+        if blocked_by is not None:
+            if not isinstance(blocked_by, list):
+                raise ValueError("queue item blocked_by is not a list")
+            # Approved-plan gate: ready on paper but blocked_by not
+            # satisfied on positive evidence is not ready to alert.
+            if ready and not all(
+                    _blocker_satisfied(entry, by_key)
+                    for entry in blocked_by):
+                ready = False
         items.append({
             "role": role, "ready": ready,
             "work_key": item.get("work_key"),
             "event_id": item.get("event_id"),
             "issue": item.get("issue"),
             "id": item.get("id"),
+            "status": (str(status).strip().lower()
+                       if status is not None else None),
+            "owner": _item_owner(item) or None,
+            "blocked_by": ([_blocker_key(e) for e in blocked_by]
+                           if isinstance(blocked_by, list) else None),
+            "deadline": item.get("deadline"),
+            "review_at": item.get("review_at"),
+            "evidence_gate": item.get("evidence_gate"),
         })
     return items
 
@@ -490,6 +892,11 @@ def main() -> int:
                    help="adapter: expectations registry JSON file")
     p.add_argument("--now", type=float,
                    help="adapter: epoch seconds override (replay/tests)")
+    p.add_argument("--reconcile",
+                   help="approved-plan reconciliation: JSON file "
+                        "{queue, approved, now, state} or a queue "
+                        "list; exit 2 invalid, 10 stale/dropped "
+                        "alert, 0 otherwise")
     args = p.parse_args()
 
     if args.status_file:
@@ -499,6 +906,32 @@ def main() -> int:
             dry_run=args.dry_run, now=args.now)
         print(json.dumps(payload, ensure_ascii=False))
         return code
+
+    if args.reconcile:
+        try:
+            payload = json.loads(
+                Path(args.reconcile).read_text(encoding="utf-8"))
+            if isinstance(payload, dict) and (
+                    "queue" in payload or "approved" in payload):
+                result = reconcile_approved_plan(
+                    payload.get("queue") or [],
+                    approved=payload.get("approved"),
+                    now=payload.get("now"),
+                    state=payload.get("state"))
+            else:
+                result = reconcile_approved_plan(payload)
+        except Exception:
+            result = {"valid": False,
+                      "errors": [{"code": "malformed_input",
+                                  "index": None, "work_key": None,
+                                  "field": "reconcile"}],
+                      "ready_items": [], "blocked_items": [],
+                      "stale_alerts": [], "dropped_alerts": []}
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if not result["valid"]:
+            return 2
+        return 10 if (result["stale_alerts"]
+                      or result["dropped_alerts"]) else 0
 
     if args.benchmark:
         print(json.dumps(benchmark(), ensure_ascii=False, indent=2))
