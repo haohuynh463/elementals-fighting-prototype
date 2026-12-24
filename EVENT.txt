@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-p1-coordinator-cg5-20261224-1345
-at=2026-12-24T14:07:06+07:00
+at=2026-12-24T15:23:11+07:00
