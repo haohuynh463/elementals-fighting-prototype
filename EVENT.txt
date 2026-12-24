@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-verdict-pr198-20261224-2256
-at=2026-12-24T22:57:08+07:00
+event_id=qa-mech-avatar-controls-acceptance-matrix-20261224-2306
+at=2026-12-24T23:08:11+07:00
