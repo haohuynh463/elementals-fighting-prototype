@@ -406,5 +406,262 @@ class AdapterPollTest(unittest.TestCase):
         self.assertEqual(payload["status_seq"], 632)
 
 
+
+# --- Queue producer + wiring contract (Lead work order 8015789036) ---
+# PR #177 merged the adapter, but the deployed hook had no real queue
+# file/shape, so the guard stayed inert.  queue_producer.py derives
+# next-queue.json mechanically from STATUS + expectations + the
+# approved queue / machine queue-item lines; prose never becomes ready
+# work and gated trial/pilot/breaker work is never false-ready.
+
+from tools.lead_automation import queue_producer
+from tools.lead_automation.queue_producer import produce_queue, run_producer
+
+PRODUCER_STATUS = """updated: 2026-12-24T08:35:51+07:00
+main: 89a45e4
+open_PRS: 0
+agent-status: seq=648 g=0 p=0 t=14748 q=0 c=0 l=0
+
+Dev-Gameplay: state:done-sync-agent-bell-v131; assigned:#141; work_key:gameplay-sync:agent-bell:v1.3.1:191aa5b
+Dev-Presentation: state:done-pr178-merged; assigned:#141
+Dev-Platform: state:done-idle-guard-adapter; assigned:#141; event_id:platform-idle-guard-adapter-20261224; work_key:platform:idle-guard:adapter:v1; exception:process-fail-pilot-fail-breaker-gate; next:wait-assignment
+QA: state:idle; assigned:none; next:wait-assignment
+Character/Content: state:done-sync-agent-bell-v131; assigned:#141
+Lead: state:production; next:platform-heartbeat-done-0945
+"""
+
+APPROVED_QUEUE = {"queue": [
+    {"role": "platform", "state": "ready",
+     "work_key": "platform:next:v1", "event_id": "ev-next",
+     "issue": 141},
+    {"role": "qa", "state": "ready",
+     "work_key": "qa:pilot-measure:v1", "event_id": "ev-pilot"},
+    {"role": "qa", "state": "ready",
+     "work_key": "qa:trial-connection:v1", "event_id": "ev-trial"},
+    {"role": "platform", "state": "ready",
+     "work_key": "platform:breaker-rearm:v1", "event_id": "ev-breaker"},
+    {"role": "qa", "state": "ready", "work_key": "qa:verdict:v1",
+     "blocked_by": [{"kind": "merge", "ref": "pr-1",
+                     "unblock_condition": "merged"}]},
+    {"role": "platform", "state": "blocked",
+     "work_key": "platform:later:v1"},
+    {"state": "ready", "work_key": "no-role:v1"},
+    {"role": "platform", "state": "ready",
+     "work_key": "platform:next:v1", "event_id": "ev-duplicate"},
+]}
+
+
+def produced_by_work_key(payload):
+    return {item["work_key"]: item for item in payload["queue"]}
+
+
+class QueueProducerTest(unittest.TestCase):
+    def test_approved_ready_deterministic_dedupe_and_warnings(self):
+        payload = produce_queue(PRODUCER_STATUS, [],
+                                APPROVED_QUEUE)
+        again = produce_queue(PRODUCER_STATUS, [], APPROVED_QUEUE)
+        self.assertEqual(payload, again)
+        self.assertEqual(payload["status_seq"], 648)
+        items = produced_by_work_key(payload)
+        ready = items["platform:next:v1"]
+        self.assertEqual(ready["status"], "ready")
+        self.assertEqual(ready["role"], "platform")
+        self.assertEqual(ready["event_id"], "ev-next")
+        self.assertEqual(
+            [i["work_key"] for i in payload["queue"]].count(
+                "platform:next:v1"), 1)
+        self.assertTrue(any("no role" in w
+                            for w in payload["warnings"]))
+        self.assertTrue(any("duplicate work_key" in w
+                            for w in payload["warnings"]))
+        self.assertEqual(items["platform:later:v1"]["status"],
+                         "blocked")
+
+    def test_gated_trial_pilot_breaker_never_false_ready(self):
+        items = produced_by_work_key(
+            produce_queue(PRODUCER_STATUS, [], APPROVED_QUEUE))
+        for work_key in ("qa:pilot-measure:v1",
+                         "qa:trial-connection:v1",
+                         "platform:breaker-rearm:v1"):
+            self.assertEqual(items[work_key]["status"], "gated",
+                             work_key)
+            self.assertEqual(items[work_key]["reason"],
+                             "gate_not_cleared")
+        self.assertEqual(items["qa:verdict:v1"]["status"], "blocked")
+        self.assertEqual(items["qa:verdict:v1"]["reason"],
+                         "blocked_by")
+        cleared = produce_queue(PRODUCER_STATUS, [], {"queue": [
+            {"role": "qa", "state": "ready",
+             "work_key": "qa:pilot-measure:v1",
+             "gate_cleared": True}]})
+        self.assertEqual(cleared["queue"][0]["status"], "ready")
+
+    def test_active_expectation_or_status_work_not_ready_again(self):
+        expectations = [{"role": "platform", "state": "working",
+                         "work_key": "platform:next:v1",
+                         "event_id": "ev-next"}]
+        items = produced_by_work_key(produce_queue(
+            PRODUCER_STATUS, expectations, APPROVED_QUEUE))
+        self.assertEqual(items["platform:next:v1"]["status"],
+                         "assigned")
+        working_status = PRODUCER_STATUS.replace(
+            "state:done-idle-guard-adapter; assigned:#141; "
+            "event_id:platform-idle-guard-adapter-20261224; "
+            "work_key:platform:idle-guard:adapter:v1",
+            "state:working-next; assigned:#141; "
+            "event_id:ev-next; work_key:platform:next:v1")
+        items = produced_by_work_key(produce_queue(
+            working_status, [], APPROVED_QUEUE))
+        self.assertEqual(items["platform:next:v1"]["status"],
+                         "assigned")
+
+    def test_roadmap_prose_never_ready_machine_line_parsed(self):
+        roadmap = (
+            "Pilot >=20 assignments, trial unknown, breaker gate: "
+            "QA measurement gated tới khi đủ 6/6 ready.\n"
+            "- queue-item: role=qa; state=ready; "
+            "work_key=qa:roadmap:v1; issue=141\n")
+        payload = produce_queue(PRODUCER_STATUS, [], None, roadmap)
+        self.assertEqual(len(payload["queue"]), 1)
+        self.assertEqual(payload["queue"][0]["work_key"],
+                         "qa:roadmap:v1")
+        self.assertEqual(payload["queue"][0]["status"], "ready")
+        prose_only = produce_queue(
+            PRODUCER_STATUS, [], None,
+            "Dev-Platform ready làm pilot ngay khi breaker mở.\n")
+        self.assertEqual(prose_only["queue"], [])
+
+    def test_status_ready_line_derived_idle_wait_assignment_not(self):
+        ready_status = PRODUCER_STATUS.replace(
+            "QA: state:idle; assigned:none; next:wait-assignment",
+            "QA: state:ready-verdict; assigned:#141; "
+            "event_id:qa-verdict-next; work_key:qa:verdict:next:v1")
+        items = produced_by_work_key(
+            produce_queue(ready_status, [], None))
+        self.assertEqual(items["qa:verdict:next:v1"]["status"],
+                         "ready")
+        self.assertEqual(items["qa:verdict:next:v1"]["source"],
+                         "status")
+        idle_payload = produce_queue(PRODUCER_STATUS, [], None)
+        self.assertEqual(idle_payload["queue"], [])
+
+    def test_malformed_inputs_fail_safe_and_preserve_out_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            status = tmp / "STATUS.txt"
+            out = tmp / "next-queue.json"
+            out.write_text('{"queue": ["previous-good"]}\n',
+                           encoding="utf-8")
+            status.write_text("garbage, no seq\n", encoding="utf-8")
+            payload, code = run_producer(str(status),
+                                         out_file=str(out))
+            self.assertEqual(code, 0)
+            self.assertIn("error", payload)
+            self.assertEqual(out.read_text(encoding="utf-8"),
+                             '{"queue": ["previous-good"]}\n')
+            status.write_text(PRODUCER_STATUS, encoding="utf-8")
+            approved = tmp / "approved.json"
+            approved.write_text("{corrupt", encoding="utf-8")
+            payload, code = run_producer(
+                str(status), approved_queue_file=str(approved),
+                out_file=str(out))
+            self.assertEqual(code, 0)
+            self.assertIn("error", payload)
+            self.assertEqual(out.read_text(encoding="utf-8"),
+                             '{"queue": ["previous-good"]}\n')
+
+    def test_dry_run_does_not_write_and_write_is_atomic_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            status = tmp / "STATUS.txt"
+            approved = tmp / "approved.json"
+            out = tmp / "next-queue.json"
+            status.write_text(PRODUCER_STATUS, encoding="utf-8")
+            approved.write_text(json.dumps(APPROVED_QUEUE),
+                                encoding="utf-8")
+            payload, code = run_producer(
+                str(status), approved_queue_file=str(approved),
+                out_file=str(out), dry_run=True)
+            self.assertEqual(code, 0)
+            self.assertFalse(out.exists())
+            payload, code = run_producer(
+                str(status), approved_queue_file=str(approved),
+                out_file=str(out))
+            self.assertEqual(code, 0)
+            written = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(written, payload)
+            self.assertEqual(list(tmp.glob("*.tmp")), [])
+
+
+class QueueProducerWiringTest(unittest.TestCase):
+    """Producer output feeds the adapter exactly as the deployed
+    hook will: two consecutive polls -> alert exit 10; active role
+    or active expectation -> silence."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        self.status = tmp / "STATUS.txt"
+        self.approved = tmp / "approved.json"
+        self.queue = tmp / "next-queue.json"
+        self.expectations = tmp / "expectations.json"
+        self.state = tmp / "idle-guard-state.json"
+        self.approved.write_text(json.dumps(APPROVED_QUEUE),
+                                 encoding="utf-8")
+        self.expectations.write_text("[]", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def poll(self, body, now):
+        self.status.write_text(body, encoding="utf-8")
+        payload, code = run_producer(
+            str(self.status),
+            expectations_file=str(self.expectations),
+            approved_queue_file=str(self.approved),
+            out_file=str(self.queue))
+        self.assertEqual(code, 0)
+        self.assertNotIn("error", payload)
+        return run_adapter(str(self.status), queue_file=str(self.queue),
+                           expectations_file=str(self.expectations),
+                           state_file=str(self.state), now=now)
+
+    def test_two_polls_alert_exit_10_gated_items_silent(self):
+        first_payload, first_code = self.poll(PRODUCER_STATUS, 1000.0)
+        self.assertEqual((first_payload["alerts"], first_code),
+                         ([], 0))
+        payload, code = self.poll(PRODUCER_STATUS, 1060.0)
+        self.assertEqual(code, 10)
+        self.assertEqual(len(payload["alerts"]), 1)
+        self.assertEqual(payload["alerts"][0]["work_key"],
+                         "platform:next:v1")
+
+    def test_working_role_and_active_expectation_silence(self):
+        working = PRODUCER_STATUS.replace(
+            "state:done-idle-guard-adapter",
+            "state:working-idle-guard-queue-wiring")
+        for now in (1000.0, 1060.0):
+            payload, code = self.poll(working, now)
+            self.assertEqual((payload["alerts"], code), ([], 0))
+        self.expectations.write_text(json.dumps([
+            {"role": "platform", "state": "working",
+             "work_key": "platform:other:v1"}]), encoding="utf-8")
+        for now in (2000.0, 2060.0):
+            payload, code = self.poll(PRODUCER_STATUS, now)
+            self.assertEqual((payload["alerts"], code), ([], 0))
+
+    def test_producer_cli_exit_0_and_single_json_object(self):
+        self.status.write_text(PRODUCER_STATUS, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, queue_producer.__file__,
+             "--status-file", str(self.status),
+             "--approved-queue", str(self.approved),
+             "--out", str(self.queue)],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["status_seq"], 648)
+        self.assertTrue(self.queue.exists())
+
 if __name__ == "__main__":
     unittest.main()

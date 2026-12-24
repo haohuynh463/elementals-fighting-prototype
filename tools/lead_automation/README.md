@@ -454,3 +454,69 @@ the count, active/unknown/not-ready/expectation-active silence,
 stale seq, malformed inputs, corrupt state, dry-run not persisting,
 CLI exit codes) — wired into `.github/workflows/lead-automation.yml`
 via the existing `test_idle_guard` module, no workflow change needed.
+
+### Queue producer + deployed wiring (Issue #141, Lead work order 8015789036)
+
+PR #177 merged the adapter, but the deployed hook still had no queue
+file/shape to feed it (`--status-file` only, `--dry-run` on the real
+branch), so the guard stayed inert. `queue_producer.py` is the missing
+half: it derives `next-queue.json` mechanically — never from prose —
+from STATUS #15 role lines Lead marked `ready`, the Lead-owned
+approved queue JSON (`--approved-queue`, canonical next-queue schema:
+`work_key` primary key, `role`, `state`, `blocked_by[]`), and machine
+`queue-item: role=...; state=ready; work_key=...; event_id=...;
+issue=...` lines in STATUS/`docs/ROADMAP.md`. Roadmap/STATUS prose is
+never parsed. An item is emitted `status: "ready"` only when its
+declared state is exactly `ready`, `blocked_by` is empty, no
+gate is set, gated trial/pilot/breaker work is not still under the
+STATUS `process-fail`/`pilot-fail`/`breaker-gate` exception (unless
+`gate_cleared: true`), and no active expectation / active STATUS line
+already owns the same `work_key`/`event_id`; otherwise it is emitted
+with the blocking status (`blocked`/`gated`/`assigned`) and a
+`reason`, so the guard stays silent but the block is visible.
+Malformed STATUS/expectations/approved queue fails safe: exit 0,
+`error` in the stdout payload, previous `--out` file untouched.
+Writes are atomic (tmp + rename); output is deterministic (sorted by
+role/priority/work_key, deduped by `work_key`).
+
+Deployed wiring — Lead syncs after QA PASS exact-head + merge, in
+exactly these 4 steps (Dev-Platform does not sync the deployed copy):
+
+1. Sync `tools/lead_automation/idle_guard.py` and
+   `tools/lead_automation/queue_producer.py` exact-bytes from the
+   merged head; verify SHA-256 of both deployed files against the
+   repo blobs before enabling.
+2. Each poll, fetch STATUS #15 body to `STATUS.txt`, then produce
+   the queue (separate state file for the guard, never shared):
+   `python3 queue_producer.py --status-file STATUS.txt
+   --expectations expectations.json --approved-queue approved-queue.json
+   --roadmap docs/ROADMAP.md --out next-queue.json`
+3. Call the adapter with all four files and **no** `--dry-run` on the
+   real branch:
+   `python3 idle_guard.py --status-file STATUS.txt
+   --queue next-queue.json --expectations expectations.json
+   --state idle-guard-state.json`
+4. Treat exit 10 as the alert (stdout `{source, alerts, status_seq}`):
+   Lead verifies GitHub, then assigns/pings via
+   `lead_automation.py assign`. Exit 0 is silence — including
+   malformed inputs, stale seq, active role/expectation, and gated
+   queue items. `--dry-run` is only for replay/manual checks and
+   never persists guard state.
+
+Rollback: remove steps 2–3 from the deployed hook (back to
+STATUS-only polling) and delete `next-queue.json` /
+`idle-guard-state.json`; expectations, STATUS, bells and the approved
+queue are untouched, no assignment is re-armed, and cron fallback
+keeps running. Re-enabling repeats steps 1–4 from the then-current
+merged head.
+
+Verify: `python3 -m unittest tools.lead_automation.test_idle_guard`
+(queue-producer fault-injection: approved-ready determinism/dedupe,
+gated trial/pilot/breaker never false-ready, `blocked_by`,
+active-expectation/STATUS ownership, roadmap prose vs machine
+`queue-item:` lines, STATUS `ready` derivation, malformed inputs
+preserving the previous queue, dry-run/atomic write, and producer →
+adapter wiring: two polls alert exit 10, working role / active
+expectation silence) — wired into
+`.github/workflows/lead-automation.yml` via the existing
+`test_idle_guard` module, no workflow change needed.
