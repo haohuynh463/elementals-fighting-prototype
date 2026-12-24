@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-p1-lead-ping-idempotency-20261224-1812
-at=2026-12-24T18:26:08+07:00
+at=2026-12-24T18:30:58+07:00
