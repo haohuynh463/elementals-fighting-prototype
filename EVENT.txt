@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-idle-guard-schema-compare-20261224-0758
-at=2026-12-24T08:05:17+07:00
+event_id=platform-idle-guard-wiring-20261224-0817
+at=2026-12-24T08:46:39+07:00
