@@ -842,6 +842,108 @@ class ApprovedPlanReconciliationTest(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertEqual(result["dropped_alerts"], [])
 
+    def test_duplicate_or_invalid_blocker_never_satisfies(self):
+        # F1 (QA FAIL PR #192): a duplicate blocker (done+working, in
+        # either order) or a schema-invalid done blocker must not
+        # satisfy blocked_by, in the gate or the adapter.
+        main = approved_item(work_key="main:v1", status="ready",
+                             blocked_by=["dep:v1"])
+        done = approved_item(work_key="dep:v1", status="done",
+                             review_at="2026-12-25T00:00:00+07:00")
+        working = approved_item(work_key="dep:v1", status="working",
+                                review_at="2026-12-25T00:00:00+07:00")
+        for deps in ([done, working], [working, done]):
+            with self.subTest(order=[d["status"] for d in deps]):
+                result = reconcile_approved_plan(
+                    [main, *deps], now=self.NOW)
+                self.assertFalse(result["valid"])
+                self.assertEqual(result["ready_items"], [])
+                self.assertEqual(
+                    result["blocked_items"][0]
+                    ["unsatisfied_blocked_by"], ["dep:v1"])
+                adapter = idle_guard.normalize_queue([
+                    {"role": "platform", "status": "ready",
+                     "work_key": "main:v1", "blocked_by": ["dep:v1"]},
+                    *deps])
+                self.assertFalse(adapter[0]["ready"])
+        invalid_dep = {"work_key": "dep:v1", "status": "done"}
+        result = reconcile_approved_plan([main, invalid_dep],
+                                         now=self.NOW)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["ready_items"], [])
+        adapter = idle_guard.normalize_queue([
+            {"role": "platform", "status": "ready",
+             "work_key": "main:v1", "blocked_by": ["dep:v1"]},
+            invalid_dep])
+        self.assertFalse(adapter[0]["ready"])
+        # An explicit satisfied entry cannot override a duplicate
+        # referenced record either.
+        explicit = approved_item(
+            work_key="main:v1", status="ready",
+            blocked_by=[{"work_key": "dep:v1", "satisfied": True}])
+        result = reconcile_approved_plan(
+            [explicit, done, working], now=self.NOW)
+        self.assertEqual(result["ready_items"], [])
+
+    def test_invalid_or_duplicate_queue_copy_does_not_suppress(self):
+        # F2: only a unique schema-valid queue copy suppresses the
+        # stale/dropped alerts of an approved item.
+        approved = [approved_item()]
+        invalid_copy = [{"work_key": approved[0]["work_key"],
+                         "status": "assigned"}]
+        result = reconcile_approved_plan(invalid_copy,
+                                         approved=approved,
+                                         now=self.NOW)
+        self.assertFalse(result["valid"])
+        self.assertEqual(len(result["stale_alerts"]), 1)
+        self.assertEqual(len(result["dropped_alerts"]), 1)
+        duplicate_copies = [approved_item(status="assigned"),
+                            approved_item(status="approved")]
+        result = reconcile_approved_plan(duplicate_copies,
+                                         approved=approved,
+                                         now=self.NOW)
+        self.assertFalse(result["valid"])
+        self.assertIn("duplicate_work_key",
+                      [e["code"] for e in result["errors"]])
+        self.assertEqual(len(result["stale_alerts"]), 1)
+        self.assertEqual(len(result["dropped_alerts"]), 1)
+        # A canonical assigned copy still suppresses both alerts.
+        result = reconcile_approved_plan(
+            [approved_item(status="assigned")], approved=approved,
+            now=self.NOW)
+        self.assertTrue(result["valid"], result["errors"])
+        self.assertEqual(result["stale_alerts"], [])
+        self.assertEqual(result["dropped_alerts"], [])
+
+    def test_invalid_now_and_field_types_fail_closed(self):
+        # F3: malformed now -> invalid_now and no stale/dropped alert
+        # computed against the system clock; owner / evidence_gate
+        # name/id/kind must be non-empty strings.
+        for bad_now in ("not-a-time", True):
+            with self.subTest(now=bad_now):
+                result = reconcile_approved_plan(
+                    [], approved=[approved_item()], now=bad_now)
+                self.assertFalse(result["valid"])
+                self.assertIn("invalid_now",
+                              [e["code"] for e in result["errors"]])
+                self.assertEqual(result["stale_alerts"], [])
+                self.assertEqual(result["dropped_alerts"], [])
+        for overrides, code in (
+                ({"owner": {"name": "platform"}}, "invalid_owner"),
+                ({"owner": 123}, "invalid_owner"),
+                ({"evidence_gate": {"name": 123}},
+                 "invalid_evidence_gate"),
+                ({"evidence_gate": {"id": ["gate"]}},
+                 "invalid_evidence_gate")):
+            with self.subTest(overrides=str(overrides)):
+                item = approved_item(status="ready", **overrides)
+                codes = [e["code"]
+                         for e in validate_queue_item(item)]
+                self.assertIn(code, codes)
+                result = reconcile_approved_plan([item],
+                                                 now=self.NOW)
+                self.assertEqual(result["ready_items"], [])
+
     def test_reconcile_cli_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "reconcile.json"

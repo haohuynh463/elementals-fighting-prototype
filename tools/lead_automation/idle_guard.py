@@ -252,12 +252,16 @@ def _parse_timestamp(raw):
 
 
 def _item_status(item: dict) -> str:
-    return str(item.get("status", item.get("state")) or "").strip().lower()
+    status = item.get("status", item.get("state"))
+    return status.strip().lower() if isinstance(status, str) else ""
 
 
 def _item_owner(item: dict) -> str:
-    return str(item.get("owner") or item.get("role")
-               or item.get("assignee") or "").strip()
+    for field in ("owner", "role", "assignee"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
 
 
 def _blocker_key(entry):
@@ -270,21 +274,59 @@ def _blocker_key(entry):
     return None
 
 
-def _blocker_satisfied(entry, by_key: dict) -> bool:
-    """A blocker is satisfied only on positive evidence: an explicit
-    satisfied flag / terminal status on the entry, or the referenced
-    queue item in a terminal status.  Unknown blockers fail safe as
-    unsatisfied, so ready work is never alerted past its gate."""
+def _blocker_satisfied(entry, by_key: dict, known_keys=None) -> bool:
+    """A blocker is satisfied only on positive evidence.
+
+    ``by_key`` holds only canonical records: a unique, schema-valid
+    queue item per work_key.  A referenced record that is duplicated
+    or schema-invalid is in ``known_keys`` but not ``by_key`` and is
+    always unsatisfied, whatever the entry claims, in either order.
+    A canonical referenced record decides by its own status.  Only a
+    blocker with no queue record at all may be satisfied by a valid
+    explicit entry (``satisfied: true`` or a terminal entry status).
+    Unknown blockers fail safe as unsatisfied, so ready work is never
+    alerted past its gate."""
+    key = _blocker_key(entry)
+    if key is None:
+        return False
+    if known_keys is not None and key in known_keys \
+            and key not in by_key:
+        return False
+    referenced = by_key.get(key)
+    if referenced is not None:
+        return _item_status(referenced) in TERMINAL_QUEUE_STATUSES
     if isinstance(entry, dict):
         if entry.get("satisfied") is True:
             return True
-        if str(entry.get("status") or "").strip().lower() \
+        status = entry.get("status")
+        if isinstance(status, str) and status.strip().lower() \
                 in TERMINAL_QUEUE_STATUSES:
             return True
-    key = _blocker_key(entry)
-    referenced = by_key.get(key) if key else None
-    return bool(referenced
-                and _item_status(referenced) in TERMINAL_QUEUE_STATUSES)
+    return False
+
+
+def _canonical_by_key(items) -> tuple:
+    """work_key -> item for unique, schema-valid records only, plus
+    the set of every work_key seen.  Duplicate or schema-invalid
+    copies are known but never canonical, so they cannot satisfy a
+    blocker or suppress a stale/dropped alert (order-independent)."""
+    counts: dict = {}
+    for item in items:
+        if isinstance(item, dict):
+            key = item.get("work_key")
+            if isinstance(key, str) and key.strip():
+                counts[key.strip()] = counts.get(key.strip(), 0) + 1
+    by_key = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("work_key")
+        if not isinstance(key, str) or not key.strip():
+            continue
+        key = key.strip()
+        if counts.get(key) == 1 and not validate_queue_item(item):
+            by_key[key] = item
+    return by_key, set(counts)
 
 
 def validate_queue_item(item, index=None) -> list:
@@ -309,7 +351,12 @@ def validate_queue_item(item, index=None) -> list:
 
     if work_key is None:
         err("missing_work_key", "work_key")
-    if not _item_owner(item):
+    owner_fields = [f for f in ("owner", "role", "assignee")
+                    if f in item and item[f] is not None]
+    if any(not isinstance(item[f], str) or not item[f].strip()
+           for f in owner_fields):
+        err("invalid_owner", "owner")
+    elif not _item_owner(item):
         err("missing_owner", "owner")
     status = _item_status(item)
     if not status:
@@ -337,13 +384,17 @@ def validate_queue_item(item, index=None) -> list:
         err("invalid_review_at", "review_at")
     gate = item.get("evidence_gate")
     if isinstance(gate, str):
-        gate_ok = bool(gate.strip())
+        if not gate.strip():
+            err("missing_evidence_gate", "evidence_gate")
     elif isinstance(gate, dict):
-        gate_ok = bool(gate.get("name") or gate.get("id")
-                       or gate.get("kind"))
+        gate_fields = [f for f in ("name", "id", "kind")
+                       if f in gate and gate[f] is not None]
+        if any(not isinstance(gate[f], str) or not gate[f].strip()
+               for f in gate_fields):
+            err("invalid_evidence_gate", "evidence_gate")
+        elif not gate_fields:
+            err("missing_evidence_gate", "evidence_gate")
     else:
-        gate_ok = False
-    if not gate_ok:
         err("missing_evidence_gate", "evidence_gate")
     return errors
 
@@ -386,10 +437,12 @@ def reconcile_approved_plan(queue, approved=None, now=None,
 
     now_dt = (datetime.datetime.now(datetime.timezone.utc)
               if now is None else _parse_timestamp(now))
-    if now_dt is None:
+    invalid_now = now_dt is None
+    if invalid_now:
+        # Fail closed: no stale/dropped alert is computed against a
+        # guessed system clock.
         errors.append({"code": "invalid_now", "index": None,
                        "work_key": None, "field": "now"})
-        now_dt = datetime.datetime.now(datetime.timezone.utc)
 
     try:
         queue_items = _unwrap_list(
@@ -413,7 +466,7 @@ def reconcile_approved_plan(queue, approved=None, now=None,
                            "field": "approved"})
 
     def index_items(items, source):
-        by_key, seen, invalid = {}, {}, set()
+        seen, invalid = {}, set()
         for idx, item in enumerate(items):
             item_errors = validate_queue_item(item, index=idx)
             for error in item_errors:
@@ -431,19 +484,24 @@ def reconcile_approved_plan(queue, approved=None, now=None,
                                "index": idx, "work_key": work_key,
                                "field": "work_key", "source": source})
                 # Reject both copies: which one is canonical is
-                # ambiguous, so neither may alert as ready/stale.
+                # ambiguous, so neither may alert as ready/stale,
+                # satisfy a blocker, or suppress an alert.
                 invalid.add(idx)
                 invalid.add(seen[work_key])
             else:
                 seen[work_key] = idx
-                by_key[work_key] = item
-        return by_key, invalid
+        # Canonical records only: unique and schema-valid.  A
+        # duplicate/invalid copy stays known-but-not-canonical.
+        by_key, known_keys = _canonical_by_key(items)
+        return by_key, invalid, known_keys
 
-    queue_by_key, queue_invalid = index_items(queue_items, "queue")
+    queue_by_key, queue_invalid, queue_known = index_items(
+        queue_items, "queue")
     if approved is None:
-        approved_by_key, approved_invalid = queue_by_key, queue_invalid
+        approved_by_key = queue_by_key
+        approved_invalid = queue_invalid
     else:
-        approved_by_key, approved_invalid = index_items(
+        approved_by_key, approved_invalid, _ = index_items(
             approved_items, "approved")
 
     ready_items, blocked_items = [], []
@@ -463,7 +521,8 @@ def reconcile_approved_plan(queue, approved=None, now=None,
         else:
             unsatisfied = [
                 _blocker_key(entry) for entry in item["blocked_by"]
-                if not _blocker_satisfied(entry, queue_by_key)]
+                if not _blocker_satisfied(entry, queue_by_key,
+                                          queue_known)]
             if unsatisfied:
                 obs["result"] = "blocked_by_unsatisfied"
                 obs["unsatisfied_blocked_by"] = unsatisfied
@@ -487,10 +546,15 @@ def reconcile_approved_plan(queue, approved=None, now=None,
 
     stale_alerts = []
     for idx, item in enumerate(approved_items):
+        if invalid_now:
+            break
         if idx in approved_invalid or not isinstance(item, dict):
             continue
         if _item_status(item) not in STALE_CANDIDATE_STATUSES:
             continue
+        # Only a canonical (unique, schema-valid) queue copy counts
+        # as assigned/in-queue; an invalid or duplicate copy does
+        # not suppress the stale alert.
         queued = queue_by_key.get(item["work_key"].strip())
         if queued is not None and _item_status(queued) not in \
                 STALE_CANDIDATE_STATUSES:
@@ -514,7 +578,7 @@ def reconcile_approved_plan(queue, approved=None, now=None,
                 "lead_assign_review_or_close_approved_item"})
 
     dropped_alerts = []
-    if approved is not None:
+    if approved is not None and not invalid_now:
         for idx, item in enumerate(approved_items):
             if idx in approved_invalid or not isinstance(item, dict):
                 continue
@@ -522,6 +586,8 @@ def reconcile_approved_plan(queue, approved=None, now=None,
                 continue
             work_key = item["work_key"].strip()
             if work_key in queue_by_key:
+                # Canonical queue copy present; an invalid/duplicate
+                # copy is not in queue_by_key and still alerts.
                 continue
             due = _due_at(item)
             dedupe = (f"approved-plan-dropped:{work_key}:"
@@ -686,13 +752,10 @@ def normalize_queue(raw) -> list:
     honoured. Malformed items raise: the adapter fails safe silent."""
     raw_items = _unwrap_list(raw, ("queue", "items", "next_queue",
                                    "next-queue", "data"), "queue")
-    by_key = {}
-    for item in raw_items:
-        if isinstance(item, dict):
-            key = item.get("work_key")
-            if isinstance(key, str) and key.strip() \
-                    and key.strip() not in by_key:
-                by_key[key.strip()] = item
+    # Same fail-closed rule as the gate: only a unique, schema-valid
+    # referenced record can satisfy blocked_by; a duplicate or
+    # schema-invalid blocker record is unsatisfied in either order.
+    by_key, known_keys = _canonical_by_key(raw_items)
     items = []
     for item in raw_items:
         if not isinstance(item, dict):
@@ -713,7 +776,7 @@ def normalize_queue(raw) -> list:
             # Approved-plan gate: ready on paper but blocked_by not
             # satisfied on positive evidence is not ready to alert.
             if ready and not all(
-                    _blocker_satisfied(entry, by_key)
+                    _blocker_satisfied(entry, by_key, known_keys)
                     for entry in blocked_by):
                 ready = False
         items.append({
