@@ -1,5 +1,7 @@
 role=gameplay
-event=claim
+event=pr
 issue=141
 event_id=gameplay-approved-queue-evidence-schema-20261224-2357
-at=2026-12-25T00:05:18.382568+07:00
+pr=203
+head=0d7face3d4a6a24bfd1f612bad3363cb323e141d
+at=2026-12-25T00:10:02.245357+07:00
