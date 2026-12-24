@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-unknown-trial-protocol-20261224-0738
-at=2026-12-24T07:41:19+07:00
+event_id=qa-verdict-pr178-20261224-0744
+at=2026-12-24T07:47:01+07:00
