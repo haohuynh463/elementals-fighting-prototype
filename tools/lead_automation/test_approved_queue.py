@@ -6,7 +6,9 @@ while the queue still showed them assigned/ready) and the reconciled
 queue Lead produced at 22:10+07 the same evening.
 """
 
+import copy
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -198,6 +200,158 @@ class AdversarialTest(unittest.TestCase):
         result = self.validate(reconciled_queue_2210(),
                                evidence=EVIDENCE, status=STATUS_2210)
         self.assertIsInstance(result["overhead_ms"], float)
+
+
+class QaFailFixTest(unittest.TestCase):
+    """F1-F4 from QA FAIL 8038418515 on PR #195 head fec58d9."""
+
+    def validate(self, items, **kwargs):
+        return validate_approved_queue(items, **kwargs)
+
+    def test_f1_blocked_cycle_fails_per_member(self):  # B3
+        result = self.validate([
+            {"work_key": "a:v1", "status": "blocked",
+             "blocked_by": ["b:v1"]},
+            {"work_key": "b:v1", "status": "blocked",
+             "blocked_by": ["a:v1"]}])
+        self.assertFalse(result["ok"])
+        self.assertIn("blocked_by_cycle", codes(result, "a:v1"))
+        self.assertIn("blocked_by_cycle", codes(result, "b:v1"))
+
+    def test_f1_longer_and_ready_cycles(self):  # B3
+        result = self.validate([
+            {"work_key": "a:v1", "status": "ready",
+             "blocked_by": ["c:v1"]},
+            {"work_key": "b:v1", "status": "blocked",
+             "blocked_by": ["a:v1"]},
+            {"work_key": "c:v1", "status": "blocked",
+             "blocked_by": ["b:v1"]},
+            {"work_key": "d:v1", "status": "blocked",
+             "blocked_by": ["a:v1"]}])
+        for key in ("a:v1", "b:v1", "c:v1"):
+            self.assertIn("blocked_by_cycle", codes(result, key), key)
+        self.assertNotIn("blocked_by_cycle", codes(result, "d:v1"))
+
+    def test_f2_missing_status_evidence_fail_closed(self):  # B8
+        queue = {"queue": [{"work_key": "a:v1", "status": "ready",
+                            "blocked_by": []}],
+                 "status_seq": 755, "main": "25026e4",
+                 "generated_at": "2026-12-24T22:10:00+07:00"}
+        result = self.validate(queue)
+        self.assertFalse(result["ok"])
+        self.assertIn("missing_status_evidence", codes(result))
+
+    def test_f2_status_seq_nan_string_bool_rejected(self):  # B8
+        for bad in (math.nan, "755", True, 755.0):
+            queue = {"queue": [], "status_seq": bad, "main": "25026e4",
+                     "generated_at": "2026-12-24T22:10:00+07:00"}
+            result = self.validate(queue, status=STATUS_2210)
+            self.assertIn("invalid_status_seq", codes(result), repr(bad))
+            result = self.validate(
+                reconciled_queue_2210(), evidence=EVIDENCE,
+                status={"seq": bad, "main": "25026e4",
+                        "updated_at": "2026-12-24T22:10:00+07:00"})
+            self.assertIn("malformed_status", codes(result), repr(bad))
+
+    def test_f2_status_evidence_without_seq_or_main(self):  # B8
+        result = self.validate(reconciled_queue_2210(),
+                               evidence=EVIDENCE, status={})
+        self.assertIn("missing_status_evidence", codes(result))
+
+    def test_f3_done_merged_false_qa_pass_not_done_merged(self):  # B5
+        result = self.validate(
+            [{"work_key": "a:v1", "status": "done",
+              "merge_sha": "abc1234", "blocked_by": []}],
+            evidence={"a:v1": {"merged": False, "qa_verdict": "PASS",
+                               "merge_sha": "abc1234"}})
+        self.assertFalse(result["ok"])
+        self.assertIn("done_but_evidence_not_merged",
+                      codes(result, "a:v1"))
+
+    def test_f3_done_qa_fail_and_sha_mismatch(self):  # B5/B10
+        result = self.validate(
+            [{"work_key": "a:v1", "status": "done",
+              "merge_sha": "abc1234"}],
+            evidence={"a:v1": {"merged": True, "merge_sha": "def5678",
+                               "qa_verdict": "FAIL"}})
+        self.assertIn("done_but_qa_fail", codes(result, "a:v1"))
+        self.assertIn("done_merge_sha_mismatch", codes(result, "a:v1"))
+
+    def test_f4_unknown_field_rejected(self):  # B6
+        result = self.validate([{"work_key": "a:v1", "status": "ready",
+                                 "blockedby": ["b:v1"]}])
+        self.assertFalse(result["ok"])
+        self.assertIn("unknown_field", codes(result, "a:v1"))
+        result = self.validate({"queue": [], "surprise": 1},
+                               status=STATUS_2210)
+        self.assertIn("unknown_field", codes(result))
+
+    def test_f4_gated_trial_colon_not_ready(self):  # B6/B7
+        for key in ("trial:x", "trial/x", "x:trial", "pilot:x",
+                    "prompt-reset:x", "breaker:x", "gated:x"):
+            result = self.validate([{"work_key": key, "status": "ready",
+                                     "blocked_by": []}])
+            self.assertIn("gated_item_ready_without_clearance",
+                          codes(result, key), key)
+            self.assertIn(key, result["gated_items"], key)
+
+    def test_f4_gated_clearance_opens(self):  # B7
+        result = self.validate([{"work_key": "trial:x", "status": "ready",
+                                 "blocked_by": [],
+                                 "clearance": {"decision": "approved",
+                                               "by": "lead"}}])
+        self.assertTrue(result["ok"], result["errors"])
+
+    def test_b4_assigned_unsatisfied_blocker(self):  # B4
+        result = self.validate([
+            {"work_key": "a:v1", "status": "working"},
+            {"work_key": "b:v1", "status": "assigned",
+             "blocked_by": ["a:v1"]}])
+        self.assertIn("active_with_unsatisfied_blocker",
+                      codes(result, "b:v1"))
+
+    def test_b6_duplicate_item_id(self):  # B6
+        result = self.validate([
+            {"id": 7, "work_key": "a:v1", "status": "ready"},
+            {"id": 7, "work_key": "b:v1", "status": "ready"}])
+        self.assertIn("duplicate_item_id", codes(result))
+
+    def test_b9_determinism_purity_order(self):  # B9
+        queue = reconciled_queue_2210()
+        snapshot = copy.deepcopy(queue)
+        first = self.validate(queue, evidence=EVIDENCE,
+                              status=STATUS_2210)
+        second = self.validate(queue, evidence=EVIDENCE,
+                               status=STATUS_2210)
+        self.assertEqual(queue, snapshot)
+        self.assertEqual(first["error_codes"], second["error_codes"])
+        shuffled = dict(queue, queue=list(reversed(queue["queue"])))
+        third = self.validate(shuffled, evidence=EVIDENCE,
+                              status=STATUS_2210)
+        self.assertEqual(first["ok"], third["ok"])
+        self.assertEqual(first["gated_items"], third["gated_items"])
+
+    def test_b10_evidence_malformed(self):  # B10
+        result = self.validate(
+            [{"work_key": "a:v1", "status": "done",
+              "merge_sha": "abc1234"}],
+            evidence={"a:v1": {"merged": True, "merge_sha": "abc1234",
+                               "qa_verdict": "MAYBE",
+                               "merged_at": math.nan}})
+        self.assertIn("evidence_qa_verdict_invalid", codes(result, "a:v1"))
+        self.assertIn("evidence_timestamp_invalid", codes(result, "a:v1"))
+
+    def test_b11_boundaries_and_scale(self):  # B11
+        self.assertTrue(self.validate([])["ok"])
+        self.assertTrue(self.validate(
+            [{"work_key": "pilot:x", "status": "blocked",
+              "blocked_by": []}])["ok"])
+        big = [{"work_key": "role%d:v1" % i, "status": "ready",
+                "blocked_by": []} for i in range(500)]
+        result = self.validate(big)
+        self.assertTrue(result["ok"], result["errors"][:3])
+        self.assertEqual(500, result["counts"]["items"])
+        self.assertGreaterEqual(result["overhead_ms"], 0)
 
 
 class CliTest(unittest.TestCase):
