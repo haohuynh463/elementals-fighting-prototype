@@ -611,3 +611,20 @@ tra từng worker; hệ thống không phụ thuộc Hào online thường xuyê
 ## Worker: CLAIM/DONE và idle guard
 
 Luật canonical ở mục "Idle guard / next-queue" trong `AGENTS.md`; contract máy ở `tools/agent_bell/README.md`. Worker chỉ CLAIM/DONE/BLOCKED qua helper canonical `python3 tools/agent_bell/agent_bell.py <claim|done|blocked> --role <role> ...`, một CLAIM và một báo cáo cuối cho mỗi (`event_id`, `work_key`), lượt trùng thoát im lặng. Pickup >60 giây bắt buộc `LATE_PICKUP_REPORT`; heartbeat ≤300s. Helper fail-closed (kể cả truncation `data_preview` khi dedupe) thì đăng một `BLOCKED_SYSTEM` kèm bằng chứng trên Issue việc, không tự vòng qua, không đổi connector; ngoại lệ thủ công chỉ khi Lead cấp cho đúng event đó.
+
+## Machine-enforcement layered (checklist con trỏ, Issue #141)
+
+Luật canonical ở `AGENTS.md` mục "Machine-enforcement layered"
+(ME-1..ME-5); mục này không chép lại nguyên văn. Trước khi ban
+hành/nhận quy tắc quy trình mới, kiểm:
+
+- [ ] Quy tắc đã phân lớp đúng ME-1: toàn đội/vai/work order/
+      metadata, không chép nguyên tắc vào mọi prompt vai.
+- [ ] Trạng thái ghi rõ `advisory` hay `machine-enforced` theo
+      ME-3; còn `advisory` thì incident mở + owner + hạn triển
+      khai trong metadata ME-4, không tuyên bố đã sửa.
+- [ ] Metadata `applies_to`/`owner`/`enforcement`/`source`/
+      `expiry/review` đã ghi ở contract/helper hoặc bàn giao
+      Dev-Platform slice riêng; PR docs không hấp thụ code.
+- [ ] Ca âm ME-5 (sai vai/sai file/sai format) đã chỉ định cho
+      điểm ép; chưa đạt thì không ghi `machine-enforced`.

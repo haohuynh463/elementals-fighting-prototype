@@ -711,3 +711,38 @@ Quyết định đầy đủ + acceptance CARD-1..3/BRK-1..2/PILOT ở
 - STATUS #15 là hiển thị một dòng/vai, không phải store; bell `agent-events-<role>` là chuông, không phải assignment. Ledger expectation của Lead/watchdog là nguồn quyết định ping duy nhất; worker không ghi ledger.
 - Watermark hai khóa: thoát sớm chỉ khi cả dòng vai lẫn mốc `updated:` không đổi. Ping dedupe theo (`event_id`, kind, deadline); ping/amendment sau CLAIM/DONE không re-arm ACK; heartbeat ≤300s, silent_unknown 15 phút mới escalate, ownership không tự chuyển khi quá lease.
 - Mục chưa máy ép ghi rõ "chưa máy ép" kèm owner/evidence/review ở `docs/ROADMAP.md`; docs-only không phải enforcement.
+
+## Machine-enforcement layered (canonical, Issue #141)
+
+Nguyên tắc toàn đội (nơi canonical duy nhất; `CONTRIBUTING.md` chỉ
+checklist con trỏ, prompt vai/work order không chép lại nguyên văn):
+
+- ME-1 Phân lớp: nguyên tắc toàn đội ở mục này; chi tiết riêng vai ở
+  prompt canonical của vai đó; chi tiết nhiệm vụ ở work order hiện
+  tại; metadata máy đọc được ở contract/helper. Mỗi worker chỉ nhận
+  ngữ cảnh toàn đội + vai mình + event hiện tại, không nạp toàn bộ
+  quy tắc mọi vai vào mọi prompt.
+- ME-2 Không ban hành quy tắc quy trình chỉ bằng prompt/work order
+  rồi bắt AI tự hiểu/tự nhớ. Mỗi quy tắc máy ép được phải có điểm ép
+  cụ thể (helper/schema validator/state machine/CI/watchdog/
+  coordinator), test fault-injection, owner và hạn triển khai ghi
+  trong metadata ME-4.
+- ME-3 Advisory vs machine-enforced: chưa có điểm ép + test đạt thì
+  quy tắc là `advisory`, incident liên quan còn mở, không tuyên bố
+  đã sửa/đã ép production. Chỉ khi điểm ép từ chối được ca âm
+  ME-5 trong bằng chứng exact-head mới ghi `machine-enforced`.
+  Docs một mình không phải enforcement.
+- ME-4 Follow-up metadata máy đọc được (contract/helper, không chỉ
+  văn xuôi): `applies_to`, `owner`, `enforcement`
+  (`advisory|machine-enforced`), `enforcement_point`, `source`,
+  `expiry/review`, kèm hạn triển khai khi còn `advisory`. Thiếu
+  trường/owner/hạn thì validator/QA reject hoặc giữ `advisory` +
+  incident mở. Phần cần code bàn giao Dev-Platform slice riêng qua
+  Lead; PR docs không hấp thụ ownership Platform, không tự sửa
+  contract/helper/code ngoài target_files được giao.
+- ME-5 Ca fault-injection/adversarial bắt buộc chỉ định cho mỗi
+  quy tắc máy ép: sai vai (marker/role không khớp), sai file
+  (ngoài `target_files`/scope), sai format (thiếu/sai trường
+  metadata, schema lạ) phải bị điểm ép từ chối xác định,
+  fail-closed, không ghi trạng thái nửa vời. Ca âm chưa chạy/chưa
+  đạt thì giữ `advisory` theo ME-3.
