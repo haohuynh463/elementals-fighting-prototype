@@ -29,11 +29,18 @@ P1 contract (ack_rearmed idempotent + trace-ingest before alert):
   page; this module makes no GitHub request).  Traces are ingested *before*
   the overdue decision, sorted by trace timestamp: a CLAIM/heartbeat/DONE
   trace whose timestamp is within the deadline suppresses the false
-  pickup-late alert even when it is only observed after the deadline.  A
-  progress trace timestamped after the deadline is recorded but does not
-  swallow the missed-deadline alert: it still alerts deterministically on
-  the second consecutive overdue poll.  Missing traces keep the original
-  two-poll alert.
+  pickup-late alert even when it is only observed after the deadline.  One
+  trace is applied to *every* expectation of the event (an assign arms ack
+  + heartbeat expectations under one event_id): a valid CLAIM satisfies
+  the ack expectation and renews the heartbeat lease from the CLAIM
+  timestamp, and a DONE/verdict trace closes every expectation of the
+  event exactly once, so neither manufactures a false ack/heartbeat alert
+  when it is ingested before the alert decision (replay 24/12/2026
+  17:06 assign, 17:09 CLAIM, 17:12 false alert, 17:14 verdict).  A
+  non-terminal progress trace timestamped after a heartbeat deadline is
+  recorded but does not swallow that missed-deadline alert: it still
+  alerts deterministically on the second consecutive overdue poll.
+  Missing traces keep the original two-poll alert.
 * Ingesting the same trace id (comment/bell id) twice is idempotent: the
   second ingest is ``trace_duplicate`` and never extends the deadline
   again.  An empty heartbeat (no body/content/progress text) is recorded
@@ -131,11 +138,13 @@ ACTIVE_STATES = {"assigned", "claimed", "working", "blocked", "needs-help"}
 TERMINAL_STATES = {"done", "completed", "closed"}
 # Progress rank: a trace/amendment may only move an expectation forward.
 PROGRESS_RANK = {"assigned": 0, "ack": 1, "claim": 1, "blocked": 1,
-                 "checkpoint": 2, "heartbeat": 2, "working": 2, "done": 3}
-TRACE_KINDS = {"ack", "claim", "checkpoint", "heartbeat", "blocked", "done"}
+                 "checkpoint": 2, "heartbeat": 2, "working": 2, "pr": 2,
+                 "done": 3, "verdict": 3}
+TRACE_KINDS = {"ack", "claim", "checkpoint", "heartbeat", "blocked",
+               "pr", "done", "verdict"}
 TRACE_STATE = {"ack": "claimed", "claim": "claimed", "blocked": "blocked",
                "checkpoint": "working", "heartbeat": "working",
-               "done": "done"}
+               "pr": "working", "done": "done", "verdict": "done"}
 MAX_FUTURE_SKEW_S = 120
 MAX_INGESTED_TRACES = 500
 MAX_AUTO_PINGS = 2
@@ -269,9 +278,9 @@ def apply_amendment(expectations, amendment, now):
                               "ack_rearmed": False,
                               "reason": "amendment timestamp malformed"}
     amendment_id = amendment.get("amendment_id") or ""
-    existing = next((e for e in expectations
-                     if isinstance(e, dict) and e.get("event_id") == event_id),
-                    None)
+    siblings = [e for e in expectations
+                if isinstance(e, dict) and e.get("event_id") == event_id]
+    existing = siblings[0] if siblings else None
     if existing is None:
         if amendment.get("source") == "stale-status":
             return expectations, {"event_id": event_id, "role": role,
@@ -310,19 +319,24 @@ def apply_amendment(expectations, amendment, now):
                               "ack_rearmed": False,
                               "reason": "amendment role does not match "
                                         "expectation role; unchanged"}
-    if amendment_id and amendment_id == existing.get("last_amendment_id"):
+    if amendment_id and any(
+            amendment_id == e.get("last_amendment_id") for e in siblings):
         return expectations, {"event_id": event_id, "role": role,
                               "result": "ack_rearm_duplicate",
                               "ack_rearmed": False,
                               "reason": "amendment_id already applied"}
-    if _has_progress(existing):
-        # CLAIM/checkpoint/DONE already happened: an amendment/reconcile
-        # must not reset the ACK clock or manufacture a pickup-late alert.
-        if amendment.get("next"):
-            existing["next"] = amendment["next"]
-        if amendment_id:
-            existing["last_amendment_id"] = amendment_id
-        existing["updated_at"] = iso(now)
+    if any(_has_progress(e) for e in siblings):
+        # CLAIM/checkpoint/DONE already happened on any expectation of
+        # this event (ack + heartbeat share one event_id): an amendment/
+        # reconcile must not reset the ACK clock or manufacture a
+        # pickup-late alert.
+        for sibling in siblings:
+            if amendment.get("next"):
+                sibling["next"] = amendment["next"]
+            if amendment_id:
+                sibling["last_amendment_id"] = amendment_id
+            sibling["updated_at"] = iso(now)
+        existing = next(e for e in siblings if _has_progress(e))
         _, deadline = _expectation_deadline(existing)
         return expectations, {
             "event_id": event_id, "role": role,
@@ -330,6 +344,9 @@ def apply_amendment(expectations, amendment, now):
             "ack_rearmed": False, "state": existing.get("state"),
             "deadline_at": iso(deadline) if deadline is not None else None,
             "reason": "event already CLAIM/checkpoint/DONE; ACK not re-armed"}
+    existing = next((e for e in siblings
+                     if str(e.get("kind", "ack")).lower() == "ack"),
+                    existing)
     threshold = _parse_epoch(amendment.get("threshold_s",
                                            existing.get("threshold_s", 120)))
     existing.update({
@@ -543,8 +560,10 @@ def ingest_traces(expectations, state, traces, now,
     late_alerts = state.setdefault("late_trace_alerts", {})
     candidates = state.setdefault("candidates", {})
     observations = []
-    by_event = {e.get("event_id"): e for e in expectations
-                if isinstance(e, dict)}
+    by_event = {}
+    for e in expectations:
+        if isinstance(e, dict):
+            by_event.setdefault(e.get("event_id"), []).append(e)
 
     def sort_key(trace):
         if isinstance(trace, dict):
@@ -565,16 +584,21 @@ def ingest_traces(expectations, state, traces, now,
         trace_id = _trace_id(trace)
         base = {"event_id": event_id, "role": role, "kind": kind,
                 "trace_id": trace_id or None}
-        exp = by_event.get(event_id)
-        if exp is None:
+        siblings = by_event.get(event_id) or []
+        if not siblings:
             observations.append({**base, "result": "trace_wrong_event",
                                  "reason": "no expectation for event_id"})
             continue
-        if role != exp.get("role"):
+        # One assign arms several expectations (ack + heartbeat) under a
+        # single event_id; the trace must reach all of them or the one
+        # left behind manufactures the false ack/heartbeat alert.
+        targets = [e for e in siblings if e.get("role") == role]
+        if not targets:
             observations.append({**base, "result": "trace_wrong_role",
                                  "reason": "trace role does not match "
                                            "expectation role"})
             continue
+        exp = targets[0]
         if kind not in TRACE_KINDS:
             observations.append({**base, "result": "trace_unknown_kind",
                                  "reason": "unknown trace kind"})
@@ -583,7 +607,8 @@ def ingest_traces(expectations, state, traces, now,
         # lease, and an unissued fence is never trusted.  Legacy
         # traces without a fence keep CG-1..CG-4 behaviour only
         # while the expectation itself is still unfenced (fence 1).
-        exp_fence = _parse_epoch(exp.get("fence", 1)) or 1
+        exp_fence = max(_parse_epoch(e.get("fence", 1)) or 1
+                        for e in targets)
         raw_fence = trace.get("fence", trace.get("generation"))
         if raw_fence is None:
             if exp_fence > 1:
@@ -668,8 +693,9 @@ def ingest_traces(expectations, state, traces, now,
                     "result": "heartbeat_schema_rejected_no_extend",
                     "errors": errors})
                 continue
-            if heartbeat_fingerprint == exp.get(
-                    "last_progress_fingerprint"):
+            if heartbeat_fingerprint and any(
+                    heartbeat_fingerprint == e.get(
+                        "last_progress_fingerprint") for e in targets):
                 observations.append({
                     **base,
                     "result": "heartbeat_progress_unchanged_no_extend",
@@ -681,65 +707,81 @@ def ingest_traces(expectations, state, traces, now,
                     "result": "heartbeat_progress_unchanged_no_extend",
                     "errors": ["progress_unchanged"]})
                 continue
-        # Bare "working" (lead_automation.assign stamp, no progress
-        # evidence yet) must not imply rank 2 here either: a rank-1
-        # ack/claim/blocked trace within deadline is the first real
-        # progress, not a regression (QA FAIL PR #183 8aba350, same
-        # principle as _has_progress).  Only a state backed by real
-        # progress contributes its rank.
-        state_name = str(exp.get("state", "assigned")).lower()
-        state_rank = (PROGRESS_RANK.get(state_name, 0)
-                      if _has_progress(exp) else 0)
-        try:
-            stored_rank = int(exp.get("progress_rank") or 0)
-        except (TypeError, ValueError):
-            stored_rank = 0
-        current_rank = max(stored_rank, state_rank)
-        if str(exp.get("state", "")).lower() in TERMINAL_STATES \
-                or PROGRESS_RANK[kind] < current_rank:
-            observations.append({**base,
-                                 "result": "trace_regression_no_extend",
-                                 "trace_at": iso(ts),
-                                 "reason": "trace does not move progress "
-                                           "forward; state unchanged"})
-            continue
-        last_trace, deadline = _expectation_deadline(exp)
-        if last_trace is None:
-            observations.append({**base, "result": "trace_malformed",
-                                 "reason": "expectation deadline malformed"})
-            continue
-        exp_kind = str(exp.get("kind", "heartbeat"))
-        trace_key = f"{event_id}:{exp_kind}"
-        late = ts > deadline
-        exp["last_trace_epoch"] = max(last_trace, ts)
-        exp["last_trace_at"] = iso(exp["last_trace_epoch"])
-        exp["progress_rank"] = max(current_rank, PROGRESS_RANK[kind])
-        exp["last_trace_id"] = trace_id
-        if heartbeat_fingerprint:
-            exp["last_progress_fingerprint"] = heartbeat_fingerprint
-            exp["last_heartbeat_trace_id"] = trace_id
-        exp["state"] = TRACE_STATE[kind]
-        exp["updated_at"] = iso(now)
-        if late:
-            # Real progress, but after the deadline: record it without
-            # swallowing the missed-deadline alert (two-poll rule in
-            # evaluate_with_expectations() still fires for this exact deadline).
-            late_alerts.setdefault(trace_key, {
-                "deadline": deadline, "trace_id": trace_id,
-                "trace_epoch": ts})
-            observations.append({**base,
-                                 "result": "trace_late_after_deadline",
-                                 "trace_at": iso(ts),
-                                 "deadline_at": iso(deadline),
-                                 "reason": "progress recorded; missed-"
-                                           "deadline alert not swallowed"})
-        else:
-            candidates.pop(trace_key, None)
-            observations.append({**base, "result": "trace_ingested",
-                                 "trace_at": iso(ts),
-                                 "deadline_at": iso(deadline),
-                                 "reason": "trace within deadline ingested "
-                                           "before alert decision"})
+        for exp in targets:
+            # Bare "working" (lead_automation.assign stamp, no progress
+            # evidence yet) must not imply rank 2 here either: a rank-1
+            # ack/claim/blocked trace within deadline is the first real
+            # progress, not a regression (QA FAIL PR #183 8aba350, same
+            # principle as _has_progress).  Only a state backed by real
+            # progress contributes its rank.
+            state_name = str(exp.get("state", "assigned")).lower()
+            state_rank = (PROGRESS_RANK.get(state_name, 0)
+                          if _has_progress(exp) else 0)
+            try:
+                stored_rank = int(exp.get("progress_rank") or 0)
+            except (TypeError, ValueError):
+                stored_rank = 0
+            current_rank = max(stored_rank, state_rank)
+            if str(exp.get("state", "")).lower() in TERMINAL_STATES \
+                    or PROGRESS_RANK[kind] < current_rank:
+                observations.append({**base,
+                                     "result": "trace_regression_no_extend",
+                                     "trace_at": iso(ts),
+                                     "reason": "trace does not move progress "
+                                               "forward; state unchanged"})
+                continue
+            last_trace, deadline = _expectation_deadline(exp)
+            if last_trace is None:
+                observations.append({**base, "result": "trace_malformed",
+                                     "reason": "expectation deadline malformed"})
+                continue
+            exp_kind = str(exp.get("kind", "heartbeat"))
+            trace_key = f"{event_id}:{exp_kind}"
+            # A valid CLAIM (or any real progress) satisfies the ack
+            # expectation, and DONE/verdict/BLOCKED resolves the event:
+            # ingested before the alert decision they never manufacture
+            # a false ack/heartbeat alert, even when the trace
+            # timestamp is past the ack/heartbeat deadline (pickup
+            # lateness is reported via LATE_PICKUP_REPORT, not by
+            # alerting on work that already traced).  A late heartbeat/
+            # checkpoint/pr on a heartbeat expectation still records
+            # the missed deadline below.
+            resolved = exp_kind == "ack" or kind in (
+                "done", "verdict", "blocked")
+            late = ts > deadline and not resolved
+            exp["last_trace_epoch"] = max(last_trace, ts)
+            exp["last_trace_at"] = iso(exp["last_trace_epoch"])
+            exp["progress_rank"] = max(current_rank, PROGRESS_RANK[kind])
+            exp["last_trace_id"] = trace_id
+            if heartbeat_fingerprint:
+                exp["last_progress_fingerprint"] = heartbeat_fingerprint
+                exp["last_heartbeat_trace_id"] = trace_id
+            exp["state"] = TRACE_STATE[kind]
+            exp["updated_at"] = iso(now)
+            if late:
+                # Real progress, but after the deadline: record it without
+                # swallowing the missed-deadline alert (two-poll rule in
+                # evaluate_with_expectations() still fires for this exact deadline).
+                late_alerts.setdefault(trace_key, {
+                    "deadline": deadline, "trace_id": trace_id,
+                    "trace_epoch": ts})
+                observations.append({**base,
+                                     "result": "trace_late_after_deadline",
+                                     "trace_at": iso(ts),
+                                     "deadline_at": iso(deadline),
+                                     "reason": "progress recorded; missed-"
+                                               "deadline alert not swallowed"})
+            else:
+                candidates.pop(trace_key, None)
+                late_alerts.pop(trace_key, None)
+                observations.append({
+                    **base, "result": "trace_ingested",
+                    "expectation_kind": exp_kind,
+                    "trace_at": iso(ts),
+                    "deadline_at": iso(deadline),
+                    "reason": "trace ingested before alert decision; "
+                              "ack satisfied / lease renewed from "
+                              "trace timestamp"})
     state["ingested_traces"] = ingested[-MAX_INGESTED_TRACES:]
     if state.get("heartbeat_incidents"):
         state["heartbeat_incidents"] = \
@@ -1051,6 +1093,18 @@ def coordinator_step(expectations, state, now, traces=None):
                                  "next_action": "none",
                                  "reason": "terminal/blocked/handoff "
                                            "closes the coordinator"})
+            continue
+        if str(exp.get("kind", "")).lower() == "ack" \
+                and _has_progress(exp):
+            # CLAIM/checkpoint/DONE already satisfied ACK; silence from
+            # here is the heartbeat expectation's lease, not pickup.
+            ping_records.pop(key, None)
+            observations.append({**base,
+                                 "result": "coordinator_ack_satisfied",
+                                 "state": state_name,
+                                 "next_action": "await_heartbeat_lease",
+                                 "reason": "ack satisfied by ingested "
+                                           "progress trace; no ping"})
             continue
         last_trace, deadline = _expectation_deadline(exp)
         if last_trace is None or deadline is None:
