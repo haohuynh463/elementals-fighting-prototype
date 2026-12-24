@@ -2146,6 +2146,17 @@ nếu Hào chưa duyệt, và không thay các cổng ở trên.
 
 Migration v1 additive: dual-read expectation + STATUS, lệch thì fail-closed + log, không tự sửa một trong hai. Rollback: tắt guard/ledger bằng cờ cấu hình, quay về STATUS gate + cron fallback; không xóa record done/expectation/bell/state, không re-arm event đã done. Chưa đủ pilot ≥20 assignment thì không tuyên bố đạt cổng ACK 60s.
 
+Đối chiếu queue 2026-12-24T22:10+07 (event
+`presentation-roadmap-docs-reconcile-20261224-2210`, Issue #141):
+approved-queue phía Lead đã reconcile; 5 slice ready đã giao cùng đợt
+22:10+07 (Dev-Platform coordinator auto-escalate wiring, Dev-Gameplay
+approved-queue reconcile validator, Character/Content continuation
+trace fault-injection, Dev-Presentation mục đối chiếu này, QA
+acceptance matrix pre-review) và 3 mục vẫn gated
+(prompt-reset thật, trial, pilot — `blocked_by_unresolved`). Slice
+ready không đồng nghĩa cổng hạ tầng đạt; mục gated không ghi ready
+cho tới khi Lead gỡ gate bằng work order riêng.
+
 ## Định hướng thú triệu hồi (summon) — deferred sau cổng hạ tầng
 
 Quyết định của Hào ngày 2026-12-23 (Issue #141, ASSIGN Lead
@@ -2181,3 +2192,25 @@ chưa prototype/code/UI; chỉ bắt đầu sau khi cổng hạ tầng đội AI
   `expiry/review` ở contract/helper và phần code do Dev-Platform
   slice riêng qua Lead đảm nhiệm; Dev-Presentation giữ docs-sync.
   Review khi QA verdict PR #187 và khi Lead freeze slice Platform.
+
+## Đối chiếu merge PR #189–#194 (Issue #141, 2026-12-24)
+
+Event `presentation-roadmap-docs-reconcile-20261224-2210`; `main`
+`25026e4`, open PRs 0 lúc giao. Bảng này chỉ ghi trạng thái đã có
+bằng chứng merge; **process FAIL / pilot FAIL / breaker gate vẫn
+mở**, chưa tuyên bố cổng hạ tầng đạt, chưa mở prompt reset
+thật/trial/pilot.
+
+| PR | Mục roadmap | Trạng thái | Gate còn lại (blocked_by / owner / deadline-review / evidence gate) |
+|---|---|---|---|
+| #189 Lead-ping idempotency + short-claim trace parse | Idle guard SF-5 guards/ping + SF-1/SF-2 transitions; P1 `ack_rearmed` idempotent | done, merge `f78339e` | blocked_by: pilot ≥20 assignment chưa đủ, ACK 60s chưa tuyên bố đạt / owner: Dev-Platform code, QA verdict, Lead freeze / review: khi đủ chuỗi pilot 20 hoặc slice ping kế tiếp merge / evidence: pickup P90/max + ping log exact-head |
+| #190 Run lifecycle trace validator/classifier | Khắc phục nghẽn P1 continuation/end-of-run gate + trace-ingest | done, merge `b11f48d` | blocked_by: wiring continuation gate vào lượt chạy thật + fault-injection production chưa qua / owner: Character/Content validator, Dev-Platform wiring, QA matrix / review: khi slice continuation fault-injection (giao 22:10+07 24/12/2026) DONE/QA verdict / evidence: trace fixture + verdict exact-head |
+| #191 Canonical helper + DONE validator | Khắc phục nghẽn P2 DONE validator; Marker canonical | done, merge `acf54ef` | blocked_by: DONE đúng lần đầu trên chuỗi pilot chưa chứng minh, supplement không đóng incident / owner: Dev-Platform helper, QA verdict / review: khi đủ chuỗi pilot 20 / evidence: DONE validator report + duplicate_attempts tính lại |
+| #192 Approved-plan reconciliation gate | PLAN-TRACE-1 đối chiếu kế hoạch; Idle guard next-queue | done, merge `b2f76eb` | blocked_by: approved-queue reconcile validator slice giao 22:10+07 24/12/2026 chưa DONE, queue stale vẫn phải alert / owner: Dev-Gameplay validator, Lead queue / review: khi slice đó DONE/QA verdict / evidence: queue_producer dry-run + reconcile log |
+| #193 Prompt reset hai lớp — bản nháp | Tốc độ / anti-stall + prompt ngắn; `docs/agents/prompt-reset/` | done (prep), merge `219cd71`; chưa phải prompt canonical | blocked_by: `blocked_by_unresolved` — cắt chuyển thật chờ Hào/Lead chốt + QA verdict exact-head độc lập / owner: Dev-Presentation docs, Lead phê duyệt cắt chuyển / review: khi Lead chốt cắt chuyển hoặc 30 ngày sau merge bản nháp / evidence: onboarding-test + verdict exact-head của slice cắt chuyển |
+| #194 PoC3 Durable Object coordinator shadow | POC2/POC3 shadow; CG-5 atomic claim/lease/fencing; CG-7 watchdog/coordinator độc lập | done (shadow), merge `25026e4`; chưa deploy/cutover production | blocked_by: `blocked_by_unresolved` — production coordinator/cutover chờ QA verdict + pilot evidence + Lead freeze riêng / owner: Dev-Platform shadow, QA verdict, Lead freeze / review: khi Lead freeze slice coordinator kế tiếp / evidence: shadow lease/fence log + fault-injection POC3-D1..D3 |
+
+docs_sync: updated — mục này + ghi chú queue 22:10+07 ở mục Idle
+guard; `docs/agents/prompt-reset/README.md` ghi cùng trạng thái
+prep/gated của PR #193. README/ROSTER gốc không đổi vì không có
+thay đổi tính năng game hay prompt canonical trong slice này.
