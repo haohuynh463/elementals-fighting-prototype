@@ -1,6 +1,7 @@
 # PoC3 — Durable Object coordinator (shadow)
 
-Issue #141, event `platform-poc3-do-coordinator-shadow-20261224-2015`.
+Issue #141, events `platform-poc3-do-coordinator-shadow-20261224-2015`
+and `platform-coordinator-auto-escalate-wiring-20261224-2210`.
 Shadow only: no Cloudflare deploy, no experimental/controlled signal,
 no secret, no production cutover. GitHub STATUS #15 + Issue work
 orders stay the source of truth; the coordinator shadows the lifecycle
@@ -41,14 +42,25 @@ reject further claims and transitions.
 - **Idempotent ACK.** The lease holder re-ACKing the same
   `event_id`+`work_key` receives the same lease/fence with
   `duplicate: true` — safe under webhook/hook/cron triple delivery.
-- **Alarm.** Assign arms a pickup deadline (60s from the reported
-  `assigned_at`, else from assign time); claim and each heartbeat arm
-  a deadline 60s out (clamped to the 60–120s band). A due alarm emits
-  one ping decision per deadline epoch, at most 2 total across the
-  assignment's life, then transitions to `escalated` — including an
-  `assigned` assignment nobody claims, which never silently returns
-  `none` past its pickup deadline. Replaying an alarm for an
-  already-decided epoch is a no-op.
+- **Alarm / auto-ping + escalate wiring.** Assign arms a pickup
+  deadline (60s from the reported `assigned_at`, else from assign
+  time); claim and each real-progress heartbeat arm a deadline 60s
+  out (clamped to the 60–120s band). A due alarm emits at most 2
+  direct ping intent records per `event_id` (dedupe
+  `event_id:ping:<attempt>`, shadow/unsent); after >300s without real
+  progress it records exactly one Muse Connection escalate intent
+  (dedupe `event_id:escalate`, shadow/unsent) and transitions to
+  `escalated` — including an `assigned` assignment nobody claims,
+  which never silently returns `none` past its pickup deadline.
+  Empty heartbeats (`progress:false` / unchanged `progress_hash`) do
+  not reset the silence clock. `resume()` and actor/fence-carrying
+  `alarm()` reject stale/losing runs. Replaying an alarm or
+  restarting over the same storage returns the stored intent, never
+  a duplicate; partial storage failure persists no intent; clock
+  skew/NaN/negative time and malformed intent state fail closed.
+  Every decision reports measured overhead (latency ms, 0 requests,
+  token-proxy). Python mirror: `coordinator_decision()` /
+  `resume_worker()` in `tools/lead_automation/wiring.py`.
 - **Validation (fail closed).** `actor`/`event_id`/`work_key`/`role`
   must be non-empty strings, validated before the claim critical
   section: a null/empty/wrong-type actor gets `invalid-argument` +
@@ -65,14 +77,17 @@ reject further claims and transitions.
   latency); a segment is never `NaN` or negative — a clock-skewed
   segment also reports `"unknown"`.
 
-## Fault injection (test_coordinator.mjs, 16 tests)
+## Fault injection (test_coordinator.mjs, 21 tests)
 
 Parallel claim (exactly one lease), duplicate ACK, stale fence,
 crash between reserve and complete (recovery rolls back, fence not
 reused), alarm replay + cap + escalate, heartbeat re-arm, malformed
 persisted state (fail closed), storage put failure (no lease granted),
 unknown-segment honesty, terminal-state rejection, idempotent assign,
-plus the QA F1–F3 round: invalid actor/id/role/timestamp rejection
+ping/escalate intent dedupe + cap-wait, real-vs-empty progress,
+stale-fence resume, partial failure between ping1/ping2/escalate,
+restart replay, clock skew, plus the QA F1–F3 round: invalid
+actor/id/role/timestamp rejection
 (no lease, nothing persisted), per-field malformed-record injection
 across every entry point (no throw/mutation/cross-key write, no NaN
 fence from `recover()`), and the assigned-stall pickup alarm.
@@ -110,4 +125,4 @@ shadow only proves the decision semantics are sound and testable.
 
 docs_sync: updated
 
-CI verification (exact-head): `node tools/coordinator_shadow/test_coordinator.mjs` — 16/16 passed; Docs Sync gate requires the PR body field as one exact line.
+CI verification (exact-head): `node tools/coordinator_shadow/test_coordinator.mjs` — 21/21 passed locally; Python mirror tests in `tools/lead_automation/test_wiring.py` (`TestCoordinatorAutoEscalateWiring`). Docs Sync gate requires the PR body field as one exact line.

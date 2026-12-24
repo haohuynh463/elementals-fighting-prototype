@@ -2,7 +2,7 @@
 // Run: node tools/coordinator_shadow/test_coordinator.mjs
 // Exit code 0 = all pass. No network, no deploy, no secrets.
 import assert from "node:assert/strict";
-import { CoordinatorCore, MemoryStorage, MAX_PING_DECISIONS } from "./coordinator.mjs";
+import { CoordinatorCore, MemoryStorage, MAX_PING_DECISIONS, ESCALATE_AFTER_MS } from "./coordinator.mjs";
 
 let passed = 0;
 function test(name, fn) {
@@ -94,10 +94,21 @@ test("alarm: ping cap then escalate; replay is idempotent", () => {
     assert.equal(core.alarm(A).decision, "none");
   }
   advance(61_000);
+  // Ping cap reached at ~183s silence: no third ping, no early
+  // escalate before >300s without real progress.
+  const capped = core.alarm(A);
+  assert.equal(capped.decision, "none");
+  assert.equal(capped.reason, "ping-cap-wait-escalate");
+  advance(ESCALATE_AFTER_MS);
   const esc = core.alarm(A);
   assert.equal(esc.decision, "escalate");
+  assert.equal(esc.intent.channel, "muse-connection");
+  assert.equal(esc.intent.dedupe_key, `${A.event_id}:escalate`);
+  assert.equal(esc.intent.sent, false);
   assert.equal(core.get(A).record.state, "escalated");
-  assert.equal(core.alarm(A).decision, "none");
+  const replay = core.alarm(A);
+  assert.equal(replay.decision, "none");
+  assert.equal(replay.intent.dedupe_key, esc.intent.dedupe_key);
 });
 
 test("heartbeat re-arms alarm and resets the due epoch", () => {
@@ -317,6 +328,8 @@ test("assigned-stall: unclaimed assignment pings cap 2 then escalates", () => {
   advance(61_000);
   assert.equal(core.alarm(A).n, 2);
   advance(61_000);
+  assert.equal(core.alarm(A).decision, "none"); // cap, wait >300s
+  advance(ESCALATE_AFTER_MS);
   assert.equal(core.alarm(A).decision, "escalate");
   assert.equal(core.get(A).record.state, "escalated");
   assert.equal(core.claim({ ...A, actor: "run-a" }).reason, "already-escalated");
@@ -332,5 +345,125 @@ test("assigned-stall: unclaimed assignment pings cap 2 then escalates", () => {
   claimed.advance(31_000);
   assert.equal(claimed.core.alarm(A).decision, "none");
 });
+
+test("wiring: ping intents deduped by event+attempt, max 2, overhead measured", () => {
+  const { core, advance } = harness();
+  core.assign({ ...A, role: "platform" });
+  core.claim({ ...A, actor: "run-a" });
+  advance(61_000);
+  const p1 = core.alarm(A);
+  assert.equal(p1.intent.dedupe_key, `${A.event_id}:ping:1`);
+  assert.equal(p1.intent.channel, "worker-direct");
+  assert.equal(p1.intent.shadow, true);
+  assert.equal(p1.intent.sent, false);
+  assert.ok(p1.overhead.latency_ms >= 0);
+  assert.equal(p1.overhead.requests, 0);
+  assert.ok(p1.overhead.token_proxy > 0);
+  assert.equal(core.alarm(A).decision, "none"); // duplicate alarm
+  advance(61_000);
+  const p2 = core.alarm(A);
+  assert.equal(p2.intent.dedupe_key, `${A.event_id}:ping:2`);
+  advance(61_000);
+  assert.equal(core.alarm(A).decision, "none"); // never a third ping
+  assert.equal(core.get(A).record.ping_intents.length, 2);
+});
+
+test("wiring: real progress resets escalate clock; empty heartbeat does not", () => {
+  const { core, advance } = harness();
+  core.assign({ ...A, role: "platform" });
+  const { fence } = core.claim({ ...A, actor: "run-a" });
+  advance(200_000);
+  const empty = core.transition({ ...A, actor: "run-a", fence,
+    to: "heartbeat", progress: false });
+  assert.equal(empty.decision, "heartbeat-empty");
+  advance(101_000); // 301s since claim, empty heartbeat must not reset
+  assert.equal(core.alarm(A).decision, "escalate");
+  // Real progress (changed hash) resets; unchanged hash does not.
+  const h2 = harness();
+  h2.core.assign({ ...A, role: "platform" });
+  const f2 = h2.core.claim({ ...A, actor: "run-a" }).fence;
+  h2.advance(200_000);
+  const real = h2.core.transition({ ...A, actor: "run-a", fence: f2,
+    to: "heartbeat", progress_hash: "head-1" });
+  assert.equal(real.progress, true);
+  h2.advance(200_000);
+  const same = h2.core.transition({ ...A, actor: "run-a", fence: f2,
+    to: "heartbeat", progress_hash: "head-1" });
+  assert.equal(same.decision, "heartbeat-empty");
+  h2.advance(101_000);
+  assert.equal(h2.core.alarm(A).decision, "escalate");
+});
+
+test("wiring: stale fence cannot ping/escalate/resume/commit", () => {
+  const { core, advance } = harness();
+  core.assign({ ...A, role: "platform" });
+  const { fence } = core.claim({ ...A, actor: "run-a" });
+  advance(400_000);
+  for (const r of [
+    core.alarm({ ...A, actor: "run-b", fence }),
+    core.resume({ ...A, actor: "run-b", fence }),
+    core.resume({ ...A, actor: "run-a", fence: fence - 1 }),
+    core.transition({ ...A, actor: "run-b", fence, to: "done" }),
+  ]) {
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, "stale-fence");
+  }
+  assert.equal(core.get(A).record.ping_intents.length, 0);
+  assert.equal(core.get(A).record.escalate_intent, null);
+  // Lease holder resume escalates exactly once; replay deduped.
+  const esc = core.resume({ ...A, actor: "run-a", fence });
+  assert.equal(esc.decision, "escalate");
+  assert.equal(core.alarm(A).intent.dedupe_key, esc.intent.dedupe_key);
+});
+
+test("wiring: partial failure between ping/escalate, restart replay no duplicate", () => {
+  const { core, storage, advance } = harness();
+  core.assign({ ...A, role: "platform" });
+  core.claim({ ...A, actor: "run-a" });
+  advance(61_000);
+  assert.equal(core.alarm(A).n, 1);
+  advance(61_000);
+  storage.failNextPut = true; // ping2 write fails: no intent persisted
+  assert.equal(core.alarm(A).reason, "storage-failure");
+  assert.equal(core.get(A).record.ping_intents.length, 1);
+  assert.equal(core.alarm(A).n, 2); // retry decides ping2 once
+  advance(400_000);
+  storage.failNextPut = true; // escalate write fails
+  assert.equal(core.alarm(A).reason, "storage-failure");
+  assert.equal(core.get(A).record.escalate_intent, null);
+  const esc = core.alarm(A);
+  assert.equal(esc.decision, "escalate");
+  // Restart: new core over same storage replays same intent.
+  const restarted = new CoordinatorCore(storage, { now: () => 9_999_999 });
+  const replay = restarted.alarm(A);
+  assert.equal(replay.decision, "none");
+  assert.equal(replay.intent.dedupe_key, esc.intent.dedupe_key);
+  assert.equal(restarted.get(A).record.ping_intents.length, 2);
+});
+
+test("wiring: clock skew/NaN/negative and malformed intent fail closed", () => {
+  let t = 1_000_000;
+  const storage = new MemoryStorage();
+  const core = new CoordinatorCore(storage, { now: () => t });
+  core.assign({ ...A, role: "platform" });
+  core.claim({ ...A, actor: "run-a" });
+  t = 500_000; // clock jumps backwards past last progress
+  const skew = core.alarm(A);
+  assert.equal(skew.decision, "none");
+  assert.equal(skew.reason, "clock-skew");
+  for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+    t = bad;
+    assert.equal(core.alarm(A).reason, "invalid-argument");
+  }
+  t = 1_400_000;
+  const key = `${A.event_id}\n${A.work_key}`;
+  const raw = storage.get(key);
+  raw.ping_intents = [{ bogus: true }];
+  raw.ping_decisions = 1;
+  storage.plantRaw(key, raw);
+  assert.equal(core.alarm(A).reason, "malformed-state");
+  assert.equal(core.alarm(A).fallback, "github-status");
+});
+
 
 console.log(`\n${passed} tests passed${process.exitCode ? " (with failures above)" : ""}`);

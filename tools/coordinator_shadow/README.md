@@ -16,13 +16,28 @@ and records what a coordinator *would* decide.
 - **Stale-fence rejection** — heartbeat/done/blocked from a previous
   lease generation (or a duplicate run that lost the claim) mutate
   nothing.
-- **Alarm cap** — a missed deadline produces at most 2 ping decisions
-  in total (alarm interval clamped to 60–120s), then escalates; alarm
-  replay for the same deadline epoch is idempotent. This covers an
+- **Auto-ping + escalate wiring (shadow/local)** — a missed deadline
+  produces at most 2 direct ping *intent records* per `event_id`
+  (dedupe key `event_id:ping:<attempt>`, `shadow:true, sent:false`;
+  alarm interval clamped to 60–120s); a third evaluation never pings.
+  After >300s without *real* progress, exactly one Muse Connection
+  escalate intent (dedupe key `event_id:escalate`, also unsent) is
+  recorded — never earlier, even if the ping cap was already reached.
+  Real progress (fenced heartbeat with `progress:true` or a changed
+  `progress_hash`) resets the silence clock; an empty heartbeat
+  (`progress:false` / unchanged hash) does not. `resume()` is
+  fence-checked: a losing/stale run cannot ping, escalate, or commit.
+  Replay/restart returns the stored intent, partial storage failure
+  persists no intent, and clock skew / NaN / negative time fails
+  closed. Each decision returns measured overhead
+  (`latency_ms`, `requests:0`, `token_proxy`). This covers an
   `assigned` assignment nobody claims: `assign()` arms a pickup
   deadline (60s from the reported `assigned_at`, else from assign
   time), so an unclaimed assignment pings/escalates instead of
-  silently returning `none`.
+  silently returning `none`. The Python mirror is
+  `coordinator_decision()` / `resume_worker()` in
+  `tools/lead_automation/wiring.py`. **No deploy, no real signal, no
+  Muse Connection send, no cutover in this slice.**
 - **Partial failure / fallback** — storage write failures grant no
   lease and report `fallback: "github-status"`; a crash between
   reserve and complete is rolled back by `recover()`.
@@ -48,9 +63,12 @@ and records what a coordinator *would* decide.
   critical sections modelling Durable Object serialization),
   `MemoryStorage` with fault-injection hooks, and the inert
   `CoordinatorShadow` DO adapter sketch.
-- `test_coordinator.mjs` — fault-injection suite (16 tests): parallel
+- `test_coordinator.mjs` — fault-injection suite (21 tests): parallel
   claim, duplicate ACK, stale fence, crash between reserve/complete,
-  alarm replay/cap, assigned-stall alarm, invalid-actor/argument
+  alarm replay/cap, assigned-stall alarm, ping/escalate intent
+  dedupe, real-vs-empty progress, stale-fence resume, partial
+  failure between ping/escalate, restart replay, clock skew,
+  invalid-actor/argument
   rejection, per-field malformed-state injection, partial failure,
   segments, terminal states.
 

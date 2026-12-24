@@ -85,6 +85,14 @@ STATE_ACTIONS = {
 }
 TERMINAL_TRACE_KINDS = {"done", "verdict", "blocked", "yield"}
 
+# Coordinator auto-ping + Muse Connection escalate wiring
+# (event platform-coordinator-auto-escalate-wiring-20261224-2210).
+# Shadow/local only: decisions are intent records (sent=False) with
+# dedupe keys; this module never sends a ping/signal itself.
+MAX_PING_DECISIONS = 2
+PING_INTERVAL_S = 60
+ESCALATE_AFTER_S = 300
+
 
 def new_wiring_registry() -> dict:
     reg = el.new_registry()
@@ -95,6 +103,7 @@ def new_wiring_registry() -> dict:
         "traces": [],                # ingested worker traces (W1)
         "overhead_by_event": {},     # W6
         "write_order": [],           # assign write-order audit (W1)
+        "coordinator": {},           # auto-ping/escalate intents
     })
     return reg
 
@@ -118,6 +127,151 @@ def overhead_for_event(reg: dict, event_id: str) -> dict:
         return {"event_id": event_id, "latency_ms": 0.0, "requests": 0,
                 "token_proxy": 0, "decisions": 0, "measured": False}
     return {"event_id": event_id, **rec, "measured": True}
+
+
+def _coord_state(reg: dict, event_id: str, *, now: int,
+                 role: str = "") -> dict:
+    coord = reg.setdefault("coordinator", {})
+    state = coord.get(event_id)
+    if state is None:
+        state = {"event_id": event_id, "role": role, "owner": None,
+                 "last_progress_at": now, "ping_intents": [],
+                 "escalate_intent": None}
+        coord[event_id] = state
+    return state
+
+
+def _valid_coord_state(state) -> bool:
+    if not isinstance(state, dict):
+        return False
+    last = state.get("last_progress_at")
+    if isinstance(last, bool) or not isinstance(last, (int, float)) \
+            or last != last or last in (float("inf"), float("-inf")) \
+            or last < 0:
+        return False
+    intents = state.get("ping_intents")
+    if not isinstance(intents, list) \
+            or len(intents) > MAX_PING_DECISIONS:
+        return False
+    for i, intent in enumerate(intents, start=1):
+        if not isinstance(intent, dict) \
+                or intent.get("dedupe_key") != \
+                f"{state.get('event_id')}:ping:{i}" \
+                or intent.get("sent") is not False:
+            return False
+    esc = state.get("escalate_intent")
+    if esc is not None and (not isinstance(esc, dict)
+                            or esc.get("dedupe_key") !=
+                            f"{state.get('event_id')}:escalate"
+                            or esc.get("channel") != "muse-connection"
+                            or esc.get("sent") is not False):
+        return False
+    return True
+
+
+def _make_intent(state: dict, kind: str, attempt: int, now) -> dict:
+    return {"kind": kind,
+            "channel": "worker-direct" if kind == "ping"
+                       else "muse-connection",
+            "dedupe_key": f"{state['event_id']}:ping:{attempt}"
+                          if kind == "ping"
+                          else f"{state['event_id']}:escalate",
+            "event_id": state["event_id"], "role": state.get("role", ""),
+            "attempt": attempt, "at": now, "shadow": True,
+            "sent": False}
+
+
+def coordinator_decision(reg: dict, *, event_id: str, now,
+                         actor: str | None = None,
+                         generation: int | None = None) -> dict:
+    """Auto-ping (max 2) then one escalate intent after >300s silence.
+
+    Silence runs from the last *real* progress (assign/claim/fenced
+    checkpoint with changed progress). Empty heartbeats never reset
+    it. Assigned-but-unclaimed events alarm on the same path.
+    Replay/restart (same registry) returns the stored intent.
+    A stale actor/generation creates no intent. Malformed state,
+    NaN/negative time, and clock skew fail closed.
+    """
+    started = time.perf_counter()
+    def done(out, intent=None):
+        payload = len(json.dumps(intent, sort_keys=True)) if intent else 0
+        overhead = {"latency_ms": round(
+                        (time.perf_counter() - started) * 1000, 3),
+                    "requests": 0,
+                    "token_proxy": (payload + 3) // 4}
+        if isinstance(event_id, str) and event_id:
+            _record_overhead(reg, event_id,
+                             latency_ms=overhead["latency_ms"],
+                             requests=0,
+                             token_proxy=overhead["token_proxy"])
+        return {**out, "overhead": overhead}
+    if not isinstance(event_id, str) or not event_id.strip() \
+            or isinstance(now, bool) \
+            or not isinstance(now, (int, float)) or now != now \
+            or now in (float("inf"), float("-inf")) or now < 0:
+        return done({"result": "invalid_argument",
+                     "fallback": "github-status"})
+    lease = reg.get("leases", {}).get(event_id)
+    if lease is None:
+        return done({"result": "unknown_event", "event_id": event_id,
+                     "fallback": "github-status"})
+    state = reg.get("coordinator", {}).get(event_id)
+    if state is None:
+        # Pre-wiring registry: silence runs from lease creation trace
+        # if known, else from now (never fabricate an earlier start).
+        state = _coord_state(reg, event_id, now=now,
+                             role=lease.get("role", ""))
+    if not _valid_coord_state(state):
+        return done({"result": "malformed_state",
+                     "event_id": event_id,
+                     "fallback": "github-status"})
+    if actor is not None or generation is not None:
+        if state.get("owner") != actor \
+                or lease.get("generation") != generation:
+            return done({"result": "stale_fence",
+                         "event_id": event_id,
+                         "current_generation": lease.get("generation")})
+    if state["escalate_intent"] is not None:
+        return done({"result": "none", "reason": "escalate_replay",
+                     "duplicate": True,
+                     "intent": state["escalate_intent"]},
+                    state["escalate_intent"])
+    if lease["state"] in el.TERMINAL:
+        return done({"result": "none",
+                     "reason": f"state_{lease['state']}",
+                     "event_id": event_id})
+    silence = now - state["last_progress_at"]
+    if silence < 0:
+        return done({"result": "none", "reason": "clock_skew",
+                     "event_id": event_id})
+    if silence > ESCALATE_AFTER_S:
+        intent = _make_intent(state, "escalate", 1, now)
+        state["escalate_intent"] = intent
+        return done({"result": "escalate", "event_id": event_id,
+                     "intent": intent, "silence_s": silence}, intent)
+    count = len(state["ping_intents"])
+    if count >= MAX_PING_DECISIONS:
+        return done({"result": "none",
+                     "reason": "ping_cap_wait_escalate",
+                     "event_id": event_id, "silence_s": silence})
+    if silence < PING_INTERVAL_S * (count + 1):
+        return done({"result": "none", "reason": "not_due",
+                     "event_id": event_id, "silence_s": silence})
+    intent = _make_intent(state, "ping", count + 1, now)
+    state["ping_intents"].append(intent)
+    return done({"result": "ping", "event_id": event_id,
+                 "n": count + 1, "intent": intent,
+                 "silence_s": silence}, intent)
+
+
+def resume_worker(reg: dict, *, event_id: str, now, actor: str,
+                  generation: int) -> dict:
+    """Fence-checked resume: only the lease holder may re-evaluate."""
+    if not actor or generation is None:
+        return {"result": "stale_fence", "event_id": event_id}
+    return coordinator_decision(reg, event_id=event_id, now=now,
+                                actor=actor, generation=generation)
 
 
 def _upsert_expectation(reg: dict, *, event_id: str, role: str,
@@ -158,6 +312,7 @@ def assign_with_lease(reg: dict, *, event_id: str, role: str, issue: int,
     if event_id in reg.get("tombstones", {}):
         # Only an explicit assign re-arms a tombstoned event (W2).
         reg["tombstones"].pop(event_id, None)
+    _coord_state(reg, event_id, now=now, role=role)
     created = el.create_lease(reg, event_id=event_id, role=role,
                               issue=issue, now=now, ack_s=ack_s,
                               heartbeat_s=heartbeat_s)
@@ -256,7 +411,7 @@ def ingest_trace(reg: dict, *, event_id: str, kind: str, now: int,
                  worker: str | None = None,
                  generation: int | None = None,
                  progress_hash: str = "", evidence: str = "",
-                 comment_id=None) -> dict:
+                 comment_id=None, progress: bool | None = None) -> dict:
     """W1/W3: feed a worker trace into lease + expectations.
 
     CLAIM satisfies the ack expectation; checkpoint (owning worker +
@@ -278,6 +433,9 @@ def ingest_trace(reg: dict, *, event_id: str, kind: str, now: int,
         out = el.claim(reg, event_id=event_id, worker=worker, now=now,
                        expected_generation=generation)
         if out["result"] in ("claimed", "already_claimed"):
+            state = _coord_state(reg, event_id, now=now)
+            state["owner"] = worker
+            state["last_progress_at"] = now
             for exp in reg["expectations"]:
                 if exp["event_id"] == event_id:
                     exp["last_trace_at"] = now
@@ -302,6 +460,8 @@ def ingest_trace(reg: dict, *, event_id: str, kind: str, now: int,
                             progress_hash=progress_hash,
                             evidence=evidence, now=now, worker=worker)
         if out["result"] == "checkpoint":
+            _coord_state(reg, event_id, now=now)[
+                "last_progress_at"] = now
             for exp in reg["expectations"]:
                 if exp["event_id"] == event_id \
                         and exp["kind"] == "heartbeat":
@@ -318,6 +478,19 @@ def ingest_trace(reg: dict, *, event_id: str, kind: str, now: int,
                 if e["event_id"] != event_id]
             reg.setdefault("tombstones", {})[event_id] = \
                 reg.get("known_max_seq")
+    elif kind == "heartbeat":
+        # Empty heartbeat never resets the escalate clock; only a
+        # fenced heartbeat explicitly carrying real progress does.
+        if progress is not True:
+            out = {"result": "heartbeat_empty_no_reset"}
+        elif not worker or generation is None \
+                or _coord_state(reg, event_id, now=now).get("owner") \
+                != worker or lease["generation"] != generation:
+            out = {"result": "stale_fence"}
+        else:
+            _coord_state(reg, event_id, now=now)[
+                "last_progress_at"] = now
+            out = {"result": "heartbeat_progress"}
     elif kind == "ping":
         out = ping_worker(reg, event_id=event_id, kind="ack",
                           deadline=lease["deadline"], now=now)
