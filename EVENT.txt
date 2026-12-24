@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-p0-role-key-instrumentation-20261224-0912
-at=2026-12-24T09:17:21+07:00
+at=2026-12-24T09:22:31+07:00
