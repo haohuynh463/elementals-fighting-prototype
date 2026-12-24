@@ -26,7 +26,13 @@
 //     never mutate state;
 //   - a half-written reserve is rolled back on recovery, never promoted;
 //   - malformed persisted state fails closed and reports fallback to
-//     GitHub STATUS instead of guessing.
+//     GitHub STATUS instead of guessing;
+//   - invalid arguments (actor/id/role/timestamp) fail closed before
+//     any critical section, so no lease is ever granted to a
+//     null/empty/wrong-type actor;
+//   - an assigned-but-unclaimed assignment past its pickup deadline
+//     gets the same capped ping/escalate decisions as a silent
+//     claimed one.
 
 export const STATES = Object.freeze([
   "assigned", "claimed", "heartbeat", "done", "blocked", "escalated",
@@ -41,12 +47,87 @@ function keyOf(eventId, workKey) {
   return `${eventId}\n${workKey}`;
 }
 
-function isValidRecord(r) {
-  return r && typeof r === "object"
-    && typeof r.event_id === "string" && typeof r.work_key === "string"
-    && STATES.includes(r.state)
-    && Number.isInteger(r.fence) && r.fence >= 0
-    && Number.isInteger(r.ping_decisions) && r.ping_decisions >= 0;
+function isNonEmptyString(v) {
+  return typeof v === "string" && v.length > 0;
+}
+
+// Timestamps are ms-epoch numbers or null (unreported). Anything else
+// (string, NaN, Infinity, negative) is invalid, never coerced.
+function isTimestampOrNull(v) {
+  return v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+}
+
+function isValidHistoryEntry(h) {
+  return h && typeof h === "object" && !Array.isArray(h)
+    && isNonEmptyString(h.state)
+    && typeof h.at === "number" && Number.isFinite(h.at) && h.at >= 0
+    && (h.actor === undefined || isNonEmptyString(h.actor))
+    && (h.fence === undefined || (Number.isInteger(h.fence) && h.fence >= 1))
+    && (h.n === undefined || (Number.isInteger(h.n) && h.n >= 1));
+}
+
+// Full persisted-record schema (F2). Every field the core reads is
+// type-checked, ids must match the storage key they were loaded from,
+// and cross-field invariants (a claimed/heartbeat record has a lease
+// owner, live states carry an alarm deadline, timestamps are ordered)
+// hold. Anything else is malformed and fails closed in #load: no
+// throw, no NaN fence, no mutation, no write to another key.
+function isValidRecord(r, eventId, workKey) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return false;
+  if (!isNonEmptyString(r.event_id) || r.event_id !== eventId) return false;
+  if (!isNonEmptyString(r.work_key) || r.work_key !== workKey) return false;
+  if (!isNonEmptyString(r.role)) return false;
+  if (!STATES.includes(r.state)) return false;
+  if (!Number.isInteger(r.fence) || r.fence < 0) return false;
+  if (!Number.isInteger(r.ping_decisions)
+      || r.ping_decisions < 0 || r.ping_decisions > MAX_PING_DECISIONS) return false;
+  if (!(r.lease_owner === null || isNonEmptyString(r.lease_owner))) return false;
+  if (r.lease_owner !== null && r.fence < 1) return false;
+  for (const f of ["assigned_at", "wake_at", "ack_at", "claimed_at",
+                   "last_heartbeat_at", "alarm_deadline", "last_alarm_epoch"]) {
+    if (!isTimestampOrNull(r[f])) return false;
+  }
+  // The two assign-time stamps must be ordered (validated in assign()
+  // too). Later stamps come from the local clock, which may skew
+  // against a reported assigned_at; segments() reports such a segment
+  // as "unknown" rather than negative, so ordering is not enforced
+  // for ack/claimed/heartbeat stamps here.
+  if (r.assigned_at !== null && r.wake_at !== null
+      && r.wake_at < r.assigned_at) return false;
+  if (r.reserve !== null) {
+    const v = r.reserve;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    if (!isNonEmptyString(v.actor)) return false;
+    if (!Number.isInteger(v.fence) || v.fence <= r.fence) return false;
+    if (!(typeof v.at === "number" && Number.isFinite(v.at) && v.at >= 0)) return false;
+    if (r.lease_owner !== null) return false; // reserve XOR live lease
+  }
+  if (!Array.isArray(r.history) || r.history.length === 0) return false;
+  if (!r.history.every(isValidHistoryEntry)) return false;
+  // State/field consistency.
+  if (r.state === "assigned") {
+    if (r.lease_owner !== null || r.ack_at !== null || r.claimed_at !== null
+        || r.last_heartbeat_at !== null) return false;
+    if (r.alarm_deadline === null) return false; // pickup-stall alarm armed
+  }
+  if (r.state === "claimed" || r.state === "heartbeat") {
+    if (!isNonEmptyString(r.lease_owner)) return false;
+    if (r.ack_at === null || r.claimed_at === null
+        || r.last_heartbeat_at === null) return false;
+    if (r.alarm_deadline === null) return false;
+  }
+  if (r.state === "done" || r.state === "blocked") {
+    if (!isNonEmptyString(r.lease_owner) || r.claimed_at === null) return false;
+  }
+  return true;
+}
+
+function invalidArgument() {
+  return { ok: false, reason: "invalid-argument", fallback: "github-status" };
+}
+
+function validIds(eventId, workKey) {
+  return isNonEmptyString(eventId) && isNonEmptyString(workKey);
 }
 
 // In-memory storage with fault-injection hooks, standing in for DO
@@ -81,10 +162,20 @@ export class CoordinatorCore {
     this.now = now;
   }
 
+  #now() {
+    const t = this.now();
+    return (typeof t === "number" && Number.isFinite(t) && t >= 0) ? t : null;
+  }
+
   #load(eventId, workKey) {
-    const raw = this.storage.get(keyOf(eventId, workKey));
+    let raw;
+    try {
+      raw = this.storage.get(keyOf(eventId, workKey));
+    } catch {
+      return { record: null, malformed: true, fallback: "github-status" };
+    }
     if (raw === undefined) return { record: null };
-    if (!isValidRecord(raw)) {
+    if (!isValidRecord(raw, eventId, workKey)) {
       // Fail closed: never guess at malformed state. Caller falls back
       // to GitHub STATUS, which stays authoritative in shadow mode.
       return { record: null, malformed: true, fallback: "github-status" };
@@ -101,17 +192,34 @@ export class CoordinatorCore {
   // `assigned_at`/`wake_at` may be null when the wake path did not
   // report them; the pickup segment is then reported as "unknown"
   // rather than fabricated.
-  assign({ event_id, work_key, role, assigned_at = null, wake_at = null }) {
+  assign({ event_id, work_key, role, assigned_at = null, wake_at = null } = {}) {
+    // F3: validate id/role/timestamps before touching storage. A bad
+    // assign creates nothing instead of poisoning later operations.
+    if (!validIds(event_id, work_key) || !isNonEmptyString(role)) {
+      return invalidArgument();
+    }
+    if (!isTimestampOrNull(assigned_at) || !isTimestampOrNull(wake_at)) {
+      return invalidArgument();
+    }
+    if (assigned_at !== null && wake_at !== null && wake_at < assigned_at) {
+      return invalidArgument();
+    }
+    const t = this.#now();
+    if (t === null) return invalidArgument();
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     if (record) return { ok: true, duplicate: true, record };
     const rec = {
-      event_id, work_key, role: role ?? null,
+      event_id, work_key, role,
       state: "assigned", fence: 0, lease_owner: null,
       assigned_at, wake_at, ack_at: null, claimed_at: null,
       last_heartbeat_at: null, ping_decisions: 0,
-      alarm_deadline: null, last_alarm_epoch: null,
-      reserve: null, history: [{ state: "assigned", at: this.now() }],
+      // Assigned-stall alarm: an unclaimed assignment gets the same
+      // ping/escalate treatment as a silent claimed one. The pickup
+      // deadline runs from the reported assign time when known.
+      alarm_deadline: (assigned_at ?? t) + ALARM_MIN_MS,
+      last_alarm_epoch: null,
+      reserve: null, history: [{ state: "assigned", at: t }],
     };
     try {
       this.#save(rec);
@@ -132,7 +240,17 @@ export class CoordinatorCore {
   //
   // Idempotent ACK: the same actor re-ACKing the same event_id+work_key
   // gets the same lease and the same fence back, with no state change.
-  claim({ event_id, work_key, actor, reserveOnly = false }) {
+  claim({ event_id, work_key, actor, reserveOnly = false } = {}) {
+    // F1: actor (and ids) must be non-empty strings before the
+    // critical section. A null/empty/wrong-type actor previously
+    // received a lease while lease_owner stayed null, so a second
+    // claim also won — two live leases. Fail closed instead.
+    if (!validIds(event_id, work_key) || !isNonEmptyString(actor)
+        || typeof reserveOnly !== "boolean") {
+      return invalidArgument();
+    }
+    const reserveAt = this.#now();
+    if (reserveAt === null) return invalidArgument();
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     if (!record) return { ok: false, reason: "unknown-assignment", fallback: "github-status" };
@@ -150,7 +268,7 @@ export class CoordinatorCore {
     const fence = Math.max(record.fence, record.reserve?.fence ?? 0) + 1;
     const reserved = {
       ...record,
-      reserve: { actor, fence, at: this.now() },
+      reserve: { actor, fence, at: reserveAt },
     };
     try {
       this.#save(reserved);
@@ -162,7 +280,8 @@ export class CoordinatorCore {
       // but the lease is NOT granted; recover() must roll it back.
       return { ok: false, reason: "reserve-only-crash-simulation", fence };
     }
-    const t = this.now();
+    const t = this.#now();
+    if (t === null) return invalidArgument();
     const claimed = {
       ...reserved,
       state: "claimed",
@@ -190,7 +309,8 @@ export class CoordinatorCore {
 
   // Roll back a dangling reserve left by a crash between reserve and
   // complete. Safe to call repeatedly; a completed lease is untouched.
-  recover({ event_id, work_key }) {
+  recover({ event_id, work_key } = {}) {
+    if (!validIds(event_id, work_key)) return invalidArgument();
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     if (!record) return { ok: true, recovered: false, reason: "no-record" };
@@ -209,7 +329,11 @@ export class CoordinatorCore {
   // Fence-checked transition (heartbeat / done / blocked). A stale
   // fence — from a previous lease generation or a duplicate run that
   // lost the claim — is rejected and mutates nothing.
-  transition({ event_id, work_key, actor, fence, to }) {
+  transition({ event_id, work_key, actor, fence, to } = {}) {
+    if (!validIds(event_id, work_key) || !isNonEmptyString(actor)
+        || !Number.isInteger(fence) || fence < 0) {
+      return invalidArgument();
+    }
     if (!["heartbeat", "done", "blocked"].includes(to)) {
       return { ok: false, reason: "invalid-transition" };
     }
@@ -222,7 +346,8 @@ export class CoordinatorCore {
     if (record.lease_owner !== actor || record.fence !== fence) {
       return { ok: false, reason: "stale-fence", current_fence: record.fence, record };
     }
-    const t = this.now();
+    const t = this.#now();
+    if (t === null) return invalidArgument();
     const next = {
       ...record,
       state: to,
@@ -244,14 +369,20 @@ export class CoordinatorCore {
   // MAX_PING_DECISIONS pings total, then the assignment escalates.
   // Replaying the same alarm (same epoch) is idempotent. The alarm
   // interval is clamped to 60–120s per the work order.
-  alarm({ event_id, work_key }) {
+  alarm({ event_id, work_key } = {}) {
+    if (!validIds(event_id, work_key)) return invalidArgument();
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     if (!record) return { ok: false, reason: "unknown-assignment", fallback: "github-status" };
-    if (TERMINAL.has(record.state) || record.alarm_deadline === null) {
+    if (TERMINAL.has(record.state)) {
       return { ok: true, decision: "none", reason: `state-${record.state}`, record };
     }
-    const t = this.now();
+    // Live states (assigned/claimed/heartbeat) always carry a finite
+    // alarm_deadline per isValidRecord, so an unclaimed assignment
+    // past its pickup deadline pings/escalates like any other stall
+    // instead of silently returning "none".
+    const t = this.#now();
+    if (t === null) return invalidArgument();
     if (t < record.alarm_deadline) {
       return { ok: true, decision: "none", reason: "not-due", record };
     }
@@ -292,11 +423,18 @@ export class CoordinatorCore {
 
   // Pickup-latency segments with honest unknowns: a segment is only
   // computed when both endpoints were actually reported.
-  segments({ event_id, work_key }) {
+  segments({ event_id, work_key } = {}) {
+    if (!validIds(event_id, work_key)) return invalidArgument();
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     if (!record) return { ok: false, reason: "unknown-assignment", fallback: "github-status" };
-    const seg = (a, b) => (a === null || a === undefined || b === null || b === undefined)
+    // F3: a segment is a finite non-negative number or "unknown" —
+    // never NaN, never negative. (Persisted wrong-type/reversed
+    // timestamps already fail closed as malformed-state in #load;
+    // this is defence in depth.)
+    const seg = (a, b) => (
+      typeof a !== "number" || typeof b !== "number"
+      || !Number.isFinite(a) || !Number.isFinite(b) || b < a)
       ? "unknown" : b - a;
     return {
       ok: true,
@@ -306,7 +444,8 @@ export class CoordinatorCore {
     };
   }
 
-  get({ event_id, work_key }) {
+  get({ event_id, work_key } = {}) {
+    if (!validIds(event_id, work_key)) return invalidArgument();
     const { record, malformed, fallback } = this.#load(event_id, work_key);
     if (malformed) return { ok: false, reason: "malformed-state", fallback };
     return { ok: true, record };
