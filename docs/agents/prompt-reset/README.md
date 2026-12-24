@@ -95,3 +95,5 @@ trong cùng PR.
   xanh exact-head, README/AGENTS/CONTRIBUTING cập nhật cùng PR cắt
   chuyển. Process FAIL/pilot FAIL/breaker gate vẫn mở; merge bản
   nháp không tuyên bố cổng hạ tầng đạt.
+- Bảng đối chiếu đầy đủ PR #189–#194 nằm ở `docs/ROADMAP.md`,
+  mục “Đối chiếu merge PR #189–#194 (Issue #141, 2026-12-24)”.
