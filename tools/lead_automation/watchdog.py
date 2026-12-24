@@ -1095,7 +1095,14 @@ def coordinator_step(expectations, state, now, traces=None):
                                            "closes the coordinator"})
             continue
         if str(exp.get("kind", "")).lower() == "ack" \
-                and _has_progress(exp):
+                and _has_progress(exp) and any(
+                    isinstance(other, dict) and other is not exp
+                    and other.get("event_id") == event_id
+                    and str(other.get("kind", "")).lower() != "ack"
+                    for other in expectations):
+            # Only when a sibling (heartbeat) expectation carries the
+            # lease: a lone ack expectation claimed-then-silent is the
+            # CG-5 lease itself and still pings/escalates.
             # CLAIM/checkpoint/DONE already satisfied ACK; silence from
             # here is the heartbeat expectation's lease, not pickup.
             ping_records.pop(key, None)
