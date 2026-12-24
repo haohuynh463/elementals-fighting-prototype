@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-idle-guard-canonicalize-20261224-0548
-at=2026-12-24T07:01:00+07:00
+event_id=platform-idle-guard-adapter-20261224-0713
+at=2026-12-24T07:30:20+07:00
