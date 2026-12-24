@@ -406,3 +406,51 @@ Verify: `python3 -m unittest tools.lead_automation.test_idle_guard`
 expectation-active silence, dedupe across fresher seq, stale seq) and
 `python3 tools/lead_automation/idle_guard.py --dry-run`, both wired into
 `.github/workflows/lead-automation.yml`.
+
+### Deployed-hook adapter (Issue #141, Lead work order 8014165873)
+
+The deployed Lead hook does not feed a snapshot; it calls the guard
+with files. The adapter therefore lives in the same `idle_guard.py`
+(one file for Lead to sync exact-bytes after QA PASS + merge, no
+duplicated decision logic — it delegates to `evaluate()`):
+
+```text
+python3 tools/lead_automation/idle_guard.py \
+  --status-file STATUS.txt --queue next-queue.json \
+  --expectations expectations.json --state idle-guard-state.json \
+  [--dry-run]
+```
+
+Contract, unchanged from the deployed copy:
+
+- Stdout is exactly one JSON object `{source: "idle_guard", alerts,
+  status_seq}`; exit 10 if and only if `alerts` is non-empty, exit 0
+  otherwise. `--dry-run` never writes the state file.
+- Parsing: `status_seq` from `agent-status: seq=N`; per-role state
+  from the `Dev-Gameplay` / `Dev-Presentation` / `Dev-Platform` /
+  `QA` / `Character/Content` STATUS lines, compound states read by
+  leading token (`working-idle-guard-...` is working, never idle;
+  `done-...` is idle-like). A queue item is ready only when its
+  `status` is exactly `"ready"`; an expectation present in the
+  registry blocks its role unless explicitly terminal. Queue and
+  expectations accept a bare list or a `{queue|expectations: [...]}`
+  wrapper (the registry shape).
+- Safety, no regression vs the deployed copy: an alert fires only
+  after two consecutive polls with the same ready-set (one noisy or
+  stale poll cannot wake Lead), then re-alerts every 15 minutes
+  while the same work stays ready+idle, so a missed wake does not
+  lose the alert forever — canonical permanent dedupe alone was not
+  enough. Unknown role state, malformed STATUS/queue/expectations/
+  state, and a STATUS seq older than the persisted watermark all
+  fail safe: silence, exit 0, no crash, no false alert, state file
+  untouched. `--state` is required for the two-poll rule to persist
+  across hook invocations; `--now <epoch>` exists for replay/tests.
+
+Verify: `python3 -m unittest tools.lead_automation.test_idle_guard`
+(adapter fault-injection: real STATUS shape, compound-state parsing,
+status-ready-only queue, alert on the second poll with exit 10,
+re-alert at 15 minutes with a fake clock, ready-set change resetting
+the count, active/unknown/not-ready/expectation-active silence,
+stale seq, malformed inputs, corrupt state, dry-run not persisting,
+CLI exit codes) — wired into `.github/workflows/lead-automation.yml`
+via the existing `test_idle_guard` module, no workflow change needed.

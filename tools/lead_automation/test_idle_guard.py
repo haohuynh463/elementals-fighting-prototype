@@ -8,10 +8,17 @@ unknown state and stale STATUS seq -> silence.  Deterministic, read-only:
 no assignment, no GitHub write anywhere in the module.
 """
 import copy
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from tools.lead_automation import idle_guard
-from tools.lead_automation.idle_guard import evaluate, normalize_state
+from tools.lead_automation.idle_guard import (
+    build_snapshot, evaluate, normalize_state, parse_status_body,
+    run_adapter)
 
 
 def snapshot(**overrides):
@@ -168,6 +175,235 @@ class IdleGuardDeterminismTest(unittest.TestCase):
         self.assertEqual(replay["second_alerts"], [])
         self.assertEqual(replay["stale_alerts"], [])
         self.assertTrue(replay["stale"])
+
+
+
+STATUS_BODY = """updated: 2026-12-24T07:25:05+07:00
+main: d55406f
+open_PRS: 0
+agent-status: seq=632 g=0 p=0 t=14732 q=0 c=0 l=0
+
+Dev-Gameplay: state:done-sync-agent-bell-v131; assigned:#141; work_key:gameplay-sync:agent-bell:v1.3.1:191aa5b
+Dev-Presentation: state:done-sync-agent-bell-v131; assigned:#141
+Dev-Platform: state:working-idle-guard-adapter; assigned:#141; work_key:platform:idle-guard:adapter:v1
+QA: state:done-postmerge-pr176-pass; assigned:#141
+Character/Content: state:done-sync-agent-bell-v131; assigned:#141
+Lead: state:production; next:platform-heartbeat-pr
+"""
+
+READY_QUEUE = [{"role": "platform", "status": "ready",
+                "work_key": "platform:next:v1", "issue": 141}]
+
+
+def status_with_platform(state, seq=632):
+    return STATUS_BODY.replace(
+        "state:working-idle-guard-adapter", f"state:{state}").replace(
+        "seq=632", f"seq={seq}")
+
+
+class AdapterParseTest(unittest.TestCase):
+    def test_parse_real_status_shape(self):
+        parsed = parse_status_body(STATUS_BODY)
+        self.assertEqual(parsed["status_seq"], 632)
+        self.assertEqual(parsed["roles"], {
+            "gameplay": "done-sync-agent-bell-v131",
+            "presentation": "done-sync-agent-bell-v131",
+            "platform": "working-idle-guard-adapter",
+            "qa": "done-postmerge-pr176-pass",
+            "content": "done-sync-agent-bell-v131",
+        })
+
+    def test_compound_working_is_not_idle_but_done_is(self):
+        # working-idle-guard must not alert; done-... is idle-like.
+        snap = build_snapshot(STATUS_BODY, READY_QUEUE, [])
+        self.assertEqual(evaluate(snap, {})["alerts"], [])
+        snap = build_snapshot(status_with_platform("done-adapter"),
+                              READY_QUEUE, [])
+        self.assertEqual(len(evaluate(snap, {})["alerts"]), 1)
+
+    def test_queue_ready_only_on_status_ready(self):
+        for status in ("assigned", "working", "blocked", "pending"):
+            with self.subTest(status=status):
+                queue = [{"role": "platform", "status": status,
+                           "ready": True, "work_key": "platform:next:v1"}]
+                snap = build_snapshot(status_with_platform("idle"),
+                                      queue, [])
+                self.assertEqual(evaluate(snap, {})["alerts"], [])
+
+    def test_wrapper_and_registry_formats(self):
+        snap = build_snapshot(
+            status_with_platform("idle"),
+            {"queue": READY_QUEUE},
+            {"expectations": [{"role": "Dev-Platform",
+                               "event_id": "platform-x-1",
+                               "kind": "heartbeat"}],
+             "reconcile_checkpoint": {"max_status_seq": 632}})
+        # Armed expectation (no state field) blocks the alert.
+        self.assertEqual(evaluate(snap, {})["alerts"], [])
+        snap = build_snapshot(status_with_platform("idle"),
+                              {"items": READY_QUEUE},
+                              [{"role": "platform", "state": "done"}])
+        self.assertEqual(len(evaluate(snap, {})["alerts"]), 1)
+
+
+class AdapterPollTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.status = root / "status.txt"
+        self.queue = root / "queue.json"
+        self.expectations = root / "expectations.json"
+        self.state = root / "state.json"
+        self.queue.write_text(json.dumps(READY_QUEUE), encoding="utf-8")
+        self.expectations.write_text("[]", encoding="utf-8")
+
+    def poll(self, body=None, now=1000.0, dry_run=False):
+        if body is not None:
+            self.status.write_text(body, encoding="utf-8")
+        return run_adapter(str(self.status), queue_file=str(self.queue),
+                           expectations_file=str(self.expectations),
+                           state_file=str(self.state),
+                           dry_run=dry_run, now=now)
+
+    def test_alert_on_second_poll_exit_10_then_realert_15min(self):
+        body = status_with_platform("idle")
+        payload, code = self.poll(body, now=1000.0)
+        self.assertEqual((payload["alerts"], code), ([], 0))
+        self.assertEqual(set(payload), {"source", "alerts", "status_seq"})
+        self.assertEqual(payload["source"], "idle_guard")
+        self.assertEqual(payload["status_seq"], 632)
+
+        payload, code = self.poll(now=1060.0)
+        self.assertEqual(code, 10)
+        self.assertEqual(len(payload["alerts"]), 1)
+        self.assertEqual(payload["alerts"][0]["role"], "platform")
+
+        # Within 15 minutes: silence. At 15 minutes: re-alert.
+        payload, code = self.poll(now=1060.0 + 899)
+        self.assertEqual((payload["alerts"], code), ([], 0))
+        payload, code = self.poll(now=1060.0 + 900)
+        self.assertEqual(code, 10)
+        self.assertEqual(len(payload["alerts"]), 1)
+
+    def test_ready_set_change_resets_two_poll_count(self):
+        body = status_with_platform("idle")
+        self.poll(body, now=1000.0)
+        queue = READY_QUEUE + [{"role": "qa", "status": "ready",
+                                "work_key": "qa:next:v1"}]
+        self.queue.write_text(json.dumps(queue), encoding="utf-8")
+        payload, code = self.poll(now=1060.0)
+        self.assertEqual((payload["alerts"], code), ([], 0))
+        payload, code = self.poll(now=1120.0)
+        self.assertEqual(code, 10)
+        self.assertEqual(len(payload["alerts"]), 2)
+
+    def test_silence_cases_never_alert_on_second_poll(self):
+        cases = {
+            "role_active": (status_with_platform(
+                "working-idle-guard-adapter"), READY_QUEUE, []),
+            "unknown_state": (status_with_platform("mystery"),
+                              READY_QUEUE, []),
+            "queue_not_ready": (
+                status_with_platform("idle"),
+                [{"role": "platform", "status": "assigned",
+                  "work_key": "platform:next:v1"}], []),
+            "expectation_active": (
+                status_with_platform("idle"), READY_QUEUE,
+                [{"role": "platform", "state": "working",
+                  "event_id": "platform-x-1"}]),
+        }
+        for name, (body, queue, expectations) in cases.items():
+            with self.subTest(case=name):
+                self.state.unlink(missing_ok=True)
+                self.queue.write_text(json.dumps(queue), encoding="utf-8")
+                self.expectations.write_text(json.dumps(expectations),
+                                             encoding="utf-8")
+                self.poll(body, now=1000.0)
+                payload, code = self.poll(now=1060.0)
+                self.assertEqual((payload["alerts"], code), ([], 0))
+
+    def test_stale_seq_is_silent_and_state_untouched(self):
+        body = status_with_platform("idle", seq=632)
+        self.poll(body, now=1000.0)
+        before = self.state.read_text(encoding="utf-8")
+        payload, code = self.poll(status_with_platform("idle", seq=631),
+                                  now=1060.0)
+        self.assertEqual((payload["alerts"], code), ([], 0))
+        self.assertEqual(payload["status_seq"], 631)
+        self.assertEqual(self.state.read_text(encoding="utf-8"), before)
+
+    def test_malformed_inputs_fail_safe_silent(self):
+        body = status_with_platform("idle")
+        self.poll(body, now=1000.0)
+        before = self.state.read_text(encoding="utf-8")
+        malformed = []
+        self.queue.write_text("{not json", encoding="utf-8")
+        malformed.append(("queue_json", None))
+        self.queue.write_text(json.dumps(READY_QUEUE), encoding="utf-8")
+        self.expectations.write_text('{"expectations": "nope"}',
+                                     encoding="utf-8")
+        malformed.append(("expectations_shape", None))
+        self.expectations.write_text("[]", encoding="utf-8")
+        malformed.append(("status_no_seq", "Dev-Platform: state:idle\n"))
+        malformed.append(("status_garbage", "hello\n"))
+        for name, bad_body in malformed:
+            with self.subTest(case=name):
+                if name == "queue_json":
+                    self.queue.write_text("{not json", encoding="utf-8")
+                if name == "expectations_shape":
+                    self.queue.write_text(json.dumps(READY_QUEUE),
+                                          encoding="utf-8")
+                    self.expectations.write_text(
+                        '{"expectations": "nope"}', encoding="utf-8")
+                payload, code = self.poll(bad_body or body, now=1060.0)
+                self.assertEqual((payload["alerts"], code), ([], 0))
+                self.assertEqual(payload["source"], "idle_guard")
+                self.assertEqual(self.state.read_text(encoding="utf-8"),
+                                 before)
+                self.queue.write_text(json.dumps(READY_QUEUE),
+                                      encoding="utf-8")
+                self.expectations.write_text("[]", encoding="utf-8")
+
+    def test_corrupt_state_is_silent_and_preserved(self):
+        self.state.write_text("{corrupt", encoding="utf-8")
+        payload, code = self.poll(status_with_platform("idle"),
+                                  now=1000.0)
+        self.assertEqual((payload["alerts"], code), ([], 0))
+        self.assertEqual(self.state.read_text(encoding="utf-8"),
+                         "{corrupt")
+
+    def test_dry_run_does_not_persist(self):
+        body = status_with_platform("idle")
+        payload, code = self.poll(body, now=1000.0, dry_run=True)
+        self.assertEqual((payload["alerts"], code), ([], 0))
+        self.assertFalse(self.state.exists())
+        # One real poll arms the pending set; a dry-run second poll may
+        # report the alert but must not persist last_alert_at.
+        self.poll(now=1000.0)
+        before = self.state.read_text(encoding="utf-8")
+        payload, code = self.poll(now=1060.0, dry_run=True)
+        self.assertEqual(code, 10)
+        self.assertEqual(self.state.read_text(encoding="utf-8"), before)
+
+    def test_cli_exit_codes_and_single_json_object(self):
+        self.status.write_text(status_with_platform("idle"),
+                               encoding="utf-8")
+        cmd = [sys.executable, idle_guard.__file__,
+               "--status-file", str(self.status),
+               "--queue", str(self.queue),
+               "--expectations", str(self.expectations),
+               "--state", str(self.state), "--now", "1000"]
+        first = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(json.loads(first.stdout)["alerts"], [])
+        cmd[-1] = "1060"
+        second = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(second.returncode, 10, second.stderr)
+        payload = json.loads(second.stdout)
+        self.assertEqual(payload["source"], "idle_guard")
+        self.assertEqual(len(payload["alerts"]), 1)
+        self.assertEqual(payload["status_seq"], 632)
 
 
 if __name__ == "__main__":
