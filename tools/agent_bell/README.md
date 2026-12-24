@@ -165,3 +165,52 @@ cho từng vai sau merge + QA verdict là event riêng.
 FI-4 (bell lỗi sau comment) giữ nguyên cơ chế `bell-pending` ở mục
 Quy trình ép buộc bước 7: chạy lại cùng lệnh chỉ bổ sung chuông,
 không đăng comment trùng.
+
+## Heartbeat schema + continuation gate (v1.4.1, CG-1/CG-2, Issue #141)
+
+CLAIM/HEARTBEAT/DONE phải đi qua trường có cấu trúc
+(`--fields-json`/`--fields-file`) hoặc body đủ dòng `field: value`;
+thiếu trường bắt buộc thì helper từ chối trước khi post/ring
+(exit 2, `schema rejected`), không còn CLAIM/HEARTBEAT một dòng.
+
+- CLAIM: `target_files`, `ttl_deadline`, `current_step`,
+  `next_checkpoint_at`; `pickup_seconds > 60` bắt buộc
+  `late_pickup_report` đủ `pickup_seconds`, `wake_source`,
+  `evidence`, `impact`, `tried`, `proposed_solution`,
+  `decision_needed_from_Lead`.
+- HEARTBEAT: `progress`, `target_files`, `current_step`,
+  `evidence`, `next_step`, `next_checkpoint_at`, `blocker`
+  (`none` nếu không kẹt). Heartbeat chỉ post comment, không ring
+  chuông đè mốc claim; progress fingerprint không đổi bị từ chối
+  (không gia hạn lease); heartbeat trước CLAIM hoặc sau DONE bị
+  từ chối. Watchdog (`tools/lead_automation/watchdog.py`) kiểm tra
+  cùng schema ở phía Lead: heartbeat thiếu trường/progress không
+  đổi không gia hạn, ghi incident + `ping_required`.
+- DONE: `duplicate_attempts`, `duplicate_sources`,
+  `card_count_routine`, `acceptance_map`, `overhead`
+  (`latency_ms`/`requests`/`token_proxy` đã đo), `next_step`.
+- Whitespace-only là missing ở mọi trường bắt buộc (structured và
+  body-lines, gồm BLOCKED/NEEDS_HELP `blocker`/`next_step`, CLAIM
+  `current_step`); `ttl_deadline`/`next_checkpoint_at` phải parse
+  được như watchdog (`not-a-time`/`garbage` bị từ chối); DONE
+  `overhead` phải có số đo thật (dict numeric, JSON string hoặc
+  `key: <số>`; chuỗi chỉ chứa tên key bị từ chối) và
+  `acceptance_map` phải là mapping không rỗng với giá trị thật
+  (chuỗi `x` bị từ chối). Sửa QA FAIL PR #185 exact-head `71188e0`.
+- `continuation-check --event-id <id>`: cổng cuối lượt (CG-2).
+  Chỉ sạch khi đã có PR/DONE/BLOCKED/NEEDS_HELP hoàn chỉnh hoặc
+  heartbeat tiến độ thật sau CLAIM; chỉ ACK/CLAIM thì exit 6
+  `continuation-incident`, không được kết thúc lượt im lặng.
+
+```bash
+python3 tools/agent_bell/agent_bell.py heartbeat --issue 141 \
+  --event-id <event_id> --role platform \
+  --fields-json '{"progress":"...","target_files":["..."],\
+"current_step":"...","evidence":"...","next_step":"...",\
+"next_checkpoint_at":"2026-12-24T13:00:00+07:00","blocker":"none"}'
+python3 tools/agent_bell/agent_bell.py continuation-check \
+  --event-id <event_id> --role platform
+```
+
+Rollout/sync bản local cho từng vai sau merge + QA verdict là event
+riêng; merge PR này không tự tuyên bố process/pilot đạt.
