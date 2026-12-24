@@ -153,7 +153,11 @@ Rules, each with a deterministic per-item error code:
   whose evidence says `merged: false` is
   `done_but_evidence_not_merged` even with a `merge_sha` on the item,
   a done item with QA `FAIL` evidence is `done_but_qa_fail`, and an
-  item/evidence SHA disagreement is `done_merge_sha_mismatch`.
+  item/evidence SHA disagreement is `done_merge_sha_mismatch`. A done
+  item must also carry explicit evidence `merged: true`: an evidence
+  entry without the `merged` field (`merge_sha` + QA `PASS` only), or
+  no evidence entry at all, is `done_evidence_merged_missing` and
+  never passes by implication.
 - **Gated work is never auto-opened.** Gated names are recognised by
   segment — `trial:x`, `trial/x`, `x:trial`, and the same shapes for
   pilot/prompt-reset/breaker/gated, plus the legacy
@@ -217,5 +221,10 @@ NaN/string/bool/float `status_seq`, done with `merged: false` + QA
 `PASS`, unknown fields, `trial:x`-style gated names, assigned with an
 unsatisfied blocker, duplicate item id, determinism/purity/order,
 malformed evidence and boundary/scale queues (acceptance B1–B12).
+The evidence-schema slice adds done-item cases for a missing
+`merged` field / missing evidence entry
+(`done_evidence_merged_missing`), `merged: false`, explicit
+`merged: true` + QA `PASS` + matching SHA passing, and a SHA
+mismatch failing.
 
 docs_sync: updated
