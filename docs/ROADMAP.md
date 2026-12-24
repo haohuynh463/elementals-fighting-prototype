@@ -2166,3 +2166,18 @@ chưa prototype/code/UI; chỉ bắt đầu sau khi cổng hạ tầng đội AI
   và không dùng cho NFT. Chưa import asset vào repo; khi triển khai
   phải kiểm chứng lại license trên trang nguồn và ghi credit theo
   quy tắc asset/license của đội trước khi dùng.
+
+## Machine-enforcement layered — bản ghi kế hoạch (Issue #141, 2026-12-24)
+
+- Quyết định/luật canonical: `AGENTS.md` mục "Machine-enforcement
+  layered" ME-1..ME-5 (event
+  `presentation-docs-machine-enforcement-20261224-1722`, PR #187);
+  `CONTRIBUTING.md` chỉ checklist con trỏ. Mục này chỉ là bản ghi
+  kế hoạch theo docs-sync nhóm process, không chép lại luật.
+- Trạng thái: nguyên tắc docs là `advisory` cho tới khi từng quy tắc
+  có điểm ép + fault-injection đạt theo ME-3/ME-5; incident process
+  FAIL/pilot FAIL/breaker gate còn mở, chưa tuyên bố cổng hạ tầng đạt.
+- Follow-up: metadata `applies_to`/`owner`/`enforcement`/`source`/
+  `expiry/review` ở contract/helper và phần code do Dev-Platform
+  slice riêng qua Lead đảm nhiệm; Dev-Presentation giữ docs-sync.
+  Review khi QA verdict PR #187 và khi Lead freeze slice Platform.
