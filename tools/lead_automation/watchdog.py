@@ -1015,8 +1015,11 @@ def coordinator_step(expectations, state, now, traces=None):
         """Fence off the old generation; wait for Lead takeover."""
         new_fence = fence + 1
         exp["fence"] = new_fence
-        if not exp.get("coordinator_escalated_at"):
-            exp["coordinator_escalated_at"] = iso(now)
+        # Always stamp this escalation: a resumed expectation may
+        # escalate again (cycle >= 2), and the renewed check below
+        # must compare traces/deadlines against the most recent
+        # escalation, never a stale first-cycle stamp.
+        exp["coordinator_escalated_at"] = iso(now)
         exp["coordinator_escalated_deadline_epoch"] = deadline
         exp["coordinator_awaiting_takeover"] = True
         exp["takeover_eligible"] = True
@@ -1097,6 +1100,11 @@ def coordinator_step(expectations, state, now, traces=None):
             exp["coordinator_awaiting_takeover"] = False
             exp["takeover_eligible"] = False
             exp["coordinator_resumed_at"] = iso(now)
+            # Clear the escalation stamps on resume so a later
+            # cycle cannot be judged renewed by this cycle's
+            # trace/re-arm; the next escalation stamps its own.
+            exp.pop("coordinator_escalated_at", None)
+            exp.pop("coordinator_escalated_deadline_epoch", None)
         if state_malformed:
             observations.append({
                 **base, "result": "coordinator_state_malformed",
