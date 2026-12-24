@@ -85,3 +85,5 @@ timing in production, wake-path integration, and end-to-end pickup
 shadow only proves the decision semantics are sound and testable.
 
 docs_sync: updated
+
+CI verification (exact-head): `node tools/coordinator_shadow/test_coordinator.mjs` — 11/11 passed; Docs Sync gate requires the PR body field as one exact line.
