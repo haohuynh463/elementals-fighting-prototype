@@ -1,5 +1,5 @@
 role=presentation
-event=pr
+event=done
 issue=141
 event_id=presentation-roadmap-docs-reconcile-20261224-2210
-at=2026-12-24T22:26:22+07:00
+at=2026-12-24T22:34:55+07:00
