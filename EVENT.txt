@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-idle-guard-wiring-20261224-0817
-at=2026-12-24T08:54:40+07:00
+event_id=platform-p0-role-key-instrumentation-20261224-0912
+at=2026-12-24T09:17:21+07:00
