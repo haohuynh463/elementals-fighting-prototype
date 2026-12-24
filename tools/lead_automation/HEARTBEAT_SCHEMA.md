@@ -2,7 +2,7 @@
 
 Event: `platform-p1-heartbeat-schema-continuation-20261224-1152`.
 Enforcement-first, không prompt-only: helper canonical
-(`tools/agent_bell/agent_bell.py` v1.4.0) sinh/từ chối
+(`tools/agent_bell/agent_bell.py` v1.4.1) sinh/từ chối
 CLAIM/HEARTBEAT/DONE theo trường có cấu trúc; watchdog
 (`tools/lead_automation/watchdog.py`) là lớp phòng thủ thứ hai.
 
@@ -13,8 +13,10 @@ Trường bắt buộc: `event_id`, `progress`, `target_files`,
 `blocker` (`none` nếu không kẹt). Nhận structured `fields` hoặc
 dòng `field: value` trong body comment (định dạng helper render).
 
-- Heartbeat một dòng / thiếu bất kỳ trường nào / `target_files`
-  rỗng / `next_checkpoint_at` không parse được / `event_id` lệch:
+- Heartbeat một dòng / thiếu bất kỳ trường nào / trường
+  whitespace-only (structured `fields` hay body-lines đều coi là
+  missing, hai đường nhất quán) / `target_files` rỗng /
+  `next_checkpoint_at` không parse được / `event_id` lệch:
   `heartbeat_schema_rejected_no_extend`, lease không gia hạn, ghi
   `state["heartbeat_incidents"]`, observation kèm
   `ping_required: true` để Lead ping xác định.

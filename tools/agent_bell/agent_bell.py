@@ -4,7 +4,7 @@
 Single enforced path for worker lifecycle reports, parameterized by
 --role (v1.2.1) with persistent ping expectations (v1.3.0),
 short ACK+CLAIM trace dedupe (v1.3.1) and heartbeat schema +
-continuation gate (v1.4.0, CG-1/CG-2): each role signs with its own
+continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix): each role signs with its own
 canonical marker (content signs [Character/Content], not the legacy
 [Dev-Content]), rings only its own bell branch (EVENT.txt on
 agent-events-<role>) and keeps its own state file. Default role is
@@ -30,7 +30,7 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -531,7 +531,85 @@ class ExpectationStore:
 
 # ---------- CG-1 structured report schema (Issue #141, v1.4.0) ----------
 def _field_present(value):
-    return value not in (None, "", [], {})
+    """Present means real content: whitespace-only is missing (QA FAIL
+    PR #185 71188e0). Applies to structured values and body lines alike,
+    including lists/dicts whose entries are all whitespace/empty."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple)):
+        return any(_field_present(v) for v in value)
+    if isinstance(value, dict):
+        return any(_field_present(k) and _field_present(v)
+                   for k, v in value.items())
+    return True
+
+def _parse_timestamp(value):
+    """Epoch seconds from int/float/numeric-string/ISO-8601, else None.
+    Mirrors watchdog _parse_epoch so helper and watchdog agree on what
+    a malformed ttl_deadline/next_checkpoint_at is."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return int(float(text))
+        except ValueError:
+            pass
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=VN)
+        return int(parsed.timestamp())
+    return None
+
+def _overhead_measured(overhead):
+    """True only with real numeric latency_ms/requests/token_proxy.
+    Accepts a dict, a JSON-object string (body-line form), or text with
+    ``key: <number>`` pairs; key names without numbers are malformed."""
+    values = {}
+    if isinstance(overhead, dict):
+        values = overhead
+    elif isinstance(overhead, str):
+        text = overhead.strip()
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            values = parsed
+        else:
+            for key in ("latency_ms", "requests", "token_proxy"):
+                m = re.search(rf"{key}\s*[:=]\s*(-?\d+(?:\.\d+)?)",
+                              text)
+                if m:
+                    values[key] = float(m.group(1))
+    errors = []
+    for key in ("latency_ms", "requests", "token_proxy"):
+        value = values.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or value < 0:
+            errors.append(f"overhead_unmeasured:{key}")
+    return errors
+
+def _acceptance_map_ok(acceptance):
+    """Non-empty mapping with real keys/values; a bare string like
+    ``x`` is malformed, a JSON-object string (body-line form) parses."""
+    if isinstance(acceptance, str):
+        try:
+            acceptance = json.loads(acceptance.strip())
+        except ValueError:
+            return False
+    return isinstance(acceptance, dict) and bool(acceptance) and all(
+        _field_present(k) and _field_present(v)
+        for k, v in acceptance.items())
 
 def parse_body_fields(body):
     """``field: value`` lines from a report body (helper-rendered form)."""
@@ -561,11 +639,19 @@ def validate_report_fields(action, fields):
         # duplicate_sources may legitimately be [] (zero duplicates);
         # it must be present and a list, not non-empty.
         if name == "duplicate_sources":
-            if not isinstance(fields.get(name), (list, tuple, str)):
+            value = fields.get(name)
+            if not isinstance(value, (list, tuple, str)) \
+                    or (isinstance(value, str) and not value.strip()) \
+                    or (isinstance(value, (list, tuple)) and value
+                        and not _field_present(value)):
                 errors.append(f"missing_field:{name}")
             continue
         if not _field_present(fields.get(name)):
             errors.append(f"missing_field:{name}")
+    for name in ("ttl_deadline", "next_checkpoint_at"):
+        value = fields.get(name)
+        if _field_present(value) and _parse_timestamp(value) is None:
+            errors.append(f"malformed_field:{name}")
     target = fields.get("target_files")
     if _field_present(target):
         if isinstance(target, (list, tuple)):
@@ -584,19 +670,10 @@ def validate_report_fields(action, fields):
                     errors.append(f"malformed_field:{name}")
         overhead = fields.get("overhead")
         if _field_present(overhead):
-            if isinstance(overhead, dict):
-                for key in ("latency_ms", "requests", "token_proxy"):
-                    value = overhead.get(key)
-                    if isinstance(value, bool) or not isinstance(
-                            value, (int, float)) or value < 0:
-                        errors.append(f"overhead_unmeasured:{key}")
-            elif not all(k in str(overhead) for k in
-                         ("latency_ms", "requests", "token_proxy")):
-                errors.append("malformed_field:overhead")
+            errors.extend(_overhead_measured(overhead))
         acceptance = fields.get("acceptance_map")
-        if _field_present(acceptance) and isinstance(acceptance, dict) \
-                and not acceptance:
-            errors.append("empty_field:acceptance_map")
+        if _field_present(acceptance) and not _acceptance_map_ok(acceptance):
+            errors.append("malformed_field:acceptance_map")
     if action == "claim":
         pickup = fields.get("pickup_seconds")
         late = fields.get("late_pickup_report")

@@ -427,6 +427,40 @@ class HeartbeatSchemaCg1(unittest.TestCase):
         self.assertEqual(len(alerts2), 1)
         self.assertTrue(alerts2[0]["ping_required"])
 
+    def test_whitespace_structured_heartbeat_rejected_no_extend(self):
+        # QA FAIL PR #185 71188e0: structured whitespace-only fields
+        # validated and extended the lease; body lines were rejected.
+        fields = {"event_id": EVENT, "progress": " ",
+                  "target_files": ["tools/lead_automation/watchdog.py"],
+                  "current_step": " ", "evidence": " ",
+                  "next_step": " ",
+                  "next_checkpoint_at": "2027-01-15T16:00:00+07:00",
+                  "blocker": " "}
+        ok, errors, _, _ = validate_heartbeat(
+            {"event_id": EVENT, "fields": fields}, {"event_id": EVENT})
+        self.assertFalse(ok)
+        for field in ("progress", "current_step", "evidence",
+                      "next_step", "blocker"):
+            self.assertIn(f"missing_field:{field}", errors)
+        exps, obs, state = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(kind="heartbeat", fields=fields,
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("heartbeat_schema_rejected_no_extend", results(obs))
+        self.assertTrue(obs[0]["ping_required"])
+        self.assertEqual(len(state["heartbeat_incidents"]), 1)
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+        self.assertNotIn("last_progress_fingerprint", exps[0])
+
+    def test_whitespace_body_heartbeat_rejected_same_as_structured(self):
+        body = heartbeat_body(progress=" ", current_step=" ",
+                              evidence=" ", next_step=" ", blocker=" ")
+        ok, errors, _, _ = validate_heartbeat(
+            {"body": body}, {"event_id": EVENT})
+        self.assertFalse(ok)
+        self.assertIn("missing_field:progress", errors)
+        self.assertIn("missing_field:blocker", errors)
+
     def test_validate_heartbeat_direct(self):
         ok, errors, _, _ = validate_heartbeat(
             {"body": heartbeat_body()}, {"event_id": EVENT})

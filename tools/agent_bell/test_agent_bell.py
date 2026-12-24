@@ -672,6 +672,64 @@ def main():
           rc == 0 and out["status"] == "complete"
           and "blocker: ci red" in mock_github(cg)["comments"][-1]["body"],
           f"rc={rc}")
+    # QA FAIL PR #185 71188e0: whitespace-only/malformed structured
+    # fields must be rejected, not treated as present.
+    rc, out = raw(cg, "heartbeat", "cg-ws", extra=("--fields-json",
+        json.dumps({"progress": " ", "target_files": ["a.py"],
+                    "current_step": " ", "evidence": " ",
+                    "next_step": " ", "next_checkpoint_at": " ",
+                    "blocker": " "})))
+    check("cg1-whitespace-heartbeat-rejected",
+          rc == 2 and "missing_field:progress" in out.get("error", "")
+          and "missing_field:blocker" in out.get("error", ""),
+          out.get("error", "")[:120])
+    rc, out = raw(cg, "claim", "cg-ws", extra=("--fields-json",
+        json.dumps({"target_files": ["a.py"],
+                    "ttl_deadline": "not-a-time",
+                    "current_step": "   ",
+                    "next_checkpoint_at": "garbage"})))
+    check("cg1-malformed-claim-times-rejected",
+          rc == 2 and "malformed_field:ttl_deadline" in out.get("error", "")
+          and "malformed_field:next_checkpoint_at" in out.get("error", "")
+          and "missing_field:current_step" in out.get("error", ""),
+          out.get("error", "")[:120])
+    for action in ("blocked", "needs-help"):
+        rc, out = raw(cg, action, f"cg-ws-{action}",
+                      extra=("--fields-json", json.dumps(
+                          {"blocker": " ", "next_step": " "})))
+        check(f"cg1-whitespace-{action}-rejected",
+              rc == 2 and "missing_field:blocker" in out.get("error", ""),
+              out.get("error", "")[:100])
+    rc, out = raw(cg, "done", "cg-ws", extra=("--fields-json",
+        json.dumps({**done_fields,
+                    "overhead": "latency_ms: unknown requests: ? "
+                                "token_proxy: ?",
+                    "acceptance_map": "x"})))
+    check("cg1-done-unmeasured-overhead-string-rejected",
+          rc == 2 and "overhead_unmeasured:latency_ms"
+          in out.get("error", "")
+          and "malformed_field:acceptance_map" in out.get("error", ""),
+          out.get("error", "")[:120])
+    rc, out = raw(cg, "done", "cg-ws", extra=("--fields-json",
+        json.dumps({**done_fields, "acceptance_map": {"CG-1": " "}})))
+    check("cg1-done-whitespace-acceptance-value-rejected",
+          rc == 2 and ("malformed_field:acceptance_map"
+                       in out.get("error", "")
+                       or "missing_field:acceptance_map"
+                       in out.get("error", "")),
+          out.get("error", "")[:100])
+    # Body-line form of a valid DONE (JSON overhead/acceptance_map)
+    # still validates: measured numbers, non-empty mapping.
+    rc, out = raw(cg, "done", "cg-body-done",
+                  extra=("--allow-bootstrap",), body=(
+        "[Dev-Platform] DONE event_id: cg-body-done\n"
+        "duplicate_attempts: 0\nduplicate_sources: []\n"
+        "card_count_routine: 0\n"
+        'acceptance_map: {"CG-1": "tests"}\n'
+        'overhead: {"latency_ms": 1.5, "requests": 0, '
+        '"token_proxy": 12}\nnext_step: QA verdict'))
+    check("cg1-body-line-done-measured-accepted",
+          rc == 0 and out["status"] == "complete", f"rc={rc} {out}")
     shutil.rmtree(cg, ignore_errors=True)
 
 

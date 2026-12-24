@@ -309,10 +309,26 @@ def _trace_id(trace):
     return ""
 
 
+def _field_present(value) -> bool:
+    """Real content only: whitespace-only is missing (QA FAIL PR #185
+    71188e0), for structured fields and body lines alike."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple)):
+        return any(_field_present(v) for v in value)
+    if isinstance(value, dict):
+        return any(_field_present(k) and _field_present(v)
+                   for k, v in value.items())
+    return True
+
+
 def _is_empty_heartbeat(trace) -> bool:
     if str(trace.get("kind", "")).lower() != "heartbeat":
         return False
-    if isinstance(trace.get("fields"), dict) and trace["fields"]:
+    if isinstance(trace.get("fields"), dict) and any(
+            _field_present(v) for v in trace["fields"].values()):
         return False
     for field in ("body", "content", "text", "progress", "checkpoint"):
         value = trace.get(field)
@@ -355,8 +371,9 @@ def _heartbeat_fields(trace) -> dict:
         if isinstance(source, dict):
             for name in HEARTBEAT_REQUIRED_FIELDS:
                 value = source.get(name)
-                if value not in (None, "", [], {}):
-                    fields[name] = value
+                if _field_present(value):
+                    fields[name] = value.strip() \
+                        if isinstance(value, str) else value
     return fields
 
 
@@ -383,19 +400,17 @@ def validate_heartbeat(trace, exp=None):
     fields = _heartbeat_fields(trace)
     errors = []
     for name in HEARTBEAT_REQUIRED_FIELDS:
-        value = fields.get(name)
-        if value in (None, "", [], {}):
+        if not _field_present(fields.get(name)):
             errors.append(f"missing_field:{name}")
     target = fields.get("target_files")
-    if target not in (None, "", [], {}):
+    if _field_present(target):
         if isinstance(target, (list, tuple)):
             if not [t for t in target if str(t).strip()]:
                 errors.append("empty_field:target_files")
         elif not str(target).strip("[] ,"):
             errors.append("empty_field:target_files")
     checkpoint = fields.get("next_checkpoint_at")
-    if checkpoint not in (None, "") \
-            and _parse_epoch(checkpoint) is None:
+    if _field_present(checkpoint) and _parse_epoch(checkpoint) is None:
         errors.append("malformed_field:next_checkpoint_at")
     if exp is not None and fields.get("event_id") \
             and str(fields["event_id"]) != str(exp.get("event_id")):

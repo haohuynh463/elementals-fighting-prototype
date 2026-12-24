@@ -166,7 +166,7 @@ FI-4 (bell lỗi sau comment) giữ nguyên cơ chế `bell-pending` ở mục
 Quy trình ép buộc bước 7: chạy lại cùng lệnh chỉ bổ sung chuông,
 không đăng comment trùng.
 
-## Heartbeat schema + continuation gate (v1.4.0, CG-1/CG-2, Issue #141)
+## Heartbeat schema + continuation gate (v1.4.1, CG-1/CG-2, Issue #141)
 
 CLAIM/HEARTBEAT/DONE phải đi qua trường có cấu trúc
 (`--fields-json`/`--fields-file`) hoặc body đủ dòng `field: value`;
@@ -189,6 +189,14 @@ thiếu trường bắt buộc thì helper từ chối trước khi post/ring
 - DONE: `duplicate_attempts`, `duplicate_sources`,
   `card_count_routine`, `acceptance_map`, `overhead`
   (`latency_ms`/`requests`/`token_proxy` đã đo), `next_step`.
+- Whitespace-only là missing ở mọi trường bắt buộc (structured và
+  body-lines, gồm BLOCKED/NEEDS_HELP `blocker`/`next_step`, CLAIM
+  `current_step`); `ttl_deadline`/`next_checkpoint_at` phải parse
+  được như watchdog (`not-a-time`/`garbage` bị từ chối); DONE
+  `overhead` phải có số đo thật (dict numeric, JSON string hoặc
+  `key: <số>`; chuỗi chỉ chứa tên key bị từ chối) và
+  `acceptance_map` phải là mapping không rỗng với giá trị thật
+  (chuỗi `x` bị từ chối). Sửa QA FAIL PR #185 exact-head `71188e0`.
 - `continuation-check --event-id <id>`: cổng cuối lượt (CG-2).
   Chỉ sạch khi đã có PR/DONE/BLOCKED/NEEDS_HELP hoàn chỉnh hoặc
   heartbeat tiến độ thật sau CLAIM; chỉ ACK/CLAIM thì exit 6
