@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-continuation-gate-matrix-20261224-0732
-at=2026-12-24T07:34:51+07:00
+at=2026-12-24T07:36:22+07:00
