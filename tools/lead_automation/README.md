@@ -524,3 +524,27 @@ measurable overhead. Verify:
 (14 fault-injection tests, also in Lead Automation CI with a dry-run
 step). No deploy/signal/wiring is performed by this module; those stay
 Lead-gated under the breaker gate.
+
+## Heartbeat schema + continuation gate (CG-2, Issue #141)
+
+`watchdog.py` là lớp phòng thủ thứ hai sau helper CG-1: heartbeat chỉ
+gia hạn expectation khi đủ schema máy kiểm tra được (`event_id`,
+`progress`, `target_files`/`current_step`, `next_step`,
+`next_checkpoint_at`/ETA, `blocker`; `evidence`/`head`/`test` tùy chọn)
+ở dạng trường cấu trúc của trace hoặc dòng `- field: value` trong body,
+và fingerprint progress khác heartbeat đã chấp nhận gần nhất.
+Heartbeat một dòng/thiếu trường bị reject
+(`heartbeat_schema_rejected_no_extend`), progress không đổi bị reject
+(`heartbeat_progress_unchanged_no_extend`), heartbeat rỗng giữ
+`empty_heartbeat_no_extend`; cả ba không gia hạn lease, ghi incident
+xác định vào state và khuyến nghị ping worker. Trace CLAIM tới trong
+hạn nhưng expectation chưa ingest vẫn được ingest trước quyết định
+quá hạn nên không báo ACK giả. `validate_end_of_run(exp, traces)`:
+lượt kết thúc sau chỉ ACK/CLAIM/heartbeat rỗng-bị-reject là
+`end_of_run_no_progress`, không đóng expectation; expectation đã CLAIM
+mà chưa có heartbeat hợp lệ phát observation
+`continuation_gate_awaiting_progress`. Không thêm GitHub request:
+caller vẫn chỉ truyền pointer/trang comment cuối đã lấy.
+Kiểm: `python3 -m unittest tools.lead_automation.test_watchdog`,
+`python3 tools/lead_automation/watchdog.py --dry-run|--benchmark`
+(benchmark gồm validate heartbeat, `network_requests: 0`).

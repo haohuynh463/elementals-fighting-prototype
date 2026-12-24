@@ -5,7 +5,28 @@ import json, os, shutil, subprocess, sys, tempfile
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_bell.py")
 results = []
 
-def call(state, action, event, body, extra=()):
+SCHEMA_FIELDS = {
+    "claim": "\n- target_files: [tools/agent_bell/agent_bell.py]"
+             "\n- ttl_deadline: 2026-12-24T13:55:00+07:00"
+             "\n- current_step: implement"
+             "\n- next_checkpoint_at: 2026-12-24T12:30:00+07:00",
+    "heartbeat": "\n- progress: tests running"
+                 "\n- target_files: [tools/agent_bell/agent_bell.py]"
+                 "\n- current_step: implement"
+                 "\n- next_step: open PR"
+                 "\n- next_checkpoint_at: 2026-12-24T12:30:00+07:00"
+                 "\n- blocker: none",
+    "done": "\n- duplicate_attempts: 0\n- evidence: mock test",
+    "blocked": "\n- blocker: mock blocker\n- next_step: wait Lead",
+    "needs-help": "\n- blocker: mock blocker\n- next_step: wait Lead",
+    "pr": "",
+}
+
+
+def call(state, action, event, body, extra=(), raw=False):
+    if not raw:
+        # CG-1: canonical bodies carry the structured schema fields.
+        body = body + SCHEMA_FIELDS.get(action, "")
     bf = os.path.join(state, f"body-{action}-{event}.md")
     open(bf, "w").write(body)
     p = subprocess.run([sys.executable, HELPER, action, "--issue", "999",
@@ -65,7 +86,7 @@ def main():
     # race: two processes, same action/event -> one comment, one bell
     state2 = tempfile.mkdtemp(prefix="bell-race-")
     evr = "race-event"
-    bf = os.path.join(state2, "body.md"); open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {evr}")
+    bf = os.path.join(state2, "body.md"); open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {evr}" + SCHEMA_FIELDS["claim"])
     cmd = [sys.executable, HELPER, "claim", "--issue", "999", "--event-id", evr,
            "--body-file", bf, "--state-dir", state2, "--mock"]
     procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) for _ in range(2)]
@@ -485,7 +506,7 @@ def main():
     # wake_source defaults to unknown when the caller passes none.
     d = tempfile.mkdtemp(prefix="bell-wake-unknown-")
     bf = os.path.join(d, "body.md")
-    open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {ev_ack}")
+    open(bf, "w").write(f"[Dev-Platform] CLAIM event_id: {ev_ack}" + SCHEMA_FIELDS["claim"])
     p = subprocess.run([sys.executable, HELPER, "claim", "--issue", "999",
                         "--event-id", ev_ack, "--body-file", bf,
                         "--state-dir", d, "--mock"],
@@ -496,6 +517,76 @@ def main():
           p.returncode == 0 and out["wake_source"] == "unknown"
           and "wake_source: unknown" in posted,
           f"wake_source={out.get('wake_source')}")
+    shutil.rmtree(d, ignore_errors=True)
+
+    # CG-1 schema enforcement (v1.4.0): one-line CLAIM/HEARTBEAT/DONE
+    # refused before post/bell; structured generation; heartbeat
+    # unchanged-progress refusal; end-of-run gate mirror.
+    d = tempfile.mkdtemp(prefix="bell-cg1-")
+    ev_cg1 = "cg1-event"
+    rc, out = call(d, "claim", ev_cg1,
+                   f"[Dev-Platform] CLAIM event_id: {ev_cg1}", raw=True)
+    check("cg1-one-line-claim-refused",
+          rc == 2 and "target_files" in out.get("error", ""),
+          f"rc={rc} err={out.get('error', '')[:80]}")
+    rc, out = call(d, "heartbeat", ev_cg1,
+                   f"[Dev-Platform] HEARTBEAT event_id: {ev_cg1}",
+                   raw=True)
+    check("cg1-one-line-heartbeat-refused",
+          rc == 2 and "progress" in out.get("error", ""), f"rc={rc}")
+    rc, out = call(d, "done", ev_cg1,
+                   f"[Dev-Platform] DONE event_id: {ev_cg1}", raw=True)
+    check("cg1-one-line-done-refused",
+          rc == 2 and "duplicate_attempts" in out.get("error", ""),
+          f"rc={rc}")
+    check("cg1-refusals-posted-nothing",
+          not os.path.exists(os.path.join(d, "mock-github.json"))
+          or not mock_github(d)["comments"])
+    # Structured generation via --fields-json.
+    fields = json.dumps({
+        "target_files": ["tools/agent_bell/agent_bell.py"],
+        "ttl_deadline": "2026-12-24T13:55:00+07:00",
+        "current_step": "implement CG-1",
+        "next_checkpoint_at": "2026-12-24T12:30:00+07:00"})
+    rc, out = call(d, "claim", ev_cg1, "", extra=("--fields-json", fields),
+                   raw=True)
+    check("cg1-structured-claim-generated",
+          rc == 0 and out["status"] == "complete"
+          and out.get("schema_valid") is True, f"rc={rc}")
+    posted = mock_github(d)["comments"][-1]["body"]
+    check("cg1-generated-body-has-fields",
+          "- target_files: [tools/agent_bell/agent_bell.py]" in posted
+          and "- ttl_deadline:" in posted)
+    rc, out = call(d, "claim", "cg1-bad-fields", "",
+                   extra=("--fields-json", '{"target_files": []}'),
+                   raw=True)
+    check("cg1-structured-missing-fields-refused", rc == 2, f"rc={rc}")
+    # Heartbeat: valid posts comment-only (no bell), unchanged refused,
+    # changed progress posts again.
+    hb_fields = json.dumps({
+        "progress": "validator coded", "current_step": "run tests",
+        "target_files": ["tools/agent_bell/agent_bell.py"],
+        "next_step": "open PR",
+        "next_checkpoint_at": "2026-12-24T12:30:00+07:00",
+        "blocker": "none"})
+    bell_before = mock_github(d).get("bell", {})
+    rc, out = call(d, "heartbeat", ev_cg1, "",
+                   extra=("--fields-json", hb_fields), raw=True)
+    check("cg1-heartbeat-posts-no-bell",
+          rc == 0 and out["status"] == "complete"
+          and out.get("bell_source") == "none-heartbeat"
+          and mock_github(d).get("bell", {}) == bell_before,
+          f"rc={rc}")
+    rc, out = call(d, "heartbeat", ev_cg1, "",
+                   extra=("--fields-json", hb_fields), raw=True)
+    check("cg1-heartbeat-unchanged-progress-refused",
+          rc == 2 and "unchanged" in out.get("error", ""), f"rc={rc}")
+    hb2 = json.dumps({**json.loads(hb_fields),
+                      "progress": "tests pass, opening PR"})
+    rc, out = call(d, "heartbeat", ev_cg1, "",
+                   extra=("--fields-json", hb2), raw=True)
+    check("cg1-heartbeat-changed-progress-posts",
+          rc == 0 and out["status"] == "complete", f"rc={rc}")
     shutil.rmtree(d, ignore_errors=True)
 
     # RP-2: default role stays platform (legacy state.json, checked above

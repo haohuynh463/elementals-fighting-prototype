@@ -165,3 +165,28 @@ cho từng vai sau merge + QA verdict là event riêng.
 FI-4 (bell lỗi sau comment) giữ nguyên cơ chế `bell-pending` ở mục
 Quy trình ép buộc bước 7: chạy lại cùng lệnh chỉ bổ sung chuông,
 không đăng comment trùng.
+
+## Structured report schema + heartbeat (v1.4.0, CG-1, Issue #141)
+
+Enforcement-first: helper sinh CLAIM/HEARTBEAT/DONE/BLOCKED từ trường
+có cấu trúc (`--fields-json '{...}'`) hoặc kiểm tra body từng trường và
+từ chối trước mọi post/bell/request khi thiếu/sai trường bắt buộc —
+CLAIM một dòng không còn đăng được.
+
+| Action | Trường bắt buộc |
+|---|---|
+| `claim` | `event_id`, `target_files`, `ttl_deadline`, `current_step`, `next_checkpoint_at` |
+| `heartbeat` | `event_id`, `progress`, `target_files` hoặc `current_step`, `next_step`, `next_checkpoint_at`, `blocker` (`none` hợp lệ; `evidence`/`head`/`test` tùy chọn) |
+| `done` | `event_id`, `duplicate_attempts`, `evidence` |
+| `blocked`/`needs-help` | `event_id`, `blocker`, `next_step` |
+
+- `heartbeat` là action comment-only: không phát chuông, EVENT.txt giữ
+  mốc claim/pr/done/blocked. Heartbeat progress/current_step/next_step
+  không đổi so với heartbeat đã chấp nhận bị từ chối
+  (continuation gate); replay đúng nguyên văn dedupe theo tail window.
+- `validate_end_of_run(trace_kinds)`: lượt kết thúc sau chỉ ACK/CLAIM
+  là `end_of_run_no_progress` (incident), không đóng expectation; cần
+  heartbeat hợp lệ/checkpoint/PR/DONE/BLOCKED/NEEDS_HELP/HANDOFF.
+- Kiểm: `python3 tools/agent_bell/test_agent_bell.py` (mock, gồm
+  fault-injection CG-1: CLAIM/HEARTBEAT/DONE một dòng bị từ chối và
+  không đăng gì, structured generation, heartbeat không đổi progress).

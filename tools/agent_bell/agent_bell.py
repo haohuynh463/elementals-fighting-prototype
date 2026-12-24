@@ -3,7 +3,12 @@
 
 Single enforced path for worker lifecycle reports, parameterized by
 --role (v1.2.1) with persistent ping expectations (v1.3.0) and
-short ACK+CLAIM trace dedupe (v1.3.1): each role signs with its own canonical marker (content
+short ACK+CLAIM trace dedupe (v1.3.1) and structured report schema +
+heartbeat/continuation gate (v1.4.0, CG-1): CLAIM/HEARTBEAT/DONE/
+BLOCKED bodies are generated from structured fields (--fields-json) or
+validated field-by-field and refused before any post/bell when a
+required field is missing/invalid; a heartbeat with unchanged
+progress is refused. Each role signs with its own canonical marker (content
 signs [Character/Content], not the legacy [Dev-Content]), rings only its own
 bell branch (EVENT.txt on agent-events-<role>) and keeps its own state
 file. Default role is platform for backward compatibility.
@@ -14,10 +19,10 @@ GitHub access goes only through the confirmed Composio MCP helper;
 no secret is embedded, read, or logged. State/log live next to this file
 (override with --state-dir, e.g. for mock tests).
 """
-import argparse, base64, fcntl, json, os, re, subprocess, sys, tempfile, time, uuid
+import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -41,7 +46,129 @@ ACTIONS = {  # action -> (comment marker, bell event)
     "blocked": ("BLOCKED", "blocked"),
     "needs-help": ("NEEDS_HELP", "needs-help"),
     "pr": ("PR", "pr"),
+    # heartbeat posts a schema-validated comment only; it never rings
+    # the bell, so EVENT.txt milestones stay claim/pr/done/blocked.
+    "heartbeat": ("HEARTBEAT", None),
 }
+# CG-1 report schema: required structured fields per action.  A body
+# missing/invalid in any of these is refused before post/bell.
+REPORT_SCHEMA = {
+    "claim": ("event_id", "target_files", "ttl_deadline",
+              "current_step", "next_checkpoint_at"),
+    "heartbeat": ("event_id", "progress", "next_step",
+                  "next_checkpoint_at", "blocker"),
+    "done": ("event_id", "duplicate_attempts", "evidence"),
+    "blocked": ("event_id", "blocker", "next_step"),
+    "needs-help": ("event_id", "blocker", "next_step"),
+    "pr": ("event_id",),
+}
+FIELD_ALIASES = {"eta": "next_checkpoint_at", "next": "next_step",
+                 "checkpoint_at": "next_checkpoint_at"}
+
+
+def parse_report_fields(body):
+    """``- field: value`` / ``field: value`` lines -> dict (CG-1)."""
+    fields = {}
+    for line in (body or "").splitlines():
+        match = re.match(r"^\s*[-*]?\s*([a-z_]+)\s*:\s*(.+?)\s*$",
+                         line)
+        if match:
+            name = FIELD_ALIASES.get(match.group(1), match.group(1))
+            fields.setdefault(name, match.group(2).strip())
+    return fields
+
+
+def _field_ok(name, value):
+    if value is None:
+        return False
+    if name == "target_files":
+        if isinstance(value, (list, tuple)):
+            return any(str(v).strip() for v in value)
+        return str(value).strip() not in ("", "[]", "none")
+    if name == "duplicate_attempts":
+        try:
+            return int(str(value).strip()) >= 0
+        except ValueError:
+            return False
+    if name in ("ttl_deadline", "next_checkpoint_at"):
+        text = str(value).strip()
+        return bool(re.search(r"\d{4}-\d{2}-\d{2}", text)
+                    or re.fullmatch(r"\d{9,}", text))
+    if name == "progress":
+        return len(str(value).strip()) >= 3
+    return bool(str(value).strip())
+
+
+def validate_report_body(action, body, event_id):
+    """Return missing/invalid required fields for action (CG-1).
+
+    Heartbeat additionally requires target_files or current_step.
+    Empty list means the body may be posted.
+    """
+    fields = parse_report_fields(body)
+    if event_id and event_id in (body or ""):
+        fields.setdefault("event_id", event_id)
+    invalid = [name for name in REPORT_SCHEMA.get(action, ("event_id",))
+               if not _field_ok(name, fields.get(name))]
+    if action == "heartbeat" and not (
+            _field_ok("target_files", fields.get("target_files"))
+            or _field_ok("current_step", fields.get("current_step"))):
+        invalid.append("target_files/current_step")
+    return invalid
+
+
+def build_report_body(action, signature, event_id, fields):
+    """Generate a canonical report body from structured fields (CG-1).
+
+    Refuses (HelperError) when a required field is missing/invalid, so
+    a one-line CLAIM/HEARTBEAT/DONE can never be generated or posted.
+    """
+    marker = ACTIONS[action][0]
+    fields = dict(fields or {})
+    fields.setdefault("event_id", event_id)
+    lines = [f"[{signature}] {marker} — Issue event {event_id}", ""]
+    for name in REPORT_SCHEMA.get(action, ("event_id",)):
+        if name in fields:
+            value = fields[name]
+            if isinstance(value, (list, tuple)):
+                value = "[" + ", ".join(str(v) for v in value) + "]"
+            lines.append(f"- {name}: {value}")
+    for name in sorted(fields):
+        if name not in REPORT_SCHEMA.get(action, ()) \
+                and fields[name] not in (None, ""):
+            value = fields[name]
+            if isinstance(value, (list, tuple)):
+                value = "[" + ", ".join(str(v) for v in value) + "]"
+            lines.append(f"- {name}: {value}")
+    body = "\n".join(lines)
+    invalid = validate_report_body(action, body, event_id)
+    if invalid:
+        raise HelperError(
+            f"{action} schema invalid, missing/invalid fields: "
+            f"{', '.join(invalid)}; refusing to generate/post")
+    return body
+
+
+def heartbeat_fingerprint(body):
+    fields = parse_report_fields(body)
+    src = "|".join(str(fields.get(k, "")).strip()
+                   for k in ("progress", "current_step", "next_step"))
+    return hashlib.sha256(src.encode("utf-8")).hexdigest()[:16]
+
+
+def validate_end_of_run(trace_kinds):
+    """Continuation gate mirror (CG-1/CG-2): ACK/CLAIM/empty heartbeat
+    alone never closes a run; valid heartbeat/checkpoint/PR/DONE/
+    BLOCKED/NEEDS_HELP/HANDOFF proves continuation."""
+    kinds = [str(k).lower() for k in (trace_kinds or [])]
+    if any(k in ("heartbeat", "checkpoint", "pr", "done", "blocked",
+                 "needs-help", "handoff") for k in kinds):
+        return {"result": "end_of_run_ok", "trace_kinds": kinds}
+    return {"result": "end_of_run_no_progress", "trace_kinds": kinds,
+            "incident": True,
+            "reason": "run ended after ACK/CLAIM only; heartbeat/PR/"
+                      "DONE/BLOCKED/HANDOFF still owed"}
+
 VN = timezone(timedelta(hours=7))
 
 def now_vn():
@@ -528,7 +655,8 @@ def run(args):
     log_id = uuid.uuid4().hex[:12]
     store = Store(args.state_dir, role)
     key = f"{args.event_id}:{args.action}"
-    bell_message = f"agent-event {role} {bell_event} issue-{args.issue}"
+    bell_message = (f"agent-event {role} {bell_event} issue-{args.issue}"
+                    if bell_event else None)
     result = {"helper_version": VERSION, "helper_log_id": log_id, "action": args.action,
               "role": role, "signature": signature,
               "issue": args.issue, "event_id": args.event_id, "wake_source": args.wake_source,
@@ -547,6 +675,17 @@ def run(args):
         print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
 
     body = open(args.body_file).read().strip() if args.body_file else (args.body or "")
+    if getattr(args, "fields_json", None):
+        # CG-1: generate the canonical body from structured fields;
+        # build_report_body refuses missing/invalid required fields.
+        try:
+            structured = json.loads(args.fields_json)
+        except ValueError as e:
+            raise HelperError(f"--fields-json invalid JSON ({e}); refusing")
+        if not isinstance(structured, dict):
+            raise HelperError("--fields-json must be a JSON object; refusing")
+        body = build_report_body(args.action, signature, args.event_id,
+                                 structured)
     if args.action == "claim" and "wake_source" not in body:
         # v1.3.1: the ACK/CLAIM the helper posts always carries an
         # explicit wake_source (source + seq + wake time when the
@@ -565,6 +704,16 @@ def run(args):
                                       for os_ in other_sigs):
             raise HelperError(f"marker/role mismatch: body signed [{other_sig}] "
                               f"but --role is {role}; refusing to post/ring")
+
+    invalid = validate_report_body(args.action, body, args.event_id)
+    if invalid:
+        # CG-1 enforcement-first: refuse before any post/bell/request.
+        raise HelperError(
+            f"{args.action} schema invalid, missing/invalid fields: "
+            f"{', '.join(invalid)}; refusing to post/ring")
+    result["schema_valid"] = True
+    if args.action == "heartbeat":
+        result["heartbeat_fingerprint"] = heartbeat_fingerprint(body)
 
     backend = (MockBackend(args.state_dir, bell_branch, args.mock_fail_bell_once)
                if args.mock else ComposioBackend(bell_branch))
@@ -588,6 +737,53 @@ def run(args):
             if _r.get("role") and _r["role"] != role:
                 raise HelperError(f"state/role mismatch: record {_k} belongs to "
                                   f"role {_r['role']}, not {role}; refusing to post/ring")
+
+        if args.action == "heartbeat":
+            # Comment only, no bell.  Unchanged progress is refused;
+            # exact-body replay dedupes against the tail window.
+            fingerprint = heartbeat_fingerprint(body)
+            if rec.get("heartbeat_fingerprint") == fingerprint \
+                    and rec.get("status") == "complete":
+                raise HelperError(
+                    "heartbeat progress unchanged since last accepted "
+                    "heartbeat; refusing to post (continuation gate)")
+            comments = phase("dedupe",
+                             lambda: backend.list_recent_comments(args.issue))
+            exact = [c for c in comments
+                     if (c.get("body") or "").strip() == body.strip()]
+            if exact:
+                result.update(duplicate=True, comment_id=exact[0]["id"],
+                              comment_time=exact[0].get("created_at"),
+                              comment_url=exact[0].get("html_url"),
+                              comment_source="existing",
+                              bell_source="none-heartbeat",
+                              status="complete")
+                store.log({**result, "step": "heartbeat-dedupe"})
+                print(json.dumps(result, ensure_ascii=False, indent=1))
+                return 0
+            posted = phase("post",
+                           lambda: backend.post_comment(args.issue, body))
+            verified = phase("verify_comment", lambda: backend.get_comment(
+                args.issue, posted["id"]))
+            assert verified and verified.get("id") == posted["id"], \
+                "heartbeat comment verify failed"
+            result.update(comment_id=posted["id"],
+                          comment_time=posted["created_at"],
+                          comment_url=posted["html_url"],
+                          comment_source="posted",
+                          bell_source="none-heartbeat", status="complete")
+            state["records"][key] = {
+                **state["records"].get(key, {}),
+                "comment_id": posted["id"],
+                "comment_time": posted["created_at"],
+                "comment_url": posted["html_url"],
+                "heartbeat_fingerprint": fingerprint,
+                "status": "complete", "helper_log_id": log_id,
+                "role": role}
+            store.save_state(state)
+            store.log({**result, "step": "heartbeat-complete"})
+            print(json.dumps(result, ensure_ascii=False, indent=1))
+            return 0
 
         if args.action == "done" and not args.allow_bootstrap:
             claim = state["records"].get(f"{args.event_id}:claim", {})
@@ -747,6 +943,10 @@ def main():
     p.add_argument("--expectation-state", help="expectation only: "
                    "assigned|claimed|done|blocked")
     p.add_argument("--work-key", help="expectation only: work_key")
+    p.add_argument("--fields-json",
+                   help="structured report fields JSON; helper generates "
+                        "the canonical CLAIM/HEARTBEAT/DONE/BLOCKED body "
+                        "and refuses missing/invalid required fields")
     p.add_argument("--allow-bootstrap", action="store_true",
                    help="done only: claim predates helper (logged)")
     args = p.parse_args()
