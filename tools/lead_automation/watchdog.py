@@ -147,11 +147,26 @@ def _expectation_deadline(exp):
 
 
 def _has_progress(exp) -> bool:
+    """True only on evidence the worker actually progressed.
+
+    Bare ``state: "working"`` is NOT progress: lead_automation.assign
+    stamps every fresh expectation ``working`` with
+    ``last_trace_epoch == assigned_at_epoch`` and no progress_rank, so
+    treating it as CLAIM would satisfy every ACK expectation at birth
+    and silence the pickup-late alert (PR #183 CI regression).  Real
+    progress carries progress_rank >= 1 (trace ingest), a trace newer
+    than the assignment, a claimed/blocked/needs-help state, or a
+    terminal state.
+    """
     state = str(exp.get("state", "assigned")).lower()
-    if state in TERMINAL_STATES or state in ACTIVE_STATES - {"assigned"}:
+    if state in TERMINAL_STATES or state in {"claimed", "blocked",
+                                              "needs-help"}:
         return True
-    if int(exp.get("progress_rank") or 0) >= 1:
-        return True
+    try:
+        if int(exp.get("progress_rank") or 0) >= 1:
+            return True
+    except (TypeError, ValueError):
+        pass
     assigned = _parse_epoch(exp.get("assigned_at_epoch"))
     last_trace = _parse_epoch(exp.get("last_trace_epoch"))
     return (assigned is not None and last_trace is not None
