@@ -17,7 +17,14 @@ three already-approved sources, and from nothing else:
 An item is emitted only when it is explicitly ready, has a role and a
 work-key, carries no unresolved ``blocked_by``/gate, and is not gated
 work (trial-unknown / pilot / breaker) without an explicit
-``gate_cleared: true``.  Malformed input fails safe: the CLI prints an
+``gate_cleared: true``.  An approved item whose ``event_id`` or
+``work_key`` matches the same role's STATUS line while that line is in
+a terminal state (done/idle/completed/closed) is suppressed as
+``already_terminal_same_work``: the expectation registry drops the
+item once DONE completes it, so without this check finished work is
+re-emitted as ready and re-alerted (2026-12-24 09:32 incident).  A
+ready item with a different event/work-key for a terminal role is new
+work and is still emitted.  Malformed input fails safe: the CLI prints an
 empty queue, exits 0 and never overwrites the previous queue file, so
 a bad poll cannot manufacture an idle alert or destroy the last good
 queue.  Output ordering is deterministic (priority, role, work-key).
@@ -28,6 +35,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 try:  # package import (tests/CI) and direct script import (deployed hook)
@@ -46,6 +54,11 @@ QUEUE_MARKER_RE = re.compile(
 GATED_MARKERS = ("trial-unknown", "trial_unknown", "pilot", "breaker")
 ACTIVE_ROLE_STATES = {"assigned", "claimed", "working", "blocked",
                       "needs-help"}
+TERMINAL_ROLE_STATES = {"done", "idle", "completed", "closed"}
+ROLE_LABELS = {"Dev-Gameplay": "gameplay",
+               "Dev-Presentation": "presentation",
+               "Dev-Platform": "platform", "QA": "qa",
+               "Character/Content": "content"}
 
 
 def parse_approved_queue(raw) -> list:
@@ -70,11 +83,7 @@ def parse_approved_queue(raw) -> list:
 def _status_ready_items(status_body: str) -> list:
     """Role lines explicitly state:ready + work_key -> queue items."""
     items = []
-    labels = {"Dev-Gameplay": "gameplay",
-              "Dev-Presentation": "presentation",
-              "Dev-Platform": "platform", "QA": "qa",
-              "Character/Content": "content"}
-    for label, role in labels.items():
+    for label, role in ROLE_LABELS.items():
         line = re.search(r"^" + re.escape(label) + r":\s*(.*)$",
                          status_body, flags=re.MULTILINE)
         if not line:
@@ -95,6 +104,46 @@ def _status_ready_items(status_body: str) -> list:
             "source": "status",
         })
     return items
+
+
+def _status_role_work(status_body: str) -> dict:
+    """Role -> {state, event_id, work_key} from its STATUS line.
+
+    Only the role's own line counts: another role finishing the same
+    work_key never suppresses this role's ready item.  Missing fields
+    stay None and simply cannot match.
+    """
+    work = {}
+    if not isinstance(status_body, str):
+        return work
+    for label, role in ROLE_LABELS.items():
+        line = re.search(r"^" + re.escape(label) + r":\s*(.*)$",
+                         status_body, flags=re.MULTILINE)
+        if not line:
+            continue
+        text = line.group(1)
+        state = re.search(r"state:([^\s;]+)", text)
+        event = re.search(r"event_id:([A-Za-z0-9._-]+)", text)
+        work_key = re.search(r"work_key:([A-Za-z0-9._:/-]+)", text)
+        work[role] = {
+            "state": normalize_state(state.group(1)) if state else "",
+            "event_id": event.group(1) if event else None,
+            "work_key": work_key.group(1) if work_key else None,
+        }
+    return work
+
+
+def _terminal_match(role_work: dict, item: dict) -> list:
+    """['event_id'|'work_key', ...] if item replays terminal STATUS work."""
+    if not role_work or role_work.get("state") not in TERMINAL_ROLE_STATES:
+        return []
+    matched = []
+    for field in ("event_id", "work_key"):
+        value = item.get(field)
+        if isinstance(value, str) and value \
+                and role_work.get(field) == value:
+            matched.append(field)
+    return matched
 
 
 def _gate_reason(item: dict) -> str | None:
@@ -119,6 +168,7 @@ def produce_queue(status_body, expectations_raw, approved_raw) -> dict:
     roles = {role: normalize_state(state)
              for role, state in parsed["roles"].items()}
     expectations = normalize_expectations(expectations_raw)
+    status_work = _status_role_work(status_body)
     active_roles = {e["role"] for e in expectations
                     if e["state"] != "done"}
     active_events = {e["event_id"] for e in expectations
@@ -146,6 +196,11 @@ def produce_queue(status_body, expectations_raw, approved_raw) -> dict:
             obs["result"] = "duplicate_work_key"
         elif status != "ready":
             obs["result"] = "not_ready"
+        elif _terminal_match(status_work.get(role) or {}, item):
+            obs["result"] = "already_terminal_same_work"
+            obs["matched_on"] = _terminal_match(
+                status_work.get(role) or {}, item)
+            obs["status_state"] = status_work[role]["state"]
         elif _gate_reason(item):
             obs["result"] = _gate_reason(item)
         elif roles.get(role) in ACTIVE_ROLE_STATES:
@@ -171,6 +226,30 @@ def produce_queue(status_body, expectations_raw, approved_raw) -> dict:
                                      str(o.get("work_key"))))
     return {"version": 1, "status_seq": parsed["status_seq"],
             "queue": queue, "observations": observations}
+
+
+def benchmark(items: int = 50, rounds: int = 100) -> dict:
+    """Median produce_queue() overhead on a synthetic snapshot.
+
+    Pure local computation: no GitHub request is made anywhere in this
+    module, so overhead is CPU only and stays measurable here.
+    """
+    status = ("agent-status: seq=655\n"
+              "Dev-Platform: state:done-example; assigned:#141; "
+              "event_id:platform-example-1; "
+              "work_key:platform:example:v1\n")
+    approved = [{"role": "platform", "status": "ready",
+                 "work_key": f"platform:next:{i}", "issue": 141}
+                for i in range(items)]
+    samples = []
+    for _ in range(rounds):
+        started = time.perf_counter()
+        produce_queue(status, [], approved)
+        samples.append((time.perf_counter() - started) * 1000)
+    samples.sort()
+    return {"items": items, "rounds": rounds,
+            "median_overhead_ms": round(samples[len(samples) // 2], 3),
+            "max_overhead_ms": round(samples[-1], 3)}
 
 
 def _read(path):
@@ -210,8 +289,9 @@ def run_producer(status_file, expectations_file=None,
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--status-file", required=True,
-                   help="STATUS #15 body file")
+    p.add_argument("--status-file",
+                   help="STATUS #15 body file (required unless "
+                        "--benchmark)")
     p.add_argument("--expectations",
                    help="expectations registry JSON file")
     p.add_argument("--approved-queue",
@@ -220,7 +300,14 @@ def main() -> int:
     p.add_argument("--out", help="next-queue JSON file to write")
     p.add_argument("--dry-run", action="store_true",
                    help="print the queue, write nothing")
+    p.add_argument("--benchmark", action="store_true",
+                   help="print median produce_queue overhead, exit")
     args = p.parse_args()
+    if args.benchmark:
+        print(json.dumps(benchmark(), ensure_ascii=False))
+        return 0
+    if not args.status_file:
+        p.error("--status-file is required unless --benchmark")
     payload, code = run_producer(
         args.status_file, expectations_file=args.expectations,
         approved_queue_file=args.approved_queue, out_file=args.out,

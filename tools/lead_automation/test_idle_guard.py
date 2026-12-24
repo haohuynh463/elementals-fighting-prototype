@@ -524,6 +524,164 @@ class QueueProducerTest(unittest.TestCase):
             self.assertEqual(second["alerts"][0]["work_key"],
                              "platform:next:v1")
 
+    # -- terminal-suppress fault injection (ASSIGN 8017800029) --
+    def _terminal_body(self, state="done-p0-role-key-instrumentation"
+                       "-pr181-31766a9"):
+        return ("updated: 2026-12-24T09:31:29+07:00\n"
+                "main: 5891025\nopen_PRS: 1\n"
+                "agent-status: seq=653 g=0 p=0 t=0 q=14753 c=0 l=0\n\n"
+                f"Dev-Platform: state:{state}; assigned:#141; "
+                "event_id:platform-p0-role-key-instrumentation-"
+                "20261224-0912; "
+                "work_key:platform:p0:role-key-instrumentation:v1\n"
+                "QA: state:assigned-verdict-pr181; assigned:#141\n")
+
+    def test_terminal_replay_same_event_and_work_suppressed(self):
+        # Case 1: exact 09:32 replay -- STATUS done + approved ready
+        # item with same event_id/work_key, expectation already
+        # complete (dropped) -> empty queue, deterministic observation,
+        # and the adapter therefore cannot alert.
+        approved = [{"role": "platform", "status": "ready",
+                     "issue": 141,
+                     "event_id": "platform-p0-role-key-"
+                                 "instrumentation-20261224-0912",
+                     "work_key": "platform:p0:role-key-"
+                                 "instrumentation:v1"}]
+        payload = queue_producer.produce_queue(
+            self._terminal_body(), [], approved)
+        self.assertEqual(payload["queue"], [])
+        obs = payload["observations"][0]
+        self.assertEqual(obs["result"], "already_terminal_same_work")
+        self.assertEqual(obs["matched_on"], ["event_id", "work_key"])
+        self.assertEqual(obs["status_state"], "done")
+        snap = {"status_seq": payload["status_seq"],
+                "roles": {"platform": "done"},
+                "queue": payload["queue"], "expectations": []}
+        self.assertEqual(evaluate(snap, {})["alerts"], [])
+
+    def test_terminal_same_work_key_other_event_suppressed(self):
+        # Case 2: same work_key, different event_id, terminal state.
+        for state in ("done-x", "idle", "completed-x", "closed-x"):
+            with self.subTest(state=state):
+                approved = [{"role": "platform", "status": "ready",
+                             "issue": 141,
+                             "event_id": "platform-other-event-1",
+                             "work_key": "platform:p0:role-key-"
+                                         "instrumentation:v1"}]
+                payload = queue_producer.produce_queue(
+                    self._terminal_body(state), [], approved)
+                self.assertEqual(payload["queue"], [])
+                obs = payload["observations"][0]
+                self.assertEqual(obs["result"],
+                                 "already_terminal_same_work")
+                self.assertEqual(obs["matched_on"], ["work_key"])
+
+    def test_terminal_same_event_other_work_key_suppressed(self):
+        # Case 3: same event_id, different work_key, terminal state.
+        approved = [{"role": "platform", "status": "ready",
+                     "issue": 141,
+                     "event_id": "platform-p0-role-key-"
+                                 "instrumentation-20261224-0912",
+                     "work_key": "platform:renamed:v2"}]
+        payload = queue_producer.produce_queue(
+            self._terminal_body(), [], approved)
+        self.assertEqual(payload["queue"], [])
+        obs = payload["observations"][0]
+        self.assertEqual(obs["result"], "already_terminal_same_work")
+        self.assertEqual(obs["matched_on"], ["event_id"])
+
+    def test_terminal_role_new_work_still_ready(self):
+        # Case 4: done/idle role + genuinely new event/work_key.
+        for state in ("done-x", "idle"):
+            with self.subTest(state=state):
+                approved = [{"role": "platform", "status": "ready",
+                             "issue": 141,
+                             "event_id": "platform-queue-terminal-"
+                                         "suppress-20261224-0940",
+                             "work_key": "platform:queue-producer:"
+                                         "terminal-suppress:v1"}]
+                payload = queue_producer.produce_queue(
+                    self._terminal_body(state), [], approved)
+                self.assertEqual(
+                    [q["work_key"] for q in payload["queue"]],
+                    ["platform:queue-producer:terminal-suppress:v1"])
+                self.assertEqual(payload["observations"][0]["result"],
+                                 "ready")
+
+    def test_active_role_same_work_still_role_active(self):
+        # Case 5: active role keeps the pre-existing role_active
+        # result even when the item matches the STATUS line.
+        approved = [{"role": "platform", "status": "ready",
+                     "issue": 141,
+                     "event_id": "platform-p0-role-key-"
+                                 "instrumentation-20261224-0912",
+                     "work_key": "platform:p0:role-key-"
+                                 "instrumentation:v1"}]
+        payload = queue_producer.produce_queue(
+            self._terminal_body("assigned-queue-fix"), [], approved)
+        self.assertEqual(payload["queue"], [])
+        self.assertEqual(payload["observations"][0]["result"],
+                         "role_active")
+
+    def test_other_role_terminal_match_does_not_suppress(self):
+        # Only the item role's own STATUS line can suppress it.
+        body = self._terminal_body().replace(
+            "QA: state:assigned-verdict-pr181; assigned:#141",
+            "QA: state:done-verdict; assigned:#141; "
+            "event_id:qa-done-1; work_key:qa:verdict:v1")
+        approved = [{"role": "platform", "status": "ready",
+                     "issue": 141, "event_id": "qa-done-1",
+                     "work_key": "qa:verdict:v1"}]
+        payload = queue_producer.produce_queue(body, [], approved)
+        self.assertEqual([q["work_key"] for q in payload["queue"]],
+                         ["qa:verdict:v1"])
+
+    def test_malformed_status_and_queue_fail_safe(self):
+        # Case 6: malformed STATUS/queue -> empty queue, exit 0,
+        # last good queue untouched, no crash.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "next-queue.json"
+            out.write_text('{"queue": ["last-good"]}\n',
+                           encoding="utf-8")
+            for status_text, approved_text in (
+                    ("not a status body", "[]"),
+                    (self._terminal_body(), "{not json"),
+                    (self._terminal_body(), '["not-an-object"]'),
+                    (self._terminal_body(), '{"no_queue_list": 1}'),
+                    ("", "[]")):
+                with self.subTest(status=status_text[:20],
+                                  approved=approved_text):
+                    status = root / "status.txt"
+                    approved = root / "approved.json"
+                    status.write_text(status_text, encoding="utf-8")
+                    approved.write_text(approved_text,
+                                        encoding="utf-8")
+                    payload, code = queue_producer.run_producer(
+                        str(status),
+                        approved_queue_file=str(approved),
+                        out_file=str(out))
+                    self.assertEqual((payload["queue"], code), ([], 0))
+                    self.assertEqual(
+                        payload["observations"][0]["result"],
+                        "malformed_input")
+                    self.assertEqual(
+                        out.read_text(encoding="utf-8"),
+                        '{"queue": ["last-good"]}\n')
+
+    def test_producer_overhead_measurable_no_network(self):
+        # Case 7: overhead is a measured number; the module makes no
+        # GitHub request (no network client imported at all).
+        result = queue_producer.benchmark(items=20, rounds=20)
+        self.assertEqual((result["items"], result["rounds"]), (20, 20))
+        self.assertGreaterEqual(result["median_overhead_ms"], 0)
+        self.assertLess(result["median_overhead_ms"], 50)
+        source = Path(queue_producer.__file__).read_text(
+            encoding="utf-8")
+        for marker in ("urllib", "requests", "http.client", "socket"):
+            self.assertNotIn(marker, source)
+
+
 
 if __name__ == "__main__":
     unittest.main()
