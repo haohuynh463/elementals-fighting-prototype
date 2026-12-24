@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lead-local assignment watchdog.
+"""Lead-local assignment watchdog (Issue #141 P1 ack_rearmed/trace-ingest).
 
 The 60-second Lead hook calls this module after observing the agent-status and
 agent-events Atom feeds.  Expectations are explicit machine state written by
@@ -13,16 +13,49 @@ consecutive overdue poll emits one alert for that exact deadline.  This gives
 1-2 minute detection for ACK/heartbeat expectations without waking on a single
 possibly stale observation.  Alerts are deduplicated by
 event_id+kind+deadline, not forever by event_id.
+
+P1 contract (ack_rearmed idempotent + trace-ingest before alert):
+
+* ``apply_amendment`` -- an amendment/reconcile for an event that already has
+  progress (CLAIM/checkpoint/heartbeat-with-progress/DONE, or any state past
+  ``assigned``) never resets ``assigned_at_epoch``/``last_trace_epoch`` and
+  never re-arms the ACK deadline (``ack_rearmed: false``,
+  ``ack_rearm_suppressed_already_progress``).  Replaying the same
+  ``amendment_id`` is a duplicate no-op.  Only an ``assigned`` expectation
+  with no progress may be re-armed; a stale-STATUS signal never creates an
+  expectation.
+* ``ingest_traces`` / ``evaluate_with_expectations(..., traces=...)`` -- the caller passes the
+  newest traces it already fetched (comment/bell pointer or last comment
+  page; this module makes no GitHub request).  Traces are ingested *before*
+  the overdue decision, sorted by trace timestamp: a CLAIM/heartbeat/DONE
+  trace whose timestamp is within the deadline suppresses the false
+  pickup-late alert even when it is only observed after the deadline.  A
+  progress trace timestamped after the deadline is recorded but does not
+  swallow the missed-deadline alert: it still alerts deterministically on
+  the second consecutive overdue poll.  Missing traces keep the original
+  two-poll alert.
+* Ingesting the same trace id (comment/bell id) twice is idempotent: the
+  second ingest is ``trace_duplicate`` and never extends the deadline
+  again.  An empty heartbeat (no body/content/progress text) is recorded
+  but never extends (``empty_heartbeat_no_extend``).
+* Wrong role/event, unknown kind, malformed or implausibly-future
+  timestamps are classified explicitly (``trace_wrong_role``,
+  ``trace_wrong_event``, ``trace_unknown_kind``,
+  ``trace_malformed_timestamp``, ``trace_future_timestamp``), never crash
+  the watchdog loop, never extend a deadline, and never swallow a real
+  overdue alert.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -30,6 +63,16 @@ EXPECTATIONS = BASE / "expectations.json"
 STATE = BASE / "state.json"
 TZ = dt.timezone(dt.timedelta(hours=7))
 ACTIVE_STATES = {"assigned", "claimed", "working", "blocked", "needs-help"}
+TERMINAL_STATES = {"done", "completed", "closed"}
+# Progress rank: a trace/amendment may only move an expectation forward.
+PROGRESS_RANK = {"assigned": 0, "ack": 1, "claim": 1, "blocked": 1,
+                 "checkpoint": 2, "heartbeat": 2, "working": 2, "done": 3}
+TRACE_KINDS = {"ack", "claim", "checkpoint", "heartbeat", "blocked", "done"}
+TRACE_STATE = {"ack": "claimed", "claim": "claimed", "blocked": "blocked",
+               "checkpoint": "working", "heartbeat": "working",
+               "done": "done"}
+MAX_FUTURE_SKEW_S = 120
+MAX_INGESTED_TRACES = 500
 
 
 def now_epoch() -> int:
@@ -70,34 +113,375 @@ def parse_bells(raw: str) -> dict[str, str]:
     return bells
 
 
-def evaluate(expectations, state, bells, now, dry_run=False):
-    """Return (alerts, observations, new_state). Pure except caller persists."""
+def _parse_epoch(value):
+    """Epoch seconds from int/float/numeric-string/ISO-8601, else None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return int(float(text))
+        except ValueError:
+            pass
+        try:
+            parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=TZ)
+        return int(parsed.timestamp())
+    return None
+
+
+def _expectation_deadline(exp):
+    last_trace = _parse_epoch(exp.get("last_trace_epoch",
+                                      exp.get("assigned_at_epoch")))
+    threshold = _parse_epoch(exp.get("threshold_s", 120))
+    if last_trace is None or threshold is None:
+        return None, None
+    return last_trace, last_trace + threshold
+
+
+def _has_progress(exp) -> bool:
+    state = str(exp.get("state", "assigned")).lower()
+    if state in TERMINAL_STATES or state in ACTIVE_STATES - {"assigned"}:
+        return True
+    if int(exp.get("progress_rank") or 0) >= 1:
+        return True
+    assigned = _parse_epoch(exp.get("assigned_at_epoch"))
+    last_trace = _parse_epoch(exp.get("last_trace_epoch"))
+    return (assigned is not None and last_trace is not None
+            and last_trace > assigned)
+
+
+def apply_amendment(expectations, amendment, now):
+    """Apply one assign/amendment/reconcile signal idempotently.
+
+    Returns (new_expectations, observation).  Pure: inputs are not mutated.
+    ``observation["ack_rearmed"]`` is True only when an ACK deadline was
+    (re-)armed for an expectation with no progress yet.
+    """
+    expectations = json.loads(json.dumps(expectations or []))
+    if not isinstance(amendment, dict):
+        return expectations, {"result": "ack_rearm_malformed",
+                              "ack_rearmed": False,
+                              "reason": "amendment is not an object"}
+    event_id = amendment.get("event_id")
+    role = amendment.get("role")
+    if not isinstance(event_id, str) or not event_id \
+            or not isinstance(role, str) or not role:
+        return expectations, {"result": "ack_rearm_malformed",
+                              "ack_rearmed": False,
+                              "reason": "event_id/role must be non-empty strings"}
+    raw_ts = amendment.get("amended_at_epoch",
+                           amendment.get("assigned_at_epoch",
+                                         amendment.get("timestamp")))
+    ts = now if raw_ts is None else _parse_epoch(raw_ts)
+    if ts is None:
+        return expectations, {"event_id": event_id, "role": role,
+                              "result": "ack_rearm_malformed",
+                              "ack_rearmed": False,
+                              "reason": "amendment timestamp malformed"}
+    amendment_id = amendment.get("amendment_id") or ""
+    existing = next((e for e in expectations
+                     if isinstance(e, dict) and e.get("event_id") == event_id),
+                    None)
+    if existing is None:
+        if amendment.get("source") == "stale-status":
+            return expectations, {"event_id": event_id, "role": role,
+                                  "result": "ack_rearm_stale_ignored",
+                                  "ack_rearmed": False,
+                                  "reason": "stale STATUS never creates "
+                                            "an expectation"}
+        threshold = _parse_epoch(amendment.get("threshold_s", 120))
+        exp = {
+            "event_id": event_id, "role": role,
+            "issue": amendment.get("issue"),
+            "kind": str(amendment.get("kind", "ack")),
+            "state": "assigned",
+            "assigned_at_epoch": ts, "last_trace_epoch": ts,
+            "last_trace_at": iso(ts),
+            "threshold_s": 120 if threshold is None else threshold,
+            "lease_until_epoch": _parse_epoch(
+                amendment.get("lease_until_epoch")) or ts + (
+                    120 if threshold is None else threshold),
+            "grace_s": _parse_epoch(amendment.get("grace_s", 60)) or 60,
+            "fence": _parse_epoch(amendment.get("fence", 1)) or 1,
+            "baseline_bell_id": amendment.get("baseline_bell_id") or "",
+            "next": amendment.get("next") or "",
+            "work_key": amendment.get("work_key") or "",
+            "progress_rank": 0,
+            "last_amendment_id": amendment_id,
+            "updated_at": iso(now),
+        }
+        expectations.append(exp)
+        return expectations, {"event_id": event_id, "role": role,
+                              "result": "ack_armed_new", "ack_rearmed": True,
+                              "deadline_at": iso(ts + exp["threshold_s"])}
+    if existing.get("role") != role:
+        return expectations, {"event_id": event_id, "role": role,
+                              "result": "ack_rearm_wrong_role",
+                              "ack_rearmed": False,
+                              "reason": "amendment role does not match "
+                                        "expectation role; unchanged"}
+    if amendment_id and amendment_id == existing.get("last_amendment_id"):
+        return expectations, {"event_id": event_id, "role": role,
+                              "result": "ack_rearm_duplicate",
+                              "ack_rearmed": False,
+                              "reason": "amendment_id already applied"}
+    if _has_progress(existing):
+        # CLAIM/checkpoint/DONE already happened: an amendment/reconcile
+        # must not reset the ACK clock or manufacture a pickup-late alert.
+        if amendment.get("next"):
+            existing["next"] = amendment["next"]
+        if amendment_id:
+            existing["last_amendment_id"] = amendment_id
+        existing["updated_at"] = iso(now)
+        _, deadline = _expectation_deadline(existing)
+        return expectations, {
+            "event_id": event_id, "role": role,
+            "result": "ack_rearm_suppressed_already_progress",
+            "ack_rearmed": False, "state": existing.get("state"),
+            "deadline_at": iso(deadline) if deadline is not None else None,
+            "reason": "event already CLAIM/checkpoint/DONE; ACK not re-armed"}
+    threshold = _parse_epoch(amendment.get("threshold_s",
+                                           existing.get("threshold_s", 120)))
+    existing.update({
+        "kind": str(amendment.get("kind", existing.get("kind", "ack"))),
+        "state": "assigned", "assigned_at_epoch": ts,
+        "last_trace_epoch": ts, "last_trace_at": iso(ts),
+        "threshold_s": 120 if threshold is None else threshold,
+        "last_amendment_id": amendment_id, "updated_at": iso(now),
+    })
+    if amendment.get("next"):
+        existing["next"] = amendment["next"]
+    return expectations, {"event_id": event_id, "role": role,
+                          "result": "ack_rearmed", "ack_rearmed": True,
+                          "deadline_at": iso(ts + existing["threshold_s"])}
+
+
+def _trace_id(trace):
+    for field in ("id", "comment_id", "bell_id", "trace_id"):
+        value = trace.get(field)
+        if value is not None and str(value) != "":
+            return str(value)
+    return ""
+
+
+def _is_empty_heartbeat(trace) -> bool:
+    if str(trace.get("kind", "")).lower() != "heartbeat":
+        return False
+    for field in ("body", "content", "text", "progress", "checkpoint"):
+        value = trace.get(field)
+        if isinstance(value, str):
+            if value.strip():
+                return False
+        elif value not in (None, False):
+            return False
+    return True
+
+
+def ingest_traces(expectations, state, traces, now,
+                  max_future_skew_s=MAX_FUTURE_SKEW_S):
+    """Ingest newest traces before any overdue decision.
+
+    Returns (new_expectations, observations, new_state).  Pure except the
+    caller persists expectations/state.  No network/GitHub request: the
+    caller supplies traces from the pointer/last comment page it already
+    fetched.
+    """
+    expectations = json.loads(json.dumps(expectations or []))
     state = json.loads(json.dumps(state or {}))
+    ingested = list(state.setdefault("ingested_traces", []))
+    ingested_set = set(ingested)
+    late_alerts = state.setdefault("late_trace_alerts", {})
+    candidates = state.setdefault("candidates", {})
+    observations = []
+    by_event = {e.get("event_id"): e for e in expectations
+                if isinstance(e, dict)}
+
+    def sort_key(trace):
+        if isinstance(trace, dict):
+            ts = _parse_epoch(trace.get("timestamp_epoch",
+                                        trace.get("timestamp",
+                                                  trace.get("created_at"))))
+            return (ts is None, ts or 0)
+        return (True, 0)
+
+    for trace in sorted(traces or [], key=sort_key):
+        if not isinstance(trace, dict):
+            observations.append({"result": "trace_malformed",
+                                 "reason": "trace is not an object"})
+            continue
+        event_id = trace.get("event_id")
+        role = trace.get("role")
+        kind = str(trace.get("kind", "")).lower()
+        trace_id = _trace_id(trace)
+        base = {"event_id": event_id, "role": role, "kind": kind,
+                "trace_id": trace_id or None}
+        exp = by_event.get(event_id)
+        if exp is None:
+            observations.append({**base, "result": "trace_wrong_event",
+                                 "reason": "no expectation for event_id"})
+            continue
+        if role != exp.get("role"):
+            observations.append({**base, "result": "trace_wrong_role",
+                                 "reason": "trace role does not match "
+                                           "expectation role"})
+            continue
+        if kind not in TRACE_KINDS:
+            observations.append({**base, "result": "trace_unknown_kind",
+                                 "reason": "unknown trace kind"})
+            continue
+        if not trace_id:
+            observations.append({**base, "result": "trace_malformed",
+                                 "reason": "trace has no id/comment_id/"
+                                           "bell_id; cannot dedupe"})
+            continue
+        ts = _parse_epoch(trace.get("timestamp_epoch",
+                                    trace.get("timestamp",
+                                              trace.get("created_at"))))
+        if ts is None:
+            observations.append({**base,
+                                 "result": "trace_malformed_timestamp",
+                                 "reason": "timestamp unparseable; "
+                                           "deadline unchanged"})
+            continue
+        if ts > now + max_future_skew_s:
+            observations.append({**base, "result": "trace_future_timestamp",
+                                 "trace_at": iso(ts),
+                                 "reason": "timestamp beyond future skew; "
+                                           "deadline unchanged"})
+            continue
+        dedupe_key = f"{event_id}:{trace_id}"
+        if dedupe_key in ingested_set:
+            observations.append({**base, "result": "trace_duplicate",
+                                 "trace_at": iso(ts),
+                                 "reason": "trace id already ingested; "
+                                           "no second extension"})
+            continue
+        ingested.append(dedupe_key)
+        ingested_set.add(dedupe_key)
+        if _is_empty_heartbeat(trace):
+            observations.append({**base,
+                                 "result": "empty_heartbeat_no_extend",
+                                 "trace_at": iso(ts),
+                                 "reason": "empty heartbeat never extends"})
+            continue
+        current_rank = max(int(exp.get("progress_rank") or 0),
+                           PROGRESS_RANK.get(
+                               str(exp.get("state", "assigned")).lower(), 0))
+        if str(exp.get("state", "")).lower() in TERMINAL_STATES \
+                or PROGRESS_RANK[kind] < current_rank:
+            observations.append({**base,
+                                 "result": "trace_regression_no_extend",
+                                 "trace_at": iso(ts),
+                                 "reason": "trace does not move progress "
+                                           "forward; state unchanged"})
+            continue
+        last_trace, deadline = _expectation_deadline(exp)
+        if last_trace is None:
+            observations.append({**base, "result": "trace_malformed",
+                                 "reason": "expectation deadline malformed"})
+            continue
+        exp_kind = str(exp.get("kind", "heartbeat"))
+        trace_key = f"{event_id}:{exp_kind}"
+        late = ts > deadline
+        exp["last_trace_epoch"] = max(last_trace, ts)
+        exp["last_trace_at"] = iso(exp["last_trace_epoch"])
+        exp["progress_rank"] = max(current_rank, PROGRESS_RANK[kind])
+        exp["last_trace_id"] = trace_id
+        exp["state"] = TRACE_STATE[kind]
+        exp["updated_at"] = iso(now)
+        if late:
+            # Real progress, but after the deadline: record it without
+            # swallowing the missed-deadline alert (two-poll rule in
+            # evaluate_with_expectations() still fires for this exact deadline).
+            late_alerts.setdefault(trace_key, {
+                "deadline": deadline, "trace_id": trace_id,
+                "trace_epoch": ts})
+            observations.append({**base,
+                                 "result": "trace_late_after_deadline",
+                                 "trace_at": iso(ts),
+                                 "deadline_at": iso(deadline),
+                                 "reason": "progress recorded; missed-"
+                                           "deadline alert not swallowed"})
+        else:
+            candidates.pop(trace_key, None)
+            observations.append({**base, "result": "trace_ingested",
+                                 "trace_at": iso(ts),
+                                 "deadline_at": iso(deadline),
+                                 "reason": "trace within deadline ingested "
+                                           "before alert decision"})
+    state["ingested_traces"] = ingested[-MAX_INGESTED_TRACES:]
+    return expectations, observations, state
+
+
+def evaluate_with_expectations(expectations, state, bells, now,
+                               dry_run=False, traces=None):
+    """Return (alerts, observations, new_state, new_expectations).
+
+    Traces (if supplied) are ingested before the overdue decision.
+    Pure except caller persists state/expectations.
+    """
+    expectations, trace_observations, state = ingest_traces(
+        expectations, state, traces or [], now)
     candidates = state.setdefault("candidates", {})
     alerted = set(state.setdefault("alerted", []))
-    traces = state.setdefault("traces", {})
+    bell_traces = state.setdefault("traces", {})
+    late_alerts = state.setdefault("late_trace_alerts", {})
     alerts = []
-    observations = []
+    observations = list(trace_observations)
 
     for exp in expectations:
-        if exp.get("state", "working") not in ACTIVE_STATES:
+        if not isinstance(exp, dict) or not exp.get("event_id") \
+                or not exp.get("role"):
+            observations.append({"result": "expectation_malformed",
+                                 "reason": "expectation missing "
+                                           "event_id/role; skipped"})
             continue
         event_id = str(exp["event_id"])
         role = str(exp["role"])
         kind = str(exp.get("kind", "heartbeat"))
-        threshold = int(exp.get("threshold_s", 120))
-        last_trace = int(exp.get("last_trace_epoch", exp.get("assigned_at_epoch", now)))
+        trace_key = f"{event_id}:{kind}"
+        exp_state = str(exp.get("state", "working")).lower()
+        if exp_state not in ACTIVE_STATES and trace_key not in late_alerts:
+            continue
+        if kind == "ack" and _has_progress(exp) \
+                and trace_key not in late_alerts:
+            # ACK expectation satisfied by CLAIM/checkpoint/DONE progress;
+            # silence after that is a heartbeat expectation, not pickup-late.
+            observations.append({"event_id": event_id, "role": role,
+                                 "kind": kind, "state": exp.get("state"),
+                                 "result": "ack_satisfied_no_alert"})
+            continue
+        last_trace, deadline = _expectation_deadline(exp)
+        threshold = _parse_epoch(exp.get("threshold_s", 120))
+        if last_trace is None or deadline is None or threshold is None:
+            observations.append({"event_id": event_id, "role": role,
+                                 "kind": kind,
+                                 "result": "expectation_malformed",
+                                 "reason": "last_trace/threshold malformed; "
+                                           "no alert manufactured"})
+            continue
         baseline_bell = str(exp.get("baseline_bell_id", ""))
-        observed_bell = bells.get(role, "")
+        observed_bell = (bells or {}).get(role, "")
 
         # A new bell for the role after the expectation baseline is a trace.
         # The hook's normal worker_event_changed path wakes Lead for it; here
-        # it only resets silence so watchdog does not also wake.
-        trace_key = f"{event_id}:{kind}"
-        if observed_bell and baseline_bell and observed_bell != baseline_bell:
-            if traces.get(trace_key) != observed_bell:
-                traces[trace_key] = observed_bell
-                last_trace = max(last_trace, now)
+        # it only resets silence so watchdog does not also wake.  It never
+        # clears a pending late-trace alert for an already-missed deadline.
+        if exp_state in ACTIVE_STATES and observed_bell and baseline_bell \
+                and observed_bell != baseline_bell \
+                and trace_key not in late_alerts:
+            if bell_traces.get(trace_key) != observed_bell:
+                bell_traces[trace_key] = observed_bell
+                exp["last_trace_epoch"] = max(last_trace, now)
+                exp["last_trace_at"] = iso(exp["last_trace_epoch"])
                 candidates.pop(trace_key, None)
                 observations.append({
                     "event_id": event_id, "role": role, "kind": kind,
@@ -105,16 +489,20 @@ def evaluate(expectations, state, bells, now, dry_run=False):
                 })
                 continue
 
-        deadline = last_trace + threshold
-        lease_until = int(exp.get("lease_until_epoch", deadline))
-        grace_s = int(exp.get("grace_s", 60))
-        fence = int(exp.get("fence", 1))
-        age = now - last_trace
+        lease_until = _parse_epoch(exp.get("lease_until_epoch")) or deadline
+        grace_s = _parse_epoch(exp.get("grace_s", 60)) or 60
+        fence = _parse_epoch(exp.get("fence", 1)) or 1
+        late = late_alerts.get(trace_key)
+        overdue_deadline = None
+        if late is not None:
+            overdue_deadline = int(late["deadline"])
+        elif now > deadline:
+            overdue_deadline = deadline
         obs = {
             "event_id": event_id, "role": role, "issue": exp.get("issue"),
             "kind": kind, "state": exp.get("state", "working"),
             "last_trace_at": iso(last_trace), "deadline_at": iso(deadline),
-            "age_s": age, "threshold_s": threshold,
+            "age_s": now - last_trace, "threshold_s": threshold,
             "lease_until_at": iso(lease_until), "grace_s": grace_s,
             "fence": fence,
             "lease_expired": now > lease_until + grace_s,
@@ -124,21 +512,27 @@ def evaluate(expectations, state, bells, now, dry_run=False):
                 if now > lease_until + grace_s else "lead_verify_github_then_ping_or_wait"
             ),
         }
-        if now <= deadline:
+        if overdue_deadline is None:
             candidates.pop(trace_key, None)
             obs["result"] = "within_threshold"
             observations.append(obs)
             continue
+        if late is not None:
+            obs["late_trace"] = True
+            obs["missed_deadline_at"] = iso(overdue_deadline)
 
-        alert_key = f"{event_id}:{kind}:{deadline}"
+        alert_key = f"{event_id}:{kind}:{overdue_deadline}"
         if alert_key in alerted:
+            late_alerts.pop(trace_key, None)
             obs["result"] = "already_alerted"
             observations.append(obs)
             continue
 
         first_seen = candidates.get(trace_key)
-        if first_seen is None or int(first_seen.get("deadline", 0)) != deadline:
-            candidates[trace_key] = {"deadline": deadline, "first_seen_epoch": now}
+        if first_seen is None \
+                or int(first_seen.get("deadline", 0)) != overdue_deadline:
+            candidates[trace_key] = {"deadline": overdue_deadline,
+                                     "first_seen_epoch": now}
             obs["result"] = "candidate_first_confirmation"
             observations.append(obs)
             continue
@@ -146,6 +540,7 @@ def evaluate(expectations, state, bells, now, dry_run=False):
         # Second consecutive overdue observation: alert once for deadline.
         alerted.add(alert_key)
         candidates.pop(trace_key, None)
+        late_alerts.pop(trace_key, None)
         obs["result"] = "alert_second_confirmation"
         obs["alert_key"] = alert_key
         obs["first_seen_at"] = iso(int(first_seen["first_seen_epoch"]))
@@ -154,7 +549,67 @@ def evaluate(expectations, state, bells, now, dry_run=False):
 
     state["alerted"] = sorted(alerted)[-500:]
     state["updated_at"] = iso(now)
+    return alerts, observations, state, expectations
+
+
+def evaluate(expectations, state, bells, now, dry_run=False, traces=None):
+    """Backward-compatible (alerts, observations, new_state) wrapper."""
+    alerts, observations, state, _ = evaluate_with_expectations(
+        expectations, state, bells, now, dry_run=dry_run, traces=traces)
     return alerts, observations, state
+
+
+def benchmark(items: int = 50, rounds: int = 100) -> dict:
+    """Median ingest+evaluate overhead; no network/GitHub request."""
+    now = 1_800_000_000
+    expectations = [{
+        "event_id": f"bench-{i}", "role": "platform", "issue": 141,
+        "kind": "ack", "state": "assigned", "assigned_at_epoch": now - 30,
+        "last_trace_epoch": now - 30, "threshold_s": 120,
+    } for i in range(items)]
+    traces = [{
+        "id": f"c{i}", "event_id": f"bench-{i}", "role": "platform",
+        "kind": "claim", "timestamp_epoch": now - 10,
+    } for i in range(items)]
+    samples = []
+    for _ in range(rounds):
+        started = time.perf_counter()
+        evaluate_with_expectations(expectations, {}, {}, now, traces=traces)
+        samples.append((time.perf_counter() - started) * 1000)
+    samples.sort()
+    return {"items": items, "rounds": rounds,
+            "median_overhead_ms": round(samples[len(samples) // 2], 3),
+            "max_overhead_ms": round(samples[-1], 3),
+            "network_requests": 0}
+
+
+def dry_run_replay() -> dict:
+    """Replay the P1 contract cases in-memory; writes nothing."""
+    now = 1_800_000_000
+    exp = {"event_id": "e1", "role": "platform", "issue": 141, "kind": "ack",
+           "state": "assigned", "assigned_at_epoch": now - 300,
+           "last_trace_epoch": now - 300, "threshold_s": 120}
+    # Trace timestamped within deadline, observed after it: no alert.
+    alerts, obs, state, exps = evaluate_with_expectations(
+        [exp], {}, {}, now,
+        traces=[{"id": "c1", "event_id": "e1", "role": "platform",
+                 "kind": "claim", "timestamp_epoch": now - 240}])
+    assert not alerts and exps[0]["state"] == "claimed", obs
+    # Amendment after CLAIM does not re-arm ACK.
+    exps2, amend_obs = apply_amendment(
+        exps, {"event_id": "e1", "role": "platform", "kind": "ack",
+               "amended_at_epoch": now, "amendment_id": "a1"}, now)
+    assert amend_obs["ack_rearmed"] is False, amend_obs
+    assert exps2[0]["last_trace_epoch"] == now - 240, exps2
+    # Missing trace: candidate, then alert on second overdue poll.
+    _, _, state3, _ = evaluate_with_expectations([exp], {}, {}, now)
+    alerts3, _, _, _ = evaluate_with_expectations([exp], state3, {}, now + 60)
+    assert len(alerts3) == 1, alerts3
+    return {"source": "lead_watchdog_p1_dry_run", "ok": True,
+            "cases": ["trace_within_deadline_no_alert",
+                      "amendment_after_claim_no_rearm",
+                      "missing_trace_alert_second_poll"],
+            "benchmark": benchmark(items=10, rounds=10)}
 
 
 def cmd_check(args) -> int:
@@ -166,45 +621,84 @@ def cmd_check(args) -> int:
         expectations = data.get("expectations", []) if isinstance(data, dict) else data
         state = load_json(Path(args.state), {})
         now = int(args.now_epoch or now_epoch())
-        alerts, observations, new_state = evaluate(
-            expectations, state, parse_bells(args.bells), now, dry_run=args.dry_run
-        )
+        traces = []
+        trace_load_error = None
+        if getattr(args, "traces_file", None):
+            try:
+                raw = json.loads(Path(args.traces_file).read_text(
+                    encoding="utf-8"))
+                traces = raw.get("traces", []) if isinstance(raw, dict) else raw
+                if not isinstance(traces, list):
+                    raise ValueError("traces must be a list")
+            except Exception as exc:  # fail-safe: still evaluate, no swallow
+                traces = []
+                trace_load_error = type(exc).__name__
+        started = time.perf_counter()
+        alerts, observations, new_state, new_expectations = \
+            evaluate_with_expectations(
+            expectations, state, parse_bells(args.bells), now,
+            dry_run=args.dry_run, traces=traces)
+        overhead_ms = round((time.perf_counter() - started) * 1000, 3)
+        if trace_load_error:
+            observations.insert(0, {"result": "trace_file_malformed",
+                                    "error": trace_load_error,
+                                    "reason": "evaluated without traces; "
+                                              "overdue alert not swallowed"})
         if not args.dry_run:
             save_json(Path(args.state), new_state)
+            if traces:
+                # Persist ingested progress so a later amendment cannot
+                # re-arm ACK for an event that already CLAIMed/DONE.
+                out = data if isinstance(data, dict) else {"version": 1}
+                out["expectations"] = new_expectations
+                save_json(Path(args.expectations), out)
         print(json.dumps({
             "source": "lead_watchdog_v2",
             "checked_at": iso(now),
             "dry_run": bool(args.dry_run),
             "alerts": alerts,
             "observations": observations,
+            "overhead_ms": overhead_ms,
+            "network_requests": 0,
         }, ensure_ascii=False, separators=(",", ":")))
         return 10 if alerts else 0
 
 
 def cmd_set(args) -> int:
     data = load_json(EXPECTATIONS, {"version": 1, "expectations": []})
-    exps = [e for e in data.get("expectations", []) if e.get("event_id") != args.event_id]
-    last_trace = int(args.last_trace_epoch or now_epoch())
-    exps.append({
-        "event_id": args.event_id,
-        "role": args.role,
-        "issue": args.issue,
-        "kind": args.kind,
-        "state": args.state,
+    expectations = data.get("expectations", [])
+    now = now_epoch()
+    last_trace = int(args.last_trace_epoch or now)
+    amendment = {
+        "event_id": args.event_id, "role": args.role, "issue": args.issue,
+        "kind": args.kind, "threshold_s": int(args.threshold_s),
         "assigned_at_epoch": int(args.assigned_at_epoch or last_trace),
-        "last_trace_epoch": last_trace,
-        "last_trace_at": iso(last_trace),
-        "threshold_s": int(args.threshold_s),
-        "lease_until_epoch": int(args.lease_until_epoch or (last_trace + int(args.threshold_s))),
-        "grace_s": int(args.grace_s),
-        "fence": int(args.fence),
+        "amended_at_epoch": last_trace,
+        "lease_until_epoch": args.lease_until_epoch,
+        "grace_s": int(args.grace_s), "fence": int(args.fence),
         "baseline_bell_id": args.baseline_bell_id or "",
         "next": args.next or "",
-        "updated_at": iso(now_epoch()),
-    })
-    data["expectations"] = exps
+        "amendment_id": getattr(args, "amendment_id", "") or "",
+        "source": getattr(args, "source", "") or "",
+    }
+    # A caller explicitly setting state=claimed/done records progress; it
+    # must still never reset the ACK clock of an existing expectation.
+    new_expectations, obs = apply_amendment(expectations, amendment, now)
+    if args.state != "assigned":
+        for exp in new_expectations:
+            if exp.get("event_id") == args.event_id \
+                    and exp.get("role") == args.role:
+                if str(exp.get("state", "")).lower() not in TERMINAL_STATES:
+                    exp["state"] = args.state
+                    exp["progress_rank"] = max(
+                        int(exp.get("progress_rank") or 0),
+                        PROGRESS_RANK.get(args.state, 1))
+    data["expectations"] = new_expectations
     save_json(EXPECTATIONS, data)
-    print(json.dumps(exps[-1], ensure_ascii=False))
+    current = next((e for e in new_expectations
+                    if e.get("event_id") == args.event_id), None)
+    print(json.dumps({"observation": obs, "expectation": current},
+                     ensure_ascii=False))
     return 0
 
 
@@ -221,12 +715,21 @@ def cmd_clear(args) -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.add_argument("--dry-run", action="store_true",
+                   help="replay P1 contract cases in-memory, write nothing")
+    p.add_argument("--benchmark", action="store_true",
+                   help="print median ingest+evaluate overhead, exit")
+    p.add_argument("--checksum", action="store_true",
+                   help="print sha256 of this file, exit")
+    sub = p.add_subparsers(dest="cmd")
     c = sub.add_parser("check")
     c.add_argument("--bells", default="")
     c.add_argument("--now-epoch", type=int)
     c.add_argument("--expectations", default=str(EXPECTATIONS))
     c.add_argument("--state", default=str(STATE))
+    c.add_argument("--traces-file",
+                   help="JSON list/{traces:[...]} of newest traces already "
+                        "fetched by the caller (pointer/last comment page)")
     c.add_argument("--dry-run", action="store_true")
     c.set_defaults(fn=cmd_check)
     s = sub.add_parser("set")
@@ -243,11 +746,24 @@ def main() -> int:
     s.add_argument("--last-trace-epoch", type=int)
     s.add_argument("--baseline-bell-id", default="")
     s.add_argument("--next", default="")
+    s.add_argument("--amendment-id", default="")
+    s.add_argument("--source", default="")
     s.set_defaults(fn=cmd_set)
     d = sub.add_parser("clear")
     d.add_argument("--event-id", required=True)
     d.set_defaults(fn=cmd_clear)
     args = p.parse_args()
+    if args.checksum:
+        print(hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+        return 0
+    if args.benchmark:
+        print(json.dumps(benchmark(), ensure_ascii=False))
+        return 0
+    if args.dry_run and not getattr(args, "cmd", None):
+        print(json.dumps(dry_run_replay(), ensure_ascii=False))
+        return 0
+    if not getattr(args, "cmd", None):
+        p.error("a subcommand or --dry-run/--benchmark/--checksum is required")
     return args.fn(args)
 
 
