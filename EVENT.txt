@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-p2-canonical-helper-done-validator-20261224-1922
-at=2026-12-24T19:56:35+07:00
+event_id=platform-poc3-do-coordinator-shadow-20261224-2015
+at=2026-12-24T20:16:13+07:00
