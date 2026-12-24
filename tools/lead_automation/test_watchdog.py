@@ -3,10 +3,10 @@
 import unittest
 
 from tools.lead_automation.watchdog import (
-    apply_amendment, benchmark, continuation_gate, coordinator_step,
-    dry_run_replay,
-    evaluate, evaluate_with_expectations, ingest_traces,
-    validate_heartbeat,
+    apply_amendment, benchmark, complete_lead_ping_step,
+    continuation_gate, coordinator_step, dry_run_replay, evaluate,
+    evaluate_with_expectations, ingest_traces, lead_ping_decision,
+    reserve_lead_ping, trace_from_comment, validate_heartbeat,
 )
 
 NOW = 1_800_000_000
@@ -1045,10 +1045,257 @@ class TraceIngestMultiExpectationReplay(unittest.TestCase):
         self.assertEqual(len(actions), 1)
         self.assertEqual(actions[0]["action"], "auto_ping")
 
+
+class LeadPingIdempotency(unittest.TestCase):
+    """Parallel Lead ping / crash-step fault injection (#141)."""
+
+    def ping(self, **over):
+        base = {"event_id": EVENT, "work_key": "platform:cg5:v1",
+                "role": "platform", "kind": "heartbeat", "fence": 1,
+                "deadline_epoch": NOW - 180, "ping_number": 1,
+                "attempt_id": "lead-a", "issue": 141}
+        base.update(over)
+        return base
+
+    def claimed_pair(self):
+        ack = exp(kind="ack", work_key="platform:cg5:v1", fence=1)
+        heartbeat = exp(kind="heartbeat", threshold_s=300,
+                        work_key="platform:cg5:v1", fence=1)
+        claim = trace(id="c-claim", kind="claim",
+                      timestamp_epoch=NOW - 240)
+        exps, _, _ = ingest_traces([ack, heartbeat], {}, [claim], NOW)
+        return exps
+
+    def test_parallel_lead_runs_one_send_one_duplicate_existing(self):
+        first, state = reserve_lead_ping({}, self.ping(), NOW)
+        self.assertTrue(first["send"])
+        self.assertEqual(first["result"], "lead_ping_reserved")
+        self.assertEqual(first["steps_to_execute"],
+                         ["expectation", "comment", "status",
+                          "signal"])
+        self.assertFalse(first["ack_rearmed"])
+        self.assertEqual(first["network_requests"], 0)
+        # Second parallel Lead run, same event/work/fence/deadline.
+        second, state = reserve_lead_ping(
+            state, self.ping(attempt_id="lead-b"), NOW + 1)
+        self.assertEqual(second["result"], "duplicate_existing")
+        self.assertFalse(second["send"])
+        self.assertFalse(second["ack_rearmed"])
+        self.assertEqual(second["winner"]["attempt_id"], "lead-a")
+        self.assertEqual(second["winner"]["event_id"], EVENT)
+        self.assertEqual(second["winner"]["work_key"],
+                         "platform:cg5:v1")
+        self.assertEqual(second["winner"]["fence"], 1)
+        # Winner completes every step; a later duplicate still no-ops.
+        for step in first["steps_to_execute"]:
+            done, state = complete_lead_ping_step(
+                state, self.ping(), step, NOW + 2,
+                evidence_id=f"ev-{step}")
+            self.assertEqual(done["result"],
+                             "lead_ping_step_completed")
+        self.assertEqual(done["status"], "completed")
+        third, _ = reserve_lead_ping(
+            state, self.ping(attempt_id="lead-c"), NOW + 3)
+        self.assertEqual(third["result"], "duplicate_existing")
+        self.assertEqual(third["completed_steps"],
+                         first["steps_to_execute"])
+        self.assertEqual(third["remaining_steps"], [])
+
+    def test_crash_between_steps_resume_remaining_only(self):
+        first, state = reserve_lead_ping({}, self.ping(), NOW)
+        for step in ("expectation", "comment"):
+            _, state = complete_lead_ping_step(
+                state, self.ping(), step, NOW + 1,
+                evidence_id=f"ev-{step}")
+        # Crash, then the same attempt retries the whole ping.
+        resumed, state = reserve_lead_ping(state, self.ping(), NOW + 5)
+        self.assertEqual(resumed["result"],
+                         "lead_ping_resume_existing")
+        self.assertFalse(resumed["send"])
+        self.assertEqual(resumed["completed_steps"],
+                         ["expectation", "comment"])
+        self.assertEqual(resumed["remaining_steps"],
+                         ["status", "signal"])
+        self.assertEqual(resumed["verify_before_resend"]["step"],
+                         "status")
+        self.assertTrue(resumed["verify_before_resend"]
+                        ["step_key"].endswith(":status"))
+        # Re-completing a landed step preserves first evidence.
+        again, state = complete_lead_ping_step(
+            state, self.ping(), "comment", NOW + 6,
+            evidence_id="ev-duplicate")
+        self.assertEqual(again["result"], "duplicate_existing")
+        self.assertEqual(again["evidence_id"], "ev-comment")
+        # A different attempt cannot hijack the winner's steps.
+        hijack, state = complete_lead_ping_step(
+            state, self.ping(attempt_id="lead-b"), "status", NOW + 6,
+            evidence_id="ev-hijack")
+        self.assertEqual(hijack["result"], "duplicate_existing")
+        self.assertIn("status", hijack["remaining_steps"])
+        for step in ("status", "signal"):
+            done, state = complete_lead_ping_step(
+                state, self.ping(), step, NOW + 7,
+                evidence_id=f"ev-{step}")
+        self.assertEqual(done["status"], "completed")
+
+    def test_decision_suppresses_after_progress_and_wrong_keys(self):
+        exps = self.claimed_pair()
+        # Ack ping after CLAIM: suppressed, ACK never re-armed.
+        ack_ping = self.ping(kind="ack", deadline_epoch=NOW - 180)
+        decision, _ = lead_ping_decision(exps, {}, ack_ping, NOW)
+        self.assertEqual(decision["result"],
+                         "lead_ping_suppressed_progress")
+        self.assertFalse(decision["send"])
+        self.assertFalse(decision["ack_rearmed"])
+        # Heartbeat ping for the renewed lease deadline is the
+        # legitimate claim-then-silence ping: sends exactly once.
+        heartbeat_deadline = NOW - 240 + 300
+        hb_ping = self.ping(deadline_epoch=heartbeat_deadline)
+        first, state = lead_ping_decision(
+            exps, {}, hb_ping, heartbeat_deadline + 1)
+        self.assertTrue(first["send"])
+        second, _ = lead_ping_decision(
+            exps, state, {**hb_ping, "attempt_id": "lead-b"},
+            heartbeat_deadline + 2)
+        self.assertEqual(second["result"], "duplicate_existing")
+        # Stale deadline (lease renewed past it): suppressed.
+        stale, _ = lead_ping_decision(
+            exps, {}, self.ping(deadline_epoch=NOW - 180), NOW)
+        self.assertEqual(stale["result"],
+                         "lead_ping_suppressed_stale_deadline")
+        # Wrong event/role/work_key and stale/unissued fence.
+        cases = [
+            ({"event_id": "other-event"}, "lead_ping_wrong_event"),
+            ({"role": "qa"}, "lead_ping_wrong_role"),
+            ({"work_key": "platform:other:v1"},
+             "lead_ping_wrong_work_key"),
+            ({"fence": 2}, "lead_ping_unissued_fence"),
+        ]
+        for over, expected in cases:
+            with self.subTest(expected=expected):
+                decision, _ = lead_ping_decision(
+                    exps, {}, {**hb_ping, **over}, NOW)
+                self.assertEqual(decision["result"], expected)
+                self.assertFalse(decision["send"])
+                self.assertFalse(decision["ack_rearmed"])
+        fenced = [dict(e, fence=2) for e in exps]
+        decision, _ = lead_ping_decision(fenced, {}, hb_ping, NOW)
+        self.assertEqual(decision["result"], "lead_ping_stale_fence")
+        # New fence + renewed deadline after lease expiry: one send.
+        decision, _ = lead_ping_decision(
+            fenced, {}, {**hb_ping, "fence": 2}, NOW)
+        self.assertTrue(decision["send"])
+        # DONE closes: no ping at all.
+        done_exps = [dict(e, state="done", progress_rank=3)
+                     for e in exps]
+        decision, _ = lead_ping_decision(
+            done_exps, {}, hb_ping, NOW)
+        self.assertEqual(decision["result"],
+                         "lead_ping_suppressed_closed")
+        # Ping budget: a third auto-ping escalates instead.
+        decision, _ = reserve_lead_ping(
+            {}, self.ping(ping_number=3), NOW)
+        self.assertEqual(decision["result"],
+                         "lead_ping_budget_exhausted")
+        self.assertEqual(decision["next_action"],
+                         "escalate_lead_if_silent")
+
+    def test_coordinator_reserves_ledger_race_duplicate_existing(self):
+        claimed = exp(kind="heartbeat", state="claimed",
+                      progress_rank=1, threshold_s=120,
+                      work_key="platform:cg5:v1", fence=1)
+        actions, _, state, exps = coordinator_step(
+            [claimed], {}, NOW)
+        self.assertEqual([a["ping_number"] for a in actions], [1])
+        self.assertEqual(actions[0]["steps_to_execute"],
+                         ["expectation", "comment", "status",
+                          "signal"])
+        ledger = state["coordinator"]["lead_pings"]
+        self.assertIn(actions[0]["lead_ping_key"], ledger)
+        # Racing coordinator with persisted state: duplicate, no
+        # second action, even if the legacy sent key was lost.
+        state["coordinator"]["sent"] = []
+        record = state["coordinator"]["pings"][
+            f"{EVENT}:platform:cg5:v1:1"]
+        record["ping_count"] = 0
+        record["last_ping_epoch"] = None
+        actions2, obs2, _, _ = coordinator_step(exps, state, NOW)
+        self.assertEqual(actions2, [])
+        deduped = [o for o in obs2
+                   if o.get("result") == "auto_ping_deduplicated"]
+        self.assertEqual(len(deduped), 1)
+        self.assertTrue(deduped[0]["duplicate_existing"])
+        self.assertFalse(deduped[0]["ack_rearmed"])
+        self.assertIsNotNone(deduped[0]["winner"])
+
+    def test_malformed_ledger_fail_safe_no_ping(self):
+        decision, state = reserve_lead_ping(
+            {"coordinator": {"lead_pings": "junk"}}, self.ping(), NOW)
+        self.assertEqual(decision["result"],
+                         "coordinator_state_malformed")
+        self.assertFalse(decision["send"])
+        claimed = exp(kind="heartbeat", state="claimed",
+                      progress_rank=1, threshold_s=120,
+                      work_key="platform:cg5:v1", fence=1)
+        actions, obs, _, _ = coordinator_step(
+            [claimed],
+            {"coordinator": {"sent": [], "pings": {},
+                             "lead_pings": "junk"}}, NOW)
+        self.assertEqual(actions, [])
+        self.assertIn("coordinator_state_malformed", results(obs))
+
+    def test_short_ack_claim_comment_trace_replay_no_false_alert(self):
+        # Replay 24/12/2026: assign 18:12:39, short ACK+CLAIM
+        # 18:13:07, watchdog ACK alert 18:14:45 because the short
+        # claim was never converted to a trace (bell still showed
+        # the previous event's done).  Parsed + ingested first, it
+        # satisfies ACK and renews heartbeat: no false alert/ping.
+        assign = NOW
+        ack = exp(kind="ack", assigned_at_epoch=assign,
+                  last_trace_epoch=assign, threshold_s=60,
+                  work_key="platform:cg5:v1", fence=1)
+        heartbeat = exp(kind="heartbeat", assigned_at_epoch=assign,
+                        last_trace_epoch=assign, threshold_s=300,
+                        work_key="platform:cg5:v1", fence=1)
+        parsed = trace_from_comment(
+            "[Dev-Platform] ACK + CLAIM lead ping idempotency "
+            f"#141 — event_id {EVENT}, wake seq706.",
+            comment_id="8030956360", created_at=assign + 28)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["kind"], "claim")
+        self.assertEqual(parsed["role"], "platform")
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [ack, heartbeat], {}, {}, assign + 126, traces=[parsed])
+        self.assertEqual(alerts, [])
+        self.assertIn("ack_satisfied_no_alert", results(obs))
+        actions, obs, state, exps = coordinator_step(
+            exps, state, assign + 126)
+        self.assertEqual(actions, [])
+        self.assertIn("coordinator_ack_satisfied", results(obs))
+        # Lead comments are never worker traces; a short heartbeat
+        # parses but still fails CG-1 schema and extends nothing.
+        self.assertIsNone(trace_from_comment(
+            f"[Lead] PING 1: CLAIM overdue — event_id {EVENT}",
+            comment_id="lead-1", created_at=assign + 400))
+        short_hb = trace_from_comment(
+            f"[Dev-Platform] HEARTBEAT #141 — event_id {EVENT}.",
+            comment_id="hb-short", created_at=assign + 200)
+        self.assertEqual(short_hb["kind"], "heartbeat")
+        exps2, obs2, _ = ingest_traces(
+            exps, state, [short_hb], assign + 200)
+        self.assertIn("heartbeat_schema_rejected_no_extend",
+                      results(obs2))
+        heartbeat_exp = [e for e in exps2
+                         if e["kind"] == "heartbeat"][0]
+        self.assertEqual(heartbeat_exp["last_trace_epoch"],
+                         assign + 28)
+
+
 class OverheadAndReplay(unittest.TestCase):
     def test_benchmark_measurable_no_network(self):
         out = benchmark(items=20, rounds=20)
         self.assertEqual(out["network_requests"], 0)
+        self.assertEqual(out["lead_ping_idempotency"], "included")
         self.assertGreaterEqual(out["median_overhead_ms"], 0)
         self.assertLess(out["median_overhead_ms"], 1000)
 
