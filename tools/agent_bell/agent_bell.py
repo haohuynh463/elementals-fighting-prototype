@@ -67,6 +67,10 @@ REQUIRED_FIELDS = {
     "done": ("duplicate_attempts", "duplicate_sources",
              "card_count_routine", "acceptance_map", "overhead",
              "next_step"),
+    # Ported from duplicate PR #184 during consolidation (PING6):
+    # BLOCKED/NEEDS_HELP also carry machine-checkable fields.
+    "blocked": ("blocker", "next_step"),
+    "needs-help": ("blocker", "next_step"),
 }
 LATE_PICKUP_FIELDS = ("pickup_seconds", "wake_source", "evidence",
                       "impact", "tried", "proposed_solution",

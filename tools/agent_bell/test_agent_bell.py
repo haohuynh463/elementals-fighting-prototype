@@ -20,6 +20,8 @@ def valid_body(action, body):
         return body + CLAIM_FIELDS
     if action == "done" and "duplicate_attempts:" not in body:
         return body + DONE_FIELDS
+    if action in ("blocked", "needs-help") and "blocker:" not in body:
+        return body + "\nblocker: test\nnext_step: Lead decision"
     return body
 
 def call(state, action, event, body, extra=()):
@@ -656,6 +658,20 @@ def main():
     check("cg1-heartbeat-after-done-rejected",
           rc == 2 and "after DONE" in out.get("error", ""),
           out.get("error", "")[:100])
+    # BLOCKED schema (ported from duplicate PR #184): missing
+    # blocker/next_step refused, structured fields accepted.
+    rc, out = raw(cg, "blocked", "cg-blocked",
+                  body="[Dev-Platform] BLOCKED event_id: cg-blocked")
+    check("cg1-blocked-missing-fields-rejected",
+          rc == 2 and "missing_field:blocker" in out.get("error", ""),
+          out.get("error", "")[:100])
+    rc, out = raw(cg, "blocked", "cg-blocked", extra=("--fields-json",
+                  json.dumps({"blocker": "ci red",
+                              "next_step": "Lead decision"})))
+    check("cg1-structured-blocked-accepted",
+          rc == 0 and out["status"] == "complete"
+          and "blocker: ci red" in mock_github(cg)["comments"][-1]["body"],
+          f"rc={rc}")
     shutil.rmtree(cg, ignore_errors=True)
 
 
