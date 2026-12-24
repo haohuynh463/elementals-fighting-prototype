@@ -41,8 +41,9 @@ Fail-closed rules enforced by the validator include: missing/empty
 fields, malformed timestamps, identity drift (event/work/role change
 mid-trace), timestamp regression without a recorded reason, invalid
 phase transitions, ``run_end`` after claim without a terminal/handoff,
-empty heartbeats (a heartbeat must carry progress evidence and may
-not lease more than 300 seconds), stale (regressing) fence, a fence
+empty heartbeats/checkpoints (progress evidence must be real:
+false/0/empty/unrelated evidence is not progress; a heartbeat may
+not lease more than 300 seconds), a supplied malformed/naive ``now``, stale (regressing) fence, a fence
 change without a preceding handoff/end, and two runs live under the
 same fence at once.
 """
@@ -126,7 +127,44 @@ def _non_empty(value) -> bool:
         return bool(value.strip())
     if isinstance(value, (list, tuple, dict)):
         return bool(value)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
     return value is not None
+
+
+def _has_progress_evidence(record) -> bool:
+    """True only for real progress/handoff evidence.
+
+    ``{"progress": false}`` / ``{"progress": 0}`` / ``{}`` /
+    ``{"foo": "bar"}`` are not progress: an empty heartbeat or
+    checkpoint must never extend a lease or count as progress_ever.
+    """
+    evidence = record.get("evidence")
+    if not isinstance(evidence, dict):
+        return False
+    if evidence.get("handoff") is True:
+        return True
+    return any(_non_empty(evidence.get(key))
+               for key in HEARTBEAT_EVIDENCE_KEYS)
+
+
+def _resolve_now(now):
+    """Return (aware datetime or None, malformed flag).
+
+    ``now=None`` means "not supplied" (fall back to last record).
+    A supplied but malformed/naive ``now`` is a fault: silently
+    falling back would mask an expired lease as healthy_working.
+    """
+    if now is None:
+        return None, False
+    if isinstance(now, datetime):
+        if now.tzinfo is None or now.utcoffset() is None:
+            return None, True
+        return now, False
+    parsed = _parse_timestamp(now)
+    return parsed, parsed is None
 
 
 def _is_handoff(record) -> bool:
@@ -290,11 +328,11 @@ def validate_trace(trace) -> dict:
 
         # Heartbeat must carry real progress and lease <= 300s; an
         # empty heartbeat must never extend a lease.
+        if phase == "checkpoint" and not _has_progress_evidence(record):
+            _error(errors, index, "empty_checkpoint",
+                   "checkpoint evidence has no progress/handoff")
         if phase == "heartbeat_progress":
-            has_progress = isinstance(evidence, dict) and any(
-                _non_empty(evidence.get(key))
-                for key in HEARTBEAT_EVIDENCE_KEYS)
-            if not has_progress:
+            if not _has_progress_evidence(record):
                 _error(errors, index, "empty_heartbeat",
                        "heartbeat_progress evidence has no progress/"
                        "files/tests/next_step")
@@ -340,6 +378,16 @@ def classify_trace(trace, now=None) -> dict:
     last = records[-1]
     result["last_phase"] = last.get("phase")
 
+    now_dt, now_malformed = _resolve_now(now)
+    if now_malformed:
+        result["valid"] = False
+        result["errors"] = result["errors"] + [{
+            "index": None, "code": "malformed_now",
+            "message": "now must be ISO-8601 with timezone or an "
+                       "aware datetime"}]
+        result["reasons"].append("malformed_now")
+        return result
+
     # Structural faults that make any healthy/terminal reading unsafe.
     fatal = {"empty_or_malformed_trace", "malformed_record",
              "missing_field", "unknown_phase", "malformed_timestamp",
@@ -353,11 +401,7 @@ def classify_trace(trace, now=None) -> dict:
     # validator fault, not progress, so claim+empty-heartbeat silence
     # stays claim_only_silence.
     progress_ever = any(
-        r.get("phase") == "checkpoint"
-        or (r.get("phase") == "heartbeat_progress"
-            and isinstance(r.get("evidence"), dict)
-            and any(_non_empty(r["evidence"].get(key))
-                    for key in HEARTBEAT_EVIDENCE_KEYS))
+        r.get("phase") in PROGRESS_PHASES and _has_progress_evidence(r)
         for r in records)
 
     # run_end after claim without terminal/handoff is its own class,
@@ -397,7 +441,6 @@ def classify_trace(trace, now=None) -> dict:
         return result
 
     # Silence: explicit unknown_silence, or lease expiry at `now`.
-    now_dt = now if isinstance(now, datetime) else _parse_timestamp(now)
     last_ts = _parse_timestamp(last.get("timestamp"))
     deadline = _parse_timestamp(last.get("next_deadline"))
     if now_dt is None:

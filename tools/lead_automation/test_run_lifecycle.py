@@ -7,7 +7,10 @@ Mock/pure only: no network, no GitHub writes.
 from __future__ import annotations
 
 import copy
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -280,6 +283,93 @@ class FaultInjectionTests(unittest.TestCase):
         snapshot = copy.deepcopy(trace)
         rl.classify_trace(trace, now=at(9999))
         self.assertEqual(trace, snapshot)
+
+
+class QaFailF1F2F3Tests(unittest.TestCase):
+    """QA FAIL 8034185587 F1-F3 fault injection."""
+
+    def test_f1_malformed_now_string_fail_closed(self):
+        trace = [rec("claim", 0, 300)]
+        for bad_now in ("2026-12-24T20:00:00", "not-a-time", ""):
+            result = rl.classify_trace(trace, now=bad_now)
+            self.assertEqual(result["classification"],
+                             "interrupted_unknown", bad_now)
+            self.assertFalse(result["valid"], bad_now)
+            self.assertIn("malformed_now",
+                          [e["code"] for e in result["errors"]], bad_now)
+            self.assertFalse(result["lease_expired"], bad_now)
+
+    def test_f1_naive_datetime_now_fail_closed_no_raise(self):
+        trace = [rec("claim", 0, 300)]
+        result = rl.classify_trace(
+            trace, now=datetime(2026, 12, 24, 20, 0))
+        self.assertEqual(result["classification"], "interrupted_unknown")
+        self.assertIn("malformed_now",
+                      [e["code"] for e in result["errors"]])
+        for bad_now in (12345, ["2026-12-24T20:00:00+00:00"], {}):
+            result = rl.classify_trace(trace, now=bad_now)
+            self.assertEqual(result["classification"],
+                             "interrupted_unknown", bad_now)
+
+    def test_f1_aware_now_still_classifies_silence(self):
+        trace = [rec("claim", 0, 300)]
+        result = rl.classify_trace(
+            trace, now="2026-12-24T20:00:00+00:00")
+        self.assertEqual(result["classification"], "claim_only_silence")
+        self.assertTrue(result["lease_expired"])
+
+    def test_f1_cli_malformed_now_nonzero(self):
+        trace = [rec("claim", 0, 300)]
+        script = Path(__file__).resolve().parent / "run_lifecycle.py"
+        for bad_now in ("2026-12-24T20:00:00", "not-a-time"):
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as fh:
+                json.dump({"trace": trace, "now": bad_now}, fh)
+                name = fh.name
+            proc = subprocess.run(
+                [sys.executable, str(script), "--input", name],
+                capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0, bad_now)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["classification"],
+                             "interrupted_unknown", bad_now)
+            self.assertIn("malformed_now",
+                          [e["code"] for e in out["errors"]], bad_now)
+
+    def test_f2_heartbeat_progress_false_or_zero_is_empty(self):
+        for evidence in ({"progress": False}, {"progress": 0},
+                         {"progress": 0.0}, {"tests": 0}):
+            trace = [rec("claim", 0, 900),
+                     rec("heartbeat_progress", 100, 400, evidence)]
+            self.assertIn("empty_heartbeat", codes(trace), evidence)
+            self.assertFalse(rl.validate_trace(trace)["valid"], evidence)
+            self.assertEqual(
+                rl.classify_trace(trace, now=at(401))["classification"],
+                "claim_only_silence", evidence)
+            self.assertNotEqual(
+                rl.classify_trace(trace, now=at(200))["classification"],
+                "healthy_working", evidence)
+
+    def test_f3_empty_or_unrelated_checkpoint_not_progress(self):
+        for evidence in ({}, {"foo": "bar"}, {"progress": False},
+                         {"progress": 0}):
+            trace = [rec("claim", 0, 900),
+                     rec("checkpoint", 100, 400, evidence)]
+            self.assertIn("empty_checkpoint", codes(trace), evidence)
+            self.assertEqual(
+                rl.classify_trace(trace, now=at(401))["classification"],
+                "claim_only_silence", evidence)
+
+    def test_f3_checkpoint_with_real_progress_still_counts(self):
+        for evidence in ({"progress": "pr open"},
+                         {"handoff": True},
+                         {"next_step": "qa re-verdict"}):
+            trace = [rec("claim", 0, 900),
+                     rec("checkpoint", 100, 400, evidence)]
+            self.assertNotIn("empty_checkpoint", codes(trace), evidence)
+            self.assertEqual(
+                rl.classify_trace(trace, now=at(401))["classification"],
+                "heartbeat_then_silence", evidence)
 
 
 if __name__ == "__main__":

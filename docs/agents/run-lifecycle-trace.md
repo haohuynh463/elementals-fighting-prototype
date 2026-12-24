@@ -47,11 +47,16 @@ với mọi lỗi tìm thấy. Fail-closed với:
 - `run_end` sau `claim` mà chưa có `done`/`blocked`/handoff
   (`checkpoint` với `evidence.handoff=true`)
   → `run_end_without_terminal`;
-- heartbeat rỗng: `heartbeat_progress` phải có ít nhất một bằng
-  chứng `progress`/`files_changed`/`target_files`/`tests`/`test`/
-  `next_step`/`checkpoint` không rỗng, và lease
-  (`next_deadline - timestamp`) tối đa 300 giây — heartbeat rỗng
-  không gia hạn lease;
+- heartbeat/checkpoint rỗng: `heartbeat_progress` và `checkpoint`
+  phải có ít nhất một bằng chứng `progress`/`files_changed`/
+  `target_files`/`tests`/`test`/`next_step`/`checkpoint` không rỗng
+  (hoặc `handoff=true` với checkpoint). `{"progress": false}`,
+  `{"progress": 0}`, `evidence={}` hay evidence không liên quan
+  (`{"foo": "bar"}`) không phải progress → `empty_heartbeat` /
+  `empty_checkpoint`, không gia hạn lease, không tính
+  `progress_ever` (claim + checkpoint rỗng + lease hết hạn là
+  `claim_only_silence`). Lease heartbeat
+  (`next_deadline - timestamp`) tối đa 300 giây;
 - fence cũ (`stale_fence`), fence tăng khi chưa release
   (`fence_change_without_release`), hai run cùng sống — đặc biệt
   cùng fence (`duplicate_run_same_fence`/`duplicate_live_run`).
@@ -64,7 +69,11 @@ Trả `classification`, `valid`, `errors`, `reasons`, `last_phase`,
 `lease_expired`, `records`. Không truyền `now` thì dùng timestamp
 record cuối — im lặng chỉ suy từ record `unknown_silence`/
 `interrupted`/`run_end` tường minh hoặc lease hết hạn tại `now`,
-không tự bịa.
+không tự bịa. Truyền `now` mà malformed/naive/thiếu timezone
+(string hoặc datetime, CLI `--input` hay API) là fail-closed:
+`interrupted_unknown` + mã lỗi `malformed_now`, `valid=false`
+(CLI exit khác 0), không fallback lặng về timestamp record cuối
+và không raise.
 
 | Classification | Điều kiện |
 |---|---|
@@ -90,7 +99,10 @@ live run fence cao hơn; stale fence; fence tăng chưa release;
 timestamp out-of-order (có/không lý do); malformed trace/record/
 timestamp/fence; DONE/BLOCKED hợp lệ không báo giả; heartbeat rỗng
 và lease heartbeat >300 giây; identity drift; transition sai;
-handoff + takeover fence cao hơn hợp lệ; input không bị mutate.
+handoff + takeover fence cao hơn hợp lệ; input không bị mutate;
+`now` malformed/naive (CLI + API, gồm datetime naive và kiểu lạ);
+heartbeat `progress=false`/`0`; checkpoint rỗng/không liên quan
+và checkpoint progress thật (QA FAIL PR #190 F1–F3).
 
 Chạy local:
 
