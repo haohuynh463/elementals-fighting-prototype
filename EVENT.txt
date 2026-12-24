@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-p1-lead-ping-idempotency-20261224-1812
-at=2026-12-24T19:01:19+07:00
+event_id=platform-p2-canonical-helper-done-validator-20261224-1922
+at=2026-12-24T19:31:38+07:00
