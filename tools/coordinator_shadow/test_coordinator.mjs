@@ -166,4 +166,171 @@ test("assign is idempotent per event_id+work_key", () => {
   assert.equal(core.assign({ ...A, role: "platform" }).duplicate, true);
 });
 
+
+test("F1: invalid actor never gets a lease; exactly one valid lease after", () => {
+  for (const actor of [null, undefined, "", 0, false, {}, []]) {
+    const { core } = harness();
+    core.assign({ ...A, role: "platform" });
+    const bad = core.claim({ ...A, actor });
+    assert.equal(bad.ok, false, `actor=${String(actor)}`);
+    assert.equal(bad.reason, "invalid-argument");
+    assert.equal(bad.fallback, "github-status");
+    assert.equal(core.get(A).record.lease_owner, null);
+    assert.equal(core.get(A).record.fence, 0);
+    // The invalid attempt must not enable a second live lease.
+    assert.equal(core.claim({ ...A, actor: "run-a" }).ok, true);
+    assert.equal(core.claim({ ...A, actor: "run-b" }).reason, "lease-held");
+    assert.equal(core.get(A).record.lease_owner, "run-a");
+  }
+  const { core } = harness();
+  core.assign({ ...A, role: "platform" });
+  for (const bad of [
+    core.claim({ event_id: 123, work_key: A.work_key, actor: "run-a" }),
+    core.claim({ event_id: A.event_id, work_key: null, actor: "run-a" }),
+    core.claim({ ...A, actor: "run-a", reserveOnly: "yes" }),
+    core.transition({ ...A, actor: null, fence: 1, to: "done" }),
+    core.transition({ ...A, actor: "run-a", fence: "1", to: "done" }),
+    core.transition({ ...A, actor: "run-a", fence: -1, to: "done" }),
+    core.recover({ event_id: "", work_key: A.work_key }),
+    core.alarm({ event_id: A.event_id, work_key: 42 }),
+    core.segments({ event_id: null, work_key: A.work_key }),
+    core.get({ event_id: A.event_id, work_key: "" }),
+  ]) {
+    assert.equal(bad.ok, false);
+    assert.equal(bad.reason, "invalid-argument");
+    assert.equal(bad.fallback, "github-status");
+  }
+  assert.equal(core.get(A).record.lease_owner, null);
+});
+
+test("F2: every malformed field fails closed, no throw, no mutation, no cross-key write", () => {
+  const key = `${A.event_id}\n${A.work_key}`;
+  const mutations = [
+    (r) => { delete r.history; },
+    (r) => { r.history = "x"; },
+    (r) => { r.history = []; },
+    (r) => { r.history = [{}]; },
+    (r) => { r.history = [{ state: "claimed", at: "x" }]; },
+    (r) => { r.reserve = "x"; },
+    (r) => { r.reserve = { actor: "run-x" }; }, // missing fence
+    (r) => { r.reserve = { actor: "run-x", fence: Number.NaN, at: 1 }; },
+    (r) => { r.reserve = { actor: null, fence: 99, at: 1 }; },
+    (r) => { r.event_id = "evt-other"; },
+    (r) => { r.work_key = "other:key"; },
+    (r) => { r.alarm_deadline = "soon"; },
+    (r) => { r.alarm_deadline = null; }, // claimed without deadline
+    (r) => { r.last_alarm_epoch = "x"; },
+    (r) => { r.lease_owner = null; }, // claimed without owner (F1 shape)
+    (r) => { r.lease_owner = 123; },
+    (r) => { r.role = 123; },
+    (r) => { r.assigned_at = "x"; },
+    (r) => { r.wake_at = Number.NaN; },
+    (r) => { r.claimed_at = null; },
+    (r) => { r.fence = Number.NaN; },
+    (r) => { r.fence = 0; }, // lease held with fence 0
+    (r) => { r.ping_decisions = -1; },
+    (r) => { r.ping_decisions = 1.5; },
+    (r) => { r.state = "bogus"; },
+  ];
+  for (const mutate of mutations) {
+    const { core, storage } = harness();
+    core.assign({ ...A, role: "platform", assigned_at: 900_000, wake_at: 950_000 });
+    const { fence } = core.claim({ ...A, actor: "run-a" });
+    const raw = storage.get(key);
+    mutate(raw);
+    storage.plantRaw(key, raw);
+    const snapshot = structuredClone(raw);
+    const results = [
+      core.claim({ ...A, actor: "run-b" }),
+      core.transition({ ...A, actor: "run-a", fence, to: "heartbeat" }),
+      core.alarm(A),
+      core.recover(A),
+      core.segments(A),
+      core.get(A),
+      core.assign({ ...A, role: "platform" }),
+    ];
+    for (const r of results) {
+      assert.equal(r.ok, false);
+      assert.equal(r.reason, "malformed-state");
+      assert.equal(r.fallback, "github-status");
+    }
+    assert.deepEqual(storage.map.get(key), snapshot, "malformed record mutated");
+    assert.equal(storage.map.size, 1, "write leaked to another key");
+  }
+});
+
+test("F2: recover never writes a NaN fence from a malformed reserve", () => {
+  const { core, storage } = harness();
+  core.assign({ ...A, role: "platform" });
+  const key = `${A.event_id}\n${A.work_key}`;
+  const raw = storage.get(key);
+  raw.reserve = { actor: "run-x", at: 1_000_000 }; // fence missing
+  storage.plantRaw(key, raw);
+  const r = core.recover(A);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, "malformed-state");
+  assert.equal(storage.map.get(key).fence, 0);
+});
+
+test("F3: invalid assign creates nothing; segments never NaN/negative", () => {
+  const badAssigns = [
+    { event_id: 123, work_key: A.work_key, role: "platform" },
+    { event_id: A.event_id, work_key: null, role: "platform" },
+    { ...A, role: "" },
+    { ...A, role: 123 },
+    { ...A, role: null },
+    { ...A, role: "platform", assigned_at: "x", wake_at: 5 },
+    { ...A, role: "platform", assigned_at: Number.NaN },
+    { ...A, role: "platform", wake_at: Number.POSITIVE_INFINITY },
+    { ...A, role: "platform", assigned_at: -1 },
+    { ...A, role: "platform", assigned_at: 100, wake_at: 50 },
+  ];
+  for (const args of badAssigns) {
+    const { core, storage } = harness();
+    const r = core.assign(args);
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, "invalid-argument");
+    assert.equal(r.fallback, "github-status");
+    assert.equal(storage.map.size, 0, "invalid assign persisted a record");
+  }
+  // Clock-skewed reported assign time: segment is "unknown", not negative.
+  const { core } = harness(2_000_000);
+  core.assign({ ...A, role: "platform", assigned_at: 3_000_000, wake_at: 3_100_000 });
+  core.claim({ ...A, actor: "run-a" });
+  const s = core.segments(A);
+  assert.equal(s.assign_to_wake_ms, 100_000);
+  assert.equal(s.assign_to_claim_ms, "unknown");
+  for (const v of [s.assign_to_wake_ms, s.wake_to_ack_ms, s.assign_to_claim_ms]) {
+    assert.ok(v === "unknown" || (Number.isFinite(v) && v >= 0));
+  }
+});
+
+test("assigned-stall: unclaimed assignment pings cap 2 then escalates", () => {
+  const { core, advance } = harness();
+  core.assign({ ...A, role: "platform" });
+  assert.equal(core.alarm(A).decision, "none"); // pickup deadline not due
+  advance(61_000);
+  const p1 = core.alarm(A);
+  assert.equal(p1.decision, "ping");
+  assert.equal(p1.n, 1);
+  assert.equal(core.alarm(A).decision, "none"); // replay idempotent
+  advance(61_000);
+  assert.equal(core.alarm(A).n, 2);
+  advance(61_000);
+  assert.equal(core.alarm(A).decision, "escalate");
+  assert.equal(core.get(A).record.state, "escalated");
+  assert.equal(core.claim({ ...A, actor: "run-a" }).reason, "already-escalated");
+  // Reported assign time already past the pickup deadline: due at once.
+  const late = harness(2_000_000);
+  late.core.assign({ ...A, role: "platform", assigned_at: 2_000_000 - 61_000 });
+  assert.equal(late.core.alarm(A).decision, "ping");
+  // Claiming before the deadline re-arms as a heartbeat deadline.
+  const claimed = harness();
+  claimed.core.assign({ ...A, role: "platform" });
+  claimed.advance(30_000);
+  claimed.core.claim({ ...A, actor: "run-a" });
+  claimed.advance(31_000);
+  assert.equal(claimed.core.alarm(A).decision, "none");
+});
+
 console.log(`\n${passed} tests passed${process.exitCode ? " (with failures above)" : ""}`);
