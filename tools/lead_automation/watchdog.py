@@ -66,7 +66,36 @@ CG-1/CG-2 contract (heartbeat schema + continuation gate, Issue #141
   schema-valid heartbeat, is an open incident.  ACK/CLAIM/an empty or
   rejected heartbeat never closes an expectation; only real progress
   (accepted heartbeat/checkpoint), PR/DONE, BLOCKED or HANDOFF does.
+
+CG-5 contract (coordinator auto-ping/resume/fence, Issue #141
+``platform-p1-coordinator-cg5-20261224-1345``):
+
+* ``coordinator_step`` ingests traces first (CG-1..CG-4 unchanged),
+  then, for an expectation past its deadline with no real progress,
+  emits at most ``MAX_AUTO_PINGS`` (2) direct worker pings spaced
+  ``ping_interval_s`` apart (default 180s), deduplicated by
+  ``event_id+work_key+fence+deadline+ping_number`` in persisted
+  state, so replaying the same step or racing a second coordinator
+  that already recorded the ping never sends a duplicate.
+* After 2 pings with still no real progress (an empty/whitespace/
+  schema-rejected heartbeat is not progress and never resets the
+  ping count), the next interval boundary escalates to Lead once
+  per fence with incident fields and issues a new fence
+  (generation+1) for takeover; the old fence is fenced off.
+* A trace carrying a fence older than the expectation fence is
+  rejected (``trace_stale_fence_no_extend``), a trace carrying an
+  unissued newer fence is rejected
+  (``trace_unissued_fence_no_extend``), and once an expectation
+  has been fenced (fence > 1) a trace without a fence is rejected
+  (``trace_missing_fence_no_extend``); none of them extends the
+  lease or swallows a ping/escalation.  Legacy traces without a
+  fence on an unfenced expectation keep CG-1..CG-4 behaviour.
+* Every coordinator state carries a deterministic next action and
+  ``next_action_at``; there is no wait-without-deadline state.
+  Pure logic: ``network_requests`` is 0, sending a ping/escalation
+  stays with the caller (Lead hook), exactly like alerts.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -95,6 +124,8 @@ TRACE_STATE = {"ack": "claimed", "claim": "claimed", "blocked": "blocked",
                "done": "done"}
 MAX_FUTURE_SKEW_S = 120
 MAX_INGESTED_TRACES = 500
+MAX_AUTO_PINGS = 2
+DEFAULT_PING_INTERVAL_S = 180
 
 
 def now_epoch() -> int:
@@ -534,6 +565,38 @@ def ingest_traces(expectations, state, traces, now,
             observations.append({**base, "result": "trace_unknown_kind",
                                  "reason": "unknown trace kind"})
             continue
+        # CG-5 fence: a fenced-off generation can never extend the
+        # lease, and an unissued fence is never trusted.  Legacy
+        # traces without a fence keep CG-1..CG-4 behaviour only
+        # while the expectation itself is still unfenced (fence 1).
+        exp_fence = _parse_epoch(exp.get("fence", 1)) or 1
+        raw_fence = trace.get("fence", trace.get("generation"))
+        if raw_fence is None:
+            if exp_fence > 1:
+                observations.append({
+                    **base, "result": "trace_missing_fence_no_extend",
+                    "fence": exp_fence, "ping_required": True,
+                    "reason": "expectation is fenced; trace without "
+                              "fence never extends the lease"})
+                continue
+        else:
+            trace_fence = _parse_epoch(raw_fence)
+            if trace_fence is None or trace_fence < exp_fence:
+                observations.append({
+                    **base, "result": "trace_stale_fence_no_extend",
+                    "fence": exp_fence, "trace_fence": trace_fence,
+                    "ping_required": True,
+                    "reason": "trace fence is stale/malformed; lease "
+                              "not extended"})
+                continue
+            if trace_fence > exp_fence:
+                observations.append({
+                    **base, "result": "trace_unissued_fence_no_extend",
+                    "fence": exp_fence, "trace_fence": trace_fence,
+                    "ping_required": True,
+                    "reason": "trace fence was never issued by the "
+                              "coordinator; lease not extended"})
+                continue
         if not trace_id:
             observations.append({**base, "result": "trace_malformed",
                                  "reason": "trace has no id/comment_id/"
@@ -804,6 +867,194 @@ def evaluate_with_expectations(expectations, state, bells, now,
     return alerts, observations, state, expectations
 
 
+
+def coordinator_step(expectations, state, now, traces=None):
+    """CG-5 coordinator: auto-ping at most twice, then escalate+fence.
+
+    Returns (actions, observations, new_state, new_expectations).
+    Actions are decisions for the caller to send (``auto_ping`` to the
+    worker, ``escalate_lead`` with a new takeover fence); this module
+    makes no network/GitHub request.  Traces are ingested first, so
+    real progress (accepted schema-valid heartbeat, checkpoint, PR/
+    DONE/BLOCKED trace) resets the ping count and no ping fires,
+    while CLAIM-then-silence, an empty/whitespace/rejected heartbeat,
+    or a run that vanished after RECEIPT (assigned, no trace at all)
+    pings deterministically: ping 1 at the deadline, ping 2 one
+    ``ping_interval_s`` later, escalation one interval after ping 2.
+    Ping/escalation dedupe keys are
+    ``event_id:work_key:fence:deadline:ping:N`` / ``...:escalate`` in
+    persisted state, so replaying this step, or a second coordinator
+    racing with the first one's recorded key, never duplicates.
+    """
+    expectations, observations, state = ingest_traces(
+        expectations, state, traces or [], now)
+    coord = state.setdefault("coordinator", {})
+    sent = coord.setdefault("sent", [])
+    sent_set = set(sent)
+    ping_records = coord.setdefault("pings", {})
+    actions = []
+
+    for exp in expectations:
+        if not isinstance(exp, dict) or not exp.get("event_id") \
+                or not exp.get("role"):
+            observations.append({"result": "coordinator_malformed",
+                                 "reason": "expectation missing "
+                                           "event_id/role; skipped"})
+            continue
+        event_id = str(exp["event_id"])
+        role = str(exp["role"])
+        work_key = str(exp.get("work_key") or exp.get("kind")
+                       or "heartbeat")
+        fence = _parse_epoch(exp.get("fence", 1)) or 1
+        key = f"{event_id}:{work_key}:{fence}"
+        base = {"event_id": event_id, "role": role,
+                "issue": exp.get("issue"), "work_key": work_key,
+                "fence": fence}
+        state_name = str(exp.get("state", "assigned")).lower()
+        if state_name in TERMINAL_STATES or state_name in {
+                "blocked", "needs-help", "handoff"}:
+            ping_records.pop(key, None)
+            observations.append({**base, "result": "coordinator_closed",
+                                 "state": state_name,
+                                 "next_action": "none",
+                                 "reason": "terminal/blocked/handoff "
+                                           "closes the coordinator"})
+            continue
+        last_trace, deadline = _expectation_deadline(exp)
+        if last_trace is None or deadline is None:
+            observations.append({**base,
+                                 "result": "coordinator_malformed",
+                                 "reason": "deadline malformed; no ping "
+                                           "manufactured"})
+            continue
+        interval = _parse_epoch(exp.get("ping_interval_s",
+                                        DEFAULT_PING_INTERVAL_S))
+        if not interval or interval <= 0:
+            interval = DEFAULT_PING_INTERVAL_S
+        max_pings = _parse_epoch(exp.get("max_auto_pings",
+                                         MAX_AUTO_PINGS))
+        max_pings = max(0, min(MAX_AUTO_PINGS,
+                               max_pings if max_pings is not None
+                               else MAX_AUTO_PINGS))
+        record = ping_records.get(key)
+        if not isinstance(record, dict) \
+                or record.get("deadline_epoch") != deadline:
+            record = {"deadline_epoch": deadline, "ping_count": 0,
+                      "last_ping_epoch": None}
+            ping_records[key] = record
+        if now <= deadline:
+            if record["ping_count"]:
+                # Real progress renewed the lease after a ping.
+                record["ping_count"] = 0
+                record["last_ping_epoch"] = None
+            observations.append({**base,
+                                 "result": "coordinator_within_deadline",
+                                 "deadline_at": iso(deadline),
+                                 "next_action": "auto_ping_if_silent",
+                                 "next_action_at": iso(deadline)})
+            continue
+        ping_count = int(record.get("ping_count") or 0)
+        last_ping = record.get("last_ping_epoch")
+        if ping_count < max_pings:
+            due_at = deadline if ping_count == 0 else \
+                int(last_ping or deadline) + interval
+            if now < due_at:
+                observations.append({
+                    **base, "result": "coordinator_waiting_next_ping",
+                    "ping_count": ping_count,
+                    "next_action": f"auto_ping_{ping_count + 1}",
+                    "next_action_at": iso(due_at)})
+                continue
+            ping_number = ping_count + 1
+            dedupe_key = f"{key}:{deadline}:ping:{ping_number}"
+            if dedupe_key in sent_set:
+                record["ping_count"] = ping_number
+                if last_ping is None:
+                    record["last_ping_epoch"] = now
+                observations.append({
+                    **base, "result": "auto_ping_deduplicated",
+                    "ping_number": ping_number,
+                    "dedupe_key": dedupe_key,
+                    "next_action": "escalate_lead_if_silent"
+                    if ping_number >= max_pings else
+                    f"auto_ping_{ping_number + 1}",
+                    "next_action_at": iso(now + interval),
+                    "reason": "ping already recorded by a racing "
+                              "coordinator; not sent twice"})
+                continue
+            sent.append(dedupe_key)
+            sent_set.add(dedupe_key)
+            record["ping_count"] = ping_number
+            record["last_ping_epoch"] = now
+            action = {**base, "action": "auto_ping",
+                      "ping_number": ping_number,
+                      "max_auto_pings": max_pings,
+                      "dedupe_key": dedupe_key,
+                      "deadline_at": iso(deadline),
+                      "last_trace_at": iso(last_trace),
+                      "age_s": now - last_trace,
+                      "ping_at": iso(now),
+                      "next_action": "escalate_lead_if_silent"
+                      if ping_number >= max_pings else
+                      f"auto_ping_{ping_number + 1}",
+                      "next_action_at": iso(now + interval),
+                      "network_requests": 0,
+                      "reason": "no real progress past deadline; "
+                                "direct worker ping"}
+            actions.append(action)
+            observations.append({**action, "result": "auto_ping_sent"})
+            continue
+        # Ping budget exhausted: escalate once per fence after the
+        # final interval, issuing a new fence for takeover.
+        escalate_due = int(last_ping or deadline) + interval
+        if now < escalate_due:
+            observations.append({
+                **base, "result": "coordinator_waiting_escalation",
+                "ping_count": ping_count,
+                "next_action": "escalate_lead_if_silent",
+                "next_action_at": iso(escalate_due)})
+            continue
+        dedupe_key = f"{key}:{deadline}:escalate"
+        if dedupe_key in sent_set:
+            observations.append({
+                **base, "result": "escalation_deduplicated",
+                "ping_count": ping_count, "dedupe_key": dedupe_key,
+                "next_action": "lead_takeover_with_new_fence",
+                "next_action_at": iso(now),
+                "reason": "escalation already recorded; not sent "
+                          "twice"})
+            continue
+        sent.append(dedupe_key)
+        sent_set.add(dedupe_key)
+        new_fence = fence + 1
+        exp["fence"] = new_fence
+        exp["coordinator_escalated_at"] = iso(now)
+        exp["takeover_eligible"] = True
+        ping_records.pop(key, None)
+        action = {**base, "action": "escalate_lead",
+                  "ping_count": ping_count,
+                  "max_auto_pings": max_pings,
+                  "dedupe_key": dedupe_key,
+                  "deadline_at": iso(deadline),
+                  "last_trace_at": iso(last_trace),
+                  "age_s": now - last_trace,
+                  "escalated_at": iso(now),
+                  "new_fence": new_fence,
+                  "takeover_eligible": True,
+                  "incident_kind": "coordinator_pings_exhausted",
+                  "next_action": "lead_takeover_with_new_fence",
+                  "next_action_at": iso(now),
+                  "network_requests": 0,
+                  "reason": f"{ping_count} auto-pings without real "
+                            "progress; old fence fenced off, Lead "
+                            "takeover/escalation required"}
+        actions.append(action)
+        observations.append({**action, "result": "escalated_to_lead"})
+    coord["sent"] = sent[-MAX_INGESTED_TRACES:]
+    state["updated_at"] = iso(now)
+    return actions, observations, state, expectations
+
+
 def evaluate(expectations, state, bells, now, dry_run=False, traces=None):
     """Backward-compatible (alerts, observations, new_state) wrapper."""
     alerts, observations, state, _ = evaluate_with_expectations(
@@ -836,12 +1087,14 @@ def benchmark(items: int = 50, rounds: int = 100) -> dict:
         started = time.perf_counter()
         evaluate_with_expectations(expectations, {}, {}, now, traces=traces)
         validate_heartbeat(heartbeat)
+        coordinator_step(expectations, {}, now + 600)
         samples.append((time.perf_counter() - started) * 1000)
     samples.sort()
     return {"items": items, "rounds": rounds,
             "median_overhead_ms": round(samples[len(samples) // 2], 3),
             "max_overhead_ms": round(samples[-1], 3),
             "heartbeat_validation": "included",
+            "coordinator": "included",
             "network_requests": 0}
 
 
@@ -881,12 +1134,26 @@ def dry_run_replay() -> dict:
         [{**exp, "state": "claimed", "progress_rank": 1}], now)
     assert gate and gate[0]["kind"] == \
         "continuation_claim_only_silence", gate
+    # CG-5: claim-then-silence pings twice, then escalates + fences.
+    cg5_exp = {**exp, "state": "claimed", "progress_rank": 1,
+               "work_key": "platform:cg5:v1", "fence": 1}
+    acts, _, cg5_state, cg5_exps = coordinator_step(
+        [cg5_exp], {}, now)
+    assert [a["ping_number"] for a in acts] == [1], acts
+    acts, _, cg5_state, cg5_exps = coordinator_step(
+        cg5_exps, cg5_state, now + DEFAULT_PING_INTERVAL_S)
+    assert [a["ping_number"] for a in acts] == [2], acts
+    acts, _, cg5_state, cg5_exps = coordinator_step(
+        cg5_exps, cg5_state, now + 2 * DEFAULT_PING_INTERVAL_S)
+    assert acts and acts[0]["action"] == "escalate_lead", acts
+    assert cg5_exps[0]["fence"] == 2, cg5_exps
     return {"source": "lead_watchdog_p1_dry_run", "ok": True,
             "cases": ["trace_within_deadline_no_alert",
                       "amendment_after_claim_no_rearm",
                       "missing_trace_alert_second_poll",
                       "heartbeat_schema_rejected_no_extend",
-                      "continuation_claim_only_silence"],
+                      "continuation_claim_only_silence",
+                      "coordinator_ping_ping_escalate_fence"],
             "benchmark": benchmark(items=10, rounds=10)}
 
 

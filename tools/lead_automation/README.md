@@ -524,3 +524,53 @@ measurable overhead. Verify:
 (14 fault-injection tests, also in Lead Automation CI with a dry-run
 step). No deploy/signal/wiring is performed by this module; those stay
 Lead-gated under the breaker gate.
+
+## Coordinator auto-ping/resume/fence CG-5 (Issue #141, 24/12/2026)
+
+`watchdog.coordinator_step` is the CG-5 slice of the P0-P2 plan
+(event `platform-p1-coordinator-cg5-20261224-1345`), pure logic over
+the same expectations/state as CG-1..CG-4, `network_requests: 0`;
+sending a ping/escalation stays with the Lead hook caller, exactly
+like watchdog alerts. No deploy/signal/sync is performed or claimed
+by this code; Lead syncs the deployed copy only after QA PASS
+exact-head + merge, as a separate event.
+
+- Traces ingest first (CG-1 heartbeat schema, CG-2 continuation,
+  trace-ingest and `ack_rearmed` unchanged): real progress - an
+  accepted schema-valid heartbeat with changed progress, checkpoint,
+  PR/DONE/BLOCKED - renews the lease and resets the ping count.
+  CLAIM-then-silence, a run that vanished after RECEIPT (assigned,
+  no trace), and empty/whitespace/schema-rejected heartbeats are not
+  progress and never reset or swallow a ping.
+- Overdue with no real progress: ping 1 directly to the worker at
+  the deadline, ping 2 one `ping_interval_s` later (default 180s),
+  never more than 2 auto-pings (`max_auto_pings` is capped at 2).
+  Ping dedupe keys are `event_id:work_key:fence:deadline:ping:N`
+  in persisted coordinator state, so replaying a step or racing a
+  second coordinator that already recorded the key sends nothing
+  twice (`auto_ping_deduplicated`).
+- One interval after ping 2 with still no real progress, the
+  coordinator escalates to Lead exactly once per fence
+  (`escalate_lead`, incident fields: event/role/issue/work_key,
+  ping_count, last_trace, deadline, age) and issues a new fence
+  (generation+1) for takeover; the old generation is fenced off.
+- Fence enforcement in `ingest_traces`: a trace with an older or
+  malformed fence is `trace_stale_fence_no_extend`, an unissued
+  newer fence is `trace_unissued_fence_no_extend`, and once an
+  expectation is fenced (fence > 1) a trace without a fence is
+  `trace_missing_fence_no_extend`; none extends the lease. Legacy
+  unfenced traces on an unfenced expectation keep CG-1..CG-4
+  behaviour, so existing callers do not regress.
+- Every coordinator observation/action carries a deterministic
+  `next_action` + `next_action_at`; there is no
+  wait-without-deadline state. Overhead is measured by
+  `watchdog.benchmark()` (coordinator step included,
+  `network_requests: 0`).
+
+Verify: `python3 -m unittest tools.lead_automation.test_watchdog`
+(CG-5 fault injection: claim-then-silence ping/ping/escalate+fence,
+vanished-after-RECEIPT, empty/whitespace heartbeat never resets
+pings, valid heartbeat resets count, two-coordinator ping race
+dedupe, stale/missing/unissued fence rejection, escalation once
+per fence, done/blocked closes, deterministic next action) and
+`watchdog.py --dry-run` (CG-5 replay case included).

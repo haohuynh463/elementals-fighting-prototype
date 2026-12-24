@@ -3,7 +3,8 @@
 import unittest
 
 from tools.lead_automation.watchdog import (
-    apply_amendment, benchmark, continuation_gate, dry_run_replay,
+    apply_amendment, benchmark, continuation_gate, coordinator_step,
+    dry_run_replay,
     evaluate, evaluate_with_expectations, ingest_traces,
     validate_heartbeat,
 )
@@ -524,6 +525,153 @@ class ContinuationGateCg2(unittest.TestCase):
         gate = continuation_gate(exps, NOW + 600)
         self.assertEqual(gate[0]["kind"],
                          "continuation_claim_only_silence")
+
+
+class CoordinatorCg5(unittest.TestCase):
+    """CG-5 fault injection: ping <=2, dedupe, fence, escalate."""
+
+    def claimed(self, **over):
+        base = exp(kind="heartbeat", state="claimed", progress_rank=1,
+                   work_key="platform:cg5:v1", fence=1,
+                   last_trace_epoch=NOW - 300, threshold_s=120)
+        base.update(over)
+        return base
+
+    def test_claim_then_silence_pings_twice_then_escalates_fences(self):
+        actions, obs, state, exps = coordinator_step(
+            [self.claimed()], {}, NOW)
+        self.assertEqual([(a["action"], a["ping_number"])
+                          for a in actions], [("auto_ping", 1)])
+        self.assertEqual(actions[0]["next_action"], "auto_ping_2")
+        # Replay at the same instant: no duplicate ping.
+        actions2, obs2, state, exps = coordinator_step(
+            exps, state, NOW)
+        self.assertEqual(actions2, [])
+        self.assertIn("coordinator_waiting_next_ping", results(obs2))
+        actions3, _, state, exps = coordinator_step(
+            exps, state, NOW + 180)
+        self.assertEqual([(a["action"], a["ping_number"])
+                          for a in actions3], [("auto_ping", 2)])
+        self.assertEqual(actions3[0]["next_action"],
+                         "escalate_lead_if_silent")
+        actions4, obs4, state, exps = coordinator_step(
+            exps, state, NOW + 360)
+        self.assertEqual(len(actions4), 1)
+        esc = actions4[0]
+        self.assertEqual(esc["action"], "escalate_lead")
+        self.assertEqual(esc["ping_count"], 2)
+        self.assertEqual(esc["new_fence"], 2)
+        self.assertTrue(esc["takeover_eligible"])
+        self.assertEqual(esc["incident_kind"],
+                         "coordinator_pings_exhausted")
+        self.assertEqual(exps[0]["fence"], 2)
+        self.assertEqual(esc["network_requests"], 0)
+
+    def test_run_vanished_after_receipt_no_trace_still_pings(self):
+        vanished = exp(kind="ack", state="assigned",
+                       work_key="platform:cg5:v1", fence=1)
+        actions, _, _, _ = coordinator_step([vanished], {}, NOW)
+        self.assertEqual([a["ping_number"] for a in actions], [1])
+
+    def test_empty_and_whitespace_heartbeat_never_reset_pings(self):
+        for body in ["", "   ", "HEARTBEAT still working"]:
+            with self.subTest(body=body):
+                actions, obs, state, exps = coordinator_step(
+                    [self.claimed()], {}, NOW,
+                    traces=[trace(id="hb-empty", kind="heartbeat",
+                                  timestamp_epoch=NOW - 10, body=body)])
+                self.assertEqual([a["ping_number"] for a in actions],
+                                 [1])
+                self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+
+    def test_valid_heartbeat_progress_resets_ping_count(self):
+        actions, _, state, exps = coordinator_step(
+            [self.claimed()], {}, NOW)
+        self.assertEqual(len(actions), 1)
+        hb = trace(id="hb-ok", kind="heartbeat",
+                   timestamp_epoch=NOW + 60,
+                   body=heartbeat_body(progress="CG-5 code written"))
+        actions2, obs2, state, exps = coordinator_step(
+            exps, state, NOW + 60, traces=[hb])
+        self.assertEqual(actions2, [])
+        self.assertIn("coordinator_within_deadline", results(obs2))
+        # Silence again past the renewed deadline: ping 1 afresh,
+        # not an immediate escalation.
+        actions3, _, _, _ = coordinator_step(
+            exps, state, NOW + 60 + 121)
+        self.assertEqual([a["ping_number"] for a in actions3], [1])
+
+    def test_duplicate_ping_race_two_coordinators_deduped(self):
+        # Second coordinator races with the first one's recorded
+        # dedupe key already persisted: it must not re-send ping 1.
+        deadline = NOW - 180
+        key = f"{EVENT}:platform:cg5:v1:1:{deadline}:ping:1"
+        state = {"coordinator": {"sent": [key], "pings": {}}}
+        actions, obs, state, exps = coordinator_step(
+            [self.claimed()], state, NOW)
+        self.assertEqual(actions, [])
+        self.assertIn("auto_ping_deduplicated", results(obs))
+        # And ping 2 still fires on schedule afterwards.
+        actions2, _, _, _ = coordinator_step(
+            exps, state, NOW + 180)
+        self.assertEqual([a["ping_number"] for a in actions2], [2])
+
+    def test_stale_missing_unissued_fence_traces_never_extend(self):
+        fenced = self.claimed(fence=2, state="working",
+                              progress_rank=2)
+        cases = [
+            ({"fence": 1}, "trace_stale_fence_no_extend"),
+            ({}, "trace_missing_fence_no_extend"),
+            ({"fence": 3}, "trace_unissued_fence_no_extend"),
+            ({"fence": "junk"}, "trace_stale_fence_no_extend"),
+        ]
+        for extra, expected in cases:
+            with self.subTest(expected=expected):
+                hb = trace(id=f"hb-{expected}", kind="heartbeat",
+                           timestamp_epoch=NOW - 10,
+                           body=heartbeat_body(), **extra)
+                exps, obs, _ = ingest_traces(
+                    [dict(fenced)], {}, [hb], NOW)
+                self.assertIn(expected, results(obs))
+                self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+        # Current fence + valid heartbeat does extend.
+        hb = trace(id="hb-fence-ok", kind="heartbeat", fence=2,
+                   timestamp_epoch=NOW - 10, body=heartbeat_body())
+        exps, obs, _ = ingest_traces([dict(fenced)], {}, [hb], NOW)
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 10)
+
+    def test_escalation_once_per_fence_and_old_fence_rejected(self):
+        _, _, state, exps = coordinator_step([self.claimed()], {}, NOW)
+        _, _, state, exps = coordinator_step(exps, state, NOW + 180)
+        actions, _, state, exps = coordinator_step(
+            exps, state, NOW + 360)
+        self.assertEqual(actions[0]["action"], "escalate_lead")
+        # Old-generation worker trace after takeover: rejected.
+        hb = trace(id="hb-old", kind="heartbeat", fence=1,
+                   timestamp_epoch=NOW + 370, body=heartbeat_body())
+        actions2, obs2, state, exps = coordinator_step(
+            exps, state, NOW + 370, traces=[hb])
+        self.assertIn("trace_stale_fence_no_extend", results(obs2))
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+
+    def test_done_blocked_close_coordinator_no_ping(self):
+        for state_name in ["done", "blocked", "needs-help"]:
+            with self.subTest(state=state_name):
+                actions, obs, _, _ = coordinator_step(
+                    [self.claimed(state=state_name)], {}, NOW)
+                self.assertEqual(actions, [])
+                self.assertIn("coordinator_closed", results(obs))
+
+    def test_every_state_has_deterministic_next_action(self):
+        _, obs, state, exps = coordinator_step(
+            [self.claimed(last_trace_epoch=NOW - 10)], {}, NOW)
+        within = [o for o in obs
+                  if o.get("result") == "coordinator_within_deadline"]
+        self.assertTrue(within and within[0]["next_action_at"])
+        actions, _, state, exps = coordinator_step(
+            [self.claimed()], {}, NOW)
+        self.assertTrue(actions[0]["next_action_at"])
+        self.assertLessEqual(actions[0]["ping_number"], 2)
 
 
 class OverheadAndReplay(unittest.TestCase):
