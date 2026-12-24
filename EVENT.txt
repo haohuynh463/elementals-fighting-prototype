@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-p1-heartbeat-schema-continuation-20261224-1152
-at=2026-12-24T11:59:08+07:00
+at=2026-12-24T12:36:50+07:00
