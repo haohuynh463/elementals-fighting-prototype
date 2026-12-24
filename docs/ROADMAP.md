@@ -1877,6 +1877,15 @@ merge `main` kèm SHA; mục này không tuyên bố hệ thống hiện tại
   bị vượt, watchdog không báo giả do ingest lag, và đo được
   overhead latency/request/token. Thiếu một tiêu chí thì chuỗi
   20 chưa đạt, không làm tròn.
+- Cổng trial unknown (amendment Lead `8014779442`): chỉ chạy
+  trial unknown sau khi P0–P2 đã QA PASS exact-head, merge `main`,
+  sync deployed, fault-injection đạt và manifest freeze; phạm vi
+  trial gồm MuseKnock queue, continuation failure, Muse
+  Connection A/B, breaker attempts accounting và pickup segment
+  latency. Cấm chạy trial khi breaker gate đang chặn; không đếm
+  vòng trial trước manifest freeze; không mở pilot 20 assignment
+  nếu unknown chưa qua cổng trial này hoặc chưa có fallback được
+  Lead chấp nhận tường minh.
 - Thứ tự triển khai: breaker gate ngay; P0 role-key guard/
   instrumentation; P1 continuation gate + heartbeat schema +
   trace-ingest + `ack_rearmed` idempotent + coordinator fence;
