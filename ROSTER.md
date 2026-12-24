@@ -114,16 +114,17 @@ Hào yêu cầu trực tiếp 23:01–23:17+07 ngày 24/12/2026: thêm nhân v�
 
 HUD hiện combo/cooldown/nội tại hai phía và marker nội tại trên đầu nhân vật. Animation anticipation/active/recovery dùng frame hiện có + VFX nguyên tố (vệt than/cột nhiệt, dư ảnh gió/lưỡi gió xoay, sóng đá, trail phản lực/beam); xem audit frame-source dưới đây.
 
-### Audit frame-source theo hand-drawn gate (23:31+07)
+### Audit frame-source theo hand-drawn gate (Phase 1 Red Metal, 25/12/2026)
 
-- Fire Knight/Wind Hashashin/Ground Monk: `frame_source=original_reused` (frame chierit gốc).
-- Red Metal: `frame_source=transformed_old_frame` (cutout avatar transform).
-- `newly_hand_drawn`: **missing** — chưa có frame vẽ tay mới trong PR này; không tuyên bố đạt hand-drawn gate. Cần Lead chốt phạm vi vẽ tay khả thi (số frame/action tối thiểu, artist/tool, mốc) trước khi thay toàn bộ ~628 frame đang dùng.
+- Fire Knight/Wind Hashashin/Ground Monk: `frame_source=original_reused` (frame chierit gốc) — Phase 2, chưa vẽ tay mới, không tuyên bố roster animation hoàn thành.
+- Red Metal Phase 1: `frame_source=newly_hand_drawn` — 28 keyframe vẽ mới (7 action x anticipation/active/recovery/transition): combo đòn 1/2/3 (`attack1/2/3`), Skill 1 Phản lực xung kích (`skill1`), Skill 2 Tia năng lượng tay (`skill2`), tuyệt chiêu Pháo lõi ngực (`special`), nội tại Nhiệt động cơ (`passive_heat`, hiện khi quá nhiệt lúc idle/run). Mỗi action dùng đúng 4 keyframe `00.png`–`03.png` trong `assets.tar.gz.b64`; không kéo/duỗi/lật/xoay/tween/warp frame cũ thay keyframe. Manifest map action/pha/file/SHA: `assets/roster_sync/manifest.json` mục `phase1_red_metal`; contact sheet hình tượng gốc side-by-side: `assets/roster_sync/contact_sheet.png.b64`.
+- Red Metal state ngoài Phase 1 (idle/run/jump/roll/defend/hurt/death/air_attack): vẫn `transformed_old_frame` placeholder, ghi missing hand-drawn riêng, không tính vào 28 keyframe Phase 1.
+- Preview: `assets/roster_sync/preview/preview_phase1.gif.b64` chỉ là chuỗi frame preview, **không** thay preview game thật. Preview video/GIF/chuỗi ảnh từ game thật còn **missing** (local không có Godot binary; dùng harness PR #201 khi khả dụng hoặc đường CI/game thật tương đương, owner Dev-Platform/Lead điều phối, mốc sau QA verdict exact-head này).
 
 ### Red Metal — nguồn và giới hạn phát hành
 
 - Asset nguồn Lead staging branch `lead/mech-avatar-source-20261224`, commit `b4a3d2a46c85d284b637d5982a9536e9ac271fab`, file `assets/mech_avatar/avatar_source.webp.b64`; ảnh WebP gốc 1600x1600, 682340 byte, SHA-256 `11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5`.
-- Xử lý kỹ thuật duy nhất: tách nền trắng bằng flood-fill từ biên ảnh, trim bbox (263,64)–(1440,1557), scale thân cao 60px trên canvas 288x128, transform translate/tilt/stretch theo state thành 93 frame PNG trong `assets.tar.gz.b64` dưới `assets/red_metal/<anim>/00.png...`; không vẽ lại thành nhân vật khác, không đổi mặt nạ/màu/lõi.
+- Xử lý: avatar gốc là hình tượng tham chiếu (mặt nạ vàng, mảng ngực vàng, lõi kim cương xanh, mạch xanh). Phase 1 vẽ mới 28 keyframe theo hình tượng đó, tách nền trắng, đặt thân cao ~62px trên canvas 288x128 trong `assets.tar.gz.b64` dưới `assets/red_metal/<anim>/00.png`–`03.png`; state ngoài Phase 1 còn là cutout transform placeholder như ghi ở audit trên.
 - Đây là **prototype nội bộ theo yêu cầu Hào ngày 24/12/2026, Hào không có ý định phát hành**. Repo hiện public nên asset vẫn lộ trên GitHub. Không tuyên bố asset hết bản quyền; nếu đổi ý phát hành/thương mại phải thay hoặc nguyên bản hoá asset trước phát hành.
 
 

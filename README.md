@@ -4,7 +4,7 @@ Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn 
 
 ## Chạy source
 
-Repo lưu 628 file PNG trong `assets.tar.gz.b64` (gồm 93 frame Red Metal phái sinh từ avatar nguồn) vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
+Repo lưu 609 file PNG trong `assets.tar.gz.b64` (gồm Red Metal Phase 1: 28 keyframe vẽ tay mới cho combo/Skill 1/Skill 2/tuyệt chiêu/nội tại nhiệt; state Red Metal ngoài Phase 1 còn placeholder transform, xem `ROSTER.md`) vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
 
 ```bash
 python3 tools/unpack_assets.py

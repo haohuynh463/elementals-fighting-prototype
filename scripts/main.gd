@@ -64,8 +64,8 @@ var characters := [
 	},
 	{
 		# Red Metal (Issue #141): prototype nội bộ từ avatar Lead, thân tầm
-		# trung linh hoạt; frame là transform kỹ thuật của cùng cutout gốc
-		# (tách nền trắng/trim/scale/tilt), không vẽ lại hình tượng.
+		# trung linh hoạt; Phase 1 (combo/skill/ultimate/passive heat) dùng
+		# 28 keyframe vẽ tay mới, state ngoài Phase 1 còn placeholder transform.
 		"name": "Red Metal", "id": "red_metal",
 		"desc": "Giáp máy đỏ-vàng — phản lực,\ntia năng lượng và nhiệt.",
 		"accent": Color(0.95, 0.3, 0.25), "preview_offset": Vector2(0, -64),
@@ -115,7 +115,7 @@ const CHARACTER_STATS := {
 		}
 	},
 	"red_metal": {
-		"anim_durations": {"idle": 1.0, "run": 0.6, "jump_up": 0.35, "jump_down": 0.35, "roll": 0.5, "attack1": 0.62, "attack2": 0.78, "attack3": 0.95, "attack4": 0.6, "skill1": 0.55, "skill2": 0.9, "special": 1.2, "air_attack": 0.55, "defend": 0.6, "hurt": 0.35, "death": 1.4},
+		"anim_durations": {"idle": 1.0, "run": 0.6, "jump_up": 0.35, "jump_down": 0.35, "roll": 0.5, "attack1": 0.62, "attack2": 0.78, "attack3": 0.95, "attack4": 0.6, "skill1": 0.55, "skill2": 0.9, "special": 1.2, "air_attack": 0.55, "defend": 0.6, "hurt": 0.35, "death": 1.4, "passive_heat": 1.2},
 		"attacks": {
 			"attack1": {"damage": 8.0, "range": 160.0, "energy": 8.0, "hit_at": 0.45},
 			"attack2": {"damage": 11.0, "range": 175.0, "energy": 8.0, "hit_at": 0.45},
@@ -191,7 +191,7 @@ func _ready() -> void:
 	print("[RED_METAL] id=red_metal combo=3 skill1=jet_dash skill2=hand_beam special=chest_beam heat=25/35/50 overheat_lock=3.0")
 	print("[PASSIVES] fire_knight=fire_marks wind_hashashin=wind_rhythm ground_monk=stone_momentum red_metal=engine_heat")
 	print("[PASSIVE_SELFTEST] PASS" if _passive_self_test() else "[PASSIVE_SELFTEST] FAIL")
-	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal=transformed_old_frame newly_hand_drawn=missing")
+	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_28 red_metal_other=transformed_old_frame_placeholder real_game_preview=missing")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -435,7 +435,7 @@ func _load_frames(char_id: String) -> SpriteFrames:
 			elif anim == "attack4":
 				folder = "attack1"
 		frames.add_animation(anim)
-		frames.set_animation_loop(anim, anim in ["idle", "run", "defend"])
+		frames.set_animation_loop(anim, anim in ["idle", "run", "defend", "passive_heat"])
 		# Không liệt kê thư mục bằng DirAccess: trong bản export (APK/PCK)
 		# file .png nguồn không còn tồn tại, chỉ còn .png.import trỏ tới
 		# .ctex đã import, nên lọc ".png" cho ra 0 frame và preview/sprite
@@ -1149,6 +1149,10 @@ func _set_state(f: Dictionary, state: String, duration: float) -> void:
 
 func _play(f: Dictionary, anim: String) -> void:
 	var sprite: AnimatedSprite2D = f.sprite
+	# Nội tại Nhiệt động cơ Phase 1: quá nhiệt khi đứng/chạy dùng
+	# keyframe passive_heat vẽ tay mới (tích nhiệt/quá nhiệt/xả nhiệt).
+	if f.id == "red_metal" and f.overheat_timer > 0.0 and anim in ["idle", "run"]:
+		anim = "passive_heat"
 	if sprite.animation != anim or not sprite.is_playing():
 		sprite.play(anim)
 
