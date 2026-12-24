@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-sync-agent-bell-v131-20261224-0355
-at=2026-12-24T04:07:55+07:00
+event_id=content-run-lifecycle-trace-20261224-1855
+at=2026-12-24T19:06:13+07:00
