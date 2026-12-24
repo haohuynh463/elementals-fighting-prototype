@@ -616,6 +616,55 @@ exact-head + merge, as a separate event.
   `watchdog.benchmark()` (coordinator step included,
   `network_requests: 0`).
 
+- Lead-ping idempotency (event
+  `platform-p1-lead-ping-idempotency-20261224-1812`):
+  `watchdog.lead_ping_decision` / `reserve_lead_ping` make two
+  parallel Lead runs pinging the same
+  `event_id+work_key+fence+deadline+ping_number` produce exactly one
+  reservation (`send: true`); the other returns deterministic
+  `duplicate_existing` naming the winning
+  event/work_key/fence/deadline/ping_number and creates no second
+  comment/STATUS/signal/token and no fence churn. The reservation
+  records the side-effect steps
+  (expectation/comment/status/signal) with deterministic step keys;
+  the caller persists state before executing steps and marks each
+  with `complete_lead_ping_step` exactly once. A same-attempt retry
+  after a crash between steps resumes with only the remaining steps
+  and `verify_before_resend` on the first remaining step (verify the
+  existing comment/STATUS/signal by step key instead of blindly
+  re-sending); a different attempt can neither execute nor complete
+  the winner's steps. Validation against the live expectation comes
+  first: wrong event/role/work_key, stale/unissued fence,
+  DONE/BLOCKED/handoff, an ack ping after CLAIM/checkpoint/DONE
+  progress, and a ping for a deadline the lease already renewed
+  past are deterministic suppressions with `ack_rearmed: false` -- a
+  repeat ping never re-arms ACK and never duplicates ping/escalate.
+  A heartbeat ping after CLAIM-then-silence (deadline unchanged) and
+  a ping under a genuinely new fence/deadline after lease expiry
+  still send exactly once, capped at 2 auto-pings (a third returns
+  `lead_ping_budget_exhausted`, escalate instead).
+  `coordinator_step` reserves every emitted auto_ping/escalate in
+  the same ledger (`coordinator.lead_pings`), so a racing
+  coordinator loading persisted state gets `duplicate_existing`
+  even if the legacy `sent` key was lost between files; malformed
+  ledger state fails safe with no manufactured ping.
+- Short-claim trace parse (same event, replay 24/12/2026 18:12:39
+  assign / 18:13:07 short `[Dev-Platform] ACK + CLAIM ... event_id
+  ...` / 18:14:45 false watchdog ACK alert + takeover_eligible,
+  bell still showing the previous event's done, Lead manual clear):
+  the residual was caller-side -- the short claim comment was never
+  converted to a structured trace, so trace-ingest never saw it.
+  `watchdog.trace_from_comment` now parses a worker comment
+  (canonical role marker + CLAIM/ACK/HEARTBEAT/CHECKPOINT/PR/
+  BLOCKED/DONE + `event_id`, optional `fence`) into a trace for
+  `ingest_traces` before the alert/ping decision; ingested first,
+  the short CLAIM satisfies ACK and renews the heartbeat lease, so
+  no false alert/ping. Lead comments are never worker traces, and a
+  short heartbeat still fails the CG-1 schema and extends nothing.
+  This code does not itself fetch comments or ring bells; the Lead
+  caller feeds newest comments through the parser, exactly like it
+  already supplies traces.
+
 Verify: `python3 -m unittest tools.lead_automation.test_watchdog`
 (CG-5 fault injection: claim-then-silence ping/ping/escalate+fence,
 vanished-after-RECEIPT, empty/whitespace heartbeat never resets
@@ -628,5 +677,10 @@ the takeover and Lead re-arm paths (second escalate then long
 poll with zero actions/no fence churn/old-fence trace without
 auto-ping), escalation-dedupe fence recovery,
 malformed coordinator state fail-safe, done/blocked closes,
-deterministic next action) and
+deterministic next action; lead-ping idempotency: parallel Lead
+runs one send + `duplicate_existing`, crash-between-steps resume
+remaining only with verify-before-resend, progress/wrong-key/
+stale-fence/closed suppressions with `ack_rearmed: false`, ping
+budget, coordinator ledger race, malformed ledger fail-safe, and
+the short ACK+CLAIM comment replay with no false alert) and
 `watchdog.py --dry-run` (CG-5 replay case included).
