@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-idle-guard-wiring-20261224-0817
-at=2026-12-24T08:51:36+07:00
+at=2026-12-24T08:52:09+07:00
