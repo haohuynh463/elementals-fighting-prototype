@@ -91,3 +91,9 @@ Comment hợp lệ cho cả 4 kind render đúng chữ ký vai
   exact-head độc lập.
 - Không deploy/trial/pilot/rollout trong slice này; process
   FAIL/pilot FAIL/breaker gate vẫn mở.
+
+- PR body phải chứa field docs-sync dạng một dòng riêng đúng
+  `docs_sync: updated` (hoặc `docs_sync: not_required` kèm lý do);
+  dạng bullet kèm chú thích trong ngoặc không được gate parse và
+  làm job `docs-sync` fail dù tài liệu thật đã cập nhật (PR #191,
+  head `ea193c1`, run `51586449912`).
