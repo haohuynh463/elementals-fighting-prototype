@@ -1,0 +1,93 @@
+# Canonical helper + DONE validator (Issue #141)
+
+docs_sync: updated
+
+Event: `platform-p2-canonical-helper-done-validator-20261224-1922`.
+Module thuần: `tools/lead_automation/agent_helper.py`, test:
+`tools/lead_automation/test_agent_helper.py`. Không network
+(`network_requests: 0`), không tự đoán giá trị thiếu.
+
+## Vấn đề
+
+Worker tự viết CLAIM / HEARTBEAT-PROGRESS / BLOCKED / DONE từ trí
+nhớ nên trường bắt buộc hay thiếu: ACK+CLAIM ngắn không có
+`target_files`/`ttl_deadline`, heartbeat rỗng, DONE thiếu
+`acceptance_map`/`overhead` hoặc ghi placeholder. Lead/QA chỉ phát
+hiện khi ping. Helper này đảo chiều: worker điền **structured
+fields**, tool render comment đúng contract hoặc từ chối kèm mã
+lỗi xác định.
+
+## Contract
+
+Trường chung mọi kind: `event_id`, `work_key`, `role`,
+`target_files` (list không rỗng, không trùng), `ttl_deadline`
+(ISO-8601 có timezone; timestamp naive bị từ chối).
+
+| Kind | Trường bắt buộc thêm |
+| --- | --- |
+| `claim` | — |
+| `heartbeat` | `progress`, `current_step`, `evidence`, `next_step`, `next_checkpoint_at`, `blocker` (`none` nếu không kẹt) |
+| `blocked` | `blocker`, `evidence`, `impact`, `tried`, `proposed_solution`, `decision_needed_from_lead` |
+| `done` | `pr`, `head_sha`, `ci`, `test_counts`, `duplicate_attempts`, `duplicate_sources`, `acceptance_map`, `overhead`, `docs_sync` (+ `docs_sync_reason` khi `not_required`) |
+
+DONE validator kiểm thêm: `pr` là số dương hoặc URL `/pull/<n>`;
+`head_sha` hex 7–40 ký tự; `ci.conclusion == "success"` và
+`passed == total > 0`; `test_counts` từng suite `passed == total
+> 0`; `duplicate_attempts > 0` bắt buộc có `duplicate_sources`,
+`= 0` bắt buộc rỗng; `acceptance_map` không rỗng, giá trị không
+placeholder; `overhead` là dict số đo thật
+(`latency_ms`/`requests`/`token_proxy`, không âm, không bool,
+không chuỗi placeholder như `TBD`); `docs_sync` chỉ `updated` hoặc
+`not_required` kèm lý do đủ dài.
+
+Context tùy chọn: `current_fence` (field `fence` nhỏ hơn →
+`stale_fence`, thiếu → `missing_field:fence`) và `seen_events`
+(cùng `event_id` + cùng kind đã render → `duplicate_event`; khác
+kind, ví dụ DONE sau CLAIM, là lifecycle bình thường).
+
+Mã lỗi xác định, ví dụ: `missing_field:<name>`,
+`whitespace_only:<name>`, `placeholder_value:<name>`,
+`malformed_timestamp:<name>=...`, `unknown_role:<role>`,
+`empty_target_files`, `duplicate_target_file:<path>`,
+`overhead_placeholder:...`, `overhead_unmeasured:<key>=...`,
+`ci_not_success:...`, `stale_fence:fence=<n>:current=<m>`,
+`duplicate_event:<kind>:<event_id>`. `render_comment` raise
+`ValueError` chứa các mã này; comment không hợp lệ không bao giờ
+được render.
+
+## Dùng
+
+```bash
+python3 tools/lead_automation/agent_helper.py --dry-run
+python3 tools/lead_automation/agent_helper.py --benchmark
+python3 tools/lead_automation/agent_helper.py --checksum
+python3 tools/lead_automation/agent_helper.py --input fields.json
+# fields.json: {"kind": "done", "fields": {...}, "context": {...}}
+python3 tools/lead_automation/test_agent_helper.py
+```
+
+## Fault-injection đã phủ
+
+Whitespace-only, malformed timestamp (kể cả naive), heartbeat
+rỗng/thiếu schema, DONE thiếu acceptance, overhead placeholder /
+unmeasured / thiếu key, stale fence, duplicate event, CI failure
+hoặc passed < total, head_sha sai, test_counts lệch,
+duplicate_attempts/sources không nhất quán, docs_sync sai hoặc
+`not_required` thiếu lý do, target_files rỗng/trùng, role/kind lạ.
+Comment hợp lệ cho cả 4 kind render đúng chữ ký vai
+(`Dev-Platform`, `Dev-Gameplay`, `Dev-Presentation`, `QA`,
+`Character/Content`).
+
+## Giới hạn / residual
+
+- Đây là validator/renderer thuần; đăng comment + phát chuông
+  `agent-events-<role>` vẫn thuộc canonical bell helper
+  (`tools/agent_bell/agent_bell.py`). Wiring validator này vào bell
+  helper/watchdog là slice riêng — chưa tuyên bố enforcement
+  production.
+- Workflow `lead-automation.yml` liệt kê test tường minh và chưa
+  gồm `test_agent_helper.py`; thêm vào CI cần slice chạm workflow
+  (ngoài target_files của event này). Test chạy local + QA chạy
+  exact-head độc lập.
+- Không deploy/trial/pilot/rollout trong slice này; process
+  FAIL/pilot FAIL/breaker gate vẫn mở.
