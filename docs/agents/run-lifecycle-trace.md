@@ -51,22 +51,56 @@ với mọi lỗi tìm thấy. Fail-closed với:
   phải có ít nhất một bằng chứng `progress`/`files_changed`/
   `target_files`/`tests`/`test`/`next_step`/`checkpoint` không rỗng
   (hoặc `handoff=true` với checkpoint). `{"progress": false}`,
-  `{"progress": 0}`, `evidence={}` hay evidence không liên quan
-  (`{"foo": "bar"}`) không phải progress → `empty_heartbeat` /
-  `empty_checkpoint`, không gia hạn lease, không tính
-  `progress_ever` (claim + checkpoint rỗng + lease hết hạn là
+  `{"progress": 0}`, `{"progress": -1}`, `{"progress": NaN}`/`inf`,
+  `evidence={}` hay evidence không liên quan (`{"foo": "bar"}`)
+  không phải progress → `empty_heartbeat` / `empty_checkpoint`,
+  không gia hạn lease, không tính `progress_ever`, không reset
+  đồng hồ im lặng (claim + checkpoint rỗng + im lặng >300 giây là
   `claim_only_silence`). Lease heartbeat
   (`next_deadline - timestamp`) tối đa 300 giây;
+- `timestamp`/`next_deadline`/`now` malformed, naive, âm, `NaN`/`inf`
+  (kể cả kiểu số) đều fail-closed (`malformed_timestamp` /
+  `malformed_next_deadline` / `malformed_now`), không che lease hết
+  hạn thành healthy;
+- `done` thiếu `evidence.acceptance_map` (dict không rỗng, mọi giá
+  trị thật: không `false`/`0`/âm/`NaN`/rỗng) →
+  `done_missing_acceptance_map`, không đọc thành `completed`;
 - fence cũ (`stale_fence`), fence tăng khi chưa release
   (`fence_change_without_release`), hai run cùng sống — đặc biệt
   cùng fence (`duplicate_run_same_fence`/`duplicate_live_run`).
   Run mới chỉ hợp lệ sau `run_end`/`interrupted`/`done`/`blocked`/
-  `unknown_silence`/handoff checkpoint, với fence cao hơn khi takeover.
+  `unknown_silence`/handoff checkpoint, với fence cao hơn khi
+  takeover. Lượt trùng thua còn hành động sau khi fence cao hơn đã
+  takeover/done là duplicate loser → `interrupted_unknown` +
+  `next_action=fence_duplicate_loser` (deadline ngay). Timestamp
+  out-of-order không lý do cũng là lỗi fatal, không đọc thành
+  healthy/silence.
 
 ## Classifier (`classify_trace(trace, now=None)`)
 
 Trả `classification`, `valid`, `errors`, `reasons`, `last_phase`,
-`lease_expired`, `records`. Không truyền `now` thì dùng timestamp
+`lease_expired`, `records`, `silence_seconds`, `heartbeat_overdue`,
+`next_action`, `next_action_deadline`. Mọi classification đều có
+`next_action` + deadline xác định (chỉ `completed` là
+`none`/`null`) để không trạng thái nào treo vô hạn:
+
+| Tình huống | `next_action` | Deadline |
+|---|---|---|
+| `completed` | `none` | `null` |
+| `healthy_working` | `heartbeat_by_deadline` | `next_deadline` |
+| silence ≤300s (lease hết hạn) | `ping_worker` | `now` + 180s |
+| silence >300s | `escalate_to_lead` | `now` + 180s |
+| silence >900s | `escalate_and_fence` | `now` + 300s |
+| duplicate loser / stale fence | `fence_duplicate_loser` | ngay (`now`) |
+| DONE thiếu acceptance_map | `reject_done_request_acceptance_map` | record cuối + 300s |
+| `run_ended_without_terminal` | `fence_and_escalate_to_lead` | record cuối + 300s |
+| `blocked` | `await_lead_decision` | `next_deadline` hoặc record cuối + 900s |
+| `interrupted_unknown` khác | `escalate_to_lead` | record cuối + 300s |
+
+Im lặng tính từ claim hoặc progress có bằng chứng gần nhất
+(heartbeat/checkpoint rỗng không reset đồng hồ): >300 giây là
+`heartbeat_overdue` và phân loại silence ngay cả khi TTL lease còn
+dài; đúng 300 giây vẫn healthy. Không truyền `now` thì dùng timestamp
 record cuối — im lặng chỉ suy từ record `unknown_silence`/
 `interrupted`/`run_end` tường minh hoặc lease hết hạn tại `now`,
 không tự bịa. Truyền `now` mà malformed/naive/thiếu timezone
@@ -79,8 +113,8 @@ và không raise.
 |---|---|
 | `completed` | Trace hợp lệ, terminal cuối là `done`, không resume sau đó |
 | `blocked` | Trace hợp lệ, terminal cuối là `blocked`, không resume sau đó |
-| `claim_only_silence` | Đã claim, chưa có progress có bằng chứng, lease hết hạn hoặc `unknown_silence` |
-| `heartbeat_then_silence` | Đã có heartbeat/checkpoint có bằng chứng, rồi lease hết hạn hoặc `unknown_silence` |
+| `claim_only_silence` | Đã claim, chưa có progress có bằng chứng, lease hết hạn, `unknown_silence`, hoặc im lặng >300s |
+| `heartbeat_then_silence` | Đã có heartbeat/checkpoint có bằng chứng, rồi lease hết hạn, `unknown_silence`, hoặc im lặng >300s |
 | `run_ended_without_terminal` | `run_end` sau claim không có done/blocked/handoff |
 | `interrupted_unknown` | `interrupted`, im lặng chưa claim, run_end chưa claim, hoặc trace hỏng/không hợp lệ |
 | `healthy_working` | Trace hợp lệ, đang trong lease |
@@ -102,7 +136,15 @@ và lease heartbeat >300 giây; identity drift; transition sai;
 handoff + takeover fence cao hơn hợp lệ; input không bị mutate;
 `now` malformed/naive (CLI + API, gồm datetime naive và kiểu lạ);
 heartbeat `progress=false`/`0`; checkpoint rỗng/không liên quan
-và checkpoint progress thật (QA FAIL PR #190 F1–F3).
+và checkpoint progress thật (QA FAIL PR #190 F1–F3); claim/heartbeat
+rồi im lặng >300s/>900s trong lease dài (ping → escalate → fence);
+heartbeat/checkpoint rỗng không reset đồng hồ im lặng; duplicate
+loser hành động sau fence cao hơn takeover/done; timestamp/
+next_deadline/now malformed/naive/âm/NaN/inf; progress âm/NaN/inf;
+out-of-order có/không lý do; DONE thiếu/rỗng/sai `acceptance_map`
+và DONE đủ acceptance_map; blocked/run_end/silence có
+`next_action` + deadline neo đúng mốc (ASSIGN
+`content-continuation-trace-fault-injection-20261224-2210`).
 
 Chạy local:
 
