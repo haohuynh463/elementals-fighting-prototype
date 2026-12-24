@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-queue-terminal-suppress-20261224-0940
-at=2026-12-24T10:00:51+07:00
+event_id=platform-p1-ack-rearmed-trace-ingest-20261224-1013
+at=2026-12-24T10:18:58+07:00
