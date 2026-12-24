@@ -134,24 +134,51 @@ Rules, each with a deterministic per-item error code:
 - **`blocked_by` must resolve.** A token that matches no queue
   work_key, no evidence entry and no known gate is
   `unknown_blocked_by`; `self_blocked`, `blocked_by_not_list` and
-  `blocked_by_entry_invalid` fail closed.
+  `blocked_by_entry_invalid` fail closed. A `blocked_by` cycle
+  (A->B->A, any length, whatever the member statuses) is
+  `blocked_by_cycle` on every cycle member; no member of a cycle is
+  ever ready.
 - **Satisfied blockers must be reconciled.** A non-terminal item
   whose every blocker is satisfied on positive evidence (terminal
   queue record, or merged evidence with a SHA) but which still
   carries the token is `blocker_satisfied_reconcile_needed` — stale
   metadata on a `ready` item, or a `blocked`/`queued` item the queue
   never promoted. A `ready` item with an unsatisfied blocker is
-  `ready_with_unsatisfied_blocker`.
-- **Done needs a SHA.** `done`/`completed`/`complete` without a
-  merge/main SHA on the item or its evidence is
+  `ready_with_unsatisfied_blocker`; an `assigned`/`claimed`/`working`
+  one is `active_with_unsatisfied_blocker`.
+- **Done needs a SHA — and a real merge.** `done`/`completed`/
+  `complete` without a merge/main SHA on the item or its evidence is
   `done_missing_merge_sha`; merged evidence without a SHA is
-  `evidence_missing_main`.
-- **Gated work is never auto-opened.** Items carrying
-  trial-unknown/prompt-reset/pilot/breaker markers (or an uncleared
-  `gate`) are listed in `gated_items`; one marked `ready` without
-  `gate_cleared: true` is `gated_item_ready_without_clearance`.
-- **Queue freshness.** A queue `status_seq` behind STATUS is
-  `queue_status_seq_stale`, a differing `main` is
+  `evidence_missing_main`. QA `PASS` is not a merge: a done item
+  whose evidence says `merged: false` is
+  `done_but_evidence_not_merged` even with a `merge_sha` on the item,
+  a done item with QA `FAIL` evidence is `done_but_qa_fail`, and an
+  item/evidence SHA disagreement is `done_merge_sha_mismatch`.
+- **Gated work is never auto-opened.** Gated names are recognised by
+  segment — `trial:x`, `trial/x`, `x:trial`, and the same shapes for
+  pilot/prompt-reset/breaker/gated, plus the legacy
+  trial-unknown/prompt-reset/pilot/breaker markers and an uncleared
+  `gate`/`gated_by` — and are listed in `gated_items`. A gated item
+  marked `ready` without clearance is
+  `gated_item_ready_without_clearance`; one `assigned`/`claimed`/
+  `working` without clearance is
+  `gated_item_active_without_clearance`. Clearance evidence is
+  `gate_cleared: true` or a `clearance` record
+  `{decision: approved|cleared|open|granted, by: lead|hao}` (a Lead/
+  Hào gate decision); a satisfied `blocked_by` alone never opens a
+  gated item.
+- **Unknown fields are rejected, never silently ignored.** A field
+  outside the item/queue/evidence/STATUS schemas is `unknown_field`
+  (fail closed, so a typo such as `blockedby` cannot drop a
+  blocker). Duplicate item `id` is `duplicate_item_id`.
+- **Queue freshness fails closed.** A queue carrying STATUS stamps
+  (`status_seq`/`main`/`generated_at`) with no STATUS evidence — or
+  STATUS evidence without a valid seq/main — is
+  `missing_status_evidence`, never a default pass. A `status_seq`
+  that is NaN, a string, a bool or a float is `invalid_status_seq`
+  on the queue and `malformed_status` on STATUS evidence. A queue
+  `status_seq` behind STATUS is `queue_status_seq_stale`, ahead of
+  it is `status_evidence_stale`, a differing `main` is
   `queue_main_mismatch`, and a `generated_at` older than
   `max_queue_age_seconds` (default 3600) against STATUS/`now` is
   `queue_too_old`.
@@ -160,8 +187,12 @@ Rules, each with a deterministic per-item error code:
   `missing_status`, `invalid_status_type`, `unknown_status`,
   `malformed_evidence`, `evidence_entry_invalid`,
   `evidence_merged_invalid`, `evidence_qa_verdict_invalid`,
-  `malformed_status`, `malformed_known_gates`, `invalid_now`.
-  Every result reports `overhead_ms`; no network request is made.
+  `malformed_status`, `malformed_known_gates`, `invalid_now`,
+  `unknown_field`, `duplicate_item_id`, `invalid_item_id`,
+  `evidence_pr_invalid`, `evidence_timestamp_invalid`,
+  `evidence_work_key_mismatch`, `invalid_main_stamp`,
+  `invalid_generated_at`. Every result reports `overhead_ms`; no
+  network request is made, and the input queue is never mutated.
 
 CLI:
 
@@ -180,6 +211,11 @@ trial/pilot still gated) passes, plus adversarial cases for unknown
 `blocked_by` tokens, wrong-type/unknown status, evidence missing
 main, done-merged without SHA, ready with satisfied/unsatisfied
 blockers, duplicate `work_key`, gated items, malformed inputs, queue
-age and CLI exit codes.
+age and CLI exit codes. The QA FAIL F1–F4 fixes add adversarial tests
+for blocked/ready `blocked_by` cycles, missing STATUS evidence,
+NaN/string/bool/float `status_seq`, done with `merged: false` + QA
+`PASS`, unknown fields, `trial:x`-style gated names, assigned with an
+unsatisfied blocker, duplicate item id, determinism/purity/order,
+malformed evidence and boundary/scale queues (acceptance B1–B12).
 
 docs_sync: updated
