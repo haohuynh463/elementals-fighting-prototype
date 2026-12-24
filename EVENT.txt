@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-fix-pr194-f1f3-20261224-2057
-at=2026-12-24T21:48:32+07:00
+event_id=platform-coordinator-auto-escalate-wiring-20261224-2210
+at=2026-12-24T22:33:53+07:00
