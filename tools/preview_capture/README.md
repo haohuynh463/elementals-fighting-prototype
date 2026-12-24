@@ -54,15 +54,29 @@ Single captures take `--passive-phase` + `--hud-state`; labels show
 `passive:<name>/<phase> hud=<state>`. The superseded Ground Monk name
 "Thân đá" is rejected; the current name is "Quán tính đá".
 
-### Identity gate
+### Identity gate + near-match / hand-drawn gate
 
-Entries carry `source_identity_ref` (original sprite/frame reference, path
-and/or hash) and `new_frame_ref` so QA can compare new frames side-by-side
-with the original at the same scale (`identity_pair_layout`: one shared
-scale factor). A `present` entry without identity references is flagged
-`identity_ref_missing`, not silently passed. New frames must keep the
-original design 100% (silhouette/palette/proportions); animation must show
-clear anticipation/active/recovery per hit.
+Entries carry `identity_reference_frame` (alias `source_identity_ref`:
+original sprite/frame reference, path and/or hash) and `drawn_frame`
+(alias `new_frame_ref`) so QA can compare new frames side-by-side with the
+original at the same scale (`identity_pair_layout`: one shared scale
+factor; contact-sheet labels carry character/action/phase/frame_source).
+A `present` entry without identity/drawn references is flagged
+`identity_ref_missing` and downgraded to `blocked`, not silently passed.
+
+Near-match (Lead amendment 2026-12-24 23:34+07): the Gemini description is
+a near-match target (`gemini_reference`, `near_match_status=pass|fail|missing`).
+Small detail deviations do **not** FAIL when the action reads clearly, the
+main anticipation/active/recovery phases are present, the VFX fits the
+character and the original identity is kept. But every animation frame
+used in game must be newly hand-drawn for its own pose:
+`frame_source=newly_hand_drawn|missing` only. Original/avatar/old frames
+are identity references only — the validator hard-FAILs (exit 5)
+`frame_source=original_reused|transformed_old_frame|stretched|scaled|flipped|rotated|tween_substitute|warped|morphed`
+(and legacy `original|added`). A `present` entry missing a main phase,
+near-match pass, Gemini reference, identity/drawn frame, HUD/passive state
+(where applicable) or a real preview type is downgraded to `blocked` with
+`evidence_gaps` + `blocker`/`next_milestone`.
 
 ## Usage
 
@@ -103,16 +117,26 @@ Batch roster + passives matrix (`entries` = character x action,
   "entries": [
     {"character": "wind_hashashin", "action": "normal-combo",
      "evidence_status": "present", "frames_dir": "build/frames/wind-combo",
-     "combo_hits": [1, 2, 3, 4],
-     "source_identity_ref": "assets/wind_hashashin/idle.png",
-     "new_frame_ref": "build/frames/wind-combo/frame00000000.png"},
+     "combo_hits": [1, 2, 3, 4], "animation_phase": "active",
+     "frame_source": "newly_hand_drawn",
+     "gemini_reference": "gemini:wind-combo-crossup",
+     "near_match_status": "pass",
+     "identity_reference_frame": "assets/wind_hashashin/idle.png",
+     "drawn_frame": "build/frames/wind-combo/frame00000000.png",
+     "preview_type": "gif"},
     {"character": "red_metal", "action": "ultimate",
      "evidence_status": "blocked", "reason": "demo mode not landed"}
   ],
   "passives": [
     {"character": "red_metal", "passive_phase": "active",
      "evidence_status": "present", "frames_dir": "build/frames/red-heat",
-     "hud_state": "heat:72/100"},
+     "hud_state": "heat:72/100", "passive_visual_state": "heat-vents:orange",
+     "frame_source": "newly_hand_drawn",
+     "gemini_reference": "gemini:red-metal-heat",
+     "near_match_status": "pass",
+     "identity_reference_frame": "assets/red_metal/idle.png",
+     "drawn_frame": "build/frames/red-heat/frame00000000.png",
+     "preview_type": "gif"},
     {"character": "red_metal", "passive_phase": "expire-or-reset",
      "evidence_status": "blocked", "reason": "overheat demo not landed"}
   ]
@@ -147,7 +171,8 @@ python3 tools/preview_capture/test_capture_preview.py
 ```
 
 Covers argument parsing, Movie Maker command construction, roster/passive
-matrices (present/missing/blocked, identity-ref and HUD-state downgrades),
+matrices (present/missing/blocked, identity-ref/HUD-state/near-match
+downgrades, forbidden transformed-frame sources hard-FAIL),
 combo counts (complete/missing/extra/duplicate/wrong total), contact-sheet
 and identity-pair layout, PNG dimensions, frame processing + manifest,
 missing-Godot/project/empty-frames failure manifests, and batch manifests.
@@ -161,17 +186,22 @@ Batch `interactions` entries cover 9 skill/passive interaction cases:
 `red-metal-overheat-vent` (absent = `missing` with `blocker` +
 `next_milestone`). Each manifest record has `character`, `action`,
 `animation_phases`, `passive_name`, `interaction_case`, `hud_state`,
-`passive_visual_state`, `frame_source=original|added|missing`, `vfx_tags`,
+`passive_visual_state`, `frame_source=newly_hand_drawn|missing`,
+`gemini_reference`, `near_match_status=pass|fail|missing`,
+`identity_reference_frame`, `drawn_frame`, `vfx_tags`,
 `preview_type=video|gif|contact_sheet|missing`, `evidence_status`, and
 `blocker`/`next_milestone` when not present. A `present` case must show all
 animation phases (`anticipation`/`active`/`recovery`), HUD state, on-body
-passive visual state, an original-or-added frame source, VFX tags, and a
-real preview type; any gap downgrades it to `blocked` with
-`evidence_gaps`. Roster entries accept the same optional
-`animation_phase`/`frame_source`/`vfx_tags`/`passive_visual_state`/
+passive visual state, a newly hand-drawn frame source with near-match pass,
+VFX tags, and a real preview type; any gap downgrades it to `blocked` with
+`evidence_gaps`. Roster/passive entries accept the same
+`animation_phase`/`frame_source`/`gemini_reference`/`near_match_status`/
+`identity_reference_frame`/`drawn_frame`/`vfx_tags`/`passive_visual_state`/
 `hud_state`/`preview_type`/`blocker`/`next_milestone` fields, and single
 captures take `--animation-phase`, `--interaction-case`, `--frame-source`,
-`--vfx-tag` (repeatable), `--passive-visual-state`, `--preview-type`.
+`--gemini-reference`, `--near-match-status`, `--identity-reference-frame`,
+`--drawn-frame`, `--blocker`, `--next-milestone`, `--vfx-tag` (repeatable),
+`--passive-visual-state`, `--preview-type`.
 
 VFX tag catalogue per character (unknown tags are rejected):
 Fire Knight `fire-thin-trail`, `fire-crescent`, `fire-ring`,
@@ -180,8 +210,9 @@ Fire Knight `fire-thin-trail`, `fire-crescent`, `fire-ring`,
 Ground Monk `ground-hand-stone`, `stone-shards`, `ground-crack`,
 `stone-dust`, `stone-pillars`; Red Metal `red-metal-piston-sparks`,
 `heat-vents-color`, `smoke-vent`, `jetpack`, `heat-shield`,
-`charge-ring`, `chest-core-open`. Prefer reusing original animation
-frames (`frame_source: original`); added frames keep the original design
-100% and are compared side-by-side on the contact sheet. Preview evidence
-must come from the real game — missing frame/VFX/action is recorded as
+`charge-ring`, `chest-core-open`. Every animation frame must be newly
+hand-drawn (`frame_source: newly_hand_drawn`); original frames are identity
+references only, compared side-by-side on the contact sheet, and must
+never be transformed into animation frames. Preview evidence must come
+from the real game — missing frame/VFX/action is recorded as
 missing/blocked, never replaced with a static fake.

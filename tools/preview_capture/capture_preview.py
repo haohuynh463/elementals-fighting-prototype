@@ -39,6 +39,18 @@ reference, path and/or hash) and ``new_frame_ref`` so QA can compare new
 frames side-by-side with the original at the same scale. A ``present`` entry
 without identity references is flagged in the manifest, not silently passed.
 
+Near-match + hand-drawn gate (Lead amendment 2026-12-24 23:34+07): the
+Gemini description is a near-match target -- small detail deviations are
+not a FAIL when the action reads clearly, the main anticipation/active/
+recovery phases are present, the VFX fits the character and the original
+identity is kept. But every animation frame used in game must be newly
+hand-drawn for its own pose (``frame_source=newly_hand_drawn``); original/
+avatar/old frames are identity references only and must never be stretched,
+scaled, flipped, rotated, tweened, warped or morphed into animation frames.
+Manifest records carry ``gemini_reference``, ``near_match_status``,
+``identity_reference_frame`` and ``drawn_frame`` alongside the legacy
+``source_identity_ref``/``new_frame_ref`` aliases.
+
 Godot notes (4.3 Movie Maker): ``--write-movie frame.png`` writes
 ``frame00000000.png``, ``frame00000001.png``, ... plus ``frame.wav``;
 ``--fixed-fps`` pins the recording rate and ``--quit-after`` stops after N
@@ -112,7 +124,15 @@ PASSIVES = {
 }
 PASSIVE_PHASES = ("accumulate", "active", "expire-or-reset")
 ANIMATION_PHASES = ("anticipation", "active", "recovery")
-FRAME_SOURCES = ("original", "added", "missing")
+FRAME_SOURCES = ("newly_hand_drawn", "missing")
+# Forbidden frame sources: transformed/reused old frames are a hard FAIL,
+# never a downgrade. Legacy "original"/"added" are rejected too so old
+# batch files cannot silently pass the hand-drawn gate.
+FORBIDDEN_FRAME_SOURCES = ("original_reused", "transformed_old_frame",
+                           "stretched", "scaled", "flipped", "rotated",
+                           "tween_substitute", "warped", "morphed",
+                           "original", "added")
+NEAR_MATCH_STATUSES = ("pass", "fail", "missing")
 PREVIEW_TYPES = ("video", "gif", "contact_sheet", "missing")
 # Skill/passive interaction cases (Gemini critique fix, Lead 2026-12-24):
 # case -> (character, action, what QA must see)
@@ -375,19 +395,38 @@ def build_passive_matrix(entries: list[dict]) -> dict:
         record = {
             "character": character,
             "character_name": character_name(character),
+            "action": entry.get("action", "idle"),
+            "animation_phase": entry.get("animation_phase"),
             "passive_name": passive_name,
             "passive_interaction": interaction,
             "passive_phase": phase,
             "hud_state": entry.get("hud_state"),
+            "passive_visual_state": entry.get("passive_visual_state"),
+            "frame_source": validate_frame_source(
+                entry.get("frame_source", "missing")),
+            **evidence_fields(entry),
+            "vfx_tags": validate_vfx_tags(character, entry.get("vfx_tags")),
+            "preview_type": entry.get("preview_type", "missing"),
+            "blocker": entry.get("blocker") or entry.get("reason"),
+            "next_milestone": entry.get("next_milestone"),
             "evidence_status": status,
             "reason": entry.get("reason"),
             "output_dir": entry.get("output_dir"),
         }
-        if status == "present" and not record["hud_state"]:
-            record["evidence_status"] = "blocked"
-            record["hud_state_missing"] = True
-            record["reason"] = ("present passive evidence without hud_state; "
-                                "HUD must show the passive state")
+        if record["preview_type"] not in PREVIEW_TYPES:
+            raise CaptureError(
+                f"invalid preview_type {record['preview_type']!r}", EXIT_INVALID)
+        if status == "present":
+            gaps = present_evidence_gaps(record, require_phase=False)
+            if not record["hud_state"]:
+                gaps.append("hud_state")
+                record["hud_state_missing"] = True
+            if gaps:
+                record["evidence_status"] = "blocked"
+                record["evidence_gaps"] = gaps
+                record["reason"] = ("present passive evidence missing "
+                                    + ", ".join(gaps))
+                record["blocker"] = record["reason"]
         seen[key] = record
     matrix = []
     counts = {status: 0 for status in EVIDENCE_STATUSES}
@@ -401,6 +440,13 @@ def build_passive_matrix(entries: list[dict]) -> dict:
                 "passive_interaction": interaction,
                 "passive_phase": phase,
                 "hud_state": None,
+                "passive_visual_state": None,
+                "frame_source": "missing",
+                **evidence_fields({}),
+                "vfx_tags": [],
+                "preview_type": "missing",
+                "blocker": "no batch entry supplied",
+                "next_milestone": "capture real game preview for this passive",
                 "evidence_status": "missing",
                 "reason": "no batch entry supplied",
                 "output_dir": None,
@@ -420,6 +466,57 @@ def validate_vfx_tags(character: str, tags) -> list:
     return tags
 
 
+def validate_frame_source(frame_source) -> str:
+    if frame_source in FORBIDDEN_FRAME_SOURCES:
+        raise CaptureError(
+            f"frame_source {frame_source!r} FAILs the hand-drawn gate: "
+            "every animation frame must be newly_hand_drawn; original/old "
+            "frames are identity references only, never stretched/scaled/"
+            "flipped/rotated/tweened/warped/morphed into animation",
+            EXIT_INVALID)
+    if frame_source not in FRAME_SOURCES:
+        raise CaptureError(f"invalid frame_source {frame_source!r}",
+                           EXIT_INVALID)
+    return frame_source
+
+
+def evidence_fields(entry: dict) -> dict:
+    """Near-match/hand-drawn manifest fields (with legacy aliases synced)."""
+    near_match_status = entry.get("near_match_status", "missing")
+    if near_match_status not in NEAR_MATCH_STATUSES:
+        raise CaptureError(
+            f"invalid near_match_status {near_match_status!r}", EXIT_INVALID)
+    identity = (entry.get("identity_reference_frame")
+                or entry.get("source_identity_ref"))
+    drawn = entry.get("drawn_frame") or entry.get("new_frame_ref")
+    return {
+        "gemini_reference": entry.get("gemini_reference"),
+        "near_match_status": near_match_status,
+        "identity_reference_frame": identity,
+        "drawn_frame": drawn,
+        "source_identity_ref": identity,
+        "new_frame_ref": drawn,
+    }
+
+
+def present_evidence_gaps(record: dict, *, require_phase: bool = True) -> list:
+    """Gaps that downgrade a ``present`` entry to ``blocked`` (never pass)."""
+    gaps = []
+    if require_phase and not record.get("animation_phase"):
+        gaps.append("animation_phase")
+    if record.get("near_match_status") != "pass":
+        gaps.append(f"near_match_status={record.get('near_match_status')}")
+    if not record.get("gemini_reference"):
+        gaps.append("gemini_reference")
+    if record.get("frame_source") != "newly_hand_drawn":
+        gaps.append("frame_source=newly_hand_drawn")
+    if not record.get("identity_reference_frame"):
+        gaps.append("identity_reference_frame")
+    if not record.get("drawn_frame"):
+        gaps.append("drawn_frame")
+    return gaps
+
+
 def build_interaction_matrix(entries: list[dict]) -> dict:
     """Skill/passive interaction cases (Gemini fix): 9 cases, default missing.
 
@@ -427,8 +524,9 @@ def build_interaction_matrix(entries: list[dict]) -> dict:
     interaction_case/hud_state plus frame_source/vfx_tags/
     passive_visual_state/preview_type and blocker/next_milestone when not
     present. A ``present`` case must show all animation phases
-    (anticipation/active/recovery), HUD + on-body passive visual state, an
-    original-or-added frame source, VFX tags and a real preview type;
+    (anticipation/active/recovery), HUD + on-body passive visual state, a
+    newly_hand_drawn frame source with near-match pass vs the Gemini
+    reference, VFX tags and a real preview type;
     anything missing downgrades it to ``blocked`` with the gaps listed --
     never a silent pass, never a fabricated frame.
     """
@@ -453,10 +551,7 @@ def build_interaction_matrix(entries: list[dict]) -> dict:
         if bad_phases:
             raise CaptureError(f"unknown animation_phase {bad_phases}",
                                EXIT_INVALID)
-        frame_source = entry.get("frame_source", "missing")
-        if frame_source not in FRAME_SOURCES:
-            raise CaptureError(f"invalid frame_source {frame_source!r}",
-                               EXIT_INVALID)
+        frame_source = validate_frame_source(entry.get("frame_source", "missing"))
         preview_type = entry.get("preview_type", "missing")
         if preview_type not in PREVIEW_TYPES:
             raise CaptureError(f"invalid preview_type {preview_type!r}",
@@ -479,6 +574,7 @@ def build_interaction_matrix(entries: list[dict]) -> dict:
             "hud_state": entry.get("hud_state"),
             "passive_visual_state": entry.get("passive_visual_state"),
             "frame_source": frame_source,
+            **evidence_fields(entry),
             "vfx_tags": validate_vfx_tags(character, entry.get("vfx_tags")),
             "preview_type": preview_type,
             "evidence_status": status,
@@ -494,8 +590,9 @@ def build_interaction_matrix(entries: list[dict]) -> dict:
                 gaps.append("hud_state")
             if not record["passive_visual_state"]:
                 gaps.append("passive_visual_state")
-            if frame_source == "missing":
-                gaps.append("frame_source")
+            gaps.extend(present_evidence_gaps(
+                {**record, "animation_phase": phases[0] if phases else None},
+                require_phase=False))
             if not record["vfx_tags"]:
                 gaps.append("vfx_tags")
             if preview_type == "missing":
@@ -525,6 +622,7 @@ def build_interaction_matrix(entries: list[dict]) -> dict:
             "hud_state": None,
             "passive_visual_state": None,
             "frame_source": "missing",
+            **evidence_fields({}),
             "vfx_tags": [],
             "preview_type": "missing",
             "evidence_status": "missing",
@@ -564,10 +662,7 @@ def build_roster_matrix(entries: list[dict]) -> dict:
                 f"present entry {character}/{action} has no frames_dir/output_dir",
                 EXIT_INVALID,
             )
-        frame_source = entry.get("frame_source", "missing")
-        if frame_source not in FRAME_SOURCES:
-            raise CaptureError(f"invalid frame_source {frame_source!r}",
-                               EXIT_INVALID)
+        frame_source = validate_frame_source(entry.get("frame_source", "missing"))
         preview_type = entry.get("preview_type", "missing")
         if preview_type not in PREVIEW_TYPES:
             raise CaptureError(f"invalid preview_type {preview_type!r}",
@@ -582,6 +677,7 @@ def build_roster_matrix(entries: list[dict]) -> dict:
             "action": action,
             "animation_phase": animation_phase,
             "frame_source": frame_source,
+            **evidence_fields(entry),
             "vfx_tags": validate_vfx_tags(character, entry.get("vfx_tags")),
             "passive_name": PASSIVES[character][0],
             "passive_visual_state": entry.get("passive_visual_state"),
@@ -590,23 +686,36 @@ def build_roster_matrix(entries: list[dict]) -> dict:
             "blocker": entry.get("blocker") or entry.get("reason"),
             "next_milestone": entry.get("next_milestone"),
             "evidence_status": status,
-            "source_identity_ref": entry.get("source_identity_ref"),
-            "new_frame_ref": entry.get("new_frame_ref"),
             "reason": entry.get("reason"),
             "output_dir": entry.get("output_dir"),
         }
-        if status == "present" and not (
-            record["source_identity_ref"] and record["new_frame_ref"]
-        ):
-            record["identity_ref_missing"] = True
+        if status == "present":
+            if not (record["identity_reference_frame"]
+                    and record["drawn_frame"]):
+                record["identity_ref_missing"] = True
+            gaps = present_evidence_gaps(record)
+            if preview_type == "missing":
+                gaps.append("preview_type")
+            if gaps:
+                record["evidence_status"] = "blocked"
+                record["evidence_gaps"] = gaps
+                record["blocker"] = ("present roster evidence missing "
+                                     + ", ".join(gaps))
+                record["next_milestone"] = record["next_milestone"] or (
+                    "supply newly hand-drawn frames + near-match preview "
+                    "evidence for this action")
         if action == "normal-combo":
             record.update(validate_combo(character, entry, status))
             if status == "present" and record["combo_hits_missing"]:
                 record["evidence_status"] = "blocked"
-                record["reason"] = (
+                combo_reason = (
                     "present normal-combo missing hit(s) "
                     f"{record['combo_hits_missing']} of "
                     f"{record['combo_hit_total']}; QA cannot count the full combo")
+                record["reason"] = combo_reason
+                record.setdefault("evidence_gaps", []).append(
+                    f"combo_hits_missing={record['combo_hits_missing']}")
+                record["blocker"] = record.get("blocker") or combo_reason
         seen[key] = record
     matrix = []
     counts = {status: 0 for status in EVIDENCE_STATUSES}
@@ -616,9 +725,17 @@ def build_roster_matrix(entries: list[dict]) -> dict:
                 "character": character,
                 "character_name": name,
                 "action": action,
+                "animation_phase": None,
+                "frame_source": "missing",
+                **evidence_fields({}),
+                "vfx_tags": [],
+                "passive_name": PASSIVES[character][0],
+                "passive_visual_state": None,
+                "hud_state": None,
+                "preview_type": "missing",
+                "blocker": "no batch entry supplied",
+                "next_milestone": "capture real game preview for this action",
                 "evidence_status": "missing",
-                "source_identity_ref": None,
-                "new_frame_ref": None,
                 "reason": "no batch entry supplied",
                 "output_dir": None,
             }
@@ -825,9 +942,18 @@ def base_manifest(args: argparse.Namespace, started: float) -> dict:
         "animation_phase": getattr(args, "animation_phase", None),
         "interaction_case": getattr(args, "interaction_case", None),
         "frame_source": getattr(args, "frame_source", "missing"),
+        "gemini_reference": getattr(args, "gemini_reference", None),
+        "near_match_status": getattr(args, "near_match_status", "missing"),
+        "identity_reference_frame": (
+            getattr(args, "identity_reference_frame", None)
+            or args.source_identity_ref),
+        "drawn_frame": (getattr(args, "drawn_frame", None)
+                        or args.new_frame_ref),
         "vfx_tags": list(getattr(args, "vfx_tag", []) or []),
         "passive_visual_state": getattr(args, "passive_visual_state", None),
         "preview_type": getattr(args, "preview_type", "missing"),
+        "blocker": getattr(args, "blocker", None),
+        "next_milestone": getattr(args, "next_milestone", None),
         "source_identity_ref": args.source_identity_ref,
         "new_frame_ref": args.new_frame_ref,
         "fps": args.fps,
@@ -853,6 +979,15 @@ def process_frames(args: argparse.Namespace, frames: list[Path], output_dir: Pat
         suffix += f" passive:{PASSIVES[args.character][0]}/{args.passive_phase}"
         if getattr(args, "hud_state", None):
             suffix += f" hud={args.hud_state}"
+    # Contact-sheet labels: character/action/phase/frame_source on every cell.
+    suffix += (f" phase={getattr(args, 'animation_phase', None) or 'missing'}"
+               f" frame_source={getattr(args, 'frame_source', 'missing')}")
+    identity_ref = manifest.get("identity_reference_frame")
+    if frames and identity_ref and Path(str(identity_ref)).exists():
+        # Original identity reference beside the newly drawn frame, same scale.
+        manifest["identity_pair_layout"] = identity_pair_layout(
+            png_dimensions(Path(str(identity_ref))),
+            png_dimensions(frames[0]))
     manifest["frames"] = frame_records(frames, args.fps, args.character,
                                        args.action, suffix)
     manifest["segments"] = segment_timestamps(args.segments, args.fps, len(frames))
@@ -987,6 +1122,17 @@ def run_batch(args: argparse.Namespace, started: float) -> int:
             output_dir / record["character"] / record["action"])
         entry_args.source_identity_ref = record["source_identity_ref"]
         entry_args.new_frame_ref = record["new_frame_ref"]
+        entry_args.animation_phase = record["animation_phase"]
+        entry_args.frame_source = record["frame_source"]
+        entry_args.gemini_reference = record["gemini_reference"]
+        entry_args.near_match_status = record["near_match_status"]
+        entry_args.identity_reference_frame = record["identity_reference_frame"]
+        entry_args.drawn_frame = record["drawn_frame"]
+        entry_args.vfx_tag = record["vfx_tags"]
+        entry_args.passive_visual_state = record["passive_visual_state"]
+        entry_args.preview_type = record["preview_type"]
+        entry_args.blocker = record["blocker"]
+        entry_args.next_milestone = record["next_milestone"]
         entry_args.combo_hit_index = entry.get("combo_hit_index")
         entry_args.passive_phase = entry.get("passive_phase")
         entry_args.hud_state = entry.get("hud_state")
@@ -1020,8 +1166,19 @@ def run_batch(args: argparse.Namespace, started: float) -> int:
         entry_args.from_frames = entry.get("frames_dir")
         entry_args.output_dir = str(
             output_dir / "passives" / record["character"] / record["passive_phase"])
-        entry_args.source_identity_ref = entry.get("source_identity_ref")
-        entry_args.new_frame_ref = entry.get("new_frame_ref")
+        entry_args.source_identity_ref = record["source_identity_ref"]
+        entry_args.new_frame_ref = record["new_frame_ref"]
+        entry_args.animation_phase = record["animation_phase"]
+        entry_args.frame_source = record["frame_source"]
+        entry_args.gemini_reference = record["gemini_reference"]
+        entry_args.near_match_status = record["near_match_status"]
+        entry_args.identity_reference_frame = record["identity_reference_frame"]
+        entry_args.drawn_frame = record["drawn_frame"]
+        entry_args.vfx_tag = record["vfx_tags"]
+        entry_args.passive_visual_state = record["passive_visual_state"]
+        entry_args.preview_type = record["preview_type"]
+        entry_args.blocker = record["blocker"]
+        entry_args.next_milestone = record["next_milestone"]
         entry_args.segments = [parse_segment(s) for s in entry.get("segments", [])]
         if entry.get("fps"):
             entry_args.fps = int(entry["fps"])
@@ -1050,8 +1207,16 @@ def run_batch(args: argparse.Namespace, started: float) -> int:
         entry_args.from_frames = entry.get("frames_dir")
         entry_args.output_dir = str(
             output_dir / "interactions" / record["interaction_case"])
-        entry_args.source_identity_ref = entry.get("source_identity_ref")
-        entry_args.new_frame_ref = entry.get("new_frame_ref")
+        entry_args.source_identity_ref = record["source_identity_ref"]
+        entry_args.new_frame_ref = record["new_frame_ref"]
+        entry_args.gemini_reference = record["gemini_reference"]
+        entry_args.near_match_status = record["near_match_status"]
+        entry_args.identity_reference_frame = record["identity_reference_frame"]
+        entry_args.drawn_frame = record["drawn_frame"]
+        entry_args.blocker = record["blocker"]
+        entry_args.next_milestone = record["next_milestone"]
+        entry_args.animation_phase = (
+            record["animation_phases"][0] if record["animation_phases"] else None)
         entry_args.segments = [parse_segment(s) for s in entry.get("segments", [])]
         if entry.get("fps"):
             entry_args.fps = int(entry["fps"])
@@ -1116,7 +1281,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--interaction-case", choices=sorted(INTERACTION_CASES))
     parser.add_argument("--frame-source", default="missing",
                         choices=FRAME_SOURCES,
-                        help="original frame reused, added frame, or missing")
+                        help="newly_hand_drawn (every animation frame drawn "
+                             "new for its pose) or missing; reused/transformed "
+                             "old frames FAIL the hand-drawn gate")
+    parser.add_argument("--gemini-reference",
+                        help="Gemini description reference this preview "
+                             "near-matches (link/section/detail note)")
+    parser.add_argument("--near-match-status", default="missing",
+                        choices=NEAR_MATCH_STATUSES,
+                        help="near-match vs Gemini: pass|fail|missing "
+                             "(small detail deviations still pass)")
+    parser.add_argument("--identity-reference-frame",
+                        help="Original identity reference frame (alias of "
+                             "--source-identity-ref)")
+    parser.add_argument("--drawn-frame",
+                        help="Newly hand-drawn frame ref (alias of "
+                             "--new-frame-ref)")
+    parser.add_argument("--blocker", help="Blocker when evidence is missing")
+    parser.add_argument("--next-milestone",
+                        help="Next milestone when evidence is missing")
     parser.add_argument("--vfx-tag", action="append", default=[],
                         help="VFX tag for this character (repeatable)")
     parser.add_argument("--passive-visual-state",
@@ -1146,6 +1329,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--dry-run", action="store_true")
     args, extra = parser.parse_known_args(argv)
+    # Sync identity/drawn aliases both ways for the manifest.
+    args.source_identity_ref = (args.source_identity_ref
+                                or args.identity_reference_frame)
+    args.identity_reference_frame = (args.identity_reference_frame
+                                     or args.source_identity_ref)
+    args.new_frame_ref = args.new_frame_ref or args.drawn_frame
+    args.drawn_frame = args.drawn_frame or args.new_frame_ref
     if extra[:1] == ["--"]:
         args.demo_args = args.demo_arg + extra[1:]
     elif extra:
