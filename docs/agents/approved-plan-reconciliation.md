@@ -181,3 +181,5 @@ trial/pilot still gated) passes, plus adversarial cases for unknown
 main, done-merged without SHA, ready with satisfied/unsatisfied
 blockers, duplicate `work_key`, gated items, malformed inputs, queue
 age and CLI exit codes.
+
+docs_sync: updated
