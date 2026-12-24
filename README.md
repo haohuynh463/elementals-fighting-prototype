@@ -108,6 +108,7 @@ Không commit APK/AAB hay thư mục build vào repo.
 - Kế hoạch triển khai theo cổng: [`docs/ROADMAP.md`](docs/ROADMAP.md)
 - Luật làm việc của đội: [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Idle guard/next-queue (luật canonical): mục "Idle guard / next-queue" trong [`AGENTS.md`](AGENTS.md); contract helper: [`tools/agent_bell/README.md`](tools/agent_bell/README.md)
+- Queue producer (`tools/lead_automation/queue_producer.py`): item approved-queue trùng `event_id`/`work_key` với dòng STATUS của cùng role ở state terminal (`done`/`idle`/`completed`/`closed`) bị suppress `already_terminal_same_work`, không phát lại việc đã DONE; việc mới khác event/work-key vẫn ready. Kiểm: `python3 -m unittest tools.lead_automation.test_idle_guard` và `python3 tools/lead_automation/queue_producer.py --benchmark`.
 - Trạng thái hiện tại/hàng đợi: STATUS Issue #15 trên GitHub
 - Cân bằng và hướng AI: [`docs/BALANCE.md`](docs/BALANCE.md)
 - Nguồn/license asset: [`CREDITS.md`](CREDITS.md); danh sách nhân vật: [`ROSTER.md`](ROSTER.md)
