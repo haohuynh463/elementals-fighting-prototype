@@ -20,7 +20,9 @@ The validator is pure and deterministic. Inputs are plain JSON values:
 
 It never mutates the queue, never calls GitHub and holds no secret.
 Malformed items, statuses, ``blocked_by`` entries, evidence or status
-stamps fail closed with a deterministic per-item error code.
+stamps fail closed with a deterministic per-item error code. A done
+item must carry explicit evidence ``merged: true``; a missing
+``merged`` field never passes by implication.
 """
 
 import argparse
