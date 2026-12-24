@@ -871,11 +871,23 @@ class ApprovedPlanReconciliationTest(unittest.TestCase):
                                          now=self.NOW)
         self.assertFalse(result["valid"])
         self.assertEqual(result["ready_items"], [])
+        # Adapter form of the same invalid blocker: it carries an
+        # owner (so the adapter can read the queue at all) but is
+        # still schema-invalid (no blocked_by/deadline/evidence_gate),
+        # so it must not satisfy blocked_by there either.  The
+        # owner-less form above fails safe in the adapter instead:
+        # normalize_queue raises and no idle alert is produced.
         adapter = idle_guard.normalize_queue([
             {"role": "platform", "status": "ready",
              "work_key": "main:v1", "blocked_by": ["dep:v1"]},
-            invalid_dep])
+            {"work_key": "dep:v1", "status": "done",
+             "owner": "platform"}])
         self.assertFalse(adapter[0]["ready"])
+        with self.assertRaises(ValueError):
+            idle_guard.normalize_queue([
+                {"role": "platform", "status": "ready",
+                 "work_key": "main:v1", "blocked_by": ["dep:v1"]},
+                invalid_dep])
         # An explicit satisfied entry cannot override a duplicate
         # referenced record either.
         explicit = approved_item(
