@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.lead_automation import idle_guard
+from tools.lead_automation import idle_guard, queue_producer
 from tools.lead_automation.idle_guard import (
     build_snapshot, evaluate, normalize_state, parse_status_body,
     run_adapter)
@@ -404,6 +404,125 @@ class AdapterPollTest(unittest.TestCase):
         self.assertEqual(payload["source"], "idle_guard")
         self.assertEqual(len(payload["alerts"]), 1)
         self.assertEqual(payload["status_seq"], 632)
+
+
+APPROVED_QUEUE_MD = """# Roadmap
+
+<!-- idle-guard-queue:start -->
+```json
+[
+  {"role": "platform", "status": "ready", "issue": 141,
+   "work_key": "platform:next:v1", "priority": 10,
+   "target_files": ["tools/lead_automation/idle_guard.py"]},
+  {"role": "qa", "status": "ready", "issue": 141,
+   "work_key": "qa:pilot-20:v1", "priority": 1},
+  {"role": "platform", "status": "blocked", "issue": 141,
+   "work_key": "platform:blocked:v1",
+   "blocked_by": [{"kind": "decision", "ref": "lead"}]},
+  {"role": "platform", "status": "ready", "issue": 141,
+   "work_key": "platform:next:v1", "priority": 1}
+]
+```
+<!-- idle-guard-queue:end -->
+"""
+
+
+class QueueProducerTest(unittest.TestCase):
+    def test_producer_ready_only_deterministic_no_false_ready_gated(self):
+        payload = queue_producer.produce_queue(
+            status_with_platform("idle"), [], APPROVED_QUEUE_MD)
+        self.assertEqual(payload["status_seq"], 632)
+        self.assertEqual(
+            [(q["role"], q["status"], q["work_key"])
+             for q in payload["queue"]],
+            [("platform", "ready", "platform:next:v1")])
+        results = {o["work_key"]: o["result"]
+                   for o in payload["observations"]}
+        self.assertEqual(results["qa:pilot-20:v1"],
+                         "gated_work_not_cleared")
+        self.assertEqual(results["platform:blocked:v1"], "not_ready")
+
+    def test_producer_suppresses_active_role_and_expectation(self):
+        approved = [{"role": "platform", "status": "ready",
+                     "work_key": "platform:next:v1", "issue": 141}]
+        for body, expectations in (
+                (status_with_platform("working-wiring"), []),
+                (status_with_platform("blocked-wiring"), []),
+                (status_with_platform("idle"),
+                 [{"role": "platform", "state": "working",
+                   "event_id": "platform-x-1"}])):
+            with self.subTest(body=body, expectations=expectations):
+                payload = queue_producer.produce_queue(
+                    body, expectations, approved)
+                self.assertEqual(payload["queue"], [])
+
+    def test_producer_status_ready_line_and_gate_cleared(self):
+        body = status_with_platform("idle").replace(
+            "Dev-Platform: state:idle; assigned:#141; "
+            "work_key:platform:idle-guard:adapter:v1",
+            "Dev-Platform: state:idle; assigned:#141")
+        body = body.replace(
+            "QA: state:done-postmerge-pr176-pass; assigned:#141",
+            "QA: state:ready; assigned:#141; "
+            "work_key:qa:verdict-next:v1; event_id:qa-next-1")
+        approved = [{"role": "platform", "status": "ready",
+                     "work_key": "platform:breaker-gate:v1",
+                     "gate": "breaker", "gate_cleared": True,
+                     "issue": 141}]
+        payload = queue_producer.produce_queue(body, [], approved)
+        self.assertEqual([q["work_key"] for q in payload["queue"]],
+                         ["platform:breaker-gate:v1",
+                          "qa:verdict-next:v1"])
+
+    def test_producer_malformed_fails_safe_and_keeps_last_queue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status = root / "status.txt"
+            approved = root / "approved.json"
+            out = root / "next-queue.json"
+            status.write_text(status_with_platform("idle"),
+                              encoding="utf-8")
+            approved.write_text("{not json", encoding="utf-8")
+            out.write_text('{"queue": ["last-good"]}\n',
+                           encoding="utf-8")
+            payload, code = queue_producer.run_producer(
+                str(status), approved_queue_file=str(approved),
+                out_file=str(out))
+            self.assertEqual((payload["queue"], code), ([], 0))
+            self.assertEqual(out.read_text(encoding="utf-8"),
+                             '{"queue": ["last-good"]}\n')
+
+    def test_producer_then_adapter_alerts_second_poll_exit_10(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status = root / "status.txt"
+            expectations = root / "expectations.json"
+            approved = root / "ROADMAP.md"
+            queue = root / "next-queue.json"
+            state = root / "idle-guard-state.json"
+            status.write_text(status_with_platform("idle"),
+                              encoding="utf-8")
+            expectations.write_text("[]", encoding="utf-8")
+            approved.write_text(APPROVED_QUEUE_MD, encoding="utf-8")
+            payload, code = queue_producer.run_producer(
+                str(status), expectations_file=str(expectations),
+                approved_queue_file=str(approved),
+                out_file=str(queue))
+            self.assertEqual(code, 0)
+            self.assertEqual(len(payload["queue"]), 1)
+            first, code = run_adapter(
+                str(status), queue_file=str(queue),
+                expectations_file=str(expectations),
+                state_file=str(state), now=1000.0)
+            self.assertEqual((first["alerts"], code), ([], 0))
+            second, code = run_adapter(
+                str(status), queue_file=str(queue),
+                expectations_file=str(expectations),
+                state_file=str(state), now=1060.0)
+            self.assertEqual(code, 10)
+            self.assertEqual(len(second["alerts"]), 1)
+            self.assertEqual(second["alerts"][0]["work_key"],
+                             "platform:next:v1")
 
 
 if __name__ == "__main__":

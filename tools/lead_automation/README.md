@@ -454,3 +454,58 @@ the count, active/unknown/not-ready/expectation-active silence,
 stale seq, malformed inputs, corrupt state, dry-run not persisting,
 CLI exit codes) — wired into `.github/workflows/lead-automation.yml`
 via the existing `test_idle_guard` module, no workflow change needed.
+
+### Queue producer + deployed wiring (Issue #141, ASSIGN 8015789036)
+
+`queue_producer.py` builds the adapter's `next-queue.json`
+mechanically; the guard stays inert without it. Sources, and only
+these: the STATUS #15 body (role states, `status_seq`, explicit
+`state:ready` + `work_key` role lines), the expectations registry
+(an armed expectation suppresses its role/event), and an approved
+queue — JSON, or a Markdown document (`docs/ROADMAP.md`) carrying one
+machine-readable block:
+
+    <!-- idle-guard-queue:start -->
+    ```json
+    [{"role": "platform", "status": "ready", "issue": 141,
+      "work_key": "platform:next:v1", "priority": 10,
+      "target_files": ["tools/lead_automation/idle_guard.py"]}]
+    ```
+    <!-- idle-guard-queue:end -->
+
+Prose is never parsed into ready work. An item is emitted only when
+explicitly `status: "ready"` with role + `work_key`, no unresolved
+`blocked_by`/gate, and not gated work (trial-unknown / pilot /
+breaker) without `gate_cleared: true`; active roles and armed
+expectations suppress it. Ordering is deterministic
+(priority, role, work-key). Malformed input fails safe: empty queue,
+exit 0, previous queue file untouched.
+
+Deployed wiring, exactly four steps per poll after QA PASS + merge
+(sync exact-bytes first, verify hashes, never sync from this PR
+alone):
+
+1. Sync `idle_guard.py` + `queue_producer.py` exact-bytes from the
+   merged head; record SHA-256 of both deployed files.
+2. Produce the queue:
+   `python3 queue_producer.py --status-file STATUS.txt
+   --expectations expectations.json --approved-queue ROADMAP.md
+   --out next-queue.json`
+3. Run the guard on the real branch (no `--dry-run`), with its own
+   state file:
+   `python3 idle_guard.py --status-file STATUS.txt
+   --queue next-queue.json --expectations expectations.json
+   --state idle-guard-state.json`
+   Exit 10 = alert: Lead verifies GitHub, then assigns/pings via
+   `lead_automation.py`. Exit 0 = silence. `--dry-run` is only for
+   replay/verification and never persists state.
+4. Rollback: stop calling producer+guard (or call the guard with
+   `--dry-run`), keep `next-queue.json`, `idle-guard-state.json` and
+   expectations untouched, and fall back to STATUS gate + cron
+   fallback. Do not delete state or re-arm a done event.
+
+Verify: `python3 -m unittest tools.lead_automation.test_idle_guard`
+(producer fault-injection: ready-only deterministic queue, gated
+trial/pilot/breaker never false-ready, active role/expectation
+suppression, STATUS ready line, malformed input keeping the last
+queue, producer → adapter alert on the second poll with exit 10).
