@@ -104,3 +104,80 @@ non-string owner/evidence_gate, malformed queue/plan/items, CLI exit
 codes, and measured overhead with no network client in the module.
 
 docs_sync: updated
+
+## Approved-queue reconcile validator
+
+`tools/lead_automation/approved_queue.py`
+(`validate_approved_queue`) is the machine enforcement for the
+stale-queue incident of 2026-12-24: PRs #189–#194 had merged, yet the
+approved queue still showed them assigned/ready and their
+`blocked_by` tokens were never reconciled, so coordinator wiring was
+blocked as `blocked_by_unresolved` by mistake. It is pure and
+deterministic, never rewrites the queue, never calls GitHub and holds
+no secret; Lead still reconciles and assigns.
+
+Inputs are plain JSON values: the queue (a list, or an object with
+`queue`/`items` plus optional `status_seq`, `main`, `generated_at`
+stamps), an evidence map `work_key -> {merged, merge_sha/main_sha,
+qa_verdict, pr}`, a STATUS stamp `{seq, main, updated_at}`, and
+optional `known_gates` tokens that resolve a `blocked_by` entry even
+when no queue item carries that work_key.
+
+Rules, each with a deterministic per-item error code:
+
+- **Merged/QA-pass work must not stay active.** Evidence `merged:
+  true` beside status `assigned`/`claimed`/`working` is
+  `merged_item_still_active`; beside `ready` it is
+  `merged_item_still_ready`; QA `PASS` without merge evidence beside
+  an active/ready status is `qa_pass_item_still_active`. All three
+  list the item in `reconcile_needed`.
+- **`blocked_by` must resolve.** A token that matches no queue
+  work_key, no evidence entry and no known gate is
+  `unknown_blocked_by`; `self_blocked`, `blocked_by_not_list` and
+  `blocked_by_entry_invalid` fail closed.
+- **Satisfied blockers must be reconciled.** A non-terminal item
+  whose every blocker is satisfied on positive evidence (terminal
+  queue record, or merged evidence with a SHA) but which still
+  carries the token is `blocker_satisfied_reconcile_needed` — stale
+  metadata on a `ready` item, or a `blocked`/`queued` item the queue
+  never promoted. A `ready` item with an unsatisfied blocker is
+  `ready_with_unsatisfied_blocker`.
+- **Done needs a SHA.** `done`/`completed`/`complete` without a
+  merge/main SHA on the item or its evidence is
+  `done_missing_merge_sha`; merged evidence without a SHA is
+  `evidence_missing_main`.
+- **Gated work is never auto-opened.** Items carrying
+  trial-unknown/prompt-reset/pilot/breaker markers (or an uncleared
+  `gate`) are listed in `gated_items`; one marked `ready` without
+  `gate_cleared: true` is `gated_item_ready_without_clearance`.
+- **Queue freshness.** A queue `status_seq` behind STATUS is
+  `queue_status_seq_stale`, a differing `main` is
+  `queue_main_mismatch`, and a `generated_at` older than
+  `max_queue_age_seconds` (default 3600) against STATUS/`now` is
+  `queue_too_old`.
+- **Malformed input fails closed**: `malformed_queue`,
+  `queue_item_not_object`, `missing_work_key`, `duplicate_work_key`,
+  `missing_status`, `invalid_status_type`, `unknown_status`,
+  `malformed_evidence`, `evidence_entry_invalid`,
+  `evidence_merged_invalid`, `evidence_qa_verdict_invalid`,
+  `malformed_status`, `malformed_known_gates`, `invalid_now`.
+  Every result reports `overhead_ms`; no network request is made.
+
+CLI:
+
+```sh
+python3 tools/lead_automation/approved_queue.py \
+  --queue queue.json --evidence evidence.json --status status.json
+```
+
+Exit codes: `2` when an input file is unreadable/malformed JSON, `1`
+when validation errors fire, `0` when the queue is reconciled.
+
+`tools/lead_automation/test_approved_queue.py` replays the incident:
+the stale 22:00+07 24/12/2026 queue fails with a code per stale item,
+the reconciled 22:10+07 queue (done items with SHAs, five ready,
+trial/pilot still gated) passes, plus adversarial cases for unknown
+`blocked_by` tokens, wrong-type/unknown status, evidence missing
+main, done-merged without SHA, ready with satisfied/unsatisfied
+blockers, duplicate `work_key`, gated items, malformed inputs, queue
+age and CLI exit codes.
