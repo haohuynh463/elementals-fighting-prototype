@@ -277,6 +277,36 @@ class QaFailFixTest(unittest.TestCase):
         self.assertIn("done_but_qa_fail", codes(result, "a:v1"))
         self.assertIn("done_merge_sha_mismatch", codes(result, "a:v1"))
 
+    def test_done_evidence_missing_merged_field_fails_closed(self):
+        # merge_sha + QA PASS without an explicit merged field must
+        # not pass by omission, for every done-like status.
+        for status in ("done", "completed", "complete"):
+            result = self.validate(
+                [{"work_key": "a:v1", "status": status,
+                  "merge_sha": "abc1234", "blocked_by": []}],
+                evidence={"a:v1": {"merge_sha": "abc1234",
+                                   "qa_verdict": "PASS"}})
+            self.assertFalse(result["ok"], status)
+            self.assertIn("done_evidence_missing_merged",
+                          codes(result, "a:v1"), status)
+
+    def test_done_without_evidence_entry_fails_closed(self):
+        result = self.validate(
+            [{"work_key": "a:v1", "status": "done",
+              "merge_sha": "abc1234", "blocked_by": []}])
+        self.assertFalse(result["ok"])
+        self.assertIn("done_evidence_missing_merged",
+                      codes(result, "a:v1"))
+
+    def test_done_merged_true_qa_pass_matching_sha_passes(self):
+        result = self.validate(
+            [{"work_key": "a:v1", "status": "done",
+              "merge_sha": "abc1234", "blocked_by": []}],
+            evidence={"a:v1": {"merged": True,
+                               "merge_sha": "abc1234",
+                               "qa_verdict": "PASS"}})
+        self.assertTrue(result["ok"], result["errors"])
+
     def test_f4_unknown_field_rejected(self):  # B6
         result = self.validate([{"work_key": "a:v1", "status": "ready",
                                  "blockedby": ["b:v1"]}])
