@@ -115,6 +115,44 @@ CG-5 contract (coordinator auto-ping/resume/fence, Issue #141
   ``next_action_at``; there is no wait-without-deadline state.
   Pure logic: ``network_requests`` is 0, sending a ping/escalation
   stays with the caller (Lead hook), exactly like alerts.
+
+Lead-ping idempotency contract (Issue #141
+``platform-p1-lead-ping-idempotency-20261224-1812``):
+
+* ``reserve_lead_ping`` / ``lead_ping_decision`` -- two parallel Lead
+  runs pinging the same ``event_id+work_key+fence+deadline+ping``
+  produce exactly one reservation (``send: true``); the other gets a
+  deterministic ``duplicate_existing`` naming the winning
+  event/work_key/fence/deadline/ping_number and must not create a
+  second comment/STATUS/signal/token or churn the fence.  The
+  reservation records the side-effect steps
+  (expectation/comment/status/signal) with deterministic step keys;
+  ``complete_lead_ping_step`` marks each step exactly once, and a
+  same-attempt retry after a crash resumes with only the remaining
+  steps (``verify_before_resend`` on the first remaining step, so a
+  step whose side effect landed but whose completion record did not
+  is verified by step key instead of blindly re-sent).
+* ``lead_ping_decision`` validates against the live expectation
+  first: wrong event/role/work_key, stale or unissued fence, a
+  closed (DONE/BLOCKED/handoff) expectation, an ack ping after
+  CLAIM/checkpoint/DONE progress, and a ping for a deadline the
+  lease has already renewed past are all deterministic
+  suppressions/rejections with ``ack_rearmed: false`` -- a repeat
+  ping never re-arms ACK and never duplicates ping/escalate.  A
+  heartbeat ping after CLAIM-then-silence (deadline unchanged) and
+  a ping under a genuinely new fence/deadline after lease expiry
+  still go through exactly once, capped at ``MAX_AUTO_PINGS``.
+* ``coordinator_step`` reserves every emitted auto_ping/escalate in
+  the same ledger, so a racing coordinator that loads the persisted
+  state gets ``duplicate_existing`` instead of a second action even
+  if the legacy ``sent`` key was lost between files.
+* ``trace_from_comment`` turns a worker comment (including the
+  short ``[Dev-Platform] ACK + CLAIM ... event_id ...`` form that
+  manufactured a false watchdog ACK alert on 24/12/2026 18:14+07
+  because it was never converted to a trace) into a structured
+  trace for ``ingest_traces`` before the alert/ping decision.  Lead
+  comments are never worker traces.  A short heartbeat parsed this
+  way still fails the CG-1 schema and extends nothing.
 """
 
 from __future__ import annotations
@@ -125,6 +163,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -924,6 +963,442 @@ def evaluate_with_expectations(expectations, state, bells, now,
 
 
 
+LEAD_PING_STEPS = ("expectation", "comment", "status", "signal")
+ROLE_MARKERS = {"Dev-Gameplay": "gameplay",
+                "Dev-Presentation": "presentation",
+                "Dev-Platform": "platform", "QA": "qa",
+                "Character/Content": "content",
+                "Dev-Content": "content"}
+
+
+def lead_ping_key(event_id, work_key, fence, deadline,
+                  ping_number=None, action="ping"):
+    """Deterministic dedupe key for one Lead ping/escalation."""
+    base = f"{event_id}:{work_key}:{fence}:{deadline}"
+    if action == "escalate":
+        return f"{base}:escalate"
+    return f"{base}:ping:{ping_number}"
+
+
+def _normalize_lead_ping(ping):
+    """(normalized, error_decision) -- exactly one is not None."""
+    if not isinstance(ping, dict):
+        return None, {"result": "lead_ping_malformed", "send": False,
+                      "ack_rearmed": False, "network_requests": 0,
+                      "reason": "ping is not an object"}
+    event_id = str(ping.get("event_id") or "").strip()
+    work_key = str(ping.get("work_key") or "").strip()
+    role = str(ping.get("role") or "").strip()
+    attempt_id = str(ping.get("attempt_id") or "").strip()
+    action = str(ping.get("action") or "ping").lower()
+    kind = str(ping.get("kind") or "heartbeat").lower()
+    fence = _parse_epoch(ping.get("fence", 1))
+    deadline = _parse_epoch(ping.get("deadline_epoch",
+                                      ping.get("deadline")))
+    ping_number = _parse_epoch(ping.get("ping_number", 1))
+    if not event_id or not work_key or not role or not attempt_id \
+            or action not in ("ping", "escalate") \
+            or kind not in ("ack", "heartbeat") \
+            or fence is None or fence < 1 or deadline is None \
+            or ping_number is None or ping_number < 1:
+        return None, {"result": "lead_ping_malformed", "send": False,
+                      "ack_rearmed": False, "network_requests": 0,
+                      "event_id": event_id or None, "role": role or None,
+                      "work_key": work_key or None,
+                      "reason": "ping needs event_id, work_key, role, "
+                                "attempt_id, fence>=1, deadline and "
+                                "ping_number>=1"}
+    if action == "ping" and ping_number > MAX_AUTO_PINGS:
+        return None, {"result": "lead_ping_budget_exhausted",
+                      "send": False, "ack_rearmed": False,
+                      "network_requests": 0, "event_id": event_id,
+                      "role": role, "work_key": work_key,
+                      "fence": fence, "deadline_epoch": deadline,
+                      "ping_number": ping_number,
+                      "next_action": "escalate_lead_if_silent",
+                      "reason": f"auto-ping budget is {MAX_AUTO_PINGS}; "
+                                "escalate instead of pinging again"}
+    normalized = {"event_id": event_id, "work_key": work_key,
+                  "role": role, "attempt_id": attempt_id,
+                  "action": action, "kind": kind, "fence": fence,
+                  "deadline_epoch": deadline,
+                  "ping_number": ping_number,
+                  "issue": ping.get("issue")}
+    normalized["lead_ping_key"] = lead_ping_key(
+        event_id, work_key, fence, deadline, ping_number, action)
+    return normalized, None
+
+
+def _lead_ping_steps_view(record):
+    steps = record.get("steps") if isinstance(record, dict) else None
+    if not isinstance(steps, dict):
+        steps = {}
+    completed = [step for step in LEAD_PING_STEPS
+                 if isinstance(steps.get(step), dict)
+                 and steps[step].get("status") == "completed"]
+    remaining = [step for step in LEAD_PING_STEPS
+                 if step not in completed]
+    return completed, remaining
+
+
+def _lead_ping_winner(record):
+    return {"event_id": record.get("event_id"),
+            "work_key": record.get("work_key"),
+            "role": record.get("role"),
+            "fence": record.get("fence"),
+            "deadline_epoch": record.get("deadline_epoch"),
+            "ping_number": record.get("ping_number"),
+            "action": record.get("action"),
+            "attempt_id": record.get("attempt_id"),
+            "lead_ping_key": record.get("lead_ping_key"),
+            "reserved_at": record.get("reserved_at"),
+            "status": record.get("status")}
+
+
+def _lead_ping_ledger(state):
+    """(ledger, malformed) with state containers normalized in place."""
+    coord = state.get("coordinator")
+    if coord is None:
+        coord = {}
+        state["coordinator"] = coord
+    if not isinstance(coord, dict):
+        coord = {}
+        state["coordinator"] = coord
+        return {}, True
+    ledger = coord.get("lead_pings")
+    if ledger is None:
+        ledger = {}
+        coord["lead_pings"] = ledger
+        return ledger, False
+    if not isinstance(ledger, dict):
+        coord["lead_pings"] = {}
+        return coord["lead_pings"], True
+    return ledger, False
+
+
+def reserve_lead_ping(state, ping, now):
+    """Reserve one Lead ping idempotently; returns (decision, state).
+
+    Pure: the input state is not mutated and no network request is
+    made.  The caller persists the returned state *before* running
+    the side-effect steps, under the same lock it already uses for
+    watchdog state; that persisted reservation is what makes a
+    parallel Lead run return ``duplicate_existing`` instead of a
+    second comment/STATUS/signal/token.
+    """
+    state = json.loads(json.dumps(state or {})) \
+        if isinstance(state, dict) else {}
+    normalized, error = _normalize_lead_ping(ping)
+    if error is not None:
+        return error, state
+    ledger, malformed = _lead_ping_ledger(state)
+    base = {key: normalized[key] for key in
+            ("event_id", "work_key", "role", "fence",
+             "deadline_epoch", "ping_number", "action", "kind",
+             "lead_ping_key")}
+    if malformed:
+        return ({**base, "result": "coordinator_state_malformed",
+                 "field": "lead_pings", "send": False,
+                 "ack_rearmed": False, "network_requests": 0,
+                 "next_action": "repair_coordinator_state",
+                 "next_action_at": iso(now),
+                 "reason": "persisted lead_pings ledger malformed; "
+                           "normalized, no ping manufactured"}, state)
+    key = normalized["lead_ping_key"]
+    existing = ledger.get(key)
+    if isinstance(existing, dict):
+        completed, remaining = _lead_ping_steps_view(existing)
+        winner = _lead_ping_winner(existing)
+        if not remaining:
+            existing["status"] = "completed"
+        if existing.get("attempt_id") == normalized["attempt_id"] \
+                and remaining:
+            first = remaining[0]
+            return ({**base, "result": "lead_ping_resume_existing",
+                     "send": False, "resume": True,
+                     "duplicate_existing": True,
+                     "ack_rearmed": False, "network_requests": 0,
+                     "winner": winner,
+                     "completed_steps": completed,
+                     "remaining_steps": remaining,
+                     "steps_to_execute": remaining,
+                     "step_keys": {step: f"{key}:{step}"
+                                   for step in remaining},
+                     "verify_before_resend": {
+                         "step": first, "step_key": f"{key}:{first}",
+                         "reason": "crash may have landed this step "
+                                   "before its completion was "
+                                   "recorded; verify the existing "
+                                   "comment/STATUS/signal by step "
+                                   "key before re-sending"},
+                     "next_action": "resume_lead_ping_steps",
+                     "next_action_at": iso(now),
+                     "reason": "same attempt retrying after a crash; "
+                               "completed steps are never repeated"},
+                    state)
+        return ({**base, "result": "duplicate_existing",
+                 "send": False, "duplicate_existing": True,
+                 "ack_rearmed": False, "network_requests": 0,
+                 "winner": winner, "completed_steps": completed,
+                 "remaining_steps": remaining,
+                 "next_action": "none_duplicate_existing",
+                 "next_action_at": iso(now),
+                 "reason": "an identical Lead ping is already "
+                           "reserved/completed; no second comment, "
+                           "STATUS, signal, token or fence churn"},
+                state)
+    if existing is not None:
+        return ({**base, "result": "coordinator_state_malformed",
+                 "field": "lead_pings.record", "send": False,
+                 "ack_rearmed": False, "network_requests": 0,
+                 "next_action": "repair_coordinator_state",
+                 "next_action_at": iso(now),
+                 "reason": "persisted lead ping record is not an "
+                           "object; no ping manufactured"}, state)
+    record = {**base, "attempt_id": normalized["attempt_id"],
+              "issue": normalized.get("issue"),
+              "status": "reserved", "reserved_at": iso(now),
+              "reserved_at_epoch": now,
+              "steps": {step: {"status": "pending",
+                               "step_key": f"{key}:{step}"}
+                        for step in LEAD_PING_STEPS}}
+    ledger[key] = record
+    if len(ledger) > MAX_INGESTED_TRACES:
+        for old_key in list(ledger)[:-MAX_INGESTED_TRACES]:
+            ledger.pop(old_key, None)
+    return ({**base, "result": "lead_ping_reserved", "send": True,
+             "duplicate_existing": False, "ack_rearmed": False,
+             "network_requests": 0,
+             "steps_to_execute": list(LEAD_PING_STEPS),
+             "step_keys": {step: f"{key}:{step}"
+                           for step in LEAD_PING_STEPS},
+             "next_action": "execute_lead_ping_steps",
+             "next_action_at": iso(now),
+             "reason": "first reservation wins; persist state, then "
+                       "run expectation/comment/status/signal steps "
+                       "exactly once"}, state)
+
+
+def complete_lead_ping_step(state, ping, step, now,
+                            evidence_id=None, attempt_id=None):
+    """Mark one reserved ping step done exactly once.
+
+    ``ping`` is the ping dict or its lead_ping_key.  Re-completing a
+    step is a ``duplicate_existing`` no-op preserving the first
+    evidence; a different attempt can never complete (or hijack)
+    the winner's steps.  Returns (decision, state); pure, no network.
+    """
+    state = json.loads(json.dumps(state or {})) \
+        if isinstance(state, dict) else {}
+    if isinstance(ping, str):
+        key = ping
+        ping_attempt = attempt_id
+    else:
+        normalized, error = _normalize_lead_ping(ping)
+        if error is not None:
+            return error, state
+        key = normalized["lead_ping_key"]
+        ping_attempt = attempt_id or normalized["attempt_id"]
+    if step not in LEAD_PING_STEPS:
+        return ({"result": "lead_ping_unknown_step", "send": False,
+                 "ack_rearmed": False, "network_requests": 0,
+                 "lead_ping_key": key, "step": step,
+                 "reason": f"step must be one of {LEAD_PING_STEPS}"},
+                state)
+    ledger, malformed = _lead_ping_ledger(state)
+    record = ledger.get(key)
+    if malformed or not isinstance(record, dict):
+        return ({"result": "lead_ping_unknown_reservation",
+                 "send": False, "ack_rearmed": False,
+                 "network_requests": 0, "lead_ping_key": key,
+                 "step": step,
+                 "reason": "no reservation for this ping; reserve "
+                           "before executing side-effect steps"},
+                state)
+    completed, remaining = _lead_ping_steps_view(record)
+    base = {"lead_ping_key": key, "step": step,
+            "winner": _lead_ping_winner(record),
+            "ack_rearmed": False, "network_requests": 0}
+    if ping_attempt is not None \
+            and record.get("attempt_id") != ping_attempt:
+        return ({**base, "result": "duplicate_existing",
+                 "send": False, "duplicate_existing": True,
+                 "completed_steps": completed,
+                 "remaining_steps": remaining,
+                 "reason": "a different Lead attempt owns this "
+                           "ping; it must not execute or complete "
+                           "the winner's steps"}, state)
+    steps = record.setdefault("steps", {})
+    current = steps.get(step)
+    if isinstance(current, dict) \
+            and current.get("status") == "completed":
+        return ({**base, "result": "duplicate_existing",
+                 "send": False, "duplicate_existing": True,
+                 "evidence_id": current.get("evidence_id"),
+                 "completed_steps": completed,
+                 "remaining_steps": remaining,
+                 "reason": "step already completed; first evidence "
+                           "preserved, side effect not repeated"},
+                state)
+    steps[step] = {"status": "completed",
+                   "step_key": f"{key}:{step}",
+                   "completed_at": iso(now),
+                   "evidence_id": evidence_id}
+    completed, remaining = _lead_ping_steps_view(record)
+    record["status"] = "completed" if not remaining else "in_progress"
+    return ({**base, "result": "lead_ping_step_completed",
+             "send": False, "duplicate_existing": False,
+             "evidence_id": evidence_id,
+             "completed_steps": completed,
+             "remaining_steps": remaining,
+             "status": record["status"],
+             "next_action": "execute_lead_ping_steps" if remaining
+             else "none",
+             "next_action_at": iso(now)}, state)
+
+
+def lead_ping_decision(expectations, state, ping, now):
+    """Validate a Lead ping against the expectation, then reserve it.
+
+    Returns (decision, state).  Deterministic suppressions carry
+    ``send: false`` and ``ack_rearmed: false``: a repeat ping after
+    CLAIM/checkpoint/DONE progress, a stale/unissued fence, wrong
+    role/event/work_key, or a deadline already renewed past never
+    re-arms ACK and never duplicates ping/escalate.  Pure logic,
+    ``network_requests`` is 0.
+    """
+    normalized, error = _normalize_lead_ping(ping)
+    if error is not None:
+        return error, (json.loads(json.dumps(state or {}))
+                       if isinstance(state, dict) else {})
+    base = {key: normalized[key] for key in
+            ("event_id", "work_key", "role", "fence",
+             "deadline_epoch", "ping_number", "action", "kind",
+             "lead_ping_key")}
+    base.update({"send": False, "ack_rearmed": False,
+                 "network_requests": 0, "next_action_at": iso(now)})
+
+    def suppressed(result, reason, next_action="none"):
+        return ({**base, "result": result, "next_action": next_action,
+                 "reason": reason},
+                json.loads(json.dumps(state or {}))
+                if isinstance(state, dict) else {})
+
+    siblings = [e for e in (expectations or [])
+                if isinstance(e, dict)
+                and e.get("event_id") == normalized["event_id"]]
+    if not siblings:
+        return suppressed("lead_ping_wrong_event",
+                          "no expectation for this event_id; ping "
+                          "rejected, nothing re-armed")
+    targets = [e for e in siblings
+               if e.get("role") == normalized["role"]]
+    if not targets:
+        return suppressed("lead_ping_wrong_role",
+                          "ping role does not match expectation role")
+    if any(e.get("work_key") and e.get("work_key")
+           != normalized["work_key"] for e in targets):
+        return suppressed("lead_ping_wrong_work_key",
+                          "ping work_key does not match the active "
+                          "assignment work_key")
+    exp_fence = max(_parse_epoch(e.get("fence", 1)) or 1
+                    for e in targets)
+    if normalized["fence"] < exp_fence:
+        return suppressed("lead_ping_stale_fence",
+                          "ping fence is fenced off; the new "
+                          "generation owns the lease",
+                          "lead_takeover_with_new_fence")
+    if normalized["fence"] > exp_fence:
+        return suppressed("lead_ping_unissued_fence",
+                          "ping fence was never issued")
+    states = {str(e.get("state", "assigned")).lower() for e in targets}
+    if states & (TERMINAL_STATES | {"blocked", "needs-help",
+                                     "handoff"}):
+        return suppressed("lead_ping_suppressed_closed",
+                          "DONE/BLOCKED/handoff already closed this "
+                          "event; no ping, no ACK re-arm")
+    if normalized["kind"] == "ack" \
+            and any(_has_progress(e) for e in targets):
+        return suppressed("lead_ping_suppressed_progress",
+                          "CLAIM/checkpoint/DONE progress already "
+                          "satisfied ACK; repeat ping suppressed, "
+                          "ACK never re-armed",
+                          "await_heartbeat_lease")
+    kind_targets = [e for e in targets
+                    if str(e.get("kind", "")).lower()
+                    == normalized["kind"]] or targets
+    deadlines = [_expectation_deadline(e)[1] for e in kind_targets]
+    deadlines = [d for d in deadlines if d is not None]
+    if deadlines and normalized["deadline_epoch"] < min(deadlines):
+        return suppressed("lead_ping_suppressed_stale_deadline",
+                          "real progress renewed the lease past this "
+                          "ping deadline; ping suppressed, ACK never "
+                          "re-armed", "auto_ping_if_silent")
+    if deadlines and normalized["deadline_epoch"] not in deadlines:
+        return suppressed("lead_ping_deadline_mismatch",
+                          "ping deadline matches no live expectation "
+                          "deadline; rejected deterministically")
+    return reserve_lead_ping(state, ping, now)
+
+
+def trace_from_comment(comment, comment_id=None, created_at=None):
+    """Structured trace from a worker comment, or None.
+
+    Recognizes the canonical role marker plus CLAIM (including the
+    short ``ACK + CLAIM`` form), ACK, HEARTBEAT, CHECKPOINT, PR,
+    BLOCKED and DONE, with ``event_id`` (and optional ``fence``)
+    extracted from the body.  Lead comments and unmarked text are
+    never worker traces, so a Lead ping mentioning CLAIM cannot
+    satisfy its own expectation.  Feed the result to
+    ``ingest_traces`` before any alert/ping decision; a short
+    heartbeat still fails the CG-1 schema there and extends
+    nothing, while a short CLAIM satisfies ACK and renews the
+    heartbeat lease from its timestamp.
+    """
+    if isinstance(comment, dict):
+        body = str(comment.get("body") or "")
+        comment_id = comment_id or comment.get("id") \
+            or comment.get("comment_id")
+        created_at = created_at or comment.get("created_at") \
+            or comment.get("timestamp_epoch") \
+            or comment.get("timestamp")
+    else:
+        body = str(comment or "")
+    match = re.match(r"\s*\[([^\]]+)\]\s+(.*)", body, re.DOTALL)
+    if not match or match.group(1) not in ROLE_MARKERS:
+        return None
+    head = match.group(2).splitlines()[0] if match.group(2) else ""
+    upper = head.upper()
+    kind = None
+    for token, candidate in (("ACK + CLAIM", "claim"),
+                             ("ACK+CLAIM", "claim"),
+                             ("CLAIM", "claim"),
+                             ("HEARTBEAT", "heartbeat"),
+                             ("CHECKPOINT", "checkpoint"),
+                             ("BLOCKED", "blocked"),
+                             ("DONE", "done"),
+                             ("PR", "pr"),
+                             ("ACK", "ack")):
+        if token in upper:
+            kind = candidate
+            break
+    event = re.search(r"event_id\s*[:=]?\s*`?([A-Za-z0-9][A-Za-z0-9._:-]*)",
+                      body)
+    if kind is None or event is None:
+        return None
+    trace = {"id": str(comment_id) if comment_id is not None else None,
+             "event_id": event.group(1),
+             "role": ROLE_MARKERS[match.group(1)],
+             "kind": kind, "body": body, "source": "comment"}
+    ts = _parse_epoch(created_at)
+    if ts is not None:
+        trace["timestamp_epoch"] = ts
+    fence = re.search(r"fence\s*[:=]\s*(\d+)", body)
+    if fence:
+        trace["fence"] = int(fence.group(1))
+    return trace
+
+
 def coordinator_step(expectations, state, now, traces=None):
     """CG-5 coordinator: auto-ping at most twice, then escalate+fence.
 
@@ -1050,6 +1525,21 @@ def coordinator_step(expectations, state, now, traces=None):
                       "normalized, no ping manufactured"})
         ping_records = {}
         coord["pings"] = ping_records
+        state_malformed = True
+    lead_pings = coord.get("lead_pings")
+    if lead_pings is None:
+        lead_pings = {}
+        coord["lead_pings"] = lead_pings
+    elif not isinstance(lead_pings, dict):
+        observations.append({
+            "result": "coordinator_state_malformed",
+            "field": "lead_pings",
+            "next_action": "repair_coordinator_state",
+            "next_action_at": iso(now),
+            "reason": "persisted lead ping ledger is not an "
+                      "object; normalized, no ping manufactured"})
+        lead_pings = {}
+        coord["lead_pings"] = lead_pings
         state_malformed = True
     actions = []
 
@@ -1258,14 +1748,21 @@ def coordinator_step(expectations, state, now, traces=None):
                 continue
             ping_number = ping_count + 1
             dedupe_key = f"{key}:{deadline}:ping:{ping_number}"
-            if dedupe_key in sent_set:
+            ledger_existing = lead_pings.get(dedupe_key)
+            if dedupe_key in sent_set \
+                    or isinstance(ledger_existing, dict):
                 record["ping_count"] = ping_number
                 if last_ping is None:
                     record["last_ping_epoch"] = now
                 observations.append({
                     **base, "result": "auto_ping_deduplicated",
+                    "duplicate_existing": True,
+                    "ack_rearmed": False,
+                    "winner": _lead_ping_winner(ledger_existing)
+                    if isinstance(ledger_existing, dict) else None,
                     "ping_number": ping_number,
                     "dedupe_key": dedupe_key,
+                    "lead_ping_key": dedupe_key,
                     "next_action": "escalate_lead_if_silent"
                     if ping_number >= max_pings else
                     f"auto_ping_{ping_number + 1}",
@@ -1277,10 +1774,27 @@ def coordinator_step(expectations, state, now, traces=None):
             sent_set.add(dedupe_key)
             record["ping_count"] = ping_number
             record["last_ping_epoch"] = now
+            lead_pings[dedupe_key] = {
+                **base, "action": "ping",
+                "kind": str(exp.get("kind", "heartbeat")).lower(),
+                "deadline_epoch": deadline,
+                "ping_number": ping_number,
+                "lead_ping_key": dedupe_key,
+                "attempt_id": f"coordinator:{dedupe_key}",
+                "status": "reserved", "reserved_at": iso(now),
+                "reserved_at_epoch": now,
+                "steps": {step: {"status": "pending",
+                                 "step_key": f"{dedupe_key}:{step}"}
+                          for step in LEAD_PING_STEPS}}
             action = {**base, "action": "auto_ping",
                       "ping_number": ping_number,
                       "max_auto_pings": max_pings,
                       "dedupe_key": dedupe_key,
+                      "lead_ping_key": dedupe_key,
+                      "ack_rearmed": False,
+                      "steps_to_execute": list(LEAD_PING_STEPS),
+                      "step_keys": {step: f"{dedupe_key}:{step}"
+                                    for step in LEAD_PING_STEPS},
                       "deadline_at": iso(deadline),
                       "last_trace_at": iso(last_trace),
                       "age_s": now - last_trace,
@@ -1306,7 +1820,9 @@ def coordinator_step(expectations, state, now, traces=None):
                 "next_action_at": iso(escalate_due)})
             continue
         dedupe_key = f"{key}:{deadline}:escalate"
-        if dedupe_key in sent_set:
+        ledger_existing = lead_pings.get(dedupe_key)
+        if dedupe_key in sent_set \
+                or isinstance(ledger_existing, dict):
             # The escalation was recorded but this expectation was
             # never fenced (racing coordinators, or a crash between
             # persisting state and expectations): complete the
@@ -1316,7 +1832,11 @@ def coordinator_step(expectations, state, now, traces=None):
             new_fence = complete_escalation(exp, fence, deadline, key)
             observations.append({
                 **base, "result": "escalation_deduplicated",
+                "duplicate_existing": True, "ack_rearmed": False,
+                "winner": _lead_ping_winner(ledger_existing)
+                if isinstance(ledger_existing, dict) else None,
                 "ping_count": ping_count, "dedupe_key": dedupe_key,
+                "lead_ping_key": dedupe_key,
                 "new_fence": new_fence, "takeover_eligible": True,
                 "recovered_transition": True,
                 "next_action": "lead_takeover_with_new_fence",
@@ -1327,11 +1847,28 @@ def coordinator_step(expectations, state, now, traces=None):
             continue
         sent.append(dedupe_key)
         sent_set.add(dedupe_key)
+        lead_pings[dedupe_key] = {
+            **base, "action": "escalate",
+            "kind": str(exp.get("kind", "heartbeat")).lower(),
+            "deadline_epoch": deadline,
+            "ping_number": ping_count,
+            "lead_ping_key": dedupe_key,
+            "attempt_id": f"coordinator:{dedupe_key}",
+            "status": "reserved", "reserved_at": iso(now),
+            "reserved_at_epoch": now,
+            "steps": {step: {"status": "pending",
+                             "step_key": f"{dedupe_key}:{step}"}
+                      for step in LEAD_PING_STEPS}}
         new_fence = complete_escalation(exp, fence, deadline, key)
         action = {**base, "action": "escalate_lead",
                   "ping_count": ping_count,
                   "max_auto_pings": max_pings,
                   "dedupe_key": dedupe_key,
+                  "lead_ping_key": dedupe_key,
+                  "ack_rearmed": False,
+                  "steps_to_execute": list(LEAD_PING_STEPS),
+                  "step_keys": {step: f"{dedupe_key}:{step}"
+                                for step in LEAD_PING_STEPS},
                   "deadline_at": iso(deadline),
                   "last_trace_at": iso(last_trace),
                   "age_s": now - last_trace,
@@ -1348,6 +1885,9 @@ def coordinator_step(expectations, state, now, traces=None):
         actions.append(action)
         observations.append({**action, "result": "escalated_to_lead"})
     coord["sent"] = sent[-MAX_INGESTED_TRACES:]
+    if len(lead_pings) > MAX_INGESTED_TRACES:
+        for old_key in list(lead_pings)[:-MAX_INGESTED_TRACES]:
+            lead_pings.pop(old_key, None)
     state["updated_at"] = iso(now)
     return actions, observations, state, expectations
 
@@ -1386,6 +1926,12 @@ def benchmark(items: int = 50, rounds: int = 100) -> dict:
         evaluate_with_expectations(expectations, {}, {}, now, traces=traces)
         validate_heartbeat(heartbeat)
         coordinator_step(expectations, {}, now + 600)
+        lead_ping_decision(
+            expectations, {},
+            {"event_id": "bench-0", "work_key": "bench:v1",
+             "role": "platform", "kind": "ack", "fence": 1,
+             "deadline_epoch": now + 90, "ping_number": 1,
+             "attempt_id": "bench"}, now)
         samples.append((time.perf_counter() - started) * 1000)
     samples.sort()
     return {"items": items, "rounds": rounds,
@@ -1393,6 +1939,7 @@ def benchmark(items: int = 50, rounds: int = 100) -> dict:
             "max_overhead_ms": round(samples[-1], 3),
             "heartbeat_validation": "included",
             "coordinator": "included",
+            "lead_ping_idempotency": "included",
             "network_requests": 0}
 
 
@@ -1445,13 +1992,31 @@ def dry_run_replay() -> dict:
         cg5_exps, cg5_state, now + 2 * DEFAULT_PING_INTERVAL_S)
     assert acts and acts[0]["action"] == "escalate_lead", acts
     assert cg5_exps[0]["fence"] == 2, cg5_exps
+    # Lead-ping idempotency: parallel runs, one send + duplicate.
+    ping = {"event_id": "e1", "work_key": "platform:cg5:v1",
+            "role": "platform", "kind": "heartbeat", "fence": 1,
+            "deadline_epoch": now - 180, "ping_number": 1,
+            "attempt_id": "lead-a"}
+    first, ping_state = reserve_lead_ping({}, ping, now)
+    second, ping_state = reserve_lead_ping(
+        ping_state, {**ping, "attempt_id": "lead-b"}, now)
+    assert first["send"] is True, first
+    assert second["result"] == "duplicate_existing", second
+    assert second["send"] is False and not second["ack_rearmed"]
+    # Short ACK+CLAIM comment parses to a claim trace.
+    short = trace_from_comment(
+        "[Dev-Platform] ACK + CLAIM #141 — event_id e1",
+        comment_id="c9", created_at=now - 240)
+    assert short and short["kind"] == "claim", short
     return {"source": "lead_watchdog_p1_dry_run", "ok": True,
             "cases": ["trace_within_deadline_no_alert",
                       "amendment_after_claim_no_rearm",
                       "missing_trace_alert_second_poll",
                       "heartbeat_schema_rejected_no_extend",
                       "continuation_claim_only_silence",
-                      "coordinator_ping_ping_escalate_fence"],
+                      "coordinator_ping_ping_escalate_fence",
+                      "lead_ping_parallel_duplicate_existing",
+                      "short_ack_claim_trace_parse"],
             "benchmark": benchmark(items=10, rounds=10)}
 
 
