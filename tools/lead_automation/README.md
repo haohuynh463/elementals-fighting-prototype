@@ -562,7 +562,14 @@ exact-head + merge, as a separate event.
   2-ping cap holds across the whole incident. It resumes the
   normal ping cycle only when a valid trace carrying the new
   fence renews the lease, or Lead re-arms it with a new deadline
-  (or explicitly clears `coordinator_awaiting_takeover`). If the
+  (or explicitly clears `coordinator_awaiting_takeover`). Resume
+  clears `coordinator_escalated_at`/
+  `coordinator_escalated_deadline_epoch` and every escalation
+  stamps its own `coordinator_escalated_at`, so the no-further-
+  auto-ping/escalation, fence-never-churns guarantee holds for
+  cycle >= 2 as well: after a takeover/re-arm resume and a second
+  ping/ping/escalate round, a long poll again emits zero actions
+  and an old-fence trace never triggers an auto-ping. If the
   escalate dedupe key was persisted but the expectation was not
   yet fenced (racing coordinators, crash between persisting
   state and expectations), the next step completes the transition
@@ -598,7 +605,10 @@ pings, valid heartbeat resets count, two-coordinator ping race
 dedupe, stale/missing/unissued fence rejection, escalation once
 per fence, post-escalate long poll with zero actions/no fence
 churn, old-fence trace after escalate without auto-ping,
-takeover/re-arm resume, escalation-dedupe fence recovery,
+takeover/re-arm resume, two full escalate/resume cycles on both
+the takeover and Lead re-arm paths (second escalate then long
+poll with zero actions/no fence churn/old-fence trace without
+auto-ping), escalation-dedupe fence recovery,
 malformed coordinator state fail-safe, done/blocked closes,
 deterministic next action) and
 `watchdog.py --dry-run` (CG-5 replay case included).
