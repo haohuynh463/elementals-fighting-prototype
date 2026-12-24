@@ -124,6 +124,33 @@ class TraceIngestBeforeAlert(unittest.TestCase):
         self.assertEqual(alerts2, [])
         self.assertIn("trace_duplicate", results(obs2))
 
+    def test_bare_working_rank1_trace_within_deadline_ingested_no_alert(self):
+        # Regression QA FAIL PR #183 8aba350: expectation in the real
+        # lead_automation.assign shape (bare state="working",
+        # last_trace == assigned, no progress_rank) + rank-1 trace
+        # timestamped within deadline, observed late.  Bare working is
+        # not progress, so ack/claim/blocked is the first real
+        # progress: trace_ingested, no alert on poll 1 or poll 2 --
+        # never trace_regression_no_extend / false pickup-late.
+        for kind, want_state in [("ack", "claimed"),
+                                 ("claim", "claimed"),
+                                 ("blocked", "blocked")]:
+            with self.subTest(kind=kind):
+                alerts, obs, state, exps = evaluate_with_expectations(
+                    [exp(state="working")], {}, {}, NOW,
+                    traces=[trace(kind=kind)])
+                self.assertEqual(alerts, [])
+                self.assertIn("trace_ingested", results(obs))
+                self.assertNotIn("trace_regression_no_extend",
+                                 results(obs))
+                self.assertIn("ack_satisfied_no_alert", results(obs))
+                self.assertEqual(exps[0]["state"], want_state)
+                self.assertEqual(exps[0]["progress_rank"], 1)
+                self.assertEqual(exps[0]["last_trace_epoch"], NOW - 240)
+                alerts2, _, _, _ = evaluate_with_expectations(
+                    exps, state, {}, NOW + 60)
+                self.assertEqual(alerts2, [])
+
     def test_heartbeat_within_deadline_extends_from_trace_time(self):
         heartbeat_exp = exp(kind="heartbeat", state="working",
                             progress_rank=2)

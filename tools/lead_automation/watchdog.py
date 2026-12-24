@@ -387,9 +387,20 @@ def ingest_traces(expectations, state, traces, now,
                                  "trace_at": iso(ts),
                                  "reason": "empty heartbeat never extends"})
             continue
-        current_rank = max(int(exp.get("progress_rank") or 0),
-                           PROGRESS_RANK.get(
-                               str(exp.get("state", "assigned")).lower(), 0))
+        # Bare "working" (lead_automation.assign stamp, no progress
+        # evidence yet) must not imply rank 2 here either: a rank-1
+        # ack/claim/blocked trace within deadline is the first real
+        # progress, not a regression (QA FAIL PR #183 8aba350, same
+        # principle as _has_progress).  Only a state backed by real
+        # progress contributes its rank.
+        state_name = str(exp.get("state", "assigned")).lower()
+        state_rank = (PROGRESS_RANK.get(state_name, 0)
+                      if _has_progress(exp) else 0)
+        try:
+            stored_rank = int(exp.get("progress_rank") or 0)
+        except (TypeError, ValueError):
+            stored_rank = 0
+        current_rank = max(stored_rank, state_rank)
         if str(exp.get("state", "")).lower() in TERMINAL_STATES \
                 or PROGRESS_RANK[kind] < current_rank:
             observations.append({**base,
