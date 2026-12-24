@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-coordinator-auto-escalate-wiring-20261224-2210
-at=2026-12-24T22:40:29+07:00
+at=2026-12-24T22:45:19+07:00
