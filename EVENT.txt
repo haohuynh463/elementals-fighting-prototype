@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-heartbeat-bypass-enforcement-20261225-1125
-at=2026-12-25T12:59:44+07:00
+event_id=platform-sync-heartbeat-v142-20261225-1318
+at=2026-12-25T13:19:27+07:00
