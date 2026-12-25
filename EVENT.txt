@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-fix-pr213-target-files-empty-20261225-1653
-at=2026-12-25T16:55:40+07:00
+at=2026-12-25T17:00:18+07:00
