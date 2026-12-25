@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-idle-queue-reconcile-20261225-1240
-at=2026-12-25T13:07:34+07:00
+event_id=gameplay-producer-surface-wiring-20261225-1355
+at=2026-12-25T14:05:10+07:00
