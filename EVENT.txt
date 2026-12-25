@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-fix-pr224-tilde-fence-20261225-2102
-at=2026-12-25T21:17:22+07:00
+at=2026-12-25T21:22:04+07:00
