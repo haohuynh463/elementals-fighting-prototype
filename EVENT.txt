@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-red-metal-attack2-20261225-1125
-at=2026-12-25T11:35:36+07:00
+at=2026-12-25T11:52:36+07:00
