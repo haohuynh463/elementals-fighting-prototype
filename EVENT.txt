@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-postmerge-pr208-72f73aa-bootstrap-20261225-1427
-at=2026-12-25T14:34:03+07:00
+event_id=qa-verdict-pr210-edbd00c-20261225-1438
+at=2026-12-25T14:42:08+07:00
