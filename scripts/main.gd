@@ -71,13 +71,15 @@ var characters := [
 		"preview_scale": 1.28, "sprite_offset": Vector2(-10, -58), "sprite_scale": 4.0
 	},
 	{
-		# Red Metal (Issue #141): prototype nội bộ từ avatar Lead, thân tầm
-		# trung linh hoạt; Phase 1 (combo/skill/ultimate/passive heat) dùng
-		# 28 keyframe vẽ tay mới, state ngoài Phase 1 còn placeholder transform.
+		# Red Metal (Issue #141): prototype nội bộ từ avatar Lead, thân cao thon
+		# linh hoạt; visual-rework pilot idle/attack1 vẽ tay mới (Hào duyệt hướng
+		# trước khi redo attack2/attack3/skill), state ngoài pilot còn placeholder.
+		# Anchor: frame baseline y=124, offset y=-60 + scale 3.0 -> chân chạm
+		# đúng GROUND_Y (offset cũ -64 làm chân lơ lửng 12px trên mặt đất).
 		"name": "Red Metal", "id": "red_metal",
 		"desc": "Giáp máy đỏ-vàng — phản lực,\ntia năng lượng và nhiệt.",
 		"accent": Color(0.95, 0.3, 0.25), "preview_offset": Vector2(0, -64),
-		"preview_scale": 0.75, "sprite_offset": Vector2(0, -64), "sprite_scale": 3.0
+		"preview_scale": 0.75, "sprite_offset": Vector2(0, -60), "sprite_scale": 3.0
 	}
 ]
 
@@ -199,7 +201,7 @@ func _ready() -> void:
 	print("[RED_METAL] id=red_metal combo=3 skill1=jet_dash skill2=hand_beam special=chest_beam heat=25/35/50 overheat_lock=3.0")
 	print("[PASSIVES] fire_knight=fire_marks wind_hashashin=wind_rhythm ground_monk=stone_momentum red_metal=engine_heat")
 	print("[PASSIVE_SELFTEST] PASS" if _passive_self_test() else "[PASSIVE_SELFTEST] FAIL")
-	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_68 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_attack3=newly_hand_drawn_12 red_metal_skill1=newly_hand_drawn_12 red_metal_skill2=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=attack1_attack2_attack3_skill1_capture_done_skill2_pending_capture")
+	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_68 red_metal_visual_rework_pilot_idle=newly_hand_drawn_6 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_attack3=newly_hand_drawn_12 red_metal_skill1=newly_hand_drawn_12 red_metal_skill2=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=visual_rework_pilot_pending_capture")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).

@@ -84,9 +84,9 @@
       "pattern": "\\[PASSIVE_SELFTEST\\] PASS"
     },
     {
-      "description": "Frame source audit is explicit (Red Metal attack1 pilot + attack2 + attack3 + skill1 + skill2 each 12 newly hand-drawn frames, Phase 1 total 68, rest placeholder/Phase 2, real-game preview captured for attack1, attack2, attack3 and skill1, pending for skill2)",
+      "description": "Frame source audit is explicit (Red Metal visual-rework pilot idle 6 + attack1 12 newly hand-drawn tall-slim frames with ground anchor fix, attack2 + attack3 + skill1 + skill2 each 12 newly hand-drawn frames pending pilot approval before redo, Phase 1 total 68, rest placeholder/Phase 2, real-game preview pending for visual-rework pilot)",
       "id": "frame_source_audit",
-      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_68.*red_metal_attack1_pilot=newly_hand_drawn_12.*red_metal_attack2=newly_hand_drawn_12.*red_metal_attack3=newly_hand_drawn_12.*red_metal_skill1=newly_hand_drawn_12.*red_metal_skill2=newly_hand_drawn_12.*real_game_preview=attack1_attack2_attack3_skill1_capture_done_skill2_pending_capture"
+      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_68.*red_metal_visual_rework_pilot_idle=newly_hand_drawn_6.*red_metal_attack1_pilot=newly_hand_drawn_12.*red_metal_attack2=newly_hand_drawn_12.*red_metal_attack3=newly_hand_drawn_12.*red_metal_skill1=newly_hand_drawn_12.*red_metal_skill2=newly_hand_drawn_12.*real_game_preview=visual_rework_pilot_pending_capture"
     }
   ],
   "version": 1

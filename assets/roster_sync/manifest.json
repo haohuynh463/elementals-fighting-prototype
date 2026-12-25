@@ -1,6 +1,6 @@
 {
  "issue": 141,
- "event_id": "content-red-metal-skill2-20261225-1305",
+ "event_id": "content-red-metal-visual-rework-pilot-20261225-1333",
  "characters": {
   "fire_knight": {
    "name": "Fire Knight",
@@ -232,7 +232,7 @@
     "attack1": {
      "frames": 12,
      "mid_frame": "06.png",
-     "mid_frame_sha256": "73e4ecc69ab6a4f53d5f745d76985c489bd23ab724d79606ec061528c0da7366"
+     "mid_frame_sha256": "3330a93563b004c93b8582358843a3068d7a692bb66281ee2de0624811d4de18"
     },
     "attack2": {
      "frames": 12,
@@ -261,8 +261,8 @@
     },
     "idle": {
      "frames": 6,
-     "mid_frame": "03.png",
-     "mid_frame_sha256": "3d36e682beb2491aed1963ac6e5ed241b0977ad9be0d4b48da6eb96229fad3db"
+     "mid_frame": "00.png",
+     "mid_frame_sha256": "9281ffc5f99f8d84f6a6c761e1eb1a46c26e78f52642953777446ffee1756368"
     },
     "jump_down": {
      "frames": 3,
@@ -326,10 +326,10 @@
   "fire_knight": "original_reused (Phase 2 missing hand-drawn)",
   "wind_hashashin": "original_reused (Phase 2 missing hand-drawn)",
   "ground_monk": "original_reused (Phase 2 missing hand-drawn)",
-  "red_metal_phase1": "newly_hand_drawn (attack1 pilot 12 frames + attack2 12 frames + attack3 12 frames + skill1 12 frames + skill2 12 frames + 2 actions x 4 keyframes = 68)",
+  "red_metal_phase1": "newly_hand_drawn (visual-rework pilot idle 6 + attack1 12 + attack2 12 + attack3 12 + skill1 12 + skill2 12 + 2 actions x 4 keyframes = 68 phase1 + 6 idle)",
   "red_metal_other_states": "transformed_old_frame placeholder (missing hand-drawn)",
   "newly_hand_drawn": "phase1_red_metal_only",
-  "note": "Attack1 pilot + attack2 + attack3 + skill1 + skill2 12-frame newly hand-drawn sequences in PR #200; other 2 Phase 1 actions still 4 keyframes, states outside Phase 1 placeholder, real-game preview captured for attack1, attack2, attack3 and skill1 and pending for skill2 at the new head. Do not claim roster animation complete."
+  "note": "Visual-rework pilot idle+attack1 newly hand-drawn tall-slim, anchor offset fix feet on ground; attack2/attack3/skill1/skill2 not yet redone, pending Hao pilot approval; do not claim Red Metal visual quality or roster animation complete."
  },
  "passives": {
   "fire_knight": "fire_marks",
@@ -338,7 +338,7 @@
   "red_metal": "engine_heat"
  },
  "phase1_red_metal": {
-  "event_id": "content-red-metal-skill2-20261225-1305",
+  "event_id": "content-red-metal-visual-rework-pilot-20261225-1333",
   "keyframe_count": 68,
   "actions": [
    "attack1",
@@ -356,14 +356,14 @@
    "transition"
   ],
   "frame_source": "newly_hand_drawn",
-  "method": "Attack1 pilot: 12 newly drawn poses (see attack1_pilot). Attack2: 12 newly drawn poses (see attack2). Attack3: 12 newly drawn poses (see attack3). Skill1: 12 newly drawn poses (see skill1). Skill2: 12 newly drawn poses (see skill2). Other 2 Phase 1 actions remain 4 newly drawn keyframes each from the previous sheet. No old frame was stretched, flipped, rotated, tweened or warped to substitute a frame.",
+  "method": "Visual-rework pilot (Hao feedback 13:32-13:34+07 25/12/2026: ugly/floating/swaying): idle/guard 6 newly drawn poses + attack1 12 newly drawn poses, tall slim proportions (66px standing height on 288x128 canvas, small head, long limbs, gold mask/chest/upper-arm/forearm/knees, blue diamond core/circuits/palm lights), feet planted, whole-body punch coordination, no jitter/floating/falling. Attack2/attack3/skill1/skill2 keep previous 12 poses each pending Hao pilot approval before redo; other 2 Phase 1 actions 4 keyframes each. No old frame stretched, flipped, rotated, tweened or warped.",
   "contact_sheet": "assets/roster_sync/contact_sheet.png.b64 (original avatar side-by-side at left of each row)",
   "preview_gif": "assets/roster_sync/preview/preview_phase1.gif.b64 (frame-sequence preview only, NOT a real-game capture)",
-  "real_game_preview": "attack1 in-game capture done at head 5684779352200d20c0b294a73202734f16bcd7c4 (preview-capture run 51720333974, artifact 17822462768, QA PASS 8055772717); attack2 in-game capture done at head 9b1206e681e12f2e88cfabd94d6f96bc37c13070 (preview-capture run 51726999498, artifact 17825253263, QA PASS 8056547148); attack3 in-game capture done at head a6aa7c80e392d39eac3bbe6c8fc3b80cdf00f3b4 (preview-capture run 51729769710, artifact 17826389660, QA PASS 8057092619); skill1 in-game capture done at head 9a4df5e22e0468096fb12025e80bb80678cef368 (preview-capture run 51734007834, artifact 17827743213, QA PASS 8057764712); skill2 in-game capture pending at the new head via preview-capture workflow; missing for the other 2 Phase 1 actions.",
+  "real_game_preview": "visual-rework pilot idle+attack1 in-game capture pending at the new head via preview-capture (preview-attack1-red-metal); previous attack1/attack2/attack3/skill1/skill2 captures do not prove pilot visual quality (Lead withdrew visual-quality claim, QA verdict skill2 held).",
   "frames": [
    {
     "action": "attack1",
-    "phase": "anticipation",
+    "phase": "transition_guard",
     "frame_id": "red_metal/attack1/00",
     "file": "assets/red_metal/attack1/00.png",
     "frame_source": "newly_hand_drawn",
@@ -371,7 +371,7 @@
      288,
      128
     ],
-    "sha256": "259c20492f9350e3e435241112027cb03d4e29b1626c9992e795096adf9bf82b"
+    "sha256": "6c8e60bb98ebfa50ba4d6f1a1d5b7a35ae9364f1b2ed3edadfff07ccac853610"
    },
    {
     "action": "attack1",
@@ -383,11 +383,11 @@
      288,
      128
     ],
-    "sha256": "8319b5f275790ac4aeefc473d51975d62139bf5463a180dcd788c2d24c069013"
+    "sha256": "92b2ed7910c57d2ccaf8b209df7cbd970e29453e54a26cc7ca973d5dad992a59"
    },
    {
     "action": "attack1",
-    "phase": "anticipation_to_active",
+    "phase": "anticipation_peak",
     "frame_id": "red_metal/attack1/02",
     "file": "assets/red_metal/attack1/02.png",
     "frame_source": "newly_hand_drawn",
@@ -395,7 +395,7 @@
      288,
      128
     ],
-    "sha256": "280d221a60bc7704d3e944ee0927caa408d2193db753acbb5cd709f43cc827eb"
+    "sha256": "9c14f95914b19ca7f08dcb1962060456bb8a834c84f892d2a0504c243e8632e6"
    },
    {
     "action": "attack1",
@@ -407,7 +407,7 @@
      288,
      128
     ],
-    "sha256": "25d36b214dd8ab448850b61ec45017d529df4e217f3d260aa81e73698c99eeb7"
+    "sha256": "11e6fb3bb6608ea57fcf3c3f08a65b08db1e918bf02e59594a8a491bf46672ce"
    },
    {
     "action": "attack1",
@@ -419,7 +419,7 @@
      288,
      128
     ],
-    "sha256": "eae5f7cb40ea004ad95308892845c37dae1bc0e7791f46393b611c5d49408630"
+    "sha256": "fbb655b5e6a044b02898d252cdc438fa6dae60a753eb6e34f28e9f0a6298048e"
    },
    {
     "action": "attack1",
@@ -431,11 +431,11 @@
      288,
      128
     ],
-    "sha256": "18c2d7091c125c002ded4ab4367dc0a16abe36bb79085758ff1b9a8d3adf4bf4"
+    "sha256": "f33ec7f77bd9dce4d65d7ce5ef83e2e4789592668027f97f9f0e403be6ca622e"
    },
    {
     "action": "attack1",
-    "phase": "active",
+    "phase": "active_peak",
     "frame_id": "red_metal/attack1/06",
     "file": "assets/red_metal/attack1/06.png",
     "frame_source": "newly_hand_drawn",
@@ -443,11 +443,11 @@
      288,
      128
     ],
-    "sha256": "73e4ecc69ab6a4f53d5f745d76985c489bd23ab724d79606ec061528c0da7366"
+    "sha256": "3330a93563b004c93b8582358843a3068d7a692bb66281ee2de0624811d4de18"
    },
    {
     "action": "attack1",
-    "phase": "active_follow_through",
+    "phase": "active_peak",
     "frame_id": "red_metal/attack1/07",
     "file": "assets/red_metal/attack1/07.png",
     "frame_source": "newly_hand_drawn",
@@ -455,7 +455,7 @@
      288,
      128
     ],
-    "sha256": "0a60a19da167fe37b6cef7fae44c4f1fcae7c92c556a698d3ae561c6cb74c54d"
+    "sha256": "f6128b8ed5a2b4013b89f0fa247c560c485829fba0208307261e32f039b8aa16"
    },
    {
     "action": "attack1",
@@ -467,7 +467,7 @@
      288,
      128
     ],
-    "sha256": "6db4d81c0b2ab571f92d727072d74fb8874ebbabe001b902a657baf9345b052c"
+    "sha256": "a98e5b28aac2d91b564f92966d4c41994589389524bace101c0df948ceded194"
    },
    {
     "action": "attack1",
@@ -479,11 +479,11 @@
      288,
      128
     ],
-    "sha256": "f2dfab97eabff80c715b604934a7ef9157af8a2495b0cb044ca5aa219ddf32e9"
+    "sha256": "a9b58a8de6678c9b9517724845b86e0a49f518888c3f0e50efd7fa53e39f82e8"
    },
    {
     "action": "attack1",
-    "phase": "recovery_to_transition",
+    "phase": "recovery",
     "frame_id": "red_metal/attack1/10",
     "file": "assets/red_metal/attack1/10.png",
     "frame_source": "newly_hand_drawn",
@@ -491,7 +491,7 @@
      288,
      128
     ],
-    "sha256": "97d94627d5c094656bc5b4f67dd5f85a2a647b711797b1cad6769c8c08c0340e"
+    "sha256": "e89ebebe47f704ef83623e233549fb6f279811c72e6f67b868fd8b11934807e5"
    },
    {
     "action": "attack1",
@@ -503,7 +503,7 @@
      288,
      128
     ],
-    "sha256": "36850e6cdcb0be98b3103409e49dc295bc621f339f23e739298d79fd1e831d21"
+    "sha256": "250d852d055c488e81fd7c3f1bcaab9deaa9d5724ce3b2c89c08ec9e06c8e0ad"
    },
    {
     "action": "attack2",
@@ -1201,7 +1201,8 @@
    "source_identity_ref": "assets/mech_avatar/avatar_source.webp.b64",
    "source_webp_sha256": "11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5",
    "preview_type": "real_game_capture_done",
-   "real_game_preview": "captured at head 5684779352200d20c0b294a73202734f16bcd7c4, preview-capture run 51720333974, artifact 17822462768; QA PASS 8055772717 (residual frame_source/preview_type missing in harness manifest, action label normal-combo)"
+   "real_game_preview": "captured at head 5684779352200d20c0b294a73202734f16bcd7c4, preview-capture run 51720333974, artifact 17822462768; QA PASS 8055772717 (residual frame_source/preview_type missing in harness manifest, action label normal-combo)",
+   "superseded_by": "visual_rework_pilot (event content-red-metal-visual-rework-pilot-20261225-1333)"
   },
   "attack2": {
    "event_id": "content-red-metal-attack2-20261225-1125",
@@ -1265,6 +1266,142 @@
    "consecutive_diff_pct_canvas_min": 5.02,
    "consecutive_diff_pct_canvas_max": 12.45,
    "preview_type": "frame_sequence_preview_only_until_in_game_capture",
+   "real_game_preview": "pending_capture_at_new_head"
+  },
+  "visual_rework_pilot": {
+   "event_id": "content-red-metal-visual-rework-pilot-20261225-1333",
+   "feedback": "Hao 13:32-13:34+07 25/12/2026: preview ugly, character floating above ground, swaying while moving, body parts not coordinated, looks like flying then falling to ground",
+   "idle": {
+    "frame_count": 6,
+    "frame_source": "newly_hand_drawn",
+    "standing_height_px": 66,
+    "canvas": [
+     288,
+     128
+    ],
+    "baseline_y": 124,
+    "canvas_bbox_all_frames": [
+     131,
+     58,
+     170,
+     124
+    ],
+    "consecutive_diff_pct_canvas": [
+     1.41,
+     0.81,
+     0.99,
+     0.96,
+     0.88
+    ],
+    "frames": [
+     {
+      "file": "assets/red_metal/idle/00.png",
+      "sha256": "9281ffc5f99f8d84f6a6c761e1eb1a46c26e78f52642953777446ffee1756368"
+     },
+     {
+      "file": "assets/red_metal/idle/01.png",
+      "sha256": "3ac3c637a7adc495e5f838fec72863ced9dd9a286e7f43d527c8b4be66207625"
+     },
+     {
+      "file": "assets/red_metal/idle/02.png",
+      "sha256": "70cea38d2749a310b03dbf61368f220e8a3cdd9f158948f8cf2f06693c84376a"
+     },
+     {
+      "file": "assets/red_metal/idle/03.png",
+      "sha256": "6cf2876e034f552a4bf1821921946db6dd1656a7821a06f13ab5c129ad3d00d0"
+     },
+     {
+      "file": "assets/red_metal/idle/04.png",
+      "sha256": "29fdde47ec90ace5fd815f686fe217fc999a26fa4a30e2f69c084cf59c116f51"
+     },
+     {
+      "file": "assets/red_metal/idle/05.png",
+      "sha256": "9d5beb131f3e48a33ea44fb400fa791b4982085a01a9cd817dd85dc9d42e4289"
+     }
+    ]
+   },
+   "attack1": {
+    "frame_count": 12,
+    "frame_source": "newly_hand_drawn",
+    "standing_height_px": 66,
+    "canvas": [
+     288,
+     128
+    ],
+    "baseline_y": 124,
+    "consecutive_diff_pct_canvas_min": 2.81,
+    "consecutive_diff_pct_canvas_max": 6.38,
+    "frames": [
+     {
+      "file": "assets/red_metal/attack1/00.png",
+      "sha256": "6c8e60bb98ebfa50ba4d6f1a1d5b7a35ae9364f1b2ed3edadfff07ccac853610",
+      "phase": "transition_guard"
+     },
+     {
+      "file": "assets/red_metal/attack1/01.png",
+      "sha256": "92b2ed7910c57d2ccaf8b209df7cbd970e29453e54a26cc7ca973d5dad992a59",
+      "phase": "anticipation"
+     },
+     {
+      "file": "assets/red_metal/attack1/02.png",
+      "sha256": "9c14f95914b19ca7f08dcb1962060456bb8a834c84f892d2a0504c243e8632e6",
+      "phase": "anticipation_peak"
+     },
+     {
+      "file": "assets/red_metal/attack1/03.png",
+      "sha256": "11e6fb3bb6608ea57fcf3c3f08a65b08db1e918bf02e59594a8a491bf46672ce",
+      "phase": "anticipation_to_active"
+     },
+     {
+      "file": "assets/red_metal/attack1/04.png",
+      "sha256": "fbb655b5e6a044b02898d252cdc438fa6dae60a753eb6e34f28e9f0a6298048e",
+      "phase": "active"
+     },
+     {
+      "file": "assets/red_metal/attack1/05.png",
+      "sha256": "f33ec7f77bd9dce4d65d7ce5ef83e2e4789592668027f97f9f0e403be6ca622e",
+      "phase": "active"
+     },
+     {
+      "file": "assets/red_metal/attack1/06.png",
+      "sha256": "3330a93563b004c93b8582358843a3068d7a692bb66281ee2de0624811d4de18",
+      "phase": "active_peak"
+     },
+     {
+      "file": "assets/red_metal/attack1/07.png",
+      "sha256": "f6128b8ed5a2b4013b89f0fa247c560c485829fba0208307261e32f039b8aa16",
+      "phase": "active_peak"
+     },
+     {
+      "file": "assets/red_metal/attack1/08.png",
+      "sha256": "a98e5b28aac2d91b564f92966d4c41994589389524bace101c0df948ceded194",
+      "phase": "recovery"
+     },
+     {
+      "file": "assets/red_metal/attack1/09.png",
+      "sha256": "a9b58a8de6678c9b9517724845b86e0a49f518888c3f0e50efd7fa53e39f82e8",
+      "phase": "recovery"
+     },
+     {
+      "file": "assets/red_metal/attack1/10.png",
+      "sha256": "e89ebebe47f704ef83623e233549fb6f279811c72e6f67b868fd8b11934807e5",
+      "phase": "recovery"
+     },
+     {
+      "file": "assets/red_metal/attack1/11.png",
+      "sha256": "250d852d055c488e81fd7c3f1bcaab9deaa9d5724ce3b2c89c08ec9e06c8e0ad",
+      "phase": "transition"
+     }
+    ]
+   },
+   "anchor_fix": {
+    "root_cause": "red_metal frames baseline y=124 (4px above canvas bottom) with sprite_offset y=-64 and sprite_scale 3.0 put feet 12px above GROUND_Y=620; fire_knight baseline gap 1px at scale 4.0 puts feet 4px above ground",
+    "fix": "sprite_offset y -64 -> -60 (preview_offset stays -64 so select-screen feet stay at y=424) in scripts/main.gd: feet baseline y=124 lands exactly on GROUND_Y (620) at scale 3.0, shadow ellipse center at GROUND_Y; applies to idle/attack1/run/standing and all red_metal actions sharing baseline 124",
+    "feet_measurement": "idle/attack1 canvas bbox bottom y=124 all frames; in-game feet y = GROUND_Y + (124-128+4)*3 = 620 = ground line; head top y=58 canvas -> 620-(124-58)*3=422, standing height 198px"
+   },
+   "method": "Two newly drawn sheets from Lead avatar reference (idle/guard 3x2, attack1 4x3), white background removed by border flood-fill, one uniform scale per sheet (standing pose 66px), feet-region centroid anchored x=140, bottom baseline y=124, no clipping. No transform/tween/warp/morph of old frames; old idle/attack1 replaced, attack2/attack3/skill1/skill2 unchanged pending pilot approval.",
+   "source_identity_ref": "assets/mech_avatar/avatar_source.webp.b64",
+   "preview_type": "frame_sequence_preview_plus_pending_real_game_capture",
    "real_game_preview": "pending_capture_at_new_head"
   }
  }
