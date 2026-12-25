@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=pr
 issue=141
 event_id=presentation-approval-card-bootstrap-guard-20261226-0626
-at=2026-12-26T06:36:26+07:00
+at=2026-12-26T06:43:05+07:00
