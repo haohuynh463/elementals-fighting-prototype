@@ -77,3 +77,17 @@ change is part of this slice; process FAIL / pilot FAIL / breaker gate
 remain open.
 
 Checkpoint: PR opened before 2026-12-26T00:30+07:00; DONE/BLOCKED before 2026-12-26T02:30+07:00.
+
+## Stale-CLAIM gate relation (2026-12-26)
+
+Supersession (this doc) closes an expectation replaced by a
+completed exact-head replacement. The complementary failure — a
+CLAIM/heartbeat whose run simply stops, with no replacement — is
+handled by `tools/agent_observability/stale_gate.py` (Lead ASSIGN
+8078987362, QA matrix SG-1..SG-13): stale >300s -> ping1 ->
+ping2 -> escalate Lead + exactly-one takeover under a new
+fence; fallback dedupe must not exit silently on a stale CLAIM.
+A takeover supersedes the old fence; old-fence DONE/verdict
+writes are rejected, so a revived old worker cannot resurrect
+the superseded expectation. Advisory until QA PASS exact-head,
+Lead merge, deployed sync/checksum and real-path evidence.
