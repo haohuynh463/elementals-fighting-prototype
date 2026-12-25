@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=blocked
 issue=141
 event_id=content-red-metal-pilot-identity-rework-20261225-1458
-at=2026-12-25T15:06:44+07:00
+at=2026-12-25T15:15:35+07:00
