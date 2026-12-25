@@ -1,0 +1,37 @@
+{
+  "version": "1.4.2",
+  "issue": 141,
+  "files": [
+    {
+      "repo_path": "tools/agent_bell/agent_bell.py",
+      "local_name": "agent_bell.py",
+      "sha256": "8054f0d642ca5f7af358edef70c238e673fe95cb2661eda50a785cd96107f8a0"
+    },
+    {
+      "repo_path": "tools/agent_bell/test_agent_bell.py",
+      "local_name": "test_agent_bell.py",
+      "sha256": "c51d9aaa1a78360b4bd200d861805ccbf289f870f635b043d9ac54ad9f35d695"
+    },
+    {
+      "repo_path": "tools/agent_bell/README.md",
+      "local_name": "README.md",
+      "sha256": "6a0a6b38d87a3b5b58ba1b5117e165f0529838a6620d56edc85f19e032578983"
+    },
+    {
+      "repo_path": "tools/agent_bell/bootstrap_sync.py",
+      "local_name": "bootstrap_sync.py",
+      "sha256": "abac3f3eed945b834e08afa1db4dcb61044725e4820d8f8c72f2180624040fe0"
+    },
+    {
+      "repo_path": "tools/agent_bell/test_bootstrap_sync.py",
+      "local_name": "test_bootstrap_sync.py",
+      "sha256": "e604c98f239206c773130ea8d5db51491447af55f44526e0c0eadf0b01577b23"
+    },
+    {
+      "repo_path": "tools/lead_automation/watchdog.py",
+      "local_name": "watchdog.py",
+      "sha256": "ef21c1c7a9055086dca18cf6619bfb2ac8057e65f4268ffa7d64fa863406642e",
+      "lead_only": true
+    }
+  ]
+}
