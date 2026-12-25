@@ -26,17 +26,17 @@ Trong trận:
 - W / Space: nhảy
 - S / ↓: đỡ (giảm sát thương)
 - Shift: lăn (miễn nhiễm trong lúc lăn)
-- J / K / L: Attack 1 / 2 / 3
-- U: tuyệt chiêu (cần 50 nộ)
+- J: ĐÁNH • K: SKILL 1 • L: SKILL 2
+- U: TUYỆT CHIÊU (cần 50 nộ; chưa đủ nộ bấm sẽ không kích hoạt và không trừ nộ)
 - F: bật/tắt rung màn hình khi trúng đòn (camera shake)
 - G: bật/tắt hitstop (đóng băng ngắn 40–90 ms khi đòn trúng thật, đòn nặng đóng băng lâu hơn đòn nhẹ, đỡ đòn ngắn nhất; đánh hụt không đóng băng, HUD/nút cảm ứng/đồng hồ trận vẫn chạy)
 - R: đấu lại (giữ nguyên nhân vật đã chọn)
 - Esc hoặc C: về màn hình chọn nhân vật
-- Điện thoại/web cảm ứng: nút trên màn hình (nút CHỌN NV để về màn hình chọn nhân vật)
+- Điện thoại/web cảm ứng: nút ĐÁNH/SKILL 1/SKILL 2/TUYỆT CHIÊU ở góc dưới phải (TUYỆT CHIÊU tách riêng phía trên, hiện nộ hiện tại/50 hoặc SẴN SÀNG), nút di chuyển/nhảy/đỡ/lăn ở góc dưới trái, nút CHỌN NV để về màn hình chọn nhân vật. HUD hiện nhãn nội tại hai phía và mốc ▼50 trên thanh nộ; trạng thái cooldown/nhiệt/Arc Charge hiện khi gameplay cung cấp các field đó (xem `docs/HUD_TOUCH_POLISH.md`)
 
 ## Tính năng MVP
 
-Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, Attack 1/2/3 + air attack + special, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, ĐÁNH/SKILL 1/SKILL 2 + air attack + TUYỆT CHIÊU, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
 
 ## Export
 
