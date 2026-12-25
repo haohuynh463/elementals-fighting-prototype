@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=pr
 issue=141
-event_id=platform-bootstrap-sync-verify-live-bypass-20261225-1426
-at=2026-12-25T15:59:53+07:00
+event_id=platform-observability-root-cause-production-20261225-1606
+at=2026-12-25T16:33:36+07:00
