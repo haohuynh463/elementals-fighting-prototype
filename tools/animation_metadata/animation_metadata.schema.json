@@ -1,0 +1,258 @@
+{
+  "$defs": {
+    "box_list": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/$defs/rect"
+          },
+          "separate_from_sprite": {
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "separate_from_sprite"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "fixed_pivot": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "const": 128
+        },
+        "y": {
+          "const": 240
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "animation_metadata.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One animation of one character. Canvas 256x256, fixed pivot (128,240), right-facing only with flip_h for left, hitbox/hurtbox/projectile/VFX separate from the sprite. Enforced fail-closed by validate_animation_metadata.py; this schema is the machine-readable contract for editors and other tools.",
+  "properties": {
+    "animation_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "baseline_y": {
+      "const": 240
+    },
+    "canvas": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "const": 256
+        },
+        "width": {
+          "const": 256
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "character_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "events": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "cancel_safe": {
+            "description": "On hitbox_enable: cancel/interrupt clears this hitbox even if hitbox_disable is never reached.",
+            "type": "boolean"
+          },
+          "frame": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hitbox_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "projectile_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "attack_start",
+              "hitbox_enable",
+              "hitbox_disable",
+              "projectile_spawn",
+              "vfx_spawn",
+              "land",
+              "animation_complete"
+            ]
+          },
+          "vfx_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "frame"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "facing": {
+      "const": "right"
+    },
+    "flip_h_for_left": {
+      "const": true
+    },
+    "fps": {
+      "maximum": 60,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "frame_count": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "frame_order": {
+      "description": "Playback order; must be a permutation of 0..frame_count-1 (validator-enforced).",
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "frames": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "alignment": {
+            "const": "fixed_pivot"
+          },
+          "bounding_box": {
+            "$ref": "#/$defs/rect"
+          },
+          "center_on_bounding_box": {
+            "const": false
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pivot": {
+            "$ref": "#/$defs/fixed_pivot"
+          }
+        },
+        "required": [
+          "index",
+          "alignment",
+          "pivot"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "hit_frames": {
+      "description": "Required non-empty for attacks; every hitbox_enable frame must be a hit frame (validator-enforced).",
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "hitboxes": {
+      "$ref": "#/$defs/box_list"
+    },
+    "hurtboxes": {
+      "$ref": "#/$defs/box_list"
+    },
+    "is_attack": {
+      "type": "boolean"
+    },
+    "loop": {
+      "type": "boolean"
+    },
+    "pivot": {
+      "$ref": "#/$defs/fixed_pivot"
+    },
+    "projectiles": {
+      "$ref": "#/$defs/box_list"
+    },
+    "root": {
+      "$ref": "#/$defs/fixed_pivot"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "vfx": {
+      "$ref": "#/$defs/box_list"
+    }
+  },
+  "required": [
+    "schema_version",
+    "character_id",
+    "animation_id",
+    "is_attack",
+    "loop",
+    "canvas",
+    "pivot",
+    "root",
+    "baseline_y",
+    "fps",
+    "facing",
+    "flip_h_for_left",
+    "frame_count",
+    "frame_order",
+    "frames",
+    "events",
+    "hitboxes",
+    "hurtboxes",
+    "projectiles",
+    "vfx"
+  ],
+  "title": "Elementals animation event metadata",
+  "type": "object"
+}
