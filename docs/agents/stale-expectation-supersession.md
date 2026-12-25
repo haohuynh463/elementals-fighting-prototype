@@ -67,3 +67,5 @@ evidence that a superseded manual expectation closes itself without
 manual cleanup. No production deploy/cutover, secret or permission
 change is part of this slice; process FAIL / pilot FAIL / breaker gate
 remain open.
+
+Checkpoint: PR opened before 2026-12-26T00:30+07:00; DONE/BLOCKED before 2026-12-26T02:30+07:00.
