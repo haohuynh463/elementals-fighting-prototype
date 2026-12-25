@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-update-branch-pr232-6cca32d-20261226-0120
-at=2026-12-26T01:34:29+07:00
+event_id=presentation-helper-v144-deployed-sync-20261226-0255
+at=2026-12-26T03:07:07+07:00
