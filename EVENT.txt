@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-stale-expectation-supersession-20261225-2324
-at=2026-12-25T23:46:00+07:00
+event_id=platform-fix-pr231-qa-fail-20261225-2358
+at=2026-12-25T23:58:52+07:00
