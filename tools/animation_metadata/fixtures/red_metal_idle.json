@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "character_id": "red_metal",
+  "canvas": {
+    "width": 256,
+    "height": 256
+  },
+  "pivot": {
+    "x": 128,
+    "y": 240
+  },
+  "root": {
+    "x": 128,
+    "y": 240
+  },
+  "baseline_y": 240,
+  "fps": 12,
+  "facing": "right",
+  "flip_h_for_left": true,
+  "animation_id": "idle",
+  "is_attack": false,
+  "loop": true,
+  "frame_count": 6,
+  "frame_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "frames": [
+    {
+      "index": 0,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 1,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 2,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 3,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 4,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 5,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "land",
+      "frame": 0
+    }
+  ],
+  "hitboxes": [],
+  "hurtboxes": [
+    {
+      "id": "body",
+      "separate_from_sprite": true,
+      "rect": {
+        "x": 96,
+        "y": 80,
+        "width": 64,
+        "height": 160
+      }
+    }
+  ],
+  "projectiles": [],
+  "vfx": []
+}
