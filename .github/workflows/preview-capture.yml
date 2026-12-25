@@ -1,0 +1,252 @@
+name: Preview Capture
+
+# Real-game preview capture (Issue #141): runs tools/preview_capture/
+# capture_preview.py (Godot 4.3 Movie Maker under xvfb) against a target
+# ref and uploads frames/GIF/contact-sheet/manifest as an artifact.
+# The harness is checked out from the ref this workflow runs on, the game
+# from target_ref, so a target head that predates the harness (e.g. PR
+# #200) can still be captured. Fails clearly when no real, non-blank
+# frames are produced; never uploads a fake/empty preview as success.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: "Target ref/SHA to capture (game checkout)"
+        required: true
+        type: string
+      character:
+        description: "Character label for the manifest"
+        required: false
+        default: red_metal
+        type: string
+      action:
+        description: "Action label for the manifest"
+        required: false
+        default: idle
+        type: string
+      frames:
+        description: "Frames to capture"
+        required: false
+        default: "90"
+        type: string
+      fps:
+        description: "Capture fps"
+        required: false
+        default: "30"
+        type: string
+      scene:
+        description: "Scene to run"
+        required: false
+        default: res://main.tscn
+        type: string
+      demo_args:
+        description: "Extra game args, space-separated (passed via --demo-arg each)"
+        required: false
+        default: ""
+        type: string
+      source_identity_ref:
+        description: "Identity reference frame path in target checkout (optional)"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/preview-capture.yml"
+      - "tools/preview_capture/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-capture-${{ inputs.target_ref || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview-capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GODOT_VERSION: "4.3-stable"
+      TARGET_REF: ${{ inputs.target_ref || github.event.pull_request.head.sha || github.sha }}
+      CHARACTER: ${{ inputs.character || 'fire_knight' }}
+      ACTION: ${{ inputs.action || 'idle' }}
+      FRAMES: ${{ inputs.frames || '60' }}
+      FPS: ${{ inputs.fps || '30' }}
+      SCENE: ${{ inputs.scene || 'res://main.tscn' }}
+      DEMO_ARGS: ${{ inputs.demo_args || '' }}
+      SOURCE_IDENTITY_REF: ${{ inputs.source_identity_ref || '' }}
+    steps:
+      - name: Checkout harness (workflow ref)
+        uses: actions/checkout@v4
+        with:
+          path: harness
+
+      - name: Checkout target (game ref)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_REF }}
+          path: target
+
+      - name: Resolve target SHA
+        id: target
+        run: |
+          sha="$(git -C target rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "target_ref=$TARGET_REF target_sha=$sha character=$CHARACTER action=$ACTION"
+
+      - name: Harness unit tests (no Godot needed)
+        run: python3 harness/tools/preview_capture/test_capture_preview.py
+
+      - name: Install xvfb and ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb ffmpeg > /dev/null
+          which xvfb-run ffmpeg
+
+      - name: Download Godot
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -L --fail -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" --version
+
+      - name: Unpack target assets and import project
+        run: |
+          set -o pipefail
+          mkdir -p build/preview-capture
+          if [ -f target/tools/unpack_assets.py ]; then
+            (cd target && python3 tools/unpack_assets.py) 2>&1 | tee build/preview-capture/unpack.log
+          fi
+          "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" \
+            --headless --path target --import 2>&1 | tee build/preview-capture/import.log
+
+      - name: Capture preview (Movie Maker under xvfb)
+        id: capture
+        continue-on-error: true
+        env:
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -o pipefail
+          python3 - <<'PY' 2>&1 | tee build/preview-capture/capture.log
+          import os, shlex, subprocess, sys
+          # Absolute output dir: Godot resolves a relative --write-movie
+          # path inside --path target, so a relative output dir writes
+          # frames under target/build/... while the harness looks in the
+          # workspace build/... and reports 0 frames (run 51702356350).
+          output_dir = os.path.join(
+              os.environ["GITHUB_WORKSPACE"], "build", "preview-capture",
+              f"{os.environ['CHARACTER']}-{os.environ['ACTION']}")
+          cmd = [
+              sys.executable, "harness/tools/preview_capture/capture_preview.py",
+              "--project", "target",
+              "--godot", os.path.join(os.environ["RUNNER_TEMP"], "godot",
+                                      f"Godot_v{os.environ['GODOT_VERSION']}_linux.x86_64"),
+              "--scene", os.environ["SCENE"],
+              "--character", os.environ["CHARACTER"],
+              "--action", os.environ["ACTION"],
+              "--frames", os.environ["FRAMES"],
+              "--fps", os.environ["FPS"],
+              "--resolution", "1280x720",
+              "--head-sha", os.environ["TARGET_SHA"],
+              "--formats", "frames,gif,contact-sheet",
+              "--output-dir", output_dir,
+          ]
+          if os.environ.get("SOURCE_IDENTITY_REF"):
+              cmd += ["--source-identity-ref", os.environ["SOURCE_IDENTITY_REF"]]
+          for arg in shlex.split(os.environ.get("DEMO_ARGS", "")):
+              cmd += ["--demo-arg", arg]
+          print("[RUN]", " ".join(cmd), flush=True)
+          sys.exit(subprocess.run(cmd).returncode)
+          PY
+
+      - name: Verify frames are real and non-blank
+        id: verify
+        continue-on-error: true
+        env:
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, sys
+          out = pathlib.Path(f"build/preview-capture/{os.environ['CHARACTER']}-{os.environ['ACTION']}")
+          manifest_path = out / "manifest.json"
+          summary = []
+          def fail(msg):
+              print(f"[FAIL] {msg}")
+              summary.append(f"- FAIL: {msg}")
+              pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
+                  "## Preview capture\n" + "\n".join(summary) + "\n")
+              sys.exit(1)
+          summary.append(f"- target_sha: `{os.environ['TARGET_SHA']}`")
+          summary.append(f"- character/action: `{os.environ['CHARACTER']}` / `{os.environ['ACTION']}`")
+          if not manifest_path.is_file():
+              fail(f"manifest missing: {manifest_path}")
+          manifest = json.loads(manifest_path.read_text())
+          summary.append(f"- manifest status: `{manifest.get('status')}`")
+          if manifest.get("status") != "ok":
+              fail(f"manifest status={manifest.get('status')!r} (expected 'ok'): "
+                   f"{manifest.get('error') or manifest.get('reason')}")
+          # F2: lock the frame count to the request. The harness records
+          # status ok whenever any frame exists, so a truncated capture
+          # (Godot exited early) must fail here, not pass as a preview.
+          requested = int(os.environ.get("FRAMES")
+                          or manifest.get("requested_frames") or 0)
+          frame_count = manifest.get("frame_count")
+          summary.append(f"- frames requested/manifest: {requested}/{frame_count}")
+          if not isinstance(frame_count, int) or frame_count < requested:
+              fail(f"manifest frame_count={frame_count!r} < requested {requested} "
+                   "(truncated capture, not a usable preview)")
+          # F1: only real frames count. The contact sheet is always
+          # byte-different from the frames, so including it in the hash
+          # set (or the YAVG sample) would let 60 identical frames pass.
+          frames = sorted(
+              p for p in out.rglob("*.png")
+              if p.stat().st_size > 0 and "contact_sheet" not in p.name)
+          summary.append(f"- real frame png files (contact sheet excluded): {len(frames)}")
+          if not frames:
+              fail("no non-empty PNG frames produced")
+          if len(frames) < requested:
+              fail(f"only {len(frames)} real frame PNGs < requested {requested} "
+                   "(truncated capture, not a usable preview)")
+          hashes = {hashlib.sha256(p.read_bytes()).hexdigest() for p in frames}
+          summary.append(f"- distinct frame hashes: {len(hashes)}")
+          if len(frames) > 1 and len(hashes) < 2:
+              fail("all frames byte-identical (static/blank capture, not a real preview)")
+          # Mean luma of first/middle/last frame via ffmpeg signalstats:
+          # a blank white frame is ~255, a blank black frame ~0.
+          picks = sorted({frames[0], frames[len(frames)//2], frames[-1]})
+          for frame in picks:
+              proc = subprocess.run(
+                  ["ffmpeg", "-i", str(frame), "-vf", "signalstats,metadata=print",
+                   "-f", "null", "-"], capture_output=True, text=True)
+              yavg = None
+              for line in (proc.stderr + proc.stdout).splitlines():
+                  if "lavfi.signalstats.YAVG=" in line:
+                      yavg = float(line.rsplit("=", 1)[1])
+              summary.append(f"- {frame.name}: YAVG={yavg}")
+              if yavg is None or yavg > 250 or yavg < 1:
+                  fail(f"frame {frame.name} looks blank (YAVG={yavg})")
+          print("[PASS] real non-blank frames verified")
+          summary.append("- result: PASS (real non-blank frames)")
+          pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
+              "## Preview capture\n" + "\n".join(summary) + "\n")
+          PY
+
+      - name: Upload preview artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-capture-${{ env.CHARACTER }}-${{ env.ACTION }}-${{ steps.target.outputs.sha }}
+          path: |
+            build/preview-capture/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail when capture or verification failed
+        if: steps.capture.outcome == 'failure' || steps.verify.outcome == 'failure'
+        run: |
+          echo "capture outcome: ${{ steps.capture.outcome }}"
+          echo "verify outcome: ${{ steps.verify.outcome }}"
+          echo "Preview capture failed; manifest/log are in the artifact. Not a usable preview."
+          exit 1
