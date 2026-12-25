@@ -45,6 +45,47 @@ carries its reasons instead of failing silently:
 item, so Lead can see at a glance whether a role is truly gated or
 the queue needs reconciling.
 
+## Producer wiring
+
+`tools/lead_automation/queue_producer.py` now runs
+`surface_ready_work` on the production path instead of its own
+ready filter. It supplies STATUS role states (a `state:ready` line
+counts as idle for its own item), evidence (explicit `--evidence`
+JSON file, or an item's own merged/QA-verdict/SHA fields passed
+through — never invented), known gates (`--known-gates`), and
+claimed `target_files` (`--active-target-files` plus active
+approved items' files). Two suppressions the surface cannot see
+stay in the producer wrapper: terminal same-work replay against the
+role's own STATUS line (`already_terminal_same_work`, stale bucket)
+and work already owned by an armed expectation
+(`expectation_active`, held bucket); active approved items are held
+as `status_active:<status>`. Dict `blocked_by` entries
+(`{"kind": "decision", "ref": "lead"}`) are normalized to surface
+tokens (`decision:lead`).
+
+The next-queue contract is unchanged — `version`, `status_seq`,
+`queue` (same item shape) and `observations` (same legacy results:
+`ready`, `gated_work_not_cleared`, `not_ready`,
+`blocked_by_unresolved`, `role_active`, `expectation_active`,
+`already_terminal_same_work`, `duplicate_work_key`,
+`missing_role_or_work_key`, `malformed_input`) — with one additive
+key: `surface` carries the five buckets, `counts` and
+`idle_roles_without_ready`, so an empty queue explains itself. The
+surface `overhead_ms` is dropped from the payload to keep output
+deterministic; measure it with `queue_producer.py --benchmark`
+(median/max overhead plus surface counts). Malformed input —
+including a malformed evidence file — still fails safe: empty
+queue, exit 0, previous queue file untouched. Approved/queued/
+pending items for idle/done roles now surface as ready (previously
+only explicit `ready` items were emitted), and an item whose role
+has no STATUS state is `unclassified` (`role_state_unknown`)
+instead of being guessed ready.
+
+Tests: `python3 tools/lead_automation/test_queue_producer.py`
+(fault injection on the producer path) alongside
+`test_approved_queue.py` and the producer cases in
+`test_idle_guard.py`.
+
 ## CLI
 
 ```bash
