@@ -74,3 +74,53 @@ PR #200; SHA-256 của PNG gốc ghi trong DONE trên Issue #141.
   preview; chưa có frame vẽ lại mới trong gói này và không dùng video thật.
 - Keyframe nguồn là ảnh tĩnh 640x360 do Lead cấp; license/credit của ảnh
   nguồn chưa xác minh ngoài ghi nhận Lead-supplied trong README của gói.
+
+
+## Pilot frame Idle + Attack01 vẽ lại thật (event `content-red-metal-pilot-frames-20261225-1849`)
+
+Sau QA PASS visual gói model-sheet exact-head `c639b610` (comment
+`8065303701`) và Lead ACCEPT/PING `8065371769`, Character/Content vẽ mới
+Idle 8 frame + Attack01 7 frame theo motion reference/model-sheet trên:
+mỗi pose vẽ mới trên sheet pose (onion-skin theo nhịp guard → windup →
+đấm nửa chừng → đấm hết tầm → giữ → thu → guard), không
+stretch/scale/flip/rotate/tween/warp frame cũ thành frame mới. Pose
+windup ở sheet chính bị nhấc chân đã bị loại và vẽ lại pose bổ sung
+windup + đấm nửa chừng cùng identity. Đóng gói chỉ gồm cắt từng pose,
+tách nền chroma, chuẩn hóa đồng nhất về canvas **256x256**, pivot
+**(128,240)**, baseline **y=240** mọi frame, chiều cao nhân vật 200px,
+hướng phải (dùng `flip_h` khi quay trái), 12 FPS, PNG RGBA nền trong
+suốt lưu dạng `.png.b64` theo quy ước PR #200 tại
+`assets/red_metal/pilot/`.
+
+- Chân trước cố định: cụm x=132–134..170–172 ở 15/15 frame (không
+  foot-slide/floating); chân sau bám đất ở guard, pivot mũi chân khi
+  đấm (cụm thu hẹp, ví dụ attack01_04 x=36–44).
+- Preview chậm 0.25x: `assets/red_metal/pilot/preview-slow-0.25x.gif.b64`
+  (GIF SHA-256 `d63bd638052180da74c93b3bac013444b3853f57b7d0ae77c98ee950d7ff4cbe`);
+  contact sheet đánh dấu root/baseline/chân:
+  `contact-sheet-marked.png.b64` (SHA-256
+  `7d870558809f42c87f0f6230a18602499cd998b9d507f763270a3439ef07f5f5`);
+  side-by-side mẫu gốc/idle/Attack01: `side-by-side-identity.png.b64`
+  (SHA-256 `c0698b1a3e53cb50c600264ff6a8d6f92115effa157e26e5eaf3675e47789db4`).
+- Chưa có preview trong game thật cho bộ pilot 256x256 này (chưa nối
+  vào gameplay code theo phạm vi ASSIGN `8065155143`); license/credit
+  ảnh reference nguồn vẫn chưa xác minh ngoài ghi nhận Lead-supplied.
+  Không merge PR #200 trước QA visual gate frame mới + Hào duyệt hướng.
+
+| Frame | bbox | chân trước x | chân sau x | SHA-256 PNG |
+| --- | --- | --- | --- | --- |
+| idle_00.png | [65, 40, 176, 240] | [134, 170] | [65, 89] | `1b1a0213cca703cc…` |
+| idle_01.png | [66, 40, 177, 240] | [134, 170] | [66, 89] | `fcfcadb1a1bdad6d…` |
+| idle_02.png | [64, 40, 176, 240] | [133, 170] | [64, 87] | `78f37f09f464e567…` |
+| idle_03.png | [66, 40, 177, 240] | [134, 171] | [66, 89] | `d295d4e0ba467d07…` |
+| idle_04.png | [65, 40, 176, 240] | [134, 170] | [65, 89] | `bb21cf4203f46a1c…` |
+| idle_05.png | [65, 40, 176, 240] | [134, 170] | [65, 89] | `00ea2485ed6f41cc…` |
+| idle_06.png | [58, 40, 182, 240] | [132, 171] | [58, 84] | `d997d2a8b9075fcf…` |
+| idle_07.png | [66, 40, 177, 240] | [134, 171] | [66, 89] | `d1420da35f780813…` |
+| attack01_00.png | [64, 40, 176, 240] | [133, 170] | [64, 88] | `1801ef3a93b7dd7d…` |
+| attack01_01.png | [38, 40, 183, 240] | [132, 171] | [43, 59] | `6e4ca70541dde0df…` |
+| attack01_02.png | [42, 40, 230, 240] | [133, 172] | [46, 59] | `266f9a77aad455d8…` |
+| attack01_03.png | [43, 40, 237, 240] | [133, 171] | [50, 66] | `a4d1309d824ebfb0…` |
+| attack01_04.png | [31, 40, 250, 240] | [133, 171] | [36, 44] | `079f33883102a45d…` |
+| attack01_05.png | [43, 40, 202, 240] | [133, 171] | [49, 67] | `aed8912f87fe6b03…` |
+| attack01_06.png | [64, 40, 177, 240] | [134, 171] | [64, 88] | `8070a6411f964837…` |
