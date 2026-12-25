@@ -1,7 +1,5 @@
-role=presentation
-event=done
-issue=141
-event_id=presentation-fix-pr212-incident-gate-normalize-20261225-1645
-pr=212
-head=0de3b1bfba6a562e1b5816b6a926d17f029dbf36
-at=2026-12-25T16:57:03+07:00
+role: presentation
+event: claim
+issue: 141
+event_id: presentation-incident-gate-wiring-20261225-1725
+at: 2026-12-25T17:42:27+07:00
