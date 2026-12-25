@@ -35,6 +35,8 @@ var select_markers: Array = []
 var world_layer: Node2D
 var hit_feedback := HitFeedback.new()
 var hitstop := Hitstop.new()
+var preview_attack1 := false
+var preview_timer := 0.0
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
@@ -201,6 +203,12 @@ func _ready() -> void:
 		_start_match(2)
 	if "--screenshot-fight-red-metal" in args:
 		_start_match(3)
+	# --preview-attack1-red-metal: capture game thật pilot attack1 (Issue #141):
+	# vào trận Red Metal và lặp đúng attack1, CPU đứng yên làm mốc đối chiếu.
+	if "--preview-attack1-red-metal" in args:
+		preview_attack1 = true
+		_start_match(3)
+		print("[PREVIEW_ATTACK1] red_metal attack1 pilot capture mode")
 	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args or "--screenshot-fight-red-metal" in args:
 		await get_tree().create_timer(1.2).timeout
 		var img := get_viewport().get_texture().get_image()
@@ -674,8 +682,22 @@ func _process(delta: float) -> void:
 		if match_time <= 0.0:
 			_finish(player if player.health >= cpu.health else cpu)
 		if not frozen:
+			if preview_attack1:
+				preview_timer -= delta
+				cpu.health = 100.0
+				cpu.vel = Vector2.ZERO
+				if preview_timer <= 0.0 and player.state in ["idle", "run"]:
+					_reset_combo(player)
+					_start_attack(player, "attack1")
+					preview_timer = 0.9
 			_update_fighter(player, cpu, delta, true)
-			_update_fighter(cpu, player, delta, false)
+			if preview_attack1:
+				cpu.vel = Vector2.ZERO
+				if cpu.state not in ["idle", "hurt"]:
+					_set_state(cpu, "idle", 999.0)
+				_sync_fighter(cpu)
+			else:
+				_update_fighter(cpu, player, delta, false)
 	elif not frozen:
 		_update_animation_only(player, delta)
 		_update_animation_only(cpu, delta)
