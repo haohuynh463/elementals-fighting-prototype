@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-approved-queue-evidence-schema-20261224-2357
-at=2026-12-25T00:17:18.673789+07:00
+event_id=gameplay-idle-queue-reconcile-20261225-1240
+at=2026-12-25T12:49:48+07:00
