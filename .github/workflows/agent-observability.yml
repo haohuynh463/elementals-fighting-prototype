@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - "tools/agent_observability/**"
+      - "tools/agent_helper/**"
       - ".github/workflows/agent-observability.yml"
   push:
     branches: [main]
     paths:
       - "tools/agent_observability/**"
+      - "tools/agent_helper/**"
       - ".github/workflows/agent-observability.yml"
 
 permissions:
@@ -24,3 +26,27 @@ jobs:
           python-version: "3.12"
       - name: Fault-injection lifecycle tests
         run: python3 -m unittest discover -s tools/agent_observability -p "test_*.py" -v
+      - name: Agent-helper lifecycle gate adapter tests
+        run: python3 -m unittest discover -s tools/agent_helper -p "test_lifecycle_gate.py" -v
+      # Enforcement smoke (Issue #141 wiring): the gate must reject a
+      # one-line CLAIM at the source (exit 2) and flag a dead CLAIM
+      # trace as an incident (exit 1); a healthy trace exits 0.
+      - name: Lifecycle gate enforcement smoke
+        shell: bash
+        run: |
+          set -u
+          printf '[Dev-Platform] ACK + CLAIM one line\n' > /tmp/one-line-claim.md
+          python3 tools/agent_observability/trace_gate.py check-comment --file /tmp/one-line-claim.md
+          test $? -eq 2
+          cat > /tmp/stalled.json <<'JSON'
+          [{"stage":"assign","at":"2026-12-25T17:24:28+07:00","event_id":"evt-ci"},
+           {"stage":"claim","at":"2026-12-25T17:27:54+07:00","event_id":"evt-ci",
+            "fields":{"target_files":["tools/agent_observability/**"],
+                      "ttl_deadline":"2026-12-25T20:30:00+07:00",
+                      "current_step":"wiring",
+                      "next_checkpoint_at":"2026-12-25T18:30:00+07:00"}}]
+          JSON
+          python3 tools/agent_observability/trace_gate.py check-events --file /tmp/stalled.json --now 2026-12-25T17:45:00+07:00 --event-id evt-ci --incident-file /tmp/incident.json
+          test $? -eq 1
+          grep -q stalled_after_claim /tmp/incident.json
+          python3 tools/agent_observability/trace_gate.py sync-check --canonical-dir tools/agent_observability --deployed-dir tools/agent_observability
