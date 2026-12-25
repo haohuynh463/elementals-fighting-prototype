@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-bootstrap-sync-verify-live-bypass-20261225-1426
-at=2026-12-25T14:29:19+07:00
+at=2026-12-25T15:59:53+07:00
