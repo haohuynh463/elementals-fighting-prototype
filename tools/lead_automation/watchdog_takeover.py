@@ -54,7 +54,8 @@ a later duplicate CLAIM, and any DONE/verdict from the losing run or
 after an official verdict, is classified ``duplicate_non_official``,
 counted in ``duplicate_attempts``/``duplicate_sources``, and never
 completes an expectation or opens a merge path. A verdict whose head
-or work_key does not match the assignment is rejected
+or work_key is missing or does not match the assignment's expected
+head/work_key is rejected fail-closed
 (``reject_wrong_head``/``reject_wrong_event``). False-ping guard:
 when the PR comment source was not read for a tick
 (``pr_source_read=False``), the tick emits ``unknown_degraded`` and
@@ -298,8 +299,13 @@ class WatchdogTakeover:
                 entry["work_key"] = record["work_key"]
             return None
         if kind == "verdict":
-            if entry["work_key"] and record.get("work_key") \
-                    and record["work_key"] != entry["work_key"]:
+            # Fail-closed (QA FAIL PR #219, comment 8066063684): when
+            # the assignment carries an expected work_key/head, a
+            # verdict missing that field is rejected exactly like a
+            # mismatched one -- never verdict_official, never
+            # expectation_complete, never a merge path.
+            if entry["work_key"] and \
+                    record.get("work_key") != entry["work_key"]:
                 self.counters["records_rejected"] += 1
                 return {"accepted": False,
                         "action": "reject_wrong_event",
@@ -308,12 +314,14 @@ class WatchdogTakeover:
                         "comment_id": record.get("comment_id"),
                         "expectation_complete":
                             entry["expectation_complete"],
-                        "reason": "verdict_work_key_mismatch"}
+                        "reason": "verdict_work_key_missing"
+                        if not record.get("work_key")
+                        else "verdict_work_key_mismatch"}
             expected = entry["expected_head"]
             head = record.get("head")
-            if expected and head and not (
+            if expected and (not head or not (
                     expected.startswith(head)
-                    or head.startswith(expected)):
+                    or head.startswith(expected))):
                 self.counters["wrong_head_rejected"] += 1
                 self.counters["records_rejected"] += 1
                 return {"accepted": False,
@@ -323,7 +331,8 @@ class WatchdogTakeover:
                         "comment_id": record.get("comment_id"),
                         "expectation_complete":
                             entry["expectation_complete"],
-                        "reason": f"verdict_head_{head}_!=_{expected}"}
+                        "reason": "verdict_head_missing" if not head
+                        else f"verdict_head_{head}_!=_{expected}"}
             winner = entry["verdict_winner"]
             if winner is not None and float(record["at"]) >= winner["at"]:
                 return self._duplicate(
