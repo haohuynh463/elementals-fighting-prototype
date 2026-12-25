@@ -55,6 +55,7 @@ import copy
 import datetime as dt
 import json
 import pathlib
+import re
 import sys
 
 REQUIRED_TEXT_FIELDS = (
@@ -70,8 +71,12 @@ KINDS = ("incident", "decision")
 STATUSES = ("open", "closed", "fixed", "resolved")
 CLOSED_STATUSES = ("closed", "fixed", "resolved")
 # Enforcement that is only words does not enforce anything.
+# Markers are stored in canonical form (see _normalize_enforcement):
+# lower-case, with every run of "-", "_" or whitespace collapsed to
+# one space, so disguised spellings such as "prompt_only",
+# "prompt  only" or "docs-only" cannot slip past the gate
+# (QA FAIL PR #212, comment 8062615650).
 ADVISORY_MARKERS = (
-    "prompt-only",
     "prompt only",
     "advisory",
     "reminder only",
@@ -80,6 +85,16 @@ ADVISORY_MARKERS = (
     "be careful",
     "try harder",
 )
+# A stale threshold beyond a week is not a warning, it is a way to
+# never be stale; reject it instead of silently ageing forever.
+MAX_STALE_THRESHOLD_HOURS = 168
+# updated_at may be a few minutes ahead from clock skew, not days.
+MAX_UPDATED_AT_FUTURE_SKEW = dt.timedelta(minutes=5)
+
+
+def _normalize_enforcement(value: str) -> str:
+    """Canonical form for advisory-marker matching."""
+    return re.sub(r"[\s\-_]+", " ", value.lower()).strip()
 
 
 def _parse_iso(value):
@@ -136,9 +151,9 @@ def validate_record(record, now=None):
 
     enforcement = record.get("enforcement_point")
     if _nonempty(enforcement):
-        lowered = enforcement.lower()
+        normalized = _normalize_enforcement(enforcement)
         for marker in ADVISORY_MARKERS:
-            if marker in lowered:
+            if marker in normalized:
                 errors.append(
                     "enforcement_point: advisory/prompt-only enforcement "
                     f"({marker!r}) is not a gate")
@@ -178,12 +193,22 @@ def validate_record(record, now=None):
             errors.append(
                 "stale_warning.threshold_hours: required number > 0")
             threshold = None
+        elif threshold > MAX_STALE_THRESHOLD_HOURS:
+            errors.append(
+                "stale_warning.threshold_hours: must be <= "
+                f"{MAX_STALE_THRESHOLD_HOURS} (a larger threshold "
+                "never warns)")
+            threshold = None
         if not _nonempty(stale.get("action")):
             errors.append("stale_warning.action: missing or empty")
 
     updated_at = _parse_iso(record.get("updated_at"))
     if updated_at is None:
         errors.append("updated_at: required ISO-8601 with timezone")
+    elif updated_at > now + MAX_UPDATED_AT_FUTURE_SKEW:
+        errors.append(
+            "updated_at: in the future; freshness cannot be "
+            "claimed ahead of time")
     elif status == "open" and threshold is not None:
         age_hours = (now - updated_at).total_seconds() / 3600.0
         if age_hours > threshold:
@@ -285,6 +310,26 @@ def dry_run(now=None):
     results["negatives"]["stale_open_record"] = validate_record(
         stale, now=now)
     ok = ok and not results["negatives"]["stale_open_record"]["ok"]
+    # Disguised advisory spellings (QA FAIL PR #212) must all be
+    # rejected after normalization, not only the canonical spelling.
+    for variant in ("prompt_only", "prompt  only", "docs_only",
+                    "reminder_only", "documentation_only"):
+        disguised = copy.deepcopy(base)
+        disguised["enforcement_point"] = variant
+        name = "advisory_variant_" + variant.replace(" ", "_")
+        results["negatives"][name] = validate_record(
+            disguised, now=now)
+        ok = ok and not results["negatives"][name]["ok"]
+    huge = copy.deepcopy(base)
+    huge["stale_warning"]["threshold_hours"] = 10 ** 9
+    results["negatives"]["huge_stale_threshold"] = validate_record(
+        huge, now=now)
+    ok = ok and not results["negatives"]["huge_stale_threshold"]["ok"]
+    future = copy.deepcopy(base)
+    future["updated_at"] = "2027-01-01T00:00:00+07:00"
+    results["negatives"]["future_updated_at"] = validate_record(
+        future, now=now)
+    ok = ok and not results["negatives"]["future_updated_at"]["ok"]
     results["ok"] = ok
     return results
 

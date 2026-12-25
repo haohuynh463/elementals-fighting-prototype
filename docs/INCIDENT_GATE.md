@@ -19,13 +19,13 @@ Every incident/decision record (JSON, one file per record under
 | `owner` | accountable role |
 | `failure_stage` | segment where it failed (pickup, claim, qa-verdict, merge, sync, ...) |
 | `root_cause` **or** `root_cause_unknown: true` + `measurement_plan` + `measurement_deadline` | unknown without a dated measurement plan is rejected |
-| `enforcement_point` | concrete gate (CI job, helper exit code, validator); prompt-only/advisory values are rejected by name |
+| `enforcement_point` | concrete gate (CI job, helper exit code, validator); prompt-only/advisory values are rejected after normalization (lower-case; `-`/`_`/repeated whitespace collapsed), so disguised spellings such as `prompt_only` or `docs_only` are rejected too |
 | `fault_injection.scenario` + `fault_injection.expected_result` | negative case proving the gate fires |
 | `deadline` (ISO-8601 with timezone) | open records past deadline are rejected |
 | `evidence` | non-empty list |
 | `qa_gate`, `merge_gate`, `sync_gate` | how each gate is satisfied |
-| `stale_warning.threshold_hours` + `stale_warning.action` | open records not updated within the threshold are rejected as stale |
-| `updated_at` (ISO-8601 with timezone) | freshness anchor for the stale check |
+| `stale_warning.threshold_hours` + `stale_warning.action` | open records not updated within the threshold are rejected as stale; `threshold_hours` must be <= 168 |
+| `updated_at` (ISO-8601 with timezone) | freshness anchor for the stale check; future timestamps (beyond 5 minutes clock skew) are rejected |
 
 ## Closure gate
 

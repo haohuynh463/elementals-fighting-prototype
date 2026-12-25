@@ -75,6 +75,45 @@ class IncidentGateTest(unittest.TestCase):
                 self.assertFalse(
                     gate.validate_record(record, now=NOW)["ok"])
 
+    def test_advisory_enforcement_variants_rejected(self):
+        # QA FAIL PR #212 (8062615650): disguised spellings passed
+        # when markers matched only the canonical string.
+        for value in ("prompt_only", "prompt  only", "docs_only",
+                      "reminder_only", "documentation_only",
+                      "PROMPT-ONLY", "Prompt_Only", "docs-only",
+                      "reminder\tonly", "documentation--only",
+                      "advisory_only", "CI prompt_only fallback"):
+            with self.subTest(value=value):
+                record = base_record()
+                record["enforcement_point"] = value
+                verdict = gate.validate_record(record, now=NOW)
+                self.assertFalse(verdict["ok"], (value, verdict))
+                self.assertTrue(
+                    any("enforcement_point" in e
+                        for e in verdict["errors"]), verdict)
+
+    def test_concrete_enforcement_still_passes(self):
+        record = base_record()
+        record["enforcement_point"] = (
+            "CI job incident-gate fails the PR; helper exits 2")
+        self.assertTrue(gate.validate_record(record, now=NOW)["ok"])
+
+    def test_huge_stale_threshold_rejected(self):
+        record = base_record()
+        record["stale_warning"]["threshold_hours"] = 10 ** 9
+        verdict = gate.validate_record(record, now=NOW)
+        self.assertFalse(verdict["ok"])
+        self.assertTrue(any("threshold_hours" in e
+                            for e in verdict["errors"]), verdict)
+
+    def test_future_updated_at_rejected(self):
+        record = base_record()
+        record["updated_at"] = "2027-01-01T00:00:00+07:00"
+        verdict = gate.validate_record(record, now=NOW)
+        self.assertFalse(verdict["ok"])
+        self.assertTrue(any("updated_at" in e
+                            for e in verdict["errors"]), verdict)
+
     def test_fault_injection_subfields_required(self):
         for sub in ("scenario", "expected_result"):
             with self.subTest(sub=sub):
