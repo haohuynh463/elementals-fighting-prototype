@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=claim
 issue=141
-event_id=platform-preview-capture-yavg-limited-range-20261225-1902
-at=2026-12-25T20:00:35+07:00
+event_id=platform-fix-agent-bell-false-done-dedupe-20261225-2010
+at=2026-12-25T20:13:54+07:00
