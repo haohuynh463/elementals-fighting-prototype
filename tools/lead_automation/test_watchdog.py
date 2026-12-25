@@ -465,6 +465,40 @@ class HeartbeatSchemaCg1(unittest.TestCase):
         self.assertIn("missing_field:progress", errors)
         self.assertIn("missing_field:blocker", errors)
 
+    def test_stale_checkpoint_time_rejected_no_extend_ping_120s(self):
+        # Heartbeat-bypass enforcement 25/12/2026: next_checkpoint_at
+        # at/before the trace timestamp is wrong-time, not progress.
+        body = heartbeat_body(
+            next_checkpoint_at="2027-01-15T07:00:00+07:00")
+        exps, obs, state = ingest_traces(
+            [self.hb_exp()], {},
+            [trace(kind="heartbeat", body=body,
+                   timestamp_epoch=NOW - 10)], NOW)
+        self.assertIn("heartbeat_schema_rejected_no_extend", results(obs))
+        self.assertIn("stale_field:next_checkpoint_at", obs[0]["errors"])
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+        self.assertTrue(obs[0]["ping_required"])
+        self.assertEqual(obs[0]["ping_within_s"], 120)
+        self.assertEqual(obs[0]["ping_deadline_epoch"], NOW - 10 + 120)
+        self.assertEqual(state["heartbeat_incidents"][0]
+                         ["ping_deadline_epoch"], NOW - 10 + 120)
+
+    def test_invalid_heartbeat_ping_deadline_120s_all_kinds(self):
+        cases = [
+            trace(kind="heartbeat", body="", timestamp_epoch=NOW - 10),
+            trace(kind="heartbeat", body="one line",
+                  timestamp_epoch=NOW - 10),
+        ]
+        for hb in cases:
+            with self.subTest(body=hb["body"]):
+                exps, obs, state = ingest_traces(
+                    [self.hb_exp()], {}, [hb], NOW)
+                self.assertEqual(exps[0]["last_trace_epoch"], NOW - 300)
+                self.assertEqual(obs[0]["ping_deadline_epoch"],
+                                 NOW - 10 + 120)
+                self.assertEqual(state["heartbeat_incidents"][0]
+                                 ["ping_within_s"], 120)
+
     def test_validate_heartbeat_direct(self):
         ok, errors, _, _ = validate_heartbeat(
             {"body": heartbeat_body()}, {"event_id": EVENT})

@@ -4,7 +4,8 @@
 Single enforced path for worker lifecycle reports, parameterized by
 --role (v1.2.1) with persistent ping expectations (v1.3.0),
 short ACK+CLAIM trace dedupe (v1.3.1) and heartbeat schema +
-continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix): each role signs with its own
+continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix;
+v1.4.2 stale-time refusal, Issue #141 heartbeat-bypass enforcement): each role signs with its own
 canonical marker (content signs [Character/Content], not the legacy
 [Dev-Content]), rings only its own bell branch (EVENT.txt on
 agent-events-<role>) and keeps its own state file. Default role is
@@ -30,7 +31,7 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -632,8 +633,17 @@ def progress_fingerprint(fields):
         parts.append(f"{name}={str(value or '').strip()}")
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
-def validate_report_fields(action, fields):
-    """Return list of schema errors; empty means the report may post."""
+def validate_report_fields(action, fields, now_epoch=None):
+    """Return list of schema errors; empty means the report may post.
+
+    v1.4.2 (heartbeat-bypass enforcement): a ttl_deadline /
+    next_checkpoint_at that parses but is already in the past is
+    ``stale_field:<name>``, and a checkpoint after the TTL is
+    ``malformed_field:next_checkpoint_at_after_ttl_deadline``.  Both are
+    refused before anything is posted or rung, so a heartbeat carrying
+    a wrong/past time can never be sent through the canonical path
+    (manual API comments remain possible by construction; the watchdog
+    side rejects those without extending the lease)."""
     errors = []
     for name in REQUIRED_FIELDS.get(action, ()):
         # duplicate_sources may legitimately be [] (zero duplicates);
@@ -648,10 +658,26 @@ def validate_report_fields(action, fields):
             continue
         if not _field_present(fields.get(name)):
             errors.append(f"missing_field:{name}")
+    parsed_times = {}
     for name in ("ttl_deadline", "next_checkpoint_at"):
         value = fields.get(name)
-        if _field_present(value) and _parse_timestamp(value) is None:
-            errors.append(f"malformed_field:{name}")
+        if _field_present(value):
+            parsed = _parse_timestamp(value)
+            if parsed is None:
+                errors.append(f"malformed_field:{name}")
+            else:
+                parsed_times[name] = parsed
+    if parsed_times:
+        now_s = int(time.time()) if now_epoch is None else int(now_epoch)
+        for name, parsed in parsed_times.items():
+            if parsed <= now_s:
+                errors.append(f"stale_field:{name}")
+        ttl = parsed_times.get("ttl_deadline")
+        checkpoint = parsed_times.get("next_checkpoint_at")
+        if ttl is not None and checkpoint is not None \
+                and checkpoint > ttl:
+            errors.append(
+                "malformed_field:next_checkpoint_at_after_ttl_deadline")
     target = fields.get("target_files")
     if _field_present(target):
         if isinstance(target, (list, tuple)):

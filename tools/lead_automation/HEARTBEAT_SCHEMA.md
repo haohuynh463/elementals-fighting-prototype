@@ -2,7 +2,7 @@
 
 Event: `platform-p1-heartbeat-schema-continuation-20261224-1152`.
 Enforcement-first, không prompt-only: helper canonical
-(`tools/agent_bell/agent_bell.py` v1.4.1) sinh/từ chối
+(`tools/agent_bell/agent_bell.py` v1.4.2) sinh/từ chối
 CLAIM/HEARTBEAT/DONE theo trường có cấu trúc; watchdog
 (`tools/lead_automation/watchdog.py`) là lớp phòng thủ thứ hai.
 
@@ -25,6 +25,20 @@ dòng `field: value` trong body comment (định dạng helper render).
   `heartbeat_progress_unchanged_no_extend`, không gia hạn.
 - Heartbeat rỗng: `empty_heartbeat_no_extend` (giữ nguyên) +
   incident + `ping_required`.
+- Sai thời gian (heartbeat-bypass enforcement 25/12/2026, event
+  `platform-heartbeat-bypass-enforcement-20261225-1125`): helper
+  v1.4.2 từ chối trước khi gửi `ttl_deadline`/`next_checkpoint_at`
+  đã qua (`stale_field:<name>`) và checkpoint sau TTL
+  (`malformed_field:next_checkpoint_at_after_ttl_deadline`);
+  watchdog từ chối heartbeat có `next_checkpoint_at` <= timestamp
+  của trace (`stale_field:next_checkpoint_at`), lease không gia hạn.
+  Mọi heartbeat invalid (rỗng/schema-rejected/progress-unchanged)
+  kèm `ping_within_s: 120` + `ping_deadline_epoch: trace+120` trong
+  observation và incident để ping bổ sung có deadline máy kiểm tra.
+  Thiếu chuông `agent-events-*` do `tools/agent_watchdog`
+  (`missing_bell`) phát hiện; helper ring chuông claim/pr/done/
+  blocked và rerun sửa comment-thiếu-chuông idempotent, heartbeat
+  không ghi đè chuông claim theo thiết kế.
 - Trace tới muộn: timestamp trong hạn nhưng quan sát muộn vẫn
   ingest trước quyết định alert (không báo giả pickup-late, gồm
   ca CLAIM tới trong hạn nhưng expectation chưa ingest); trace
