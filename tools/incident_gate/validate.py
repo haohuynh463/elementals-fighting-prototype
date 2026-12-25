@@ -179,6 +179,7 @@ def check_pr_body(text: str, now=None):
     # injection scenario may mention a closure claim) are not the
     # PR's own declaration; scan only the prose outside code fences.
     prose = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    prose = re.sub(r"`[^`\n]*`", "", prose)
     claim = declares_closure(prose)
     if claim and not records and not parse_errors:
         errors.append(
