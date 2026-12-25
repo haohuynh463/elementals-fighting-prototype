@@ -23,6 +23,16 @@ Malformed items, statuses, ``blocked_by`` entries, evidence or status
 stamps fail closed with a deterministic per-item error code. A done
 item must carry explicit evidence ``merged: true``; a missing
 ``merged`` field never passes by implication.
+
+``surface_ready_work`` is the producer-side companion (Issue #141,
+2026-12-25 idle-queue incident): a done/idle role must not sit
+forgotten while independent approved work exists, and an empty ready
+surface must say why -- gated, stale, overlapping or unclassified --
+instead of failing silently. It classifies every item into exactly
+one bucket (``ready`` / ``gated`` / ``stale`` / ``held`` /
+``unclassified``) and never surfaces done/merged/QA-passed work,
+work whose ``blocked_by`` is unsatisfied, gated work without
+clearance, or work overlapping ``target_files`` already claimed.
 """
 
 import argparse
@@ -61,6 +71,8 @@ KNOWN_ITEM_FIELDS = {
     "deadline", "ttl_deadline", "priority", "branch", "qa_verdict",
     "merged", "note", "notes", "created_at", "updated_at",
     "assigned_at", "claim", "claim_comment_id", "work",
+    "target_files", "review", "review_deadline", "reason",
+    "label", "source",
 }
 KNOWN_QUEUE_FIELDS = {
     "queue", "items", "next_queue", "next-queue", "status_seq",
@@ -531,6 +543,211 @@ def validate_approved_queue(queue, evidence=None, status=None,
     }
 
 
+IDLE_ROLE_STATES = {"idle", "done", "completed", "complete", "closed",
+                    "await-next-assignment", "await_next_assignment",
+                    "awaiting-assignment", "waiting"}
+SURFACEABLE_STATUSES = {"approved", "pending", "queued", "ready",
+                        "blocked"}
+
+
+def _role_of(item):
+    for key in ("role", "owner", "assignee", "label"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _target_files(item):
+    raw = item.get("target_files")
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list) or not all(
+            isinstance(f, str) and f.strip() for f in raw):
+        return [], "target_files_invalid"
+    return sorted({f.strip() for f in raw}), None
+
+
+def surface_ready_work(queue, evidence=None, role_states=None,
+                       known_gates=None, active_target_files=None):
+    """Classify approved work for idle roles; never silent-empty.
+
+    ``role_states`` maps role -> STATUS state string. Only roles in
+    an idle/done state are surfaced work; an active role's item is
+    ``held`` (``role_active``), and an item whose role has no known
+    state is ``unclassified`` rather than guessed. ``blocked`` items
+    whose blockers are all satisfied by machine-readable evidence
+    (terminal queue item or evidence ``merged: true`` + SHA) are
+    promoted to ``ready`` with ``stale_blockers_cleared`` naming the
+    tokens; unsatisfied or unknown blockers keep the item ``gated``
+    with its ``blocked_by``/owner/review/deadline/reason preserved.
+    Two items (or an item vs ``active_target_files``) sharing a
+    target file never both surface: the later one is ``held`` with
+    ``target_files_overlap``. Returns ``{"ready", "gated", "stale",
+    "held", "unclassified", "idle_roles_without_ready", "counts",
+    "overhead_ms"}``; every input item lands in exactly one bucket,
+    so an empty ``ready`` list always carries its reasons.
+    """
+    started = time.perf_counter()
+    if isinstance(queue, dict):
+        items = []
+        for key in ("queue", "items", "next_queue", "next-queue"):
+            if isinstance(queue.get(key), list):
+                items = queue[key]
+                break
+    elif isinstance(queue, list):
+        items = queue
+    else:
+        items = []
+    if not isinstance(evidence, dict):
+        evidence = {}
+    if not isinstance(role_states, dict):
+        role_states = {}
+    gates = {g.strip() for g in known_gates
+             if isinstance(g, str) and g.strip()} \
+        if isinstance(known_gates, (list, tuple, set)) else set()
+    claimed_files = {f.strip() for f in active_target_files
+                     if isinstance(f, str) and f.strip()} \
+        if isinstance(active_target_files, (list, tuple, set)) else set()
+
+    by_key = {}
+    for item in items:
+        if isinstance(item, dict) \
+                and isinstance(item.get("work_key"), str) \
+                and item["work_key"].strip() \
+                and item["work_key"].strip() not in by_key:
+            by_key[item["work_key"].strip()] = item
+
+    def blocker_satisfied(token):
+        record = by_key.get(token)
+        if record is not None:
+            state = str(record.get("status", record.get("state"))
+                        or "").strip().lower()
+            if state in TERMINAL_STATUSES:
+                return True
+        entry = evidence.get(token)
+        return bool(isinstance(entry, dict)
+                    and entry.get("merged") is True and _sha_of(entry))
+
+    buckets = {"ready": [], "gated": [], "stale": [], "held": [],
+               "unclassified": []}
+    seen_keys = set()
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            buckets["unclassified"].append(
+                {"index": index, "work_key": None, "role": None,
+                 "reason": "queue_item_not_object"})
+            continue
+        work_key = item.get("work_key")
+        work_key = work_key.strip() if isinstance(work_key, str) \
+            and work_key.strip() else None
+        role = _role_of(item)
+        entry = {"index": index, "work_key": work_key, "role": role,
+                 "event_id": item.get("event_id"),
+                 "issue": item.get("issue")}
+        if not work_key or not role:
+            entry["reason"] = "missing_role_or_work_key"
+            buckets["unclassified"].append(entry)
+            continue
+        if work_key in seen_keys:
+            entry["reason"] = "duplicate_work_key"
+            buckets["unclassified"].append(entry)
+            continue
+        seen_keys.add(work_key)
+        status = str(item.get("status", item.get("state"))
+                     or "").strip().lower()
+        evidence_entry = evidence.get(work_key)
+        merged = bool(isinstance(evidence_entry, dict)
+                      and evidence_entry.get("merged") is True)
+        qa_pass = bool(isinstance(evidence_entry, dict)
+                       and isinstance(evidence_entry.get("qa_verdict"),
+                                      str)
+                       and evidence_entry["qa_verdict"].strip().upper()
+                       == "PASS")
+        if status in TERMINAL_STATUSES or merged or qa_pass:
+            entry["reason"] = ("terminal_status" if status
+                               in TERMINAL_STATUSES else
+                               "evidence_merged" if merged
+                               else "evidence_qa_pass")
+            buckets["stale"].append(entry)
+            continue
+        if status not in SURFACEABLE_STATUSES:
+            entry["reason"] = "status_not_classified:%s" % (
+                status or "missing")
+            buckets["unclassified"].append(entry)
+            continue
+        tokens, token_error = _blocked_tokens(item)
+        if token_error:
+            entry["reason"] = token_error
+            buckets["unclassified"].append(entry)
+            continue
+        files, files_error = _target_files(item)
+        if files_error:
+            entry["reason"] = files_error
+            buckets["unclassified"].append(entry)
+            continue
+        unsatisfied = [t for t in tokens
+                       if not blocker_satisfied(t)]
+        if unsatisfied or _is_gated(item):
+            entry.update({
+                "reason": "blocked_by_unsatisfied" if unsatisfied
+                else "gated_without_clearance",
+                "blocked_by": unsatisfied or tokens,
+                "owner": item.get("owner") or role,
+                "review": item.get("review"),
+                "review_deadline": item.get("review_deadline")
+                or item.get("deadline") or item.get("ttl_deadline"),
+                "gate_reason": item.get("reason") or item.get("note"),
+                "known_gate": bool(unsatisfied)
+                and all(t in gates or t in by_key or t in evidence
+                        for t in unsatisfied),
+            })
+            buckets["gated"].append(entry)
+            continue
+        role_state = role_states.get(role)
+        if not isinstance(role_state, str) or not role_state.strip():
+            entry["reason"] = "role_state_unknown"
+            buckets["unclassified"].append(entry)
+            continue
+        if role_state.strip().lower() not in IDLE_ROLE_STATES:
+            entry["reason"] = "role_active:%s" % role_state.strip()
+            buckets["held"].append(entry)
+            continue
+        overlap = sorted(set(files) & claimed_files)
+        if overlap:
+            entry["reason"] = "target_files_overlap"
+            entry["overlap_files"] = overlap
+            buckets["held"].append(entry)
+            continue
+        claimed_files.update(files)
+        entry.update({"status": "ready", "target_files": files,
+                      "priority": item.get("priority", 100)})
+        if tokens:
+            entry["stale_blockers_cleared"] = tokens
+        buckets["ready"].append(entry)
+
+    for bucket in buckets.values():
+        bucket.sort(key=lambda e: (str(e.get("role")),
+                                   str(e.get("work_key"))))
+    buckets["ready"].sort(key=lambda e: (
+        e["priority"] if isinstance(e["priority"], (int, float))
+        and not isinstance(e["priority"], bool) else 100,
+        str(e["role"]), str(e["work_key"])))
+    ready_roles = {e["role"] for e in buckets["ready"]}
+    idle_without = sorted(
+        role for role, state in role_states.items()
+        if isinstance(state, str)
+        and state.strip().lower() in IDLE_ROLE_STATES
+        and role not in ready_roles)
+    result = dict(buckets)
+    result["idle_roles_without_ready"] = idle_without
+    result["counts"] = {"items": len(items),
+                        **{k: len(v) for k, v in buckets.items()}}
+    result["overhead_ms"] = round(
+        (time.perf_counter() - started) * 1000, 3)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Validate an approved queue against merge/QA "
@@ -547,6 +764,12 @@ def main(argv=None):
     parser.add_argument("--now", help="ISO-8601 reference time")
     parser.add_argument("--max-queue-age-seconds", type=float,
                         default=DEFAULT_MAX_QUEUE_AGE_SECONDS)
+    parser.add_argument("--role-states",
+                        help="JSON file: role -> STATUS state; adds "
+                             "the idle-role ready surface")
+    parser.add_argument("--active-target-files",
+                        help="comma-separated target_files already "
+                             "claimed by open PRs/other slices")
     args = parser.parse_args(argv)
 
     def load(path):
@@ -557,6 +780,8 @@ def main(argv=None):
         queue = load(args.queue)
         evidence = load(args.evidence) if args.evidence else None
         status = load(args.status) if args.status else None
+        role_states = load(args.role_states) if args.role_states \
+            else None
     except (OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "error_codes": ["malformed_input"],
                           "detail": str(exc)}))
@@ -566,6 +791,13 @@ def main(argv=None):
     result = validate_approved_queue(
         queue, evidence=evidence, status=status, known_gates=gates,
         now=args.now, max_queue_age_seconds=args.max_queue_age_seconds)
+    if role_states is not None:
+        active_files = [f.strip() for f in
+                        args.active_target_files.split(",") if f.strip()] \
+            if args.active_target_files else None
+        result["surface"] = surface_ready_work(
+            queue, evidence=evidence, role_states=role_states,
+            known_gates=gates, active_target_files=active_files)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["ok"] else 1
 
