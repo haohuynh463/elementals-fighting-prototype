@@ -131,6 +131,13 @@ jobs:
           set -o pipefail
           python3 - <<'PY' 2>&1 | tee build/preview-capture/capture.log
           import os, shlex, subprocess, sys
+          # Absolute output dir: Godot resolves a relative --write-movie
+          # path inside --path target, so a relative output dir writes
+          # frames under target/build/... while the harness looks in the
+          # workspace build/... and reports 0 frames (run 51702356350).
+          output_dir = os.path.join(
+              os.environ["GITHUB_WORKSPACE"], "build", "preview-capture",
+              f"{os.environ['CHARACTER']}-{os.environ['ACTION']}")
           cmd = [
               sys.executable, "harness/tools/preview_capture/capture_preview.py",
               "--project", "target",
@@ -144,7 +151,7 @@ jobs:
               "--resolution", "1280x720",
               "--head-sha", os.environ["TARGET_SHA"],
               "--formats", "frames,gif,contact-sheet",
-              "--output-dir", f"build/preview-capture/{os.environ['CHARACTER']}-{os.environ['ACTION']}",
+              "--output-dir", output_dir,
           ]
           if os.environ.get("SOURCE_IDENTITY_REF"):
               cmd += ["--source-identity-ref", os.environ["SOURCE_IDENTITY_REF"]]
