@@ -1,7 +1,7 @@
 role=presentation
-event=pr
+event=done
 issue=141
 event_id=presentation-incident-completeness-gate-20261225-1606
 pr=212
 head=f6cc01c893db2c089de801139b99ec73e8ab86d5
-at=2026-12-25T16:26:07+07:00
+at=2026-12-25T16:30:58+07:00
