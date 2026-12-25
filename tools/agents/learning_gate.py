@@ -90,7 +90,11 @@ def _verdict_violations(prefix: str, verdict, tested_exact_head=None) -> list[st
     if verdict.get("result") != "pass":
         out.append(f"{prefix}:verdict_not_pass:{verdict.get('result')!r}")
     comment_id = verdict.get("comment_id")
-    if not isinstance(comment_id, int) or comment_id <= 0:
+    if (
+        not isinstance(comment_id, int)
+        or isinstance(comment_id, bool)
+        or comment_id <= 0
+    ):
         out.append(f"{prefix}:verdict_comment_id_missing")
     exact_head = verdict.get("exact_head")
     if not (isinstance(exact_head, str) and SHA1_RE.match(exact_head)):
@@ -173,6 +177,8 @@ def validate(registry) -> list[str]:
         if examiner == role:
             # No self-examining, Lead included.
             violations.append(f"{prefix}:examiner_is_learner")
+        elif examiner is not None and examiner not in REQUIRED_ROLES:
+            violations.append(f"{prefix}:examiner_unknown:{examiner!r}")
         gate_state = entry.get("gate_state")
         if gate_state not in ("locked", "unlocked"):
             violations.append(f"{prefix}:gate_state_unknown:{gate_state!r}")
@@ -199,7 +205,11 @@ def validate(registry) -> list[str]:
             violations.append(f"{prefix}:trigger_evidence_missing")
         violations.extend(_receipt_violations(prefix, entry))
         exercises = entry.get("exercise_paths")
-        if not isinstance(exercises, list) or not exercises:
+        if (
+            not isinstance(exercises, list)
+            or not exercises
+            or not all(isinstance(item, str) and item.strip() for item in exercises)
+        ):
             violations.append(f"{prefix}:exercise_paths_missing")
         if not entry.get("test_path"):
             violations.append(f"{prefix}:test_path_missing")
@@ -225,6 +235,10 @@ def validate(registry) -> list[str]:
                 violations.append(f"{prefix}:field_missing:{field_name}")
         if incident.get("examiner_role") == incident.get("role"):
             violations.append(f"{prefix}:examiner_is_learner")
+        elif incident.get("examiner_role") not in REQUIRED_ROLES:
+            violations.append(
+                f"{prefix}:examiner_unknown:{incident.get('examiner_role')!r}"
+            )
         if incident.get("gate_state") == "locked":
             violations.append(f"{prefix}:gate_locked")
         elif incident.get("gate_state") == "unlocked":

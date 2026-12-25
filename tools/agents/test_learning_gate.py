@@ -175,6 +175,19 @@ class LearningGateTest(unittest.TestCase):
         lead["related_work_state"] = "active"
         self.assertViolation(registry, "related_work_active_while_locked")
 
+    def test_unknown_examiner_and_bool_comment_id_block(self):
+        registry = valid_registry()
+        entry(registry, "Lead")["examiner_role"] = "Nobody"
+        self.assertViolation(registry, "examiner_unknown")
+        registry = valid_registry()
+        entry(registry, "Lead")["verdict"]["comment_id"] = True
+        self.assertViolation(registry, "verdict_comment_id_missing")
+
+    def test_blank_exercise_path_blocks(self):
+        registry = valid_registry()
+        entry(registry, "QA")["exercise_paths"] = [""]
+        self.assertViolation(registry, "exercise_paths_missing")
+
     def test_context_slice_role_scoped(self):
         registry = valid_registry()
         slice_ = learning_gate.context_slice(
