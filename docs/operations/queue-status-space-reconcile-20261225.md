@@ -736,7 +736,7 @@ merge decision, and PR #225 QA PASS is not a merge):
 - Post-merge PR #222 check on `main` `fa9308f` is still queued
   after PR #200 in the Lead QA order; this docs refresh does not
   substitute for it.
-- QA verdict exact-head for this refreshed docs PR is still
+- QA verdict exact-head for this refreshed docs PR #226 is still
   missing by design (after DONE, under a new Lead event); no
   self-verdict, no self-merge.
 - `docs/INCIDENT_GATE.md` is unchanged in this refresh: the
