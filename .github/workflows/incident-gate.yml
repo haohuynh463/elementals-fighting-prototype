@@ -1,23 +1,22 @@
 name: Incident Gate
 
-# Issue #141, event presentation-incident-completeness-gate-20261225-1606.
-# Machine enforcement point: an incident/decision record missing
-# owner, failure stage, root cause (or unknown + measurement plan),
-# enforcement point, fault injection, deadline, evidence,
-# QA/merge/sync gate or stale warning fails this job; closing a
-# record without qa_verdict=pass + merge/sync evidence also fails.
+# Issue #141, events presentation-incident-completeness-gate-20261225-1606
+# (core, PR #212) and presentation-incident-gate-wiring-20261225-1725
+# (this wiring). Machine enforcement point: this job runs on EVERY
+# pull request (no path filter, so a closure claim in a PR touching
+# any files is inspected) and on push to main. An incident/decision
+# record or PR closure declaration missing owner, failure stage,
+# root cause (or unknown + measurement plan/deadline), a concrete
+# enforcement point, fault injection, deadline, evidence, or the
+# QA/merge/sync gate fails the job; advisory enforcement
+# (prompt_only/docs_only/reminder_only, any case/spacing) and
+# declaring an incident fixed before QA pass + merge + sync
+# evidence are rejected at the source.
 on:
   pull_request:
-    paths:
-      - "tools/lead_automation/**"
-      - "docs/INCIDENT_GATE.md"
-      - ".github/workflows/incident-gate.yml"
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
-    paths:
-      - "tools/lead_automation/**"
-      - "docs/INCIDENT_GATE.md"
-      - ".github/workflows/incident-gate.yml"
 
 permissions:
   contents: read
@@ -28,9 +27,30 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Incident gate fault-injection tests
+        with:
+          fetch-depth: 0
+      - name: Incident gate core fault-injection tests
         run: python3 -m unittest tools.lead_automation.test_incident_gate -v
-      - name: Incident gate dry-run (positive + per-field negatives)
+      - name: Incident gate wiring fault-injection tests
+        run: python3 -m unittest tools.incident_gate.test_validate -v
+      - name: Core dry-run (positive + per-field negatives)
         run: python3 tools/lead_automation/incident_gate.py --dry-run > /dev/null
-      - name: Validate incident records if present
-        run: python3 tools/lead_automation/incident_gate.py check-dir tools/lead_automation/incidents
+      - name: Wiring dry-run (closure claim + advisory variants)
+        run: python3 tools/incident_gate/validate.py --dry-run > /dev/null
+      - name: Validate incident records (count reported, never silent)
+        run: python3 tools/incident_gate/validate.py check-records --root .
+      - name: Validate changed incident record files
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --name-only "origin/${BASE_REF}...HEAD" > /tmp/changed-files.txt
+          python3 tools/incident_gate/validate.py check-changed-files /tmp/changed-files.txt --root .
+      - name: Reject incomplete incident/decision closure claims in PR
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" > /tmp/pr-body.txt
+          python3 tools/incident_gate/validate.py check-pr-body /tmp/pr-body.txt
