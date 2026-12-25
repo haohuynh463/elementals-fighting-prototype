@@ -797,3 +797,50 @@ slice stands.
   ]
 }
 ```
+
+### Addendum — 2026-12-25 21:54+07 (QA PASS PR #224, PR #200 rejected three-arm)
+
+Evidence read through Composio MCP after the 21:48 addendum,
+before DONE for this event: STATUS #15 updated
+`2026-12-25T21:47:40+07:00` (`main: 6a5e8d6`, `open_PRS: 2`,
+`seq=1044`), Lead REJECT/AMENDMENT PR #200 `8069086731`
+(21:47:36+07), QA DONE PASS PR #224 `8069088287` (21:47:41+07),
+Character/Content CLAIM `8069123147` (21:49:26+07). This
+addendum supersedes only the PR #224 / PR #200 queue rows above.
+
+- PR #224 exact-head `1e200a448a97933902759940241976193c7eaf39`
+  now has QA PASS `8069088287` (CI exact-head 6/6 success,
+  duplicate_attempts=0) and awaits Lead ACCEPT/merge (sha-guard)
+  plus sync-rollout decision; it is **not merged** at this
+  addendum. The earlier "no QA PASS on `1e200a4`" rows were
+  accurate at their cuts and are now history.
+- PR #200 exact-head `5423ced967374e9b8a33ce6780bdb276419be997`
+  was REJECTED by Lead `8069086731`: frames C2–C4 read as three
+  arms/fists (Hào preview finding 21:47+07); no merge, no QA
+  PASS on `5423ced`. Character/Content CLAIM `8069123147` is
+  fixing Attack01 on the same PR #200 (event
+  `content-red-metal-attack01-three-arm-fix-20261225-2147`,
+  checkpoint 22:30 / deadline 23:30+07, exactly two
+  shoulders/elbows/wrists/fists per frame C0–C6 with 2-arm
+  skeleton overlay); QA visual gate with arm-count-anatomy runs
+  only on the fixed exact-head, after PR #224 in the queue.
+- STATUS `open_PRS: 2` at 21:47:40+07 does not count this docs
+  PR #226 (open PRs are #200, #224 and #226); consumers key on
+  `updated:` plus latest Issue comments, as in earlier slices.
+- Space snapshot is updated by this addendum only in that
+  PR #224 is QA-passed awaiting Lead merge and PR #200 head
+  `5423ced` is rejected for the three-arm read with a fix
+  claimed; percentage remains unknown/stale (66% at 17:22+07),
+  Space is not claimed updated, process FAIL / pilot FAIL /
+  breaker gate remains open. After 21:54+07, STATUS #15 and
+  Issue #141 are the source of truth — this snapshot does not
+  chase later queue moves.
+
+```json
+{
+  "reconcile_negative_cases_addendum_2154": [
+    {"id": "pr224-still-no-qa-pass-after-2147", "input": "queue/Space text after 21:47+07 records PR #224 awaiting QA re-verdict with no QA PASS after QA DONE PASS 8069088287 exact-head 1e200a4", "expected": "flag stale: QA PASS recorded, awaiting Lead ACCEPT/merge and sync decision, not merged"},
+    {"id": "pr200-5423ced-awaiting-visual-pass", "input": "queue/Space records PR #200 head 5423ced awaiting QA visual PASS or mergeable after Lead REJECT 8069086731 three-arm read C2-C4", "expected": "flag wrong state: 5423ced rejected, no QA PASS/no merge; Content three-arm fix claimed 8069123147, visual gate only on fixed exact-head"}
+  ]
+}
+```
