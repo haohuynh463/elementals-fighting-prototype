@@ -107,3 +107,28 @@ episode is refused, so ownership is never duplicated. Design and limits:
 --self-test` (11 named fault-injection scenarios). Not wired into the
 production watchdog/helper until QA PASS exact-head + merge + deployed
 sync + production fault-injection evidence.
+
+## Stale-CLAIM / end-of-run gate (Issue #141, 2026-12-26)
+
+`stale_gate.py` is the deterministic gate for a CLAIM/heartbeat
+whose run stops without PR/DONE/BLOCKED (Lead ASSIGN 8078987362,
+QA matrix SG-1..SG-13 DONE 8079282446): no accepted progress
+>300s or checkpoint missed -> `stale_suspect` + ping1 (due
+<=60s after threshold) -> +300s ping2 -> +300s/checkpoint
+missed `escalate_lead` + exactly-one takeover under a new
+fence. Max 2 pings per fence; empty/unchanged heartbeat or
+heartbeat without evidence/next_step never renews the lease;
+`fallback_dedupe_decision` triggers ping/escalate on a stale
+CLAIM instead of exiting silently or waiting for the DONE
+deadline; old-fence writes are rejected; accepted
+PR/DONE/BLOCKED closes the timer; future/naive/mixed-offset
+timestamps are `invalid_trace` fail-closed; alerts carry the
+run-lifecycle trace (final step + timestamp + next_step),
+missing trace = `unknown`. Tests: `test_stale_gate.py` (14
+tests, SG-1..SG-13, replaying the 02:00:41 heartbeat-then-
+vanish and 02:57:52 CLAIM-then-silence incidents);
+`python3 tools/agent_observability/stale_gate.py --dry-run`
+prints both replay timelines + measured overhead. Advisory
+until QA PASS exact-head + Lead merge + deployed sync
+checksum/dry-run + real-path evidence; process/pilot/breaker
+gates remain open. Design: `docs/agents/run-lifecycle-trace.md`.
