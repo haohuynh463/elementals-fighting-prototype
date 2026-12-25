@@ -105,3 +105,40 @@ deployed-path checks owned by the QA post-merge and Dev-Platform
 sync slices on Issue #141; until that evidence exists, do not
 declare the incident gate (or the process/pilot/breaker gate)
 closed on the strength of this document.
+
+## Production-run evidence (PR #217 / #218, 25/12/2026)
+
+Issue #141, event `presentation-space-queue-incident-evidence-20261225-1853`
+(Dev-Presentation), ASSIGN `8065248383`, CLAIM `8065590224`.
+Check runs below were read through Composio MCP with
+`filter=all` at the exact heads, so a rerun cannot hide the first
+failure. Times are +07 (Asia/Saigon).
+
+| PR / exact head | incident-gate check runs | Other CI at exact head | QA / merge |
+|---|---|---|---|
+| #217 `a4d9576bf0d0f1ae131bd74235355ce2fae3023e` | `160069174920` success 18:25:43–18:25:49 (run `51777566756`) | 6/6 success total (android, test, headless-regression, agent-contract, docs-sync, incident-gate) | winner QA PASS `8065069865`; squash-merge `e297658e4e3729dde5c6e2e08c9b07ce161f512c` 18:51:16 |
+| #218 `1bccb5abf996006530ec12e8aca20de55b687a98` | first run `160070139726` **failure** 18:28:15–18:28:24 (run `51777858337`); rerun `160071892538` success 18:32:47–18:32:53 (run `51778413638`) | 5 unique success (headless-regression, agent-contract, docs-sync, android, incident-gate rerun) | winner QA PASS `8065076600`; squash-merge `cff6ffd4e7ab8d45705b32a9d6ac49b4dfbfe56e` 18:51:35 |
+
+What this evidence does and does not prove:
+
+- **CI production run**: the every-PR incident-gate workflow from
+  PR #215 has now run for real on two later PRs, including one
+  genuine failure on PR #218 that only passed on rerun after the
+  PR body was corrected. Reporting PR #218 as a plain success
+  without the first failure would be incomplete evidence; both
+  runs stay recorded above.
+- **Merged**: PR #217/#218 code and docs are on `main`
+  (`e297658`, then `cff6ffd`). Duplicate QA verdicts
+  `8064947529`/`8064962539` were non-official and were not the
+  merge basis.
+- **Deployed sync**: not proven by these runs. Canonical
+  manifest/sync deployed per role and hook tick wiring are the
+  Dev-Platform slice
+  (`platform-sync-deployed-lifecycle-watchdog-20261225-1822`,
+  checkpoint 19:30, deadline 21:00 25/12) with QA post-merge
+  production gate after it (deadline 21:00).
+- **Gate closure**: not declared here. Process FAIL / pilot FAIL
+  / breaker gate remains open on STATUS #15; docs plus CI success
+  alone do not close it. Closure still requires the deployed-path
+  evidence, independent QA verdict on that evidence, and Lead's
+  decision.
