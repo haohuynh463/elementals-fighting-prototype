@@ -205,7 +205,10 @@ func _ready() -> void:
 		_start_match(3)
 	# --preview-attack1-red-metal: capture game thật pilot attack1 (Issue #141):
 	# vào trận Red Metal và lặp đúng attack1, CPU đứng yên làm mốc đối chiếu.
-	if "--preview-attack1-red-metal" in args:
+	# Nhận thêm token trần "preview-attack1-red-metal": preview-capture harness
+	# truyền --demo-arg <arg> qua argparse nên arg bắt đầu bằng "--" bị từ chối
+	# (run 51717182259); token trần đi qua harness mà không đổi hành vi game.
+	if "--preview-attack1-red-metal" in args or "preview-attack1-red-metal" in args:
 		preview_attack1 = true
 		_start_match(3)
 		print("[PREVIEW_ATTACK1] red_metal attack1 pilot capture mode")
