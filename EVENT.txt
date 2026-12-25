@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-wake-trial-a1-acceptance-matrix-20261226-0642
-at=2026-12-26T06:41:23+07:00
+at=2026-12-26T06:42:09+07:00
