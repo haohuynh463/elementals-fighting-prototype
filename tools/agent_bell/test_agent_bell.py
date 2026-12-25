@@ -517,6 +517,63 @@ def main():
           f"wake_source={out.get('wake_source')}")
     shutil.rmtree(d, ignore_errors=True)
 
+    # v1.4.3 (Issue #141): structured-marker-only dedupe. A DONE for
+    # another event that merely mentions this event_id (next_step,
+    # quote, fence, free text) must not false-block this CLAIM,
+    # while a true structured CLAIM/DONE for this event still does.
+    ev_false = "platform-false-done-dedupe-test"
+    false_seeds = [
+        ("false-done-next-step-mention-not-dedupe",
+         "[Dev-Platform] DONE — Issue #141\nevent_id: sync-other-event\n"
+         f"next_step: claim {ev_false} next"),
+        ("false-done-quoted-mention-not-dedupe",
+         "[Dev-Platform] DONE — Issue #141\nevent_id: sync-other-event\n"
+         f"> event_id: {ev_false}\n```\nevent_id: {ev_false}\n```"),
+        ("false-done-free-text-mention-not-dedupe",
+         "[Dev-Platform] DONE — Issue #141\n"
+         f"next_step: lam {ev_false} tiep"),
+        ("false-done-suffix-neighbour-not-dedupe",
+         f"[Dev-Platform] DONE event_id: {ev_false}-extra"),
+        ("false-done-prefix-neighbour-not-dedupe",
+         f"[Dev-Platform] DONE event_id: pre-{ev_false}"),
+        ("false-done-wrong-role-not-dedupe",
+         f"[QA] DONE — Issue #141\nevent_id: {ev_false}"),
+        ("false-done-quoted-in-heartbeat-not-dedupe",
+         f"[Dev-Platform] HEARTBEAT — Issue #141\nevent_id: {ev_false}\n"
+         f"> [Dev-Platform] DONE event_id: {ev_false}"),
+    ]
+    for idx, (name, seed) in enumerate(false_seeds):
+        d = seeded_state(seed, seed_id=200 + idx)
+        rc, out = call(d, "claim", ev_false,
+                       f"[Dev-Platform] CLAIM event_id: {ev_false}")
+        check(name, rc == 0 and out["status"] == "complete"
+              and not out["duplicate"]
+              and len(mock_github(d)["comments"]) == 2,
+              f"status={out.get('status')} comments={len(mock_github(d)['comments'])}")
+        shutil.rmtree(d, ignore_errors=True)
+    # True DONE with structured event_id field line still blocks.
+    d = seeded_state("[Dev-Platform] DONE — Issue #141\n"
+                     f"event_id: {ev_false}\nnext_step: QA verdict",
+                     seed_id=210)
+    rc, out = call(d, "claim", ev_false,
+                   f"[Dev-Platform] CLAIM event_id: {ev_false}")
+    check("true-done-structured-field-blocks-claim",
+          rc == 0 and out["status"] == "already-done"
+          and len(mock_github(d)["comments"]) == 1
+          and mock_github(d)["bell_calls"] == 0,
+          f"status={out.get('status')}")
+    shutil.rmtree(d, ignore_errors=True)
+    # True CLAIM with structured event_id field line still dedupes.
+    d = seeded_state("[Dev-Platform] CLAIM — Issue #141\n"
+                     f"event_id: {ev_false}", seed_id=211)
+    rc, out = call(d, "claim", ev_false,
+                   f"[Dev-Platform] CLAIM event_id: {ev_false}")
+    check("true-claim-structured-field-dedupe",
+          rc == 0 and out["duplicate"] and out["comment_id"] == 211
+          and len(mock_github(d)["comments"]) == 1,
+          f"comment={out.get('comment_id')}")
+    shutil.rmtree(d, ignore_errors=True)
+
     # ---- CG-1/CG-2 (v1.4.0): structured schema + continuation gate ----
     def raw(state, action, event, extra=(), body=None):
         args = [sys.executable, HELPER, action, "--issue", "999",
