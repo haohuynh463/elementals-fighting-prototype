@@ -620,3 +620,144 @@ decision, fixing the 20:40 Space text inconsistency):
   ]
 }
 ```
+
+## Refresh — 2026-12-25 21:38+07 (PR #222 merged, supersedes 21:10 snapshot)
+
+Issue #141, event `presentation-docs-refresh-postmerge222-20261225-2135`
+(Dev-Presentation). Lead ASSIGN `8068809000` (21:33:32+07); CLAIM
+`8068865436` (21:36:22+07, pickup 167 seconds with
+LATE_PICKUP_REPORT, bell claim
+`0e7cb343ae9d2f5d6e8acb94e199702a616106f3`). Evidence cut for this
+section: **2026-12-25T21:38+07:00**. Evidence read through Composio
+MCP: STATUS #15 updated `2026-12-25T21:33:35+07:00`
+(`main: fa9308f`, `open_PRS: 3`, `agent-status: seq=1042`),
+Issue #141 comments through `8068888563` (21:37:31+07), open pull
+requests #200/#224/#225 with the exact heads below, and this file at
+`main` `fa9308ff130f099ea216f23a6781e9445658e064` (blob
+`ee888c00eea1f1c19ac1806d2b16aea1ac40b218`, 48495 bytes, identical
+to the merged PR #222 head version). This section supersedes the
+21:10 current-queue and Space snapshot only; the dated 18:09 /
+18:53 / 20:14 / 20:40 / 21:10 slices above stay as the historical
+snapshots they were labelled, so their "PR #222 awaiting QA/merge"
+wording is history, not the current queue. After the evidence cut,
+STATUS #15 and Issue #141 are the source of truth — this snapshot
+does not update itself. Nothing here declares the process FAIL /
+pilot FAIL / breaker gate closed.
+
+### Merge / open-PR evidence refresh (A1)
+
+| PR | Exact head | QA / Lead evidence | Merge on `main` | State at cut |
+|---|---|---|---|---|
+| #222 this docs queue/Space file | `c148c255316ba0f046bea2b5b11d9c01ac90f204` | QA PASS `8068572591` (21:21:38+07) exact-head, CI 5/5 success, duplicate_attempts=0; Lead ACCEPT + squash-merge recorded in `8068798064` | `fa9308ff130f099ea216f23a6781e9445658e064`, current `main` | merged, closed, not ready again; **not** awaiting QA or merge |
+| #225 Godot animation metadata loader | `79ccde932ee1874cec07f9b4403a8d1392ae175f`, base `30d8685` | Dev-Gameplay DONE `8068451250`; QA ASSIGN `8068798064`, QA CLAIM `8068834919`, QA DONE PASS `8068888563` (21:37:31+07) exact-head, CI 5/5 success, duplicate_attempts=0 | not merged | open, mergeable clean at Lead check; QA PASS recorded, awaiting Lead ACCEPT/merge decision (sha-guard); do not record as merged |
+| #224 agent-bell false DONE-dedupe tilde-fence fix | `1e200a448a97933902759940241976193c7eaf39` | Dev-Platform DONE `8068580946` (21:22:04+07), CI exact-head 6/6 success, local 99/99, duplicate_attempts=0 | not merged | open; queued for QA re-verdict after PR #225 Lead decision; **no QA PASS on `1e200a4` yet**, do not record as QA-passed or merged |
+| #200 Red Metal roster sync / guard-arm fix | `5423ced967374e9b8a33ce6780bdb276419be997` | Character/Content CLAIM `8068556029`, HEARTBEAT `8068633060`, DONE `8068646846` (21:25:23+07), check-runs exact-head 0, duplicate_attempts=0 | not merged | open; queued for QA visual gate after PR #224, plus Hào direction approval before any merge; **no QA visual PASS on `5423ced` yet**, do not record as QA-passed or merged |
+
+Open pull requests at evidence cut: exactly #200, #224 and #225,
+matching STATUS #15 `open_PRS: 3` at 21:33:35+07. QA queue order
+from Lead `8068798064` / `8068809000`: PR #225 verdict (now DONE
+PASS `8068888563`, Lead merge decision next) → QA re-verdict
+PR #224 `1e200a4` → QA visual gate PR #200 `5423ced` → post-merge
+PR #222 check on `main` `fa9308f`. This docs refresh PR itself is
+separate from that QA queue and needs its own QA verdict exact-head
+after DONE; no self-merge, no self-verdict.
+
+### Current queue refresh (evidence cut 21:38+07, 25/12/2026) (A2)
+
+| Queue item (event_id) | Owner | State | Checkpoint / deadline (+07) | Evidence | Next gate |
+|---|---|---|---|---|---|
+| `gameplay-animation-metadata-godot-loader-20261225-2055` | Dev-Gameplay | done, PR #225 QA PASS, awaiting Lead merge decision | 22:30 / 23:30 | DONE `8068451250`, QA DONE PASS `8068888563` | Lead ACCEPT/merge PR #225 exact-head `79ccde9` (sha-guard); not merged at cut |
+| `presentation-docs-refresh-postmerge222-20261225-2135` (this slice) | Dev-Presentation | claimed/working, new branch from `main` `fa9308f` | 22:30 / 23:30 | ASSIGN `8068809000`, CLAIM `8068865436`, bell claim `0e7cb343` | refreshed exact-head + CI, DONE with acceptance_map, QA verdict exact-head under a new Lead event; no self-merge/verdict |
+| `platform-fix-pr224-tilde-fence-20261225-2102` | Dev-Platform | done, PR #224 awaiting QA re-verdict | 22:30 / 23:30 | DONE `8068580946`, CI 6/6 exact-head `1e200a4` | QA re-verdict PR #224 after PR #225 Lead decision, then Lead merge/sync decision |
+| `qa-verdict-pr225-79ccde9-20261225-2133` | QA | done, PASS exact-head `79ccde9` | 22:30 / 23:30 | ASSIGN `8068798064`, CLAIM `8068834919`, DONE `8068888563` | Lead assigns QA re-verdict PR #224 next; QA does not merge |
+| `content-red-metal-attack01-c-guard-arm-fix-20261225-2105` | Character/Content | done, PR #200 head `5423ced`, no further push | 22:30 / 23:30 | CLAIM `8068556029`, DONE `8068646846` | QA visual gate PR #200 after PR #224 + Hào direction approval; no merge before both |
+| Process / pilot / breaker gate | Lead | open | review at each checkpoint | STATUS `exception:process-fail-pilot-fail-breaker-gate` on every role line | pilot + breaker production evidence, not a docs claim |
+
+Completed events (PR #222 merge, QA verdict PR #225 PASS,
+Dev-Platform DONE PR #224, Character/Content DONE PR #200) must
+not reappear as ready/assigned work; their follow-ups are the
+Lead-merge / QA-queue / visual-gate rows above.
+
+### STATUS #15 discrepancies at 21:33:35+07
+
+- `main: fa9308f`, `open_PRS: 3` and `seq=1042` match GitHub at
+  the cut; consumers still key on `updated:` plus latest Issue
+  comments.
+- Role lines still read `state:assigned` for QA and
+  Dev-Presentation although QA CLAIM `8068834919` (21:34:50+07),
+  Dev-Presentation CLAIM `8068865436` (21:36:22+07) and QA DONE
+  PASS `8068888563` (21:37:31+07) landed after the STATUS update;
+  Lead / `lead_automation` to advance state (this slice does not
+  edit STATUS #15).
+- `agent-status` reads `g=0 p=15142 t=0 q=0 c=0 l=0`: only
+  Dev-Presentation carries a distinguishing token while QA was
+  assigned/claimed and the other roles are done with queued
+  follow-ups — the assigned-token-zero defect from earlier slices
+  persists for QA.
+
+### Space evidence refresh (A3)
+
+Space percentage remains **unknown/stale**: still unreadable from
+the Dev-Presentation account; the last Lead snapshot (66% at
+17:22+07 on 25/12/2026, a Lead estimate) predates merges
+PR #214–#222 and the PR #224/#225/#200 heads above. No percentage
+is invented here and the Space is not claimed updated. This
+proposed snapshot replaces the 21:10 one and is internally
+consistent with the queue table above (in particular, PR #222 is
+merged at `fa9308f` — it is not waiting for QA verdict or a Lead
+merge decision, and PR #225 QA PASS is not a merge):
+
+> Cập nhật tối 25/12 (mốc 21:38): hạ tầng đội AI chưa đạt mốc
+> quay lại làm game (số 66% lúc 17:22 đã cũ, chờ Lead chốt số
+> mới). Đã xong: PR #222 docs hàng đợi/Space qua QA độc lập và
+> merge, `main` ở `fa9308f`. PR đang mở: #225 (Godot animation
+> metadata loader, QA PASS exact-head, chờ Lead quyết merge —
+> chưa merge), #224 (agent-bell tilde-fence fix DONE, chờ QA
+> re-verdict — chưa QA PASS), #200 (Red Metal guard-arm fix DONE,
+> chờ QA visual gate + Hào duyệt hướng — chưa QA PASS, chưa
+> merge). Hàng đợi QA: PR #225 Lead merge → PR #224 re-verdict →
+> PR #200 visual → post-merge PR #222. Presentation đang refresh
+> snapshot docs sau merge PR #222 (tới 23:30). Chưa đạt: cổng quy
+> trình/pilot/breaker vẫn mở; merge/CI/QA PASS chưa đồng nghĩa
+> bản deployed đã đồng bộ hay cổng đã đóng. Sau mốc cắt, STATUS
+> #15/Issue #141 là nguồn sự thật.
+
+### Residual refresh (A4)
+
+- Process FAIL / pilot FAIL / breaker gate remains open; the
+  PR #222 merge and QA PASS PR #225 do not close it.
+- PR #225 is QA-passed but not merged at cut; Lead ACCEPT/merge
+  (sha-guard) and any post-merge check are still pending.
+- Agent-bell false DONE-dedupe is not closed: PR #224 head
+  `1e200a4` still needs QA re-verdict, then Lead merge/sync.
+- Red Metal PR #200 head `5423ced` is not QA-passed: QA visual
+  gate and Hào direction approval are both still pending, and no
+  further Content push is queued before that gate.
+- Post-merge PR #222 check on `main` `fa9308f` is still queued
+  after PR #200 in the Lead QA order; this docs refresh does not
+  substitute for it.
+- QA verdict exact-head for this refreshed docs PR is still
+  missing by design (after DONE, under a new Lead event); no
+  self-verdict, no self-merge.
+- `docs/INCIDENT_GATE.md` is unchanged in this refresh: the
+  ASSIGN scope is this snapshot file only and no evidence in this
+  slice requires an incident-gate change.
+- Space percentage unknown/stale until Lead supplies a dated
+  snapshot or read access; reconcile enforcement remains
+  advisory until the proposed CI validator is assigned and lands.
+
+### Negative cases (refresh additions, 21:38 slice)
+
+```json
+{
+  "reconcile_negative_cases_refresh_2138": [
+    {"id": "pr222-still-awaiting-qa-or-merge", "input": "queue/Space text records PR #222 awaiting QA verdict or Lead merge after QA PASS 8068572591 and merge fa9308f", "expected": "flag stale: PR #222 merged and closed, not ready again; current main fa9308f"},
+    {"id": "pr225-recorded-merged-after-qa-pass", "input": "queue/Space records PR #225 merged after QA DONE PASS 8068888563 exact-head 79ccde9 but before a Lead merge record", "expected": "flag wrong state: QA PASS awaiting Lead ACCEPT/merge decision, still open at cut"},
+    {"id": "pr224-recorded-qa-pass", "input": "queue/Space records PR #224 head 1e200a4 QA PASS or merged while it is only DONE 8068580946 awaiting QA re-verdict after PR #225", "expected": "flag wrong state: no QA PASS on 1e200a4 yet, not merged"},
+    {"id": "pr200-recorded-qa-pass-or-merged", "input": "queue/Space records PR #200 head 5423ced QA visual PASS or merged while visual gate and Hao direction approval are pending", "expected": "flag wrong state: DONE 8068646846 only, no QA visual PASS, not merged"},
+    {"id": "qa-queue-order-scrambled-2138", "input": "queue orders QA re-verdict PR #224 or visual PR #200 before the PR #225 Lead merge decision, or drops post-merge PR #222 from the queue", "expected": "flag inconsistency: Lead order PR #225 merge decision, then PR #224, then PR #200 visual, then post-merge PR #222"},
+    {"id": "space-snapshot-queue-inconsistent-2138", "input": "Space snapshot queue/main text differs from the current-queue table at the same evidence cut, or invents a progress percentage", "expected": "flag inconsistency: rewrite Space snapshot from the same cut, percentage still unknown/stale 66% 17:22, Space not claimed updated"},
+    {"id": "snapshot-treated-as-live-after-cut-2138", "input": "21:38 snapshot cited as current queue after later STATUS #15/Issue #141 updates", "expected": "flag stale use: STATUS #15/Issue #141 are source of truth after the cut"}
+  ]
+}
+```
