@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-helper-v144-deployed-sync-20261226-0255
-at=2026-12-26T03:09:16+07:00
+event_id=presentation-approval-card-bootstrap-guard-20261226-0626
+at=2026-12-26T06:36:26+07:00
