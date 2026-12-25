@@ -1,5 +1,5 @@
 role=platform
 event=claim
 issue=141
-event_id=platform-capture-pr200-20261225-0940
-at=2026-12-25T09:53:10+07:00
+event_id=platform-heartbeat-bypass-enforcement-20261225-1125
+at=2026-12-25T11:41:47+07:00
