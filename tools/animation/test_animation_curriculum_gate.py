@@ -228,6 +228,33 @@ class GateTest(unittest.TestCase):
                 c["qa_verdict"]["result"] = "fail"
         self.assertTrue(self.errors(m))
 
+    def test_incident_qa_exact_head_mismatch_locked(self):
+        # QA FAIL PR #227 992cb16: incident verdict on another head
+        # (deadbee) opened the gate; it must stay locked.
+        m = copy.deepcopy(self.manifest)
+        m["relearning_incidents"][0]["qa_verdict"]["exact_head"] = "deadbee"
+        errors = self.errors(m)
+        self.assertTrue(errors)
+        self.assertTrue(any("exact_head" in e for e in errors))
+
+    def test_incident_qa_bool_comment_id_locked(self):
+        # bool is an int subclass: comment_id=true must be rejected.
+        m = copy.deepcopy(self.manifest)
+        m["relearning_incidents"][0]["qa_verdict"]["comment_id"] = True
+        errors = self.errors(m)
+        self.assertTrue(errors)
+        self.assertTrue(any("comment_id" in e for e in errors))
+
+    def test_chapter_qa_bool_comment_id_locked(self):
+        m = copy.deepcopy(self.manifest)
+        m["chapters"][0]["qa_verdict"]["comment_id"] = True
+        self.assertTrue(self.errors(m))
+
+    def test_overall_qa_bool_comment_id_locked(self):
+        m = copy.deepcopy(self.manifest)
+        m["qa_overall"]["comment_id"] = True
+        self.assertTrue(self.errors(m))
+
     def test_incident_missing_read_receipt_locked(self):
         m = copy.deepcopy(self.manifest)
         m["relearning_incidents"][0]["read_receipt"] = None

@@ -1,6 +1,6 @@
 # Animation Curriculum — cổng học bắt buộc trước pilot animation
 
-- Version: `1.1.0`
+- Version: `1.1.1`
 - Registry máy đọc được: `docs/animation/animation-curriculum-gate.json`
 - Validator: `tools/animation/animation_curriculum_gate.py`
 - Vai bắt buộc qua cổng: `Character/Content`
@@ -92,7 +92,7 @@ incident học lại và không đảo process FAIL/pilot FAIL.
 Áp dụng ngay: lỗi 3 tay, tay thủ ngang ngực, identity đậm người, root/chân
 trước đây là trigger chương `anatomy-proportions-joints`,
 `pose-silhouette-line-of-action`, `pixel-clusters-palette-light-outline`,
-`onion-skin-self-review`; Character/Content phải qua curriculum 10 chương + QA
+`onion-skin-self-review`; Character/Content phải qua curriculum 12 chương + QA
 từng chương trước frame idle đầu tiên. Incident hạt giống nằm trong registry.
 
 ---
@@ -404,6 +404,12 @@ khác 0 và pilot vẫn khóa.
 
 ## Changelog
 
+- `1.1.1` (2026-12-25): sửa stale relearning apply-now 10 -> 12 chương
+  khớp registry v1.1.0 (QA FAIL PR #227 exact-head `992cb16`, verdict
+  8071332628, Lead AMEND 8071386251, Issue #141); validator khóa khi
+  verdict exact-head lệch head kỳ vọng và từ chối `comment_id` kiểu
+  bool, kèm fault-injection tests. Chưa lưu bền cho tới QA PASS
+  exact-head mới + Lead merge `main`.
 - `1.1.0` (2026-12-25): thêm chương 11 `character-design-sheet`
   (identity lock/turnaround 6 góc/số đo/palette hex/canvas 256x256 pivot
   (128,240) baseline y=240) và chương 12 `splash-art-16x9` (bố cục/ánh

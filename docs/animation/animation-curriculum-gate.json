@@ -1,8 +1,8 @@
 {
  "schema_version": 1,
  "doc_path": "docs/animation/animation-curriculum.md",
- "doc_version": "1.1.0",
- "doc_sha256": "f8f35a3be44b93e5e8e4884d9b3e6e6ac8862db968c09a2a7a27269d760797e4",
+ "doc_version": "1.1.1",
+ "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
  "required_roles": [
   "Character/Content"
  ],

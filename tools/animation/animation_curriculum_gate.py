@@ -42,7 +42,9 @@ def _check_verdict(errors, label, verdict, expected_head=None):
         errors.append(f"{label}: qa_verdict result is not pass "
                       f"({verdict.get('result')!r})")
     comment_id = verdict.get("comment_id")
-    if not isinstance(comment_id, int) or comment_id <= 0:
+    # bool is a subclass of int: True must not pass as comment_id 1.
+    if (isinstance(comment_id, bool)
+            or not isinstance(comment_id, int) or comment_id <= 0):
         errors.append(f"{label}: qa_verdict comment_id missing/invalid")
     head = verdict.get("exact_head")
     if not isinstance(head, str) or not GIT_SHA_RE.match(head):
@@ -187,7 +189,11 @@ def validate(registry, manifest, doc_bytes=None, exact_head=None):
         retest_sha = incident.get("retest_sha256")
         if not isinstance(retest_sha, str) or not SHA256_RE.match(retest_sha):
             errors.append(f"{label}: retest_sha256 missing/invalid")
-        _check_verdict(errors, label, incident.get("qa_verdict"))
+        # Incident unlock verdict must be on the same exact-head as the
+        # QA overall PASS / expected head; a verdict for another head
+        # (e.g. deadbee vs the pilot head) keeps the gate locked.
+        _check_verdict(errors, label, incident.get("qa_verdict"),
+                       overall_head or exact_head)
 
     return errors
 
