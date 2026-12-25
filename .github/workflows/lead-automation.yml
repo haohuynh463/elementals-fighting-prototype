@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Lead automation fault-injection tests
         shell: bash
-        run: set -o pipefail; python3 -m unittest tools.lead_automation.test_lead_automation tools.lead_automation.test_execution_lease tools.lead_automation.test_wiring tools.lead_automation.test_report_validator tools.lead_automation.test_idle_guard tools.lead_automation.test_role_key_instrumentation tools.lead_automation.test_watchdog -v 2>&1 | tee test-output.txt
+        run: set -o pipefail; python3 -m unittest tools.lead_automation.test_lead_automation tools.lead_automation.test_execution_lease tools.lead_automation.test_wiring tools.lead_automation.test_report_validator tools.lead_automation.test_idle_guard tools.lead_automation.test_role_key_instrumentation tools.lead_automation.test_watchdog tools.lead_automation.test_expectation_supersession -v 2>&1 | tee test-output.txt
       - name: Execution lease dry-run replay (Issue #141)
         run: python3 tools/lead_automation/execution_lease.py --dry-run > /dev/null && python3 tools/lead_automation/execution_lease.py --checksum
       - name: Idle-guard dry-run replay (Issue #141)
@@ -29,3 +29,5 @@ jobs:
         run: python3 tools/lead_automation/role_key_instrumentation.py --dry-run > /dev/null && python3 tools/lead_automation/role_key_instrumentation.py --checksum
       - name: Watchdog ack-rearmed/trace-ingest dry-run replay (Issue #141)
         run: python3 tools/lead_automation/watchdog.py --dry-run > /dev/null && python3 tools/lead_automation/watchdog.py --benchmark && python3 tools/lead_automation/watchdog.py --checksum
+      - name: Expectation supersession dry-run replay (Issue #141)
+        run: python3 tools/lead_automation/expectation_supersession.py --dry-run > /dev/null && python3 tools/lead_automation/expectation_supersession.py --checksum
