@@ -26,7 +26,7 @@ BEAT = ev("heartbeat", 3, progress_fingerprint="fp-1")
 class FaultInjectionScenariosTest(unittest.TestCase):
     def test_all_named_scenarios_pass(self):
         outcomes = run_fault_injection()
-        self.assertEqual(len(outcomes), 8)
+        self.assertEqual(len(outcomes), 11)
         for outcome in outcomes:
             self.assertTrue(outcome["ok"], outcome)
 
@@ -88,6 +88,62 @@ class WaitingDependencyTest(unittest.TestCase):
         self.assertEqual(verdict["classification"], "invalid_trace")
         self.assertIn("waiting_dependency_without_deadline",
                       verdict["errors"])
+
+    def test_waiting_deadline_must_be_future_vs_event(self):
+        for deadline in ("2026-12-25T23:04:00+07:00",
+                         "2026-12-25T23:03:00+07:00"):
+            with self.subTest(deadline=deadline):
+                verdict = evaluate(self._waiting(deadline),
+                                   "2026-12-25T23:05:00+07:00")
+                self.assertEqual(verdict["classification"],
+                                 "invalid_trace")
+                self.assertIn("dependency_deadline_not_future",
+                              verdict["errors"])
+
+    def test_waiting_renew_same_fingerprint_keeps_ping_budget(self):
+        # QA exact case: waiting fingerprint "w", 2 pings, then a
+        # same-fingerprint renew past the dependency deadline must
+        # not reset pings_used 2->0 or action takeover->ping.
+        trace = BASE + [
+            ev("heartbeat", 3, progress_fingerprint="w",
+               waiting_dependency=True, blocker="QA verdict",
+               dependency_deadline="2026-12-25T23:10:00+07:00"),
+            ev("ping", 11, run="watchdog"),
+            ev("ping", 14, run="watchdog"),
+            ev("heartbeat", 15, progress_fingerprint="w",
+               waiting_dependency=True, blocker="QA verdict",
+               dependency_deadline="2026-12-25T23:40:00+07:00"),
+        ]
+        verdict = evaluate(trace, "2026-12-25T23:16:00+07:00")
+        self.assertEqual(verdict["classification"], "dependency_overdue")
+        self.assertEqual(verdict["watchdog_action"], "takeover")
+        self.assertEqual(verdict["pings_used"], 2)
+        self.assertEqual(verdict["errors"], [])
+        self.assertEqual(verdict["evidence"]["dependency_deadline"],
+                         "2026-12-25T23:10:00+07:00")
+        self.assertEqual(verdict["evidence"]["last_progress_at"],
+                         "2026-12-25T23:03:00+07:00")
+
+    def test_waiting_renew_same_fingerprint_does_not_extend_deadline(self):
+        trace = self._waiting("2026-12-25T23:20:00+07:00") + [
+            ev("heartbeat", 6, progress_fingerprint="fp-wait",
+               waiting_dependency=True, blocker="QA verdict",
+               dependency_deadline="2026-12-26T01:00:00+07:00"),
+        ]
+        verdict = evaluate(trace, "2026-12-25T23:30:00+07:00")
+        self.assertEqual(verdict["classification"], "dependency_overdue")
+        self.assertEqual(verdict["evidence"]["dependency_deadline"],
+                         "2026-12-25T23:20:00+07:00")
+
+    def test_waiting_renew_new_fingerprint_is_progress(self):
+        trace = self._waiting("2026-12-25T23:20:00+07:00") + [
+            ev("heartbeat", 6, progress_fingerprint="fp-wait-2",
+               waiting_dependency=True, blocker="QA verdict round 2",
+               dependency_deadline="2026-12-26T01:00:00+07:00"),
+        ]
+        verdict = evaluate(trace, "2026-12-25T23:30:00+07:00")
+        self.assertEqual(verdict["classification"], "waiting_dependency")
+        self.assertEqual(verdict["watchdog_action"], "none")
 
 
 class WatchdogTakeoverTest(unittest.TestCase):
@@ -188,6 +244,50 @@ class FailClosedTest(unittest.TestCase):
                                    run_id="run-a", fence=True)]
         verdict = evaluate(trace, "2026-12-25T23:02:00+07:00")
         self.assertEqual(verdict["classification"], "invalid_trace")
+
+    def test_future_claim_fails_closed(self):
+        # QA exact case: claim 01:00+07 evaluated 23:02+07 must not
+        # read healthy_working with negative silence.
+        trace = [ev("assigned", 0, run=""),
+                 ContinuationEvent(kind="claim",
+                                   at="2026-12-26T01:00:00+07:00",
+                                   run_id="run-a", fence=1)]
+        verdict = evaluate(trace, "2026-12-25T23:02:00+07:00")
+        self.assertEqual(verdict["classification"], "invalid_trace")
+        self.assertEqual(verdict["watchdog_action"], "escalate")
+        self.assertTrue(any(e.startswith("future_timestamp:")
+                            for e in verdict["errors"]))
+        self.assertIsNone(verdict["silence_seconds"])
+
+    def test_future_heartbeat_fails_closed(self):
+        trace = BASE + [ContinuationEvent(
+            kind="heartbeat", at="2026-12-26T01:00:00+07:00",
+            run_id="run-a", fence=1,
+            fields={"progress_fingerprint": "fp-future"})]
+        verdict = evaluate(trace, "2026-12-25T23:02:00+07:00")
+        self.assertEqual(verdict["classification"], "invalid_trace")
+        self.assertEqual(verdict["watchdog_action"], "escalate")
+
+    def test_done_nested_empty_acceptance_rejected(self):
+        for acceptance in ({"a": {"b": []}}, {"a": []}, {"a": "  "},
+                           {"a": {"b": " "}}, {"a": [None]},
+                           {"a": {"b": {}}}, {"a": [0]}):
+            with self.subTest(acceptance=acceptance):
+                verdict = evaluate(
+                    BASE + [BEAT, ev("done", 5,
+                                     acceptance_map=acceptance)],
+                    "2026-12-25T23:06:00+07:00")
+                self.assertIn("done_missing_acceptance_map",
+                              verdict["errors"])
+                self.assertNotEqual(verdict["classification"],
+                                    "completed")
+
+    def test_done_nested_valid_acceptance_completed(self):
+        verdict = evaluate(
+            BASE + [BEAT, ev("done", 5, acceptance_map={
+                "a": {"b": ["evidence"]}, "c": "ok"})],
+            "2026-12-25T23:06:00+07:00")
+        self.assertEqual(verdict["classification"], "completed")
 
     def test_no_claim_pings_immediately(self):
         verdict = evaluate([ev("assigned", 0, run="")],

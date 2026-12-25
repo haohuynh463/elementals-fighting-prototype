@@ -31,14 +31,24 @@ assigned -> claimed -> working -> checkpoint -> done | blocked
   `waiting_dependency` khỏe tới deadline đó, watchdog không ping/
   takeover. Thiếu deadline hoặc thiếu bằng chứng chờ thì fail-closed
   (`waiting_dependency_without_deadline` /
-  `waiting_dependency_without_evidence`); quá deadline →
-  `dependency_overdue` và quay lại thang ping/takeover.
+  `waiting_dependency_without_evidence`); `dependency_deadline` phải
+  ở tương lai so với event khai chờ
+  (`dependency_deadline_not_future`); quá deadline →
+  `dependency_overdue` và quay lại thang ping/takeover. Gia hạn chờ
+  bằng cùng fingerprint không phải tiến triển: không reset ngân
+  sách ping/đồng hồ im lặng và không kéo dài `dependency_deadline`,
+  nên renew lặp lại không đậu vô hạn qua cả 2 ping (QA FAIL PR #230
+  exact-head `50395be`, verdict 8071754119).
 - DONE thiếu `acceptance_map` thật → `done_missing_acceptance_map`,
-  không đọc thành `completed`. BLOCKED thiếu `blocker` →
-  `blocked_missing_blocker`. Timestamp naive/hỏng, fence không phải
-  số nguyên dương (kể cả `true`), timestamp lùi, CLAIM trùng,
-  heartbeat trước CLAIM, event sau terminal đều fail-closed thành
-  `invalid_trace` + `escalate`, không đọc thành healthy.
+  không đọc thành `completed`; kiểm tra đệ quy nên giá trị lồng rỗng
+  (`{"a": {"b": []}}`), list rỗng hay chuỗi toàn khoảng trắng cũng
+  fail-closed. BLOCKED thiếu `blocker` → `blocked_missing_blocker`.
+  Timestamp naive/hỏng, event ghi thời điểm tương lai so với `now`
+  (`future_timestamp:<index>` — claim/heartbeat tương lai không đọc
+  thành healthy với silence âm), fence không phải số nguyên dương
+  (kể cả `true`), timestamp lùi, CLAIM trùng, heartbeat trước CLAIM,
+  event sau terminal đều fail-closed thành `invalid_trace` +
+  `escalate`, không đọc thành healthy.
 
 ## Watchdog: ping tối đa 2 lần, rồi takeover có fence
 
@@ -61,14 +71,18 @@ assigned -> claimed -> working -> checkpoint -> done | blocked
 ## Fault-injection
 
 `run_fault_injection()` / `python3 tools/agent_observability/continuation_fault.py --self-test`
-chạy 8 scenario có tên: healthy CLAIM→heartbeat→checkpoint→DONE, dừng
+chạy 11 scenario có tên: healthy CLAIM→heartbeat→checkpoint→DONE, dừng
 sau CLAIM, dừng sau heartbeat, chờ dependency trong/quá deadline,
-dedupe chặn heartbeat, 2 ping rồi takeover fence, BLOCKED terminal.
-Unit test (`python3 -m unittest tools/agent_observability/test_continuation_fault.py`)
-bao thêm: heartbeat rỗng/trùng fingerprint, reset ngân sách ping khi
-có tiến triển, ping thứ 3, ping quá gần, takeover sai fence, owner cũ
-viết tiếp sau takeover, CLAIM trùng, DONE/BLOCKED thiếu bằng chứng,
-timestamp/`now`/fence hỏng.
+dedupe chặn heartbeat, 2 ping rồi takeover fence, BLOCKED terminal,
+gia hạn chờ trùng fingerprint giữ nguyên takeover, heartbeat tương
+lai, DONE `acceptance_map` lồng rỗng.
+Unit test (`python3 -m unittest tools/agent_observability/test_continuation_fault.py`,
+30 test) bao thêm: heartbeat rỗng/trùng fingerprint, reset ngân sách
+ping khi có tiến triển, gia hạn chờ trùng/mới fingerprint, deadline
+chờ không ở tương lai, claim/heartbeat tương lai, DONE
+`acceptance_map` lồng rỗng/list rỗng/whitespace, ping thứ 3, ping quá
+gần, takeover sai fence, owner cũ viết tiếp sau takeover, CLAIM trùng,
+DONE/BLOCKED thiếu bằng chứng, timestamp/`now`/fence hỏng.
 
 ## Chưa tuyên bố
 

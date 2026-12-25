@@ -88,7 +88,13 @@ evidence.
 `continuation_fault.py` is the pure CLAIM -> heartbeat -> checkpoint ->
 DONE/BLOCKED continuation evaluator: silence is measured from real
 progress (a new `progress_fingerprint`), so empty, fingerprint-identical
-or dedupe-suppressed heartbeats never mask a stall. It names the stuck
+or dedupe-suppressed heartbeats never mask a stall; a same-fingerprint
+`waiting_dependency` renew neither resets the ping budget/clock nor
+extends the dependency deadline (which must be future vs the event),
+future-dated events fail closed as `invalid_trace`, and DONE
+`acceptance_map` values are checked recursively so nested-empty
+evidence never reads as completed (QA FAIL PR #230 exact-head
+`50395be`). It names the stuck
 segment (`stalled_after_claim`, `stalled_after_heartbeat`,
 `dedupe_blocked_heartbeat`, `waiting_dependency`/`dependency_overdue`)
 and enforces the watchdog ladder: at most 2 pings per silence episode,
@@ -97,7 +103,7 @@ owner is fenced (`stale_fence`), and a second takeover in the same
 episode is refused, so ownership is never duplicated. Design and limits:
 `docs/agents/lifecycle-continuation-fault.md`. Tests:
 `python3 -m unittest tools/agent_observability/test_continuation_fault.py`
-(22 tests) and `python3 tools/agent_observability/continuation_fault.py
---self-test` (8 named fault-injection scenarios). Not wired into the
+(30 tests) and `python3 tools/agent_observability/continuation_fault.py
+--self-test` (11 named fault-injection scenarios). Not wired into the
 production watchdog/helper until QA PASS exact-head + merge + deployed
 sync + production fault-injection evidence.

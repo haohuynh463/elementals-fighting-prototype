@@ -15,7 +15,12 @@ plus the watchdog contract around it:
   so dedupe-suppressed heartbeats cannot mask a stall;
 - a heartbeat that declares ``waiting_dependency`` with a future
   ``dependency_deadline`` is healthy waiting, not a stall, until that
-  deadline passes;
+  deadline passes; renewing that wait with the same fingerprint is
+  not new progress: it neither resets the ping budget/clock nor
+  extends the dependency deadline, so repeated renewals cannot park
+  the assignment indefinitely;
+- an event dated after ``now`` is ``invalid_trace``: a future-dated
+  claim/heartbeat must never read as healthy with negative silence;
 - the watchdog may ping at most ``MAX_PINGS`` (2) times per silence
   episode; only after both pings went unanswered by progress may it
   take over, and takeover always mints ``fence + 1`` so the previous
@@ -108,6 +113,28 @@ def _progress_fingerprint(event):
     return None
 
 
+def _acceptance_value_ok(value):
+    """True only for a non-empty acceptance value, recursively.
+
+    Nested empty containers and whitespace-only strings are missing
+    evidence, not a completed acceptance item: ``{"a": {"b": []}}``,
+    ``{"a": "  "}`` and ``{"a": [None]}`` all fail closed.
+    """
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return bool(value) and all(
+            _acceptance_value_ok(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return bool(value) and all(
+            _acceptance_value_ok(item) for item in value)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return math.isfinite(value) and value != 0
+    return value is not None
+
+
 def evaluate(events, now):
     """Evaluate one assignment trace at ``now``.
 
@@ -150,6 +177,12 @@ def evaluate(events, now):
         if prev_ts is not None and ts < prev_ts:
             errors.append(f"timestamp_regression:{index}")
         prev_ts = ts
+        if now_ts is not None and ts > now_ts:
+            # Future-dated event: never healthy, never negative
+            # silence masking a stall.  Fail closed and skip it so it
+            # cannot move state, the silence clock or the ping budget.
+            errors.append(f"future_timestamp:{index}")
+            continue
         if event.kind not in KINDS:
             errors.append(f"unknown_kind:{event.kind}")
             continue
@@ -248,6 +281,12 @@ def evaluate(events, now):
                 if dep_deadline is None:
                     errors.append("waiting_dependency_without_deadline")
                     continue
+                if dep_deadline <= ts:
+                    # The deadline must be in the future relative to
+                    # the event declaring the wait; an already-past
+                    # deadline is not a bounded wait.
+                    errors.append("dependency_deadline_not_future")
+                    continue
                 blocker = fields.get("blocker")
                 if not fingerprint and not (isinstance(blocker, str)
                                             and blocker.strip()):
@@ -255,12 +294,23 @@ def evaluate(events, now):
                     # park the assignment until an arbitrary deadline.
                     errors.append("waiting_dependency_without_evidence")
                     continue
+                wait_fingerprint = fingerprint or (
+                    "blocker:" + blocker.strip())
+                if state == "waiting_dependency" \
+                        and wait_fingerprint == last_fingerprint:
+                    # Same-fingerprint renew: not new progress.  It
+                    # must not reset the ping budget or the silence
+                    # clock, and must not extend the dependency
+                    # deadline, or repeated renewals park the
+                    # assignment indefinitely past both pings.
+                    suppressed += 1
+                    continue
                 state = "waiting_dependency"
                 dependency_deadline = dep_deadline
                 # Declaring a bounded, evidenced wait moves the silence
                 # clock to the dependency deadline.
                 last_progress_at, last_progress_kind = ts, event.kind
-                last_fingerprint = fingerprint or last_fingerprint
+                last_fingerprint = wait_fingerprint
                 pings, suppressed = [], 0
                 continue
             if fingerprint is None:
@@ -279,7 +329,8 @@ def evaluate(events, now):
         elif event.kind == "done":
             acceptance = fields.get("acceptance_map")
             if not isinstance(acceptance, dict) or not acceptance or any(
-                    v in (None, False, 0, "") for v in acceptance.values()):
+                    not _acceptance_value_ok(v)
+                    for v in acceptance.values()):
                 errors.append("done_missing_acceptance_map")
                 continue
             state = "done"
@@ -477,6 +528,29 @@ def fault_injection_scenarios():
          "events": base + [beat, _ev("blocked", 5, blocker="no SDK")],
          "now": "2026-12-25T23:06:00+07:00",
          "classification": "blocked", "watchdog_action": "escalate"},
+        {"name": "waiting_renew_same_fingerprint_keeps_takeover",
+         "events": base + [
+             _ev("heartbeat", 3, progress_fingerprint="w",
+                 waiting_dependency=True, blocker="QA verdict",
+                 dependency_deadline="2026-12-25T23:10:00+07:00"),
+             _ev("ping", 11, run="watchdog"),
+             _ev("ping", 14, run="watchdog"),
+             _ev("heartbeat", 15, progress_fingerprint="w",
+                 waiting_dependency=True, blocker="QA verdict",
+                 dependency_deadline="2026-12-25T23:40:00+07:00")],
+         "now": "2026-12-25T23:16:00+07:00",
+         "classification": "dependency_overdue",
+         "watchdog_action": "takeover"},
+        {"name": "future_dated_heartbeat_invalid",
+         "events": base + [_ev("heartbeat", 30,
+                               progress_fingerprint="fp-future")],
+         "now": "2026-12-25T23:02:00+07:00",
+         "classification": "invalid_trace", "watchdog_action": "escalate"},
+        {"name": "done_nested_empty_acceptance_invalid",
+         "events": base + [beat, _ev(
+             "done", 5, acceptance_map={"a": {"b": []}})],
+         "now": "2026-12-25T23:06:00+07:00",
+         "classification": "invalid_trace", "watchdog_action": "escalate"},
     ]
 
 
