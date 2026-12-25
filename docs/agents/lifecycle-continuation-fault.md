@@ -1,0 +1,78 @@
+# Lifecycle continuation fault-injection (Issue #141)
+
+docs_sync: updated
+
+Module thuần `tools/agent_observability/continuation_fault.py` + test
+`tools/agent_observability/test_continuation_fault.py`. Mục đích: tìm
+đoạn lượt chạy dừng sau CLAIM/heartbeat bằng state machine xác định,
+thay vì báo "im lặng" chung chung. Slice này **chưa wiring production**
+(không sửa watchdog/helper/coordinator đang chạy, không deploy/sync/
+trial/pilot); QA verdict exact-head độc lập, Lead merge chỉ sau QA PASS.
+Nguyên nhân nội bộ không có trong trace thì ghi `unknown`, không suy diễn.
+
+## State machine
+
+```text
+assigned -> claimed -> working -> checkpoint -> done | blocked
+                     \-> waiting_dependency -/
+```
+
+- Im lặng tính từ event *có tiến triển thật* gần nhất: CLAIM, hoặc
+  heartbeat/checkpoint có `progress_fingerprint` mới. Heartbeat rỗng
+  bị từ chối (`empty_heartbeat`); heartbeat trùng fingerprint hoặc bị
+  dedupe chặn (`heartbeat_suppressed`) không reset đồng hồ im lặng —
+  dedupe không che được stall, và stall đó được gọi đúng tên
+  `dedupe_blocked_heartbeat`, segment `heartbeat`.
+- Dừng sau CLAIM → `stalled_after_claim` (segment `claim`); dừng sau
+  heartbeat/checkpoint → `stalled_after_heartbeat`. Ngưỡng im lặng
+  300 giây (`HEARTBEAT_DEADLINE_S`).
+- Chờ dependency: heartbeat khai `waiting_dependency` kèm `blocker`
+  (hoặc fingerprint) và `dependency_deadline` có timezone là
+  `waiting_dependency` khỏe tới deadline đó, watchdog không ping/
+  takeover. Thiếu deadline hoặc thiếu bằng chứng chờ thì fail-closed
+  (`waiting_dependency_without_deadline` /
+  `waiting_dependency_without_evidence`); quá deadline →
+  `dependency_overdue` và quay lại thang ping/takeover.
+- DONE thiếu `acceptance_map` thật → `done_missing_acceptance_map`,
+  không đọc thành `completed`. BLOCKED thiếu `blocker` →
+  `blocked_missing_blocker`. Timestamp naive/hỏng, fence không phải
+  số nguyên dương (kể cả `true`), timestamp lùi, CLAIM trùng,
+  heartbeat trước CLAIM, event sau terminal đều fail-closed thành
+  `invalid_trace` + `escalate`, không đọc thành healthy.
+
+## Watchdog: ping tối đa 2 lần, rồi takeover có fence
+
+- Mỗi đợt im lặng (silence episode) watchdog ping tối đa
+  `MAX_PINGS = 2` lần, cách nhau tối thiểu 180 giây
+  (`ping_too_soon` / `ping_budget_exceeded` nếu vi phạm). Tiến triển
+  thật reset ngân sách ping.
+- Chỉ khi cả 2 ping không được trả lời bằng tiến triển,
+  `watchdog_action = takeover` và `takeover_event()` mới cấp event
+  takeover với `fence + 1`. Takeover trước khi hết ngân sách ping bị
+  từ chối (`takeover_before_ping_budget`, `takeover_event()` trả
+  `None`) để không tranh ownership với owner có thể còn sống.
+- Sau takeover, owner cũ bị fence: heartbeat/DONE từ run/fence cũ bị
+  ghi `stale_fence:<kind>` + `fenced_stale_owner`, không đổi state của
+  owner mới. Takeover lần hai trong cùng đợt bị từ chối vì owner mới
+  bắt đầu đợt im lặng mới — không có hai ownership cùng lúc.
+- Mọi classification không-terminal đều có `watchdog_action` +
+  `next_deadline` xác định; không trạng thái nào treo vô hạn.
+
+## Fault-injection
+
+`run_fault_injection()` / `python3 tools/agent_observability/continuation_fault.py --self-test`
+chạy 8 scenario có tên: healthy CLAIM→heartbeat→checkpoint→DONE, dừng
+sau CLAIM, dừng sau heartbeat, chờ dependency trong/quá deadline,
+dedupe chặn heartbeat, 2 ping rồi takeover fence, BLOCKED terminal.
+Unit test (`python3 -m unittest tools/agent_observability/test_continuation_fault.py`)
+bao thêm: heartbeat rỗng/trùng fingerprint, reset ngân sách ping khi
+có tiến triển, ping thứ 3, ping quá gần, takeover sai fence, owner cũ
+viết tiếp sau takeover, CLAIM trùng, DONE/BLOCKED thiếu bằng chứng,
+timestamp/`now`/fence hỏng.
+
+## Chưa tuyên bố
+
+Chưa wiring vào watchdog/helper production, chưa có bằng chứng
+production rằng ping/takeover chạy đúng thang này ngoài trace mô
+phỏng; cần QA PASS exact-head + Lead merge + sync bản deployed +
+fault-injection production riêng mới được tính là cổng hạ tầng đạt.
