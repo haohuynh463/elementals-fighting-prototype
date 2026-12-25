@@ -1,0 +1,569 @@
+{
+ "event_id": "content-curriculum-exam-20261226-0626",
+ "work_key": "content:learning:animation-curriculum-v111-exam:v1",
+ "role": "Character/Content",
+ "issue": 141,
+ "doc_path": "docs/animation/animation-curriculum.md",
+ "doc_version": "1.1.1",
+ "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+ "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04",
+ "characters": [
+  "Rion Lõi Đỏ",
+  "Kael Kiếm Lửa",
+  "Selene Người Giữ Sách Cấm",
+  "Raka Kẻ Rình Gió (lùn/khom)",
+  "Doro Núi Đá"
+ ],
+ "chapters": [
+  {
+   "chapter_id": "anatomy-proportions-joints",
+   "chapter_number": 1,
+   "title": "Giải phẫu, tỉ lệ, khớp",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 1 anatomy-proportions-joints",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 1 anatomy-proportions-joints",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "pose-silhouette-line-of-action",
+   "chapter_number": 2,
+   "title": "Pose, silhouette, đường hành động",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 2 pose-silhouette-line-of-action",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 2 pose-silhouette-line-of-action",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "weight-center-inertia",
+   "chapter_number": 3,
+   "title": "Trọng lượng, trọng tâm, quán tính",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 3 weight-center-inertia",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 3 weight-center-inertia",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "timing-spacing",
+   "chapter_number": 4,
+   "title": "Timing, spacing, easing",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 4 timing-spacing",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 4 timing-spacing",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "anticipation-impact-recovery",
+   "chapter_number": 5,
+   "title": "Anticipation, impact, recovery",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 5 anticipation-impact-recovery",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 5 anticipation-impact-recovery",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "perspective-volume-rotation",
+   "chapter_number": 6,
+   "title": "Phối cảnh, khối, xoay",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 6 perspective-volume-rotation",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 6 perspective-volume-rotation",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "secondary-motion",
+   "chapter_number": 7,
+   "title": "Chuyển động phụ",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 7 secondary-motion",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 7 secondary-motion",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "pixel-clusters-palette-light-outline",
+   "chapter_number": 8,
+   "title": "Pixel clusters, palette, ánh sáng, viền",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 8 pixel-clusters-palette-light-outline",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 8 pixel-clusters-palette-light-outline",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "reference-reading",
+   "chapter_number": 9,
+   "title": "Đọc reference/mocap/video",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 9 reference-reading",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 9 reference-reading",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "onion-skin-self-review",
+   "chapter_number": 10,
+   "title": "Onion-skin và tự kiểm",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 10 onion-skin-self-review",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 10 onion-skin-self-review",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "character-design-sheet",
+   "chapter_number": 11,
+   "title": "Thiết kế nhân vật: identity lock, turnaround, bản thiết kế tĩnh",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 11 character-design-sheet",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 11 character-design-sheet",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  },
+  {
+   "chapter_id": "splash-art-16x9",
+   "chapter_number": 12,
+   "title": "Splash art: bố cục, ánh sáng, kể chuyện bằng hình",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "exercise": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 12 splash-art-16x9",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "test": {
+    "path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+    "section": "Chương 12 splash-art-16x9",
+    "sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+    "self_check": "pass"
+   },
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   }
+  }
+ ],
+ "qa_overall": {
+  "comment_id": null,
+  "exact_head": null,
+  "result": "pending"
+ },
+ "relearning_incidents": [],
+ "validator_evidence": {
+  "submission": {
+   "exit": 2,
+   "gate": "locked",
+   "errors": [
+    "qa_overall: qa_verdict result is not pass ('pending')",
+    "qa_overall: qa_verdict comment_id missing/invalid",
+    "qa_overall: qa_verdict exact_head missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict result is not pass ('pending')",
+    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict exact_head missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict result is not pass ('pending')",
+    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict exact_head missing/invalid",
+    "chapter weight-center-inertia: qa_verdict result is not pass ('pending')",
+    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
+    "chapter weight-center-inertia: qa_verdict exact_head missing/invalid",
+    "chapter timing-spacing: qa_verdict result is not pass ('pending')",
+    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
+    "chapter timing-spacing: qa_verdict exact_head missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict result is not pass ('pending')",
+    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict exact_head missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict result is not pass ('pending')",
+    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict exact_head missing/invalid",
+    "chapter secondary-motion: qa_verdict result is not pass ('pending')",
+    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
+    "chapter secondary-motion: qa_verdict exact_head missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict result is not pass ('pending')",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict exact_head missing/invalid",
+    "chapter reference-reading: qa_verdict result is not pass ('pending')",
+    "chapter reference-reading: qa_verdict comment_id missing/invalid",
+    "chapter reference-reading: qa_verdict exact_head missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict result is not pass ('pending')",
+    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict exact_head missing/invalid",
+    "chapter character-design-sheet: qa_verdict result is not pass ('pending')",
+    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
+    "chapter character-design-sheet: qa_verdict exact_head missing/invalid",
+    "chapter splash-art-16x9: qa_verdict result is not pass ('pending')",
+    "chapter splash-art-16x9: qa_verdict comment_id missing/invalid",
+    "chapter splash-art-16x9: qa_verdict exact_head missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
+   ]
+  },
+  "fault_missing_chapter": {
+   "exit": 2,
+   "gate": "locked",
+   "errors": [
+    "qa_overall: qa_verdict result is not pass ('pending')",
+    "qa_overall: qa_verdict comment_id missing/invalid",
+    "qa_overall: qa_verdict exact_head missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict result is not pass ('pending')",
+    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict exact_head missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict result is not pass ('pending')",
+    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict exact_head missing/invalid",
+    "chapter weight-center-inertia: qa_verdict result is not pass ('pending')",
+    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
+    "chapter weight-center-inertia: qa_verdict exact_head missing/invalid",
+    "chapter timing-spacing: qa_verdict result is not pass ('pending')",
+    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
+    "chapter timing-spacing: qa_verdict exact_head missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict result is not pass ('pending')",
+    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict exact_head missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict result is not pass ('pending')",
+    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict exact_head missing/invalid",
+    "chapter secondary-motion: qa_verdict result is not pass ('pending')",
+    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
+    "chapter secondary-motion: qa_verdict exact_head missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict result is not pass ('pending')",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict exact_head missing/invalid",
+    "chapter reference-reading: qa_verdict result is not pass ('pending')",
+    "chapter reference-reading: qa_verdict comment_id missing/invalid",
+    "chapter reference-reading: qa_verdict exact_head missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict result is not pass ('pending')",
+    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict exact_head missing/invalid",
+    "chapter character-design-sheet: qa_verdict result is not pass ('pending')",
+    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
+    "chapter character-design-sheet: qa_verdict exact_head missing/invalid",
+    "chapter splash-art-16x9: missing from manifest",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
+   ]
+  },
+  "fault_checksum_mismatch": {
+   "exit": 2,
+   "gate": "locked",
+   "errors": [
+    "doc_sha256 mismatch between manifest and registry",
+    "qa_overall: qa_verdict result is not pass ('pending')",
+    "qa_overall: qa_verdict comment_id missing/invalid",
+    "qa_overall: qa_verdict exact_head missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict result is not pass ('pending')",
+    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict exact_head missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict result is not pass ('pending')",
+    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict exact_head missing/invalid",
+    "chapter weight-center-inertia: qa_verdict result is not pass ('pending')",
+    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
+    "chapter weight-center-inertia: qa_verdict exact_head missing/invalid",
+    "chapter timing-spacing: qa_verdict result is not pass ('pending')",
+    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
+    "chapter timing-spacing: qa_verdict exact_head missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict result is not pass ('pending')",
+    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict exact_head missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict result is not pass ('pending')",
+    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict exact_head missing/invalid",
+    "chapter secondary-motion: qa_verdict result is not pass ('pending')",
+    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
+    "chapter secondary-motion: qa_verdict exact_head missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict result is not pass ('pending')",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict exact_head missing/invalid",
+    "chapter reference-reading: qa_verdict result is not pass ('pending')",
+    "chapter reference-reading: qa_verdict comment_id missing/invalid",
+    "chapter reference-reading: qa_verdict exact_head missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict result is not pass ('pending')",
+    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict exact_head missing/invalid",
+    "chapter character-design-sheet: qa_verdict result is not pass ('pending')",
+    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
+    "chapter character-design-sheet: qa_verdict exact_head missing/invalid",
+    "chapter splash-art-16x9: qa_verdict result is not pass ('pending')",
+    "chapter splash-art-16x9: qa_verdict comment_id missing/invalid",
+    "chapter splash-art-16x9: qa_verdict exact_head missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
+   ]
+  },
+  "fault_comment_id_bool": {
+   "exit": 2,
+   "gate": "locked",
+   "errors": [
+    "qa_overall: qa_verdict comment_id missing/invalid",
+    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
+    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
+    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
+    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
+    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
+    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
+    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
+    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
+    "chapter reference-reading: qa_verdict comment_id missing/invalid",
+    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
+    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
+    "chapter splash-art-16x9: qa_verdict comment_id missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
+    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
+   ]
+  }
+ },
+ "validator_note": "exit 2 before QA is by design: qa_verdict/qa_overall pending + registry relearning incident locked; exit 0 only after QA PASS exact-head per chapter + overall + incident unlocked. Fault injections rejected fail-closed."
+}
