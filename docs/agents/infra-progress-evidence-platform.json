@@ -1,23 +1,136 @@
 {
-  "event_id": "platform-infra-progress-evidence-20261225-2220",
+  "event_id": "platform-fix-pr229-qa-fail-20261226-0033",
   "owner": "Dev-Platform",
-  "generated_at": "2026-12-25T23:05:00+07:00",
-  "main_sha": "69569ccefe2f7d1e51ef926bbea91872e987a922",
+  "generated_at": "2026-12-26T00:48:00+07:00",
+  "main_sha": "69305ccc1130184e712550014f27c697f046ccb6",
   "percent_claimed": null,
-  "note": "Evidence only for Dev-Presentation fixed-denominator arithmetic and QA independent verification. Merge to main without deployed sync/live-path evidence is not production pass. No subjective points.",
+  "note": "Evidence only, advisory-only. Dev-Presentation fixed-denominator arithmetic and QA independent verification only after QA PASS exact-head + Lead merge. Merge to main without deployed sync/live-path evidence is not production pass. No subjective points. Uniform production pass criteria: merged + QA PASS exact-head + deployed sync verified from the owning account + live-path/takeover evidence where the item claims it; anything missing is fail/blocked/unknown, not pass. Partial/code-only scope is stated in evidence and does not count as production pass.",
   "items": [
-    {"id":"helper-canonical","area":"helper","status":"fail","evidence":"PR #224 head 1e200a448a97933902759940241976193c7eaf39 CI 6/6 DONE 8068580946, Lead merged main 69569cc (helper v1.4.4 false-DONE dedupe + tilde-fence, local test 99/99 in PR). Deployed local helper still v1.4.2 (sync DONE 8058322868 from main f7fede1); v1.4.4 deployed sync not yet evidenced.","owner":"Dev-Platform","blocked_by":"deployed sync assignment after merge","next":"sync v1.4.4 to deployed copy, checksum + fault-injection, report blob/sha256"},
-    {"id":"helper-other-roles-sync","area":"helper/bootstrap","status":"unknown","evidence":"Only Dev-Platform sync-verified v1.4.2 (DONE 8058322868, bootstrap verify DONE 8061675649). Gameplay/Presentation/QA/Character-Content/Lead sync-verify not recorded from their own accounts.","owner":"each role / Lead","blocked_by":"per-role sync assignments","next":"each role syncs and reports blob/sha256 under Lead assignment"},
-    {"id":"bootstrap-sync","area":"bootstrap","status":"pass","evidence":"PR #208 head 0a6ec579 CI 5/5 DONE 8059341909, QA PASS + Lead merge main 72f73aa; bootstrap_sync --role platform synced v1.4.2, check-only 5/5, unittest 9/9 (DONE 8061675649). Live bypass ping portion BLOCKED/unproven in same DONE.","owner":"Dev-Platform","blocked_by":null,"next":"live ping proof separate item"},
-    {"id":"watchdog-deployed","area":"watchdog","status":"pass","evidence":"Sync deployed lifecycle/watchdog DONE 8066633389, Lead ACCEPT 8066711318: deployed copy at main cff6ffd, dry-run drift exit1 no-write, apply exit0, re-check exit0; observability+lifecycle-gate 28/28, watchdog 71/71.","owner":"Dev-Platform","blocked_by":null,"next":"QA post-merge/production evidence gate verdict"},
-    {"id":"lifecycle-wiring-live-path","area":"lifecycle/incident/state-machine","status":"fail","evidence":"PR #215 QA PASS 8064307479 merge main 515fe3d; PR #216 head fa01caf QA PASS 8064386792 CI 6/6 merge main 3282e77; deployed sync DONE 8066633389. Residual proven: agent_helper.py at main cff6ffd contains 0 calls to lifecycle_gate/validate_payload_fields, so adapter payload-path cutover is not live on every deployed worker path.","owner":"Dev-Platform","blocked_by":"contract rollout assignment","next":"wire payload path, QA PASS, merge, deployed sync, production trace evidence"},
-    {"id":"fault-injection-lifecycle","area":"fault-injection","status":"pass","evidence":"Deployed CLI fault injection in DONE 8066633389: dead CLAIM exit1 stalled_after_claim; empty heartbeat exit1 empty_heartbeat; DONE missing lifecycle fields exit2; duplicate claim emit exit2 duplicate:claim; end without terminal exit1 ended_without_terminal + incident. Takeover/resume live fault injection not evidenced.","owner":"Dev-Platform/QA","blocked_by":null,"next":"takeover fault injection under QA gate"},
-    {"id":"fault-injection-helper","area":"fault-injection","status":"pass","evidence":"Helper v1.4.2 heartbeat enforcement fault injection exit2 no-post (PR #205 head a98ba99 CI 6/6 DONE 8057791242); v1.4.3/v1.4.4 false-DONE dedupe +9 cases and tilde-fence case, test 99/99, PR #224 CI 6/6. Deployed copy still v1.4.2, so production helper fault-injection for v1.4.4 pending sync.","owner":"Dev-Platform","blocked_by":"v1.4.4 deployed sync","next":"rerun fault injection on deployed v1.4.4"},
-    {"id":"coordinator","area":"coordinator","status":"blocked","evidence":"Coordinator CG-5 PR #186 fix head 37172394 DONE 8029090189 awaiting QA re-verdict as last recorded; auto-escalate wiring PR #198 head 86f30db DONE 8038330664 shadow/local only, no real Muse Connection send/deploy; PoC3 PR #194 fix head cb739eb DONE 8036787370 awaiting QA re-verdict. No production coordinator cutover evidence.","owner":"Lead/QA/Dev-Platform","blocked_by":"QA verdicts + Lead cutover decision","next":"QA re-verdicts, then Lead-gated shadow-to-production plan"},
-    {"id":"breaker-wake","area":"breaker/wake","status":"fail","evidence":"Breaker auto-rearm generation=2 proven (DONE 7997923190); role_key=t redeploy restored receipts (DONE 8003343680). Counter-evidence: seq595 queued ~483.6s in Worker queue, pickup 501s, silence 01:57-02:42 root cause unknown (DONE 8006509108/8006983595); breaker remaining fell to 9/200 github 89/100 suppressed=125. Breaker gate policy effective 2026-12-24: no experimental signal when remaining<20/200 or github>80/100 without Lead override.","owner":"Dev-Platform/Lead","blocked_by":"Worker internal queue cause unknown; breaker budget","next":"no controlled signal until gate allows; Worker log evidence if Lead assigns"},
-    {"id":"museknock-rollout","area":"wake/rollout","status":"blocked","evidence":"Platform Worker live, receipt ledger restored; Issue #129 A6 PASS/cutover not declared, PoC Worker/webhook remain rollback until A6 PASS + Hao confirmation. Remaining roles need one setup session each when Lead reaches them. MuseKnock does not guarantee sub-minute wake (lost wakes s225 and 2026-12-22 evening, HTTP 200 no destination message).","owner":"Lead/Hao/Dev-Platform","blocked_by":"A6 pause/resume session + per-account setup","next":"Lead-gated A6 session, then rollout order"},
-    {"id":"muse-connection-trial","area":"trial","status":"unknown","evidence":"Trial r1-r5 resent 2026-12-23 afternoon, none executed, decision pending Hao; do not run without his answer or GitHub work order. One latency probe 2026-12-24 answered ~9s, not assignment pickup proof.","owner":"Hao/Lead","blocked_by":"Hao decision","next":"execute only approved rounds with wake_source=muse_connection evidence"},
-    {"id":"pilot-20","area":"pilot/overhead","status":"fail","evidence":"Pilot gate 0/20 consecutive production assignments (pickup<=60s, heartbeat<=300s real progress, no silence>5m after CLAIM, duplicate=0, DONE correct first time, breaker gate respected, no false watchdog, overhead measured). Recent counter-examples: sync pickup 330s + duplicate CLAIM; helper-fix CLAIM one-line + silence to 20:37; tilde-fence pickup 765s; this event pickup 426s + silence 22:30-22:57 heartbeat 8070485220. Process FAIL/pilot FAIL open.","owner":"Dev-Platform/Lead/QA","blocked_by":"pickup/duplicate/continuation failures","next":"20 consecutive qualifying production assignments, overhead measured per assignment"},
-    {"id":"yavg-preview-capture","area":"preview-capture","status":"unknown","evidence":"YAVG limited-range event platform-preview-capture-yavg-limited-range-20261225-1902: DECISION 8065449516 no waiver, ACTIVATE 8066721366, heartbeat 8066875456 reported helper false-DONE blocker; local fault-injection evidence prepared (scale=out_range=full, thresholds YAVG>=245/<=10) but PR/DONE/QA re-verdict not evidenced in this table generation. Helper blocker fix merged PR #224 main 69569cc.","owner":"Dev-Platform/QA","blocked_by":"PR + QA re-verdict","next":"open/update PR exact-head CI, DONE, QA re-verdict; verify current STATUS before acting"}
+    {
+      "id": "helper-canonical",
+      "area": "helper",
+      "status": "fail",
+      "evidence": "PR #224 head 1e200a448a97933902759940241976193c7eaf39 CI 6/6 DONE 8068580946, Lead merged main 69569cc (helper v1.4.4 false-DONE dedupe + tilde-fence, local test 99/99 in PR). Deployed local helper still v1.4.2 (sync DONE 8058322868 from main f7fede1); v1.4.4 deployed sync not yet evidenced.",
+      "owner": "Dev-Platform",
+      "blocked_by": "deployed sync assignment after merge",
+      "next": "sync v1.4.4 to deployed copy, checksum + fault-injection, report blob/sha256"
+    },
+    {
+      "id": "helper-other-roles-sync",
+      "area": "helper/bootstrap",
+      "status": "unknown",
+      "evidence": "Dev-Platform sync-verified v1.4.2 (DONE 8058322868, bootstrap verify DONE 8061675649) and QA bootstrap sync/verify role qa PASS DONE 8059839921 (2026-12-25 14:34+07, post-merge PR #208). Gameplay/Presentation/Character-Content/Lead sync-verify still not recorded from their own accounts, so uniform production criteria not met.",
+      "owner": "each role / Lead",
+      "blocked_by": "per-role sync assignments for remaining roles/Lead",
+      "next": "each remaining role syncs and reports blob/sha256 under Lead assignment"
+    },
+    {
+      "id": "bootstrap-sync",
+      "area": "bootstrap",
+      "status": "fail",
+      "evidence": "Partial/code scope only, not production pass: PR #208 head 0a6ec579 CI 5/5 DONE 8059341909, QA PASS + Lead merge main 72f73aa; bootstrap_sync --role platform synced v1.4.2, check-only 5/5, unittest 9/9 (DONE 8061675649). Live bypass ping portion BLOCKED/unproven in same DONE, so uniform production criteria (deployed + live-path) not met.",
+      "owner": "Dev-Platform",
+      "blocked_by": "live bypass ping proof",
+      "next": "live ping proof under Lead assignment, then QA re-verdict"
+    },
+    {
+      "id": "watchdog-deployed",
+      "area": "watchdog",
+      "status": "pass",
+      "evidence": "Sync deployed lifecycle/watchdog DONE 8066633389, Lead ACCEPT 8066711318: deployed copy at main cff6ffd, dry-run drift exit1 no-write, apply exit0, re-check exit0; observability+lifecycle-gate 28/28, watchdog 71/71. QA post-merge/production evidence gate PASS code 8066823834 (2026-12-25 19:55+07); process verdict remains FAIL, so this pass is watchdog-deployed code gate only, not process/pilot pass.",
+      "owner": "Dev-Platform",
+      "blocked_by": null,
+      "next": "production trace evidence in pilot assignments; process/pilot FAIL remains open"
+    },
+    {
+      "id": "lifecycle-wiring-live-path",
+      "area": "lifecycle/incident/state-machine",
+      "status": "fail",
+      "evidence": "PR #215 QA PASS 8064307479 merge main 515fe3d; PR #216 head fa01caf QA PASS 8064386792 CI 6/6 merge main 3282e77; deployed sync DONE 8066633389. Residual proven: agent_helper.py at main cff6ffd contains 0 calls to lifecycle_gate/validate_payload_fields, so adapter payload-path cutover is not live on every deployed worker path.",
+      "owner": "Dev-Platform",
+      "blocked_by": "contract rollout assignment",
+      "next": "wire payload path, QA PASS, merge, deployed sync, production trace evidence"
+    },
+    {
+      "id": "fault-injection-lifecycle",
+      "area": "fault-injection",
+      "status": "fail",
+      "evidence": "Partial scope only, not production pass: deployed CLI fault injection in DONE 8066633389: dead CLAIM exit1 stalled_after_claim; empty heartbeat exit1 empty_heartbeat; DONE missing lifecycle fields exit2; duplicate claim emit exit2 duplicate:claim; end without terminal exit1 ended_without_terminal + incident. Takeover/resume live fault injection not evidenced, so uniform production criteria not met.",
+      "owner": "Dev-Platform/QA",
+      "blocked_by": "takeover/resume live fault injection",
+      "next": "takeover fault injection under QA gate, then QA re-verdict"
+    },
+    {
+      "id": "fault-injection-helper",
+      "area": "fault-injection",
+      "status": "fail",
+      "evidence": "Partial scope only, not production pass: helper v1.4.2 heartbeat enforcement fault injection exit2 no-post (PR #205 head a98ba99 CI 6/6 DONE 8057791242); v1.4.3/v1.4.4 false-DONE dedupe +9 cases and tilde-fence case, test 99/99, PR #224 CI 6/6 merged main 69569cc. Deployed copy still v1.4.2, so production helper fault-injection for v1.4.4 pending deployed sync (same reason helper-canonical is fail).",
+      "owner": "Dev-Platform",
+      "blocked_by": "v1.4.4 deployed sync",
+      "next": "sync v1.4.4 to deployed copy and rerun fault injection there"
+    },
+    {
+      "id": "coordinator",
+      "area": "coordinator",
+      "status": "blocked",
+      "evidence": "Coordinator CG-5 PR #186 merged fefd5c9, PoC3 shadow PR #194 merged 25026e4, auto-escalate wiring PR #198 merged 040c1c4 (all 2026-12-24; not awaiting QA re-verdict). Merged code is shadow/local only: no real Muse Connection send/deploy and no production coordinator cutover evidence, so blocked for production.",
+      "owner": "Lead/QA/Dev-Platform",
+      "blocked_by": "Lead production cutover decision + live send/deploy evidence",
+      "next": "Lead-gated shadow-to-production plan with QA gate"
+    },
+    {
+      "id": "breaker-wake",
+      "area": "breaker/wake",
+      "status": "fail",
+      "evidence": "Breaker auto-rearm generation=2 proven (DONE 7997923190); role_key=t redeploy restored receipts (DONE 8003343680). Counter-evidence: seq595 queued ~483.6s in Worker queue, pickup 501s, silence 01:57-02:42 root cause unknown (DONE 8006509108/8006983595); breaker remaining fell to 9/200 github 89/100 suppressed=125. Breaker gate policy effective 2026-12-24: no experimental signal when remaining<20/200 or github>80/100 without Lead override.",
+      "owner": "Dev-Platform/Lead",
+      "blocked_by": "Worker internal queue cause unknown; breaker budget",
+      "next": "no controlled signal until gate allows; Worker log evidence if Lead assigns"
+    },
+    {
+      "id": "museknock-rollout",
+      "area": "wake/rollout",
+      "status": "blocked",
+      "evidence": "Platform Worker live, receipt ledger restored; Issue #129 A6 PASS/cutover not declared, PoC Worker/webhook remain rollback until A6 PASS + Hao confirmation. Remaining roles need one setup session each when Lead reaches them. MuseKnock does not guarantee sub-minute wake (lost wakes s225 and 2026-12-22 evening, HTTP 200 no destination message).",
+      "owner": "Lead/Hao/Dev-Platform",
+      "blocked_by": "A6 pause/resume session + per-account setup",
+      "next": "Lead-gated A6 session, then rollout order"
+    },
+    {
+      "id": "muse-connection-trial",
+      "area": "trial",
+      "status": "unknown",
+      "evidence": "Trial r1-r5 resent 2026-12-23 afternoon, none executed, decision pending Hao; do not run without his answer or GitHub work order. One latency probe 2026-12-24 answered ~9s, not assignment pickup proof.",
+      "owner": "Hao/Lead",
+      "blocked_by": "Hao decision",
+      "next": "execute only approved rounds with wake_source=muse_connection evidence"
+    },
+    {
+      "id": "pilot-20",
+      "area": "pilot/overhead",
+      "status": "fail",
+      "evidence": "Pilot gate 0/20 consecutive production assignments (pickup<=60s, heartbeat<=300s real progress, no silence>5m after CLAIM, duplicate=0, DONE correct first time, breaker gate respected, no false watchdog, overhead measured). Recent counter-examples: sync pickup 330s + duplicate CLAIM; helper-fix CLAIM one-line + silence to 20:37; tilde-fence pickup 765s; evidence event pickup 426s + silence 22:30-22:57 heartbeat 8070485220; this fix event pickup 748s, Lead PING 8072450360, one-line ACK+CLAIM 8072561828 supplemented by structured heartbeat 8072667738. Process FAIL/pilot FAIL open.",
+      "owner": "Dev-Platform/Lead/QA",
+      "blocked_by": "pickup/duplicate/continuation failures",
+      "next": "20 consecutive qualifying production assignments, overhead measured per assignment"
+    },
+    {
+      "id": "yavg-preview-capture",
+      "area": "preview-capture",
+      "status": "pass",
+      "evidence": "PR #221 merged c0109e2 at 2026-12-25 20:22+07; QA re-verdict PASS DONE 8067244846 (20:16+07) and post-merge DONE 8067563817 (20:31+07), all before this table generation. YAVG limited-range fix (scale=out_range=full, thresholds YAVG>=245/<=10) is merged with QA PASS; earlier unknown/PR-not-evidenced wording was stale.",
+      "owner": "Dev-Platform/QA",
+      "blocked_by": null,
+      "next": "none for this item; keep preview-capture CI evidence on future heads"
+    }
+  ],
+  "advisory_only": true,
+  "validator": "none in this PR; no automated percent consumption is permitted from this table until a validator/schema is merged that rejects percent_claimed=100 or bool, all-pass with empty evidence, fabricated main_sha/qa_verdict, and truncated items, followed by QA PASS exact-head + Lead merge",
+  "consumption_conditions": [
+    "percent_claimed must stay null in this table; any percent is computed only by Dev-Presentation from its fixed denominator",
+    "do not consume for percent before QA PASS exact-head on this PR and Lead merge",
+    "do not consume automatically at all until the validator/schema in the validator field exists and passes fault-injection",
+    "status pass means uniform production criteria in note are met; partial/code-only evidence is downgraded to fail/blocked/unknown",
+    "process FAIL / pilot FAIL 0/20 / breaker gate remain open regardless of this table"
   ]
 }
