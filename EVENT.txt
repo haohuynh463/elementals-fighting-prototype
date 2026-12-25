@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-infra-progress-evidence-20261225-2220
-at=2026-12-25T23:05:27+07:00
+event_id=platform-stale-expectation-supersession-20261225-2324
+at=2026-12-25T23:30:34+07:00
