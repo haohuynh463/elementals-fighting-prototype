@@ -58,6 +58,21 @@ that memory dependency:
    event_id), and a stale HTTP 200 body never overwrites a fresher
    STATUS cache. Equal seq still reconciles (304 cache re-checks).
 
+6. Semantic duplicate guard (incident 01:20+07 26/12/2026, Issue
+   #141): two parallel Lead runs assigned Dev-Presentation the same
+   PR #232 branch update under different event_id AND work_key, so
+   the work-key guard (4) saw two different works. `assign` therefore
+   also normalizes a semantic identity -- role + issue + action +
+   target (PR/file/head) -- from `--action`/`--target` (or `--head`),
+   stores it on the expectations and appends `sem:...` to the STATUS
+   role line. An active assignment with the same semantic identity
+   under a different event_id returns `duplicate_existing` however
+   fresh its event_id/work_key look, and writes nothing. A ping under
+   the same event_id, an explicit `--supersede`, a genuinely
+   different target, and reuse after a fresher terminal STATUS are
+   not blocked. A corrupt registry or invalid STATUS/action/target
+   fails closed before any write, with the reason audit-logged.
+
 Expectations live in the shared watchdog registry
 (../lead-watchdog/expectations.json); the hook watchdog alerts after two
 consecutive overdue polls (ACK 60s, first-progress/heartbeat 180-300s,
@@ -239,7 +254,8 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
                        last_trace_epoch=None, next_step="", source="assign",
                        lease_until_epoch=None, baseline_bell_id="",
                        assign_phase="", assign_status_seq=None,
-                       comment_id=None, work_key=None, head=None) -> dict:
+                       comment_id=None, work_key=None, head=None,
+                       semantic_key=None, action=None, target=None) -> dict:
     now = now_epoch()
     last_trace = int(last_trace_epoch or now)
     exps = [e for e in data["expectations"]
@@ -265,6 +281,12 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         # event_id is a duplicate, however fresh its event_id looks.
         "work_key": work_key,
         "head": head,
+        # Semantic identity (role+issue+action+target): a second
+        # assign for the same work under a different event_id AND
+        # work_key is still a duplicate (PR #232 incident).
+        "semantic_key": semantic_key,
+        "action": action,
+        "target": target,
     }
     exps.append(exp)
     data["expectations"] = exps
@@ -300,6 +322,7 @@ def parse_status(body: str) -> dict:
                 iss = re.search(r"(?:assigned|ready):#(\d+)", line)
                 wk = re.search(r"work_key:([A-Za-z0-9._:/-]+)", line)
                 hd = re.search(r"(?:^|[;\s])head:([0-9a-fA-F]{7,40})", line)
+                sem = re.search(r"(?:^|[;\s])sem:([A-Za-z0-9._:/+@-]+)", line)
                 out["roles"][role] = {
                     "line": line,
                     "active": bool(ACTIVE_STATE_RE.search(line))
@@ -309,6 +332,7 @@ def parse_status(body: str) -> dict:
                     "last_trace": lt.group(1) if lt else None,
                     "work_key": wk.group(1) if wk else None,
                     "head": hd.group(1) if hd else None,
+                    "semantic_key": sem.group(1) if sem else None,
                 }
     return out
 
@@ -430,7 +454,9 @@ def reconcile(body: str, *, now: int | None = None,
                     threshold_s=heartbeat_threshold_s,
                     last_trace_epoch=last_trace, source="reconcile-status",
                     next_step="auto-created by reconcile: verify GitHub, "
-                              "ping distinct token and report Hao if silent")
+                              "ping distinct token and report Hao if silent",
+                    work_key=info.get("work_key"), head=info.get("head"),
+                    semantic_key=info.get("semantic_key"))
                 # SR-1: record the seq that proved this event active,
                 # so a later body at/below it cannot clear the
                 # expectation merely by omitting the event.
@@ -697,8 +723,197 @@ def _head_matches(a, b) -> bool:
     return a.startswith(b) or b.startswith(a)
 
 
+# --- Semantic duplicate guard (PR #232 incident, 26/12/2026) --------
+# The work-key guard alone cannot see two Lead runs assigning the same
+# work under different event_id AND work_key. The semantic identity
+# below is derived from what the work IS (role + issue + action +
+# target), never from attempt identifiers, so renaming the attempt
+# cannot rename the work. It only engages when a target is
+# identifiable (explicit --target or --head); target-less legacy
+# assigns keep the exact IDEM-1..3 behavior.
+ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+TARGET_RE = re.compile(r"^[A-Za-z0-9._:/+@-]+$")
+ACTION_ALIASES = {
+    "branch-update": "update-branch",
+    "update-pr-branch": "update-branch",
+    "update-branch-pr": "update-branch",
+    "pr-branch-update": "update-branch",
+    "assignment": "assign",
+}
+
+
+def normalize_action(action, kind=None):
+    """Canonical action slug, or None; raise on injection-shaped input."""
+    raw = action if action is not None else kind
+    if raw is None:
+        return None
+    value = re.sub(r"[\s_]+", "-", str(raw).strip().lower())
+    value = re.sub(r"-+", "-", value).strip("-")
+    if not value:
+        return None
+    if not ACTION_RE.match(value):
+        raise ValueError(f"action must match {ACTION_RE.pattern}: {action!r}")
+    return ACTION_ALIASES.get(value, value)
+
+
+def normalize_target(target, head=None):
+    """Canonical target token, or None; raise on injection-shaped input.
+
+    PR spellings (``pr232``, ``pr:232``, ``PR #232``, ``pull/232``)
+    collapse to ``pr232``; ``head:<sha>`` validates like ``--head``;
+    file paths lose ``./``/duplicate-slash/trailing-slash spelling
+    differences; other tokens (``branch:<name>``) are lowercased.
+    With no explicit target, ``--head`` is the target.
+    """
+    if target is None or not str(target).strip():
+        head = validate_head(head)
+        return f"head:{head.lower()}" if head else None
+    value = str(target).strip()
+    m = re.match(r"(?i)^(?:pr|pull|pull-request)\s*[#:/-]?\s*(\d+)$", value)
+    if m:
+        return f"pr{int(m.group(1))}"
+    m = re.match(r"(?i)^head:(.+)$", value)
+    if m:
+        return f"head:{validate_head(m.group(1)).lower()}"
+    if "/" in value or value.startswith("."):
+        value = value.replace("\\", "/")
+        while value.startswith("./"):
+            value = value[2:]
+        value = re.sub(r"/+", "/", value).rstrip("/")
+    else:
+        value = value.lower()
+    if not value or not TARGET_RE.match(value):
+        raise ValueError(
+            f"target must match {TARGET_RE.pattern}: {target!r}")
+    return value
+
+
+def semantic_identity(*, role, issue, action=None, target=None,
+                      head=None, kind=None):
+    """Normalized {role, issue, action, target, head} or None.
+
+    None means no identifiable target: the semantic guard does not
+    engage and only the work-key guard applies (legacy behavior).
+    Invalid action/target/head raises before any write (fail-closed,
+    same contract as an invalid work_key/head).
+    """
+    head = validate_head(head)
+    norm_target = normalize_target(target, head)
+    if norm_target is None:
+        # Still validate a supplied action so garbage never rides
+        # along silently into a later semantic comparison.
+        normalize_action(action, kind)
+        return None
+    return {"role": role, "issue": int(issue),
+            "action": normalize_action(action, kind),
+            "target": norm_target,
+            "head": head.lower() if head else None}
+
+
+def semantic_key_str(identity) -> str | None:
+    """STATUS-safe ``role:issue:action:target`` encoding, or None."""
+    if not identity:
+        return None
+    return (f"{identity['role']}:{identity['issue']}:"
+            f"{identity['action']}:{identity['target']}")
+
+
+def parse_semantic_key(key):
+    """Inverse of semantic_key_str; None for absent/malformed keys."""
+    if not key or not isinstance(key, str):
+        return None
+    parts = key.split(":", 3)
+    if len(parts) != 4 or parts[0] not in ROLE_LABEL:
+        return None
+    try:
+        issue = int(parts[1])
+    except ValueError:
+        return None
+    if not ACTION_RE.match(parts[2]) or not TARGET_RE.match(parts[3]):
+        return None
+    head = parts[3][5:] if parts[3].startswith("head:") else None
+    return {"role": parts[0], "issue": issue, "action": parts[2],
+            "target": parts[3], "head": head}
+
+
+def _semantic_matches(a, b) -> bool:
+    """True if two semantic identities name the same work.
+
+    Role+issue+action must match (a legacy identity with action None
+    is a wildcard: it predates action recording, so same role+issue+
+    target is treated as the same work, fail-closed; `--supersede`
+    is the explicit escape). Targets match exactly, or as head SHAs
+    by prefix (abbreviated vs full). Two assigns for the same PR
+    target match even if the branch head moved between them.
+    """
+    if not a or not b:
+        return False
+    if a["role"] != b["role"] or a["issue"] != b["issue"]:
+        return False
+    if a.get("action") and b.get("action") \
+            and a["action"] != b["action"]:
+        return False
+    ta, tb = a.get("target"), b.get("target")
+    if ta and tb:
+        if ta == tb:
+            return True
+        if ta.startswith("head:") and tb.startswith("head:"):
+            return _head_matches(ta[5:], tb[5:])
+    # Different target spellings of the same commit (pr target with
+    # --head vs bare head target) are still the same work.
+    return _head_matches(a.get("head"), b.get("head"))
+
+
+def _exp_semantic_identity(exp: dict):
+    """Semantic identity recorded on an expectation, legacy-aware."""
+    identity = parse_semantic_key(exp.get("semantic_key"))
+    if identity:
+        if exp.get("head") and not identity.get("head"):
+            identity["head"] = str(exp["head"]).lower()
+        return identity
+    if exp.get("head") and exp.get("role") in ROLE_LABEL:
+        # Pre-semantic expectation: role+issue+head is all it proves.
+        try:
+            issue = int(exp.get("issue"))
+        except (TypeError, ValueError):
+            return None
+        return {"role": exp["role"], "issue": issue, "action": None,
+                "target": f"head:{str(exp['head']).lower()}",
+                "head": str(exp["head"]).lower()}
+    return None
+
+
+def registry_corruption() -> str | None:
+    """Reason string if the registry file exists but is unreadable.
+
+    `load_registry` deliberately degrades to empty for reconcile;
+    the assign guard must not: a corrupt registry plus a fresh
+    event_id/work_key is exactly how a duplicate assign slips past
+    (SEM-3 fail-closed). Absent file is fine (first assign ever).
+    """
+    try:
+        raw = EXPECTATIONS.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        return f"registry_unreadable:{type(e).__name__}"
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return "registry_not_json"
+    if not isinstance(data, dict) \
+            or not isinstance(data.get("expectations"), list):
+        return "registry_bad_shape"
+    for exp in data["expectations"]:
+        if not isinstance(exp, dict) or not exp.get("event_id") \
+                or exp.get("role") not in ROLE_LABEL:
+            return "registry_bad_expectation"
+    return None
+
+
 def find_duplicate_assign(*, role, issue, event_id, work_key, head, st,
-                          data, work_key_explicit=False) -> dict | None:
+                          data, work_key_explicit=False, semantic=None,
+                          supersede=False) -> dict | None:
     """Return the active assignment this assign would duplicate, or None.
 
     IDEM-1 (registry): an expectation with the same work-key under a
@@ -711,9 +926,19 @@ def find_duplicate_assign(*, role, issue, event_id, work_key, head, st,
     IDEM-2 (STATUS): STATUS already shows an active assignment for this
     role with the same work-key, or (legacy line without work_key) the
     same issue+head, under a different event_id.
+    SEM-1/SEM-2 (semantic, PR #232 incident): the same normalized
+    role+issue+action+target under a different event_id is a duplicate
+    however different the work_key is -- an explicit different
+    work_key no longer supersedes by itself when the semantic target
+    is the same. Checked against both the registry expectations and
+    the STATUS role line (`sem:...`, or a legacy line's head).
     Same event_id is a ping/retry of the same assignment (IDEM-3) and
-    is never a duplicate here.
+    is never a duplicate here. `supersede=True` is the one explicit
+    escape: a deliberate Lead decision to replace the active
+    assignment, recorded in the audit by the caller.
     """
+    if supersede:
+        return None
     info = st["roles"].get(role) or {}
     status_terminal_fresh = False
     for exp in data["expectations"]:
@@ -722,12 +947,15 @@ def find_duplicate_assign(*, role, issue, event_id, work_key, head, st,
         same_work = exp.get("work_key") == work_key
         # Legacy caller (derived key) targeting the same head on the
         # same issue is the same work, whatever key the first assign
-        # used. An explicit different work-key is a deliberate
-        # supersede and is not blocked by head alone (IDEM-3).
+        # used. With a semantic identity, same role+issue+action+
+        # target is the same work even under an explicit different
+        # work_key (SEM-1); only --supersede replaces it deliberately.
         same_head = (not work_key_explicit and head
                      and exp.get("issue") == int(issue)
                      and _head_matches(exp.get("head"), head))
-        if not (same_work or same_head):
+        same_semantic = _semantic_matches(
+            semantic, _exp_semantic_identity(exp))
+        if not (same_work or same_head or same_semantic):
             continue
         assign_seq = exp.get("assign_status_seq")
         if (TERMINAL_STATE_RE.search(info.get("line") or "")
@@ -735,26 +963,50 @@ def find_duplicate_assign(*, role, issue, event_id, work_key, head, st,
                 and (assign_seq is None or int(st["seq"]) > int(assign_seq))):
             status_terminal_fresh = True
             continue
-        return {"source": "registry", "event_id": exp.get("event_id"),
+        source = ("registry-semantic" if same_semantic
+                  and not same_work else "registry")
+        return {"source": source, "event_id": exp.get("event_id"),
                 "work_key": work_key, "comment_id": exp.get("comment_id"),
                 "assign_phase": exp.get("assign_phase"),
-                "assign_status_seq": assign_seq}
+                "assign_status_seq": assign_seq,
+                "semantic_key": semantic_key_str(semantic),
+                "reason": ("same_semantic_target" if same_semantic
+                           else "same_work_key_or_head")}
     if info.get("active") and info.get("event_id") \
             and info["event_id"] != event_id:
+        status_semantic = parse_semantic_key(info.get("semantic_key"))
+        if status_semantic is None and info.get("head") \
+                and info.get("issue") is not None:
+            # Legacy STATUS line without sem:: role+issue+head only.
+            status_semantic = {
+                "role": role, "issue": info["issue"], "action": None,
+                "target": f"head:{info['head'].lower()}",
+                "head": info["head"].lower()}
         if info.get("work_key") == work_key:
             return {"source": "status", "event_id": info["event_id"],
                     "work_key": work_key, "comment_id": None,
-                    "assign_phase": None, "assign_status_seq": st.get("seq")}
+                    "assign_phase": None, "assign_status_seq": st.get("seq"),
+                    "semantic_key": semantic_key_str(semantic),
+                    "reason": "same_work_key"}
+        if _semantic_matches(semantic, status_semantic):
+            return {"source": "status-semantic",
+                    "event_id": info["event_id"],
+                    "work_key": work_key, "comment_id": None,
+                    "assign_phase": None,
+                    "assign_status_seq": st.get("seq"),
+                    "semantic_key": semantic_key_str(semantic),
+                    "reason": "same_semantic_target"}
         if not work_key_explicit and head \
                 and info.get("issue") == int(issue) \
                 and _head_matches(info.get("head"), head):
             return {"source": "status-head", "event_id": info["event_id"],
                     "work_key": work_key, "comment_id": None,
-                    "assign_phase": None, "assign_status_seq": st.get("seq")}
+                    "assign_phase": None, "assign_status_seq": st.get("seq"),
+                    "semantic_key": semantic_key_str(semantic),
+                    "reason": "same_head"}
     if status_terminal_fresh:
         return None
     return None
-
 
 TRACED_STATE_RE = re.compile(
     r"state:(claimed|working|long-running|checkpoint|done|completed|"
@@ -789,7 +1041,8 @@ def _amendment_trace_state(data: dict, st: dict, role: str,
 
 def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
            comment_body, status_lines, open_pr_count, coord=None,
-           dry_run=False, work_key=None, head=None) -> dict:
+           dry_run=False, work_key=None, head=None, action=None,
+           target=None, supersede=False) -> dict:
     """Single sanctioned assignment/ping path. Expectations first, always.
 
     Phase is persisted on the expectations as each step lands
@@ -802,13 +1055,16 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
     `timings_ms` in the result/audit is the measured per-step overhead
     of the machine path (guard/expectations/comment/status/signal).
 
-    Idempotency guard (IDEM-1..3) runs under the same lock, before any
-    expectation or GitHub write: a duplicate work-key under a different
+    Idempotency guard (IDEM-1..3 + SEM-1..3) runs under the same lock,
+    before any expectation or GitHub write: a duplicate work-key or
+    the same semantic role+issue+action+target under a different
     event_id returns {"duplicate_existing": True, "event_id": <existing>,
     ...} and posts no comment, writes no STATUS, emits no signal/token
     and overwrites no expectation. Retrying a failed assign must reuse
-    its event_id (ping/retry, never blocked); assigning genuinely new
-    work over an active assignment requires a different work-key.
+    its event_id (ping/retry, never blocked); replacing an active
+    assignment for the same semantic target requires the explicit
+    `supersede=True` flag, not merely a fresh event_id/work_key. A
+    corrupt registry fails closed (SEM-3) before any write.
     """
     coord = coord or coordinator()
     timings: dict[str, int] = {}
@@ -819,6 +1075,10 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         # false prefix-match), and status_lines must carry this role's
         # own line or work_key/head cannot be appended for IDEM-2.
         head = validate_head(head)
+        semantic = semantic_identity(
+            role=role, issue=issue, action=action, target=target,
+            head=head, kind=kind)
+        sem_key = semantic_key_str(semantic)
         label = ROLE_LABEL[role]
         role_line = (status_lines or {}).get(label)
         if not isinstance(role_line, str) \
@@ -848,6 +1108,17 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 "STATUS body is not a valid STATUS (seq + role line); "
                 "refusing to assign blind")
         st = parse_status(body)
+        corrupt = registry_corruption()
+        if corrupt is not None:
+            # SEM-3: guard with a corrupt registry cannot prove this
+            # assign is not a semantic duplicate; fail closed, audit
+            # the reason, write nothing, leave the file untouched.
+            audit("assign_failed_before_expectations", event_id=event_id,
+                  role=role, issue=issue, reason=corrupt,
+                  semantic_key=sem_key)
+            raise ValueError(
+                f"expectation registry is corrupt ({corrupt}); "
+                "refusing to assign blind")
         # Monotonic seq: a stale STATUS body must not make the assign
         # write a seq at or below one already checkpointed/assigned.
         known_max = _checkpoint(load_registry())["max_status_seq"]
@@ -867,13 +1138,15 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         dup = find_duplicate_assign(
             role=role, issue=issue, event_id=event_id,
             work_key=eff_work_key, head=head, st=st, data=data,
-            work_key_explicit=bool(work_key))
+            work_key_explicit=bool(work_key), semantic=semantic,
+            supersede=supersede)
         timings["guard_ms"] = int((time.perf_counter() - t_start) * 1000)
         if dup is not None:
             audit("assign_duplicate_existing", event_id=event_id,
                   existing_event_id=dup["event_id"], role=role,
                   issue=issue, work_key=eff_work_key,
                   duplicate_source=dup["source"], dry_run=dry_run,
+                  semantic_key=sem_key, reason=dup.get("reason"),
                   timings_ms=dict(timings))
             return {"duplicate_existing": True,
                     "event_id": dup["event_id"],
@@ -881,6 +1154,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                     "work_key": eff_work_key, "role": role,
                     "issue": int(issue), "comment_id": dup["comment_id"],
                     "duplicate_source": dup["source"],
+                    "semantic_key": sem_key,
+                    "reason": dup.get("reason"),
                     "seq": dup["assign_status_seq"],
                     "timings_ms": timings}
         # Fresh terminal STATUS proved earlier same-work-key work done;
@@ -890,6 +1165,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                  if e.get("role") == role
                  and e.get("event_id") != event_id
                  and (e.get("work_key") == eff_work_key
+                      or _semantic_matches(
+                          semantic, _exp_semantic_identity(e))
                       or (not work_key and head
                           and e.get("issue") == int(issue)
                           and _head_matches(e.get("head"), head)))]
@@ -902,6 +1179,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 _tombstone(data, stale_event, st["seq"])
             audit("assign_cleared_stale_work_key", event_id=event_id,
                   role=role, issue=issue, work_key=eff_work_key,
+                  semantic_key=sem_key, supersede=bool(supersede),
                   cleared_event_ids=stale_events)
         # SR-2: amendment after CLAIM/checkpoint/DONE never re-arms
         # ACK (and after DONE re-arms nothing, tombstone kept).
@@ -928,7 +1206,9 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 kind=exp_kind, threshold_s=exp_threshold,
                 last_trace_epoch=now, source="assign", next_step=exp_next,
                 assign_phase="expectations_written", assign_status_seq=seq,
-                work_key=eff_work_key, head=head)
+                work_key=eff_work_key, head=head, semantic_key=sem_key,
+                action=semantic["action"] if semantic else None,
+                target=semantic["target"] if semantic else None)
         # Checkpoint the seq being written and re-arm this event_id
         # (an explicit assign/ping is the only way a tombstoned event
         # becomes active again), before any GitHub write.
@@ -944,13 +1224,15 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             (time.perf_counter() - t_start) * 1000)
         audit("expectations_written", event_id=event_id, role=role,
               issue=issue, seq=seq, token=token, dry_run=dry_run,
-              work_key=eff_work_key,
+              work_key=eff_work_key, semantic_key=sem_key,
+              supersede=bool(supersede),
               phase="expectations_written", timings_ms=dict(timings))
         if dry_run:
             return {"seq": seq, "token": token, "dry_run": True,
                     "ack_rearmed": ack_rearmed,
                     "amendment_trace_state": trace_state,
-                    "work_key": eff_work_key,
+                    "work_key": eff_work_key, "semantic_key": sem_key,
+                    "supersede": bool(supersede),
                     "timings_ms": timings,
                     "expectations": [e for e in data["expectations"]
                                      if e["event_id"] == event_id]}
@@ -972,10 +1254,14 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             # so a later assign (even with a lost registry) can dedupe
             # against STATUS alone (IDEM-2). Copy: never mutate caller.
             lines = dict(status_lines or {})
+            suffix = ""
             if "work_key:" not in str(lines[label]):
-                suffix = f"; work_key:{eff_work_key}"
-                if head and "head:" not in str(lines[label]):
-                    suffix += f"; head:{head}"
+                suffix += f"; work_key:{eff_work_key}"
+            if head and "head:" not in str(lines[label]):
+                suffix += f"; head:{head}"
+            if sem_key and "sem:" not in str(lines[label]):
+                suffix += f"; sem:{sem_key}"
+            if suffix:
                 lines[label] = str(lines[label]).rstrip("; ") + suffix
             t0 = time.perf_counter()
             coord.update_status(seq, {key: token}, lines,
@@ -1006,7 +1292,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 "ack_rearmed": ack_rearmed,
                 "amendment_trace_state": trace_state,
                 "signal_sha": sha, "event_id": event_id,
-                "work_key": eff_work_key,
+                "work_key": eff_work_key, "semantic_key": sem_key,
+                "supersede": bool(supersede),
                 "phase": phase, "timings_ms": timings}
 
 
@@ -1052,6 +1339,18 @@ def main() -> int:
     a.add_argument("--head",
                    help="exact head SHA the work targets, if any; "
                         "part of the derived work-key and STATUS line")
+    a.add_argument("--action",
+                   help="semantic action, e.g. update-branch/fix/verdict; "
+                        "default: --kind when a target/head is given")
+    a.add_argument("--target",
+                   help="semantic target, e.g. pr232, head:<sha>, "
+                        "tools/x.py, branch:<name>; same role+issue+"
+                        "action+target under a different event/work-key "
+                        "is duplicate_existing")
+    a.add_argument("--supersede", action="store_true",
+                   help="explicitly replace the active assignment for "
+                        "the same semantic target (deliberate Lead "
+                        "decision; audit-logged)")
     a.add_argument("--dry-run", action="store_true")
 
     r = sub.add_parser("reconcile-status")
@@ -1088,7 +1387,9 @@ def main() -> int:
                         ack_threshold_s=args.ack_threshold_s,
                         comment_body=comment, status_lines=lines,
                         open_pr_count=args.open_pr_count, dry_run=args.dry_run,
-                        work_key=args.work_key, head=args.head)
+                        work_key=args.work_key, head=args.head,
+                        action=args.action, target=args.target,
+                        supersede=args.supersede)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if args.cmd == "reconcile-status":
