@@ -1,0 +1,36 @@
+name: Incident Gate
+
+# Issue #141, event presentation-incident-completeness-gate-20261225-1606.
+# Machine enforcement point: an incident/decision record missing
+# owner, failure stage, root cause (or unknown + measurement plan),
+# enforcement point, fault injection, deadline, evidence,
+# QA/merge/sync gate or stale warning fails this job; closing a
+# record without qa_verdict=pass + merge/sync evidence also fails.
+on:
+  pull_request:
+    paths:
+      - "tools/lead_automation/**"
+      - "docs/INCIDENT_GATE.md"
+      - ".github/workflows/incident-gate.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/lead_automation/**"
+      - "docs/INCIDENT_GATE.md"
+      - ".github/workflows/incident-gate.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  incident-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Incident gate fault-injection tests
+        run: python3 -m unittest tools.lead_automation.test_incident_gate -v
+      - name: Incident gate dry-run (positive + per-field negatives)
+        run: python3 tools/lead_automation/incident_gate.py --dry-run > /dev/null
+      - name: Validate incident records if present
+        run: python3 tools/lead_automation/incident_gate.py check-dir tools/lead_automation/incidents
