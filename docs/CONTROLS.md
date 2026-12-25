@@ -136,6 +136,19 @@ HUD không hiện trạng thái, hoặc nội tại không hết hiệu lực đ
 là QA FAIL. Chi tiết rule tích lũy/ngưỡng/thời lượng/tiêu hao-reset
 ở `docs/ROSTER_ANIMATION_SKILLS.md`.
 
+## HUD cảm ứng đã tích hợp (Dev-Presentation, Issue #141)
+
+Nút cảm ứng hiện hành trong game: ĐÁNH (`J`) / SKILL 1 (`K`) /
+SKILL 2 (`L`) / TUYỆT CHIÊU (`U`, cần 50 nộ), bố cục và trạng thái
+nút theo `docs/HUD_TOUCH_POLISH.md`. Thiết kế mix Red Metal chốt
+25/12/2026 (amend `8059013267`) supersede phần Red Metal ở các bảng
+trên khi triển khai gameplay: combo **4** đòn, Skill 1 Repulsor Shot
+(bấm bắn tia, giữ nạp tia lớn hơn + tăng nhiệt), Skill 2 Thruster
+Assault (lao đa hướng), tuyệt chiêu Arc Reactor Overload, nội tại
+Arc Charge (tối đa 4, đủ 4 vào Charged) + Nhiệt động cơ hiển thị
+riêng trên HUD. Hằng số gameplay vẫn do owner khai báo; HUD chỉ đọc
+state, không tự chốt số cân bằng.
+
 ## Preview acceptance (điều khiển)
 
 - Preview phải lấy từ **game thật** (video/GIF/chuỗi ảnh/contact sheet
