@@ -82,3 +82,22 @@ evidence.
 - CI evidence head `a29d4ca`: lifecycle-tests success (run
   51774171498); agent-helper fence gate failed on the pre-update PR
   body, re-triggered after adding the fence trailer.
+
+## Continuation fault-injection (Issue #141, ASSIGN 8070713477)
+
+`continuation_fault.py` is the pure CLAIM -> heartbeat -> checkpoint ->
+DONE/BLOCKED continuation evaluator: silence is measured from real
+progress (a new `progress_fingerprint`), so empty, fingerprint-identical
+or dedupe-suppressed heartbeats never mask a stall. It names the stuck
+segment (`stalled_after_claim`, `stalled_after_heartbeat`,
+`dedupe_blocked_heartbeat`, `waiting_dependency`/`dependency_overdue`)
+and enforces the watchdog ladder: at most 2 pings per silence episode,
+then takeover only with `fence + 1`; early takeover is refused, the old
+owner is fenced (`stale_fence`), and a second takeover in the same
+episode is refused, so ownership is never duplicated. Design and limits:
+`docs/agents/lifecycle-continuation-fault.md`. Tests:
+`python3 -m unittest tools/agent_observability/test_continuation_fault.py`
+(22 tests) and `python3 tools/agent_observability/continuation_fault.py
+--self-test` (8 named fault-injection scenarios). Not wired into the
+production watchdog/helper until QA PASS exact-head + merge + deployed
+sync + production fault-injection evidence.
