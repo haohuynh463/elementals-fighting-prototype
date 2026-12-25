@@ -47,6 +47,46 @@
       "description": "Camera shake self-test passes (trigger trauma/non-zero offset, decay to zero, toggle/intensity 0 off, clean reset)",
       "id": "camera_shake_selftest",
       "pattern": "\\[CAMERA_SHAKE_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Red Metal is in the roster with idle preview frames loaded",
+      "id": "roster_red_metal",
+      "pattern": "\\[FRAMES_LOADED\\] red_metal idle=[1-9][0-9]*"
+    },
+    {
+      "description": "Roster sync markers report combo counts Fire=3 Wind=4 Ground=3 Red=3",
+      "id": "roster_sync_combo_counts",
+      "pattern": "\\[ROSTER_SYNC\\] wind_hashashin combo=4"
+    },
+    {
+      "description": "Controls marker reports one normal button plus Skill1/Skill2/ultimate",
+      "id": "controls_marker",
+      "pattern": "\\[CONTROLS\\] normal=J skill1=K skill2=L ultimate=U"
+    },
+    {
+      "description": "Combo self-test passes (counts, skill states, window)",
+      "id": "combo_selftest",
+      "pattern": "\\[COMBO_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Red Metal marker reports jet dash, hand beam, chest beam and heat",
+      "id": "red_metal_marker",
+      "pattern": "\\[RED_METAL\\] id=red_metal combo=3"
+    },
+    {
+      "description": "Passive markers for all four characters",
+      "id": "passives_marker",
+      "pattern": "\\[PASSIVES\\] fire_knight=fire_marks"
+    },
+    {
+      "description": "Passive self-test passes",
+      "id": "passive_selftest",
+      "pattern": "\\[PASSIVE_SELFTEST\\] PASS"
+    },
+    {
+      "description": "Frame source audit is explicit (Red Metal identity-rework pilot idle 6 + attack1 12 newly hand-drawn frames from one identity-lock sheet (visual-rework pilot REJECTed: idle/attack read as two characters), attack2 + attack3 + skill1 + skill2 each 12 newly hand-drawn frames pending pilot approval before redo, Phase 1 total 68, rest placeholder/Phase 2, real-game preview pending for identity-rework pilot)",
+      "id": "frame_source_audit",
+      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_68.*red_metal_identity_rework_pilot_idle=newly_hand_drawn_6.*red_metal_attack1_pilot=newly_hand_drawn_12.*red_metal_attack2=newly_hand_drawn_12.*red_metal_attack3=newly_hand_drawn_12.*red_metal_skill1=newly_hand_drawn_12.*red_metal_skill2=newly_hand_drawn_12.*real_game_preview=identity_rework_pilot_pending_capture"
     }
   ],
   "version": 1

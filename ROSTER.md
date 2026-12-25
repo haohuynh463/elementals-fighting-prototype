@@ -4,8 +4,9 @@
 - Fire Knight (chierit) — chọn được
 - Wind Hashashin (chierit) — chọn được
 - Ground Monk (chierit) — chọn được
+- Red Metal (prototype nội bộ từ avatar Lead, Issue #141) — chọn được
 
-Người chơi chọn một trong ba nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
+Người chơi chọn một trong bốn nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
 
 ## Ground Monk — đã tích hợp (Issue #12, PR #17)
 
@@ -84,6 +85,49 @@ Cả hai có sprite/canvas nhỏ hơn hẳn chuẩn nhân vật Elementals đang
 4. **Ít cơ chế phụ phải thêm nhất** trong nhóm đủ bộ: Metal Bladekeeper kéo theo projectile/trap, Leaf Ranger kéo theo projectile/beam tầm xa; Ground Monk là cận chiến, khớp khung điều khiển hiện tại. Crystal Mauler là lựa chọn dự phòng thứ hai (12 animation FREE đủ bộ, cùng series).
 
 Water Priestess sẽ hoàn thiện bộ bốn nguyên tố gốc (Ground/Wind/Water/Fire) về mặt chủ đề, nhưng thiếu `run`/`roll` đúng tên nên xếp sau Ground Monk theo tiêu chí animation đã chốt.
+
+## Đồng bộ roster + Red Metal (Issue #141, 24/12/2026)
+
+Hào yêu cầu trực tiếp 23:01–23:17+07 ngày 24/12/2026: thêm nhân vật giáp máy **Red Metal** giữ hình tượng avatar hiện tại của Lead (giáp đỏ-vàng, mặt nạ vàng, mắt/mạch/lõi ngực xanh, đèn tay xanh), thân tầm trung linh hoạt; đổi điều khiển toàn roster thành 1 nút ĐÁNH nối combo + Skill 1 + Skill 2 + tuyệt chiêu riêng; đồng bộ animation/skill toàn roster, frame vẽ thêm phải giống 100% nhân vật gốc; số đòn combo: Fire Knight 3, Wind Hashashin 4, Ground Monk 3, Red Metal 3.
+
+### Audit state (frame gốc có sẵn / phái sinh / tween-VFX)
+
+| Nhân vật | idle | move | jump | block-or-roll | normal-combo | Skill 1 | Skill 2 | ultimate | hit-or-KO |
+|---|---|---|---|---|---|---|---|---|---|
+| Fire Knight | gốc 8 | run gốc 8 | jump_up/down gốc 3+3 | defend 10 + roll 8 gốc | attack1/2/3 gốc = 3 đòn | Flame Slash (frame attack2 gốc) | Flame Burst (frame attack3 gốc) | special gốc 18 | hurt 6 + death 13 gốc |
+| Wind Hashashin | gốc 8 | run gốc 8 | jump_up/down gốc 3+3 | defend 8 + roll 6 gốc | attack1/2/3 + attack4 dùng lại frame attack1 gốc, marker/damage riêng = 4 đòn | Wind Dash Slash (frame attack2 gốc) | Cyclone Knives (frame attack3 gốc) | special gốc 30 | hurt 6 + death 19 gốc |
+| Ground Monk | gốc 6 | run gốc 8 | jump_up/down gốc 3+3 | defend 13 + roll 6 gốc | attack1/2/3 gốc = 3 đòn | Stone Palm (frame attack2 gốc) | Earth Shock (frame attack3 gốc) | special gốc 25 | hurt 6 + death 18 gốc |
+| Red Metal | cutout 6 | run cutout 8 | jump_up/down cutout 3+3 | defend 4 + roll 6 cutout | attack1/2/3 cutout = 3 đòn | Jet Dash cutout 6 + trail VFX | Hand Beam cutout 8 + beam VFX | Chest Beam special cutout 10 + beam VFX | hurt 4 + death 8 cutout |
+
+- Ba nhân vật cũ không vẽ thêm frame trong lát này: Skill 1 dùng frame `attack2` gốc, Skill 2 dùng frame `attack3` gốc, Wind combo đòn 4 dùng frame `attack1` gốc với state/marker/sát thương riêng — giữ identity gate 100% (không redesign/palette/silhouette/trang phục/vũ khí).
+- Skill gắn hình tượng: Fire Knight lửa/kiếm lửa, Wind Hashashin gió/tốc độ/dao, Ground Monk đất/đấm đá/chấn động, Red Metal máy móc/phản lực/tia năng lượng/nhiệt. Không còn nhãn Đánh 1/2/3 trong HUD/help/nút cảm ứng.
+- Contact sheet đối chiếu gốc vs frame phái sinh + manifest hash: `assets/roster_sync/contact_sheet.png.b64`, `assets/roster_sync/manifest.json` (giải mã contact sheet bằng `tools/unpack_assets.py`).
+
+### Nội tại đặc biệt + tương tác Gemini (Issue #141)
+
+| Nhân vật | Nội tại | Tích lũy | Hiệu lực/tương tác | Tiêu hao/reset |
+|---|---|---|---|---|
+| Fire Knight | Dấu lửa | Đòn/skill trúng +1 dấu (tối đa 5) lên đối thủ | ≥3 dấu: cháy 2 HP/s trong 3s; combo đòn 3 để vệt than nóng 2,2s, Skill 2 cột nhiệt 2,6s phạt đứng/nhảy trong vùng | Combo đòn 3 trúng kích nổ +2+dấu sát thương rồi reset dấu/cháy |
+| Wind Hashashin | Nhịp gió | Đánh trúng hoặc Skill 1 +1 nhịp (tối đa 5) | Mỗi nhịp +6% tốc chạy, Skill 1 hồi nhanh hơn 12%/nhịp; combo đòn 4 chỉ lướt xuyên sau lưng khi đòn trước trúng, trượt dừng trước mặt + recovery dài; Skill 2 lưỡi gió đổi hướng theo W/S giữ | Bị trúng mất 2 nhịp; mỗi 4s không tích mất 1 nhịp |
+| Ground Monk | Quán tính đá | Đứng yên +8/s, đỡ +14/s giáp (tối đa 50); di chuyển không mất trắng | Giáp giảm tối đa 40% sát thương, ≥20 kháng ngắt đòn nhẹ; combo đòn cuối/Skill 1 chuyển giáp thành +18% giáp sát thương; sóng đá làm chậm | Combo cuối/Skill 1 tiêu hao nửa giáp; Skill 2 tiêu hao 10 giáp |
+| Red Metal | Nhiệt động cơ | Skill 1/2/tuyệt chiêu +25/+35/+50 nhiệt | Đánh thường tiêu hao 10 nhiệt để +3 sát thương; quá nhiệt xả khói/nhiệt cự ly gần | Nhiệt nguội 18/s sau 0,8s; ≥100 quá nhiệt khóa skill/tuyệt chiêu 3s + chậm 35%, nguội về 35 |
+
+HUD hiện combo/cooldown/nội tại hai phía và marker nội tại trên đầu nhân vật. Animation anticipation/active/recovery dùng frame hiện có + VFX nguyên tố (vệt than/cột nhiệt, dư ảnh gió/lưỡi gió xoay, sóng đá, trail phản lực/beam); xem audit frame-source dưới đây.
+
+### Audit frame-source theo hand-drawn gate (Phase 1 Red Metal, 25/12/2026)
+
+- Fire Knight/Wind Hashashin/Ground Monk: `frame_source=original_reused` (frame chierit gốc) — Phase 2, chưa vẽ tay mới, không tuyên bố roster animation hoàn thành.
+- Red Metal Phase 1: `frame_source=newly_hand_drawn` — attack1 pilot 12 frame vẽ tay mới (`00.png`–`11.png`, anticipation→active→recovery→transition từng bước nhỏ, duration 0,62s, QA PASS `8055772717`) + attack2 12 frame vẽ tay mới (`00.png`–`11.png`, nối tiếp từ cuối attack1, duration 0,78s, QA PASS `8056547148`) + attack3 12 frame vẽ tay mới (`00.png`–`11.png`, đòn búa hai tay bổ xuống nối tiếp từ cuối attack2, duration 0,95s, QA PASS `8057092619`) + Skill 1 Phản lực xung kích 12 frame vẽ tay mới (`00.png`–`11.png`, guard→nạp phản lực→lao ngang→hãm→hồi guard, duration 0,55s, QA PASS `8057764712`) + Skill 2 Tia năng lượng tay 12 frame vẽ tay mới (`00.png`–`11.png`, guard→nạp vòng năng lượng tay→phóng tia→tan tia→hồi guard, duration 0,9s) + 2 action còn lại mỗi action 4 keyframe vẽ mới (tuyệt chiêu, nội tại nhiệt) = 68 frame trong `assets.tar.gz.b64` (649 PNG); không kéo/duỗi/lật/xoay/tween/warp/morph frame cũ, frame cũ chỉ làm tham chiếu thị giác, attack1/attack2/attack3/skill1 không đổi. Manifest map action/pha/file/SHA: `assets/roster_sync/manifest.json` mục `phase1_red_metal`/`attack1_pilot`/`attack2`/`attack3`/`skill1`/`skill2`; contact sheet hình tượng gốc side-by-side + hàng attack1/attack2/attack3/skill1/skill2: `assets/roster_sync/contact_sheet.png.b64`.
+- Identity-rework pilot (25/12/2026, Lead REJECT visual-rework pilot 14:58+07 vì idle cao thon gần chính diện và Attack 01 bulky đọc thành hai nhân vật): idle/guard 6 frame + attack1 12 frame vẽ tay mới từ một identity-lock sheet duy nhất, cùng chiều cao/tỉ lệ đầu-thân-tay-chân (61–63px canvas 288x128, baseline y=124, root x≈140), mặt nạ, mảng vàng ngực/bắp tay/cẳng tay/gối, lõi kim cương xanh, mạch xanh, độ dày giáp; idle là thủ thế chiến đấu cùng góc nhìn/tỉ lệ với attack1, chuỗi idle→anticipation→hit→recovery→guard bước liên tiếp nhỏ (diff 3.67–5.20% canvas), chân trụ bám đất, anchor `sprite_offset`/`preview_offset` y −60 (scale 3.0) chân chạm `GROUND_Y=620`. Tự kiểm side-by-side mẫu gốc/idle/attack/attack2 cùng một nhân vật; vẫn chờ QA visual identity verdict độc lập trước khi Lead gửi Hào, attack2/attack3/Skill1/Skill2/tuyệt chiêu chưa redo, không merge trước Hào duyệt pilot, không tuyên bố Red Metal đạt chất lượng hình ảnh.
+- Red Metal state ngoài Phase 1 (run/jump/roll/defend/hurt/death/air_attack): vẫn `transformed_old_frame` placeholder, ghi missing hand-drawn riêng, không tính vào 68 frame Phase 1.
+- Preview: `assets/roster_sync/preview/preview_phase1.gif.b64` (68 frame) chỉ là chuỗi frame preview, **không** thay preview game thật. Capture game thật attack1 đã có (preview-capture run `51720333974`, artifact `17822462768`, head `5684779`, QA PASS), attack2 đã có (run `51726999498`, artifact `17825253263`, head `9b1206e`, QA PASS `8056547148`), attack3 đã có (run `51729769710`, artifact `17826389660`, head `a6aa7c8`, QA PASS `8057092619`) và Skill 1 đã có (run `51734007834`, artifact `17827743213`, head `9a4df5e`, QA PASS `8057764712`); capture game thật Skill 2 ở head mới còn **pending** qua preview-capture (`preview-skill2-red-metal`, lặp skill2 từ vị trí cố định); 2 action Phase 1 còn lại và state ngoài Phase 1 chưa có capture game thật.
+
+### Red Metal — nguồn và giới hạn phát hành
+
+- Asset nguồn Lead staging branch `lead/mech-avatar-source-20261224`, commit `b4a3d2a46c85d284b637d5982a9536e9ac271fab`, file `assets/mech_avatar/avatar_source.webp.b64`; ảnh WebP gốc 1600x1600, 682340 byte, SHA-256 `11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5`.
+- Xử lý: avatar gốc là hình tượng tham chiếu (mặt nạ vàng, mảng ngực vàng, lõi kim cương xanh, mạch xanh). Phase 1 vẽ mới theo hình tượng đó (attack1 pilot 12 frame, attack2 12 frame, attack3 12 frame, Skill 1 12 frame, Skill 2 12 frame, 2 action còn lại 4 keyframe/action), tách nền trắng, đặt thân cao ~62px trên canvas 288x128 trong `assets.tar.gz.b64` dưới `assets/red_metal/<anim>/00.png`–`11.png` (attack1/attack2/attack3/skill1/skill2) / `00.png`–`03.png` (action còn lại); state ngoài Phase 1 còn là cutout transform placeholder như ghi ở audit trên.
+- Đây là **prototype nội bộ theo yêu cầu Hào ngày 24/12/2026, Hào không có ý định phát hành**. Repo hiện public nên asset vẫn lộ trên GitHub. Không tuyên bố asset hết bản quyền; nếu đổi ý phát hành/thương mại phải thay hoặc nguyên bản hoá asset trước phát hành.
+
 
 ## Nguyên tắc
 Ưu tiên asset miễn phí có sẵn, tôn trọng license/credit, không tự vẽ khi đã có bản phù hợp. Chỉ thêm nhân vật khi animation đủ bộ (idle/run/jump/roll/attack1-3/special/defend/hurt/death) và cùng tỉ lệ pixel chi tiết.
