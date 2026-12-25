@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-fault-injection-state-machine-20261225-1606
-at=2026-12-25T16:28:22+07:00
+event_id=gameplay-coordinator-takeover-wiring-20261225-1725
+at=2026-12-25T17:36:23+07:00
