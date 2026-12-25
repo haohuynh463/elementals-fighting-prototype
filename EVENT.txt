@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-bootstrap-sync-verify-20261225-1453
-at=2026-12-25T15:07:46+07:00
+event_id=presentation-incident-completeness-gate-20261225-1606
+at=2026-12-25T16:23:28+07:00
