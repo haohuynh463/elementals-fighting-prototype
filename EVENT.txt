@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=pr
 issue=141
 event_id=presentation-queue-status-space-reconcile-20261225-1809
-at=2026-12-25T18:22:01+07:00
+at=2026-12-25T18:28:28+07:00
