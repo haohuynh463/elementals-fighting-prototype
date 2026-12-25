@@ -86,6 +86,15 @@ Tests: `python3 tools/lead_automation/test_queue_producer.py`
 `test_approved_queue.py` and the producer cases in
 `test_idle_guard.py`.
 
+```bash
+python3 tools/lead_automation/queue_producer.py \
+  --status-file status.txt --expectations expectations.json \
+  --approved-queue docs/ROADMAP.md --evidence evidence.json \
+  --known-gates pilot:breaker-gate \
+  --active-target-files tools/lead_automation/watchdog.py \
+  --out next-queue.json
+```
+
 ## CLI
 
 ```bash
