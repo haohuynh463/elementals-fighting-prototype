@@ -20,6 +20,10 @@ from fault_injection import (
     ACT_INCIDENT, ACT_PING, ACT_RECONCILE, ACT_SUPPRESS, ASSIGNED, DONE,
     MAX_PINGS, Deadlines,
 )
+from watchdog_takeover import (
+    SCENARIOS as PROD_SCENARIOS, SyncBlocked, WatchdogTakeover,
+    simulate_production, sync_deployed,
+)
 
 D = Deadlines()
 EVENT = "gameplay-coordinator-takeover-wiring-20261225-1725"
@@ -254,6 +258,132 @@ class ScenarioTest(unittest.TestCase):
         result = measure_overhead(n_assignments=200, rounds=20)
         self.assertEqual(result["assignments"], 200)
         self.assertLess(result["median_ms"], 50.0)
+
+
+class WatchdogProductionTest(unittest.TestCase):
+    """Production adapter: ingest idempotence, tick dedupe, sync."""
+
+    def _adapter_with_claim(self):
+        adapter = WatchdogTakeover(deadlines=D)
+        adapter.ingest({"trace_id": "a1", "event_id": EVENT,
+                        "kind": "assign", "at": 0.0,
+                        "owner": "Dev-Gameplay"})
+        adapter.ingest({"trace_id": "c1", "event_id": EVENT,
+                        "kind": "claim", "at": 30.0, "fence": 1})
+        return adapter
+
+    def test_dead_claim_pings_twice_then_takeover_idempotent_tick(self):
+        adapter = WatchdogTakeover(deadlines=D)
+        adapter.ingest({"trace_id": "a1", "event_id": EVENT,
+                        "kind": "assign", "at": 0.0,
+                        "owner": "Dev-Gameplay"})
+        first = adapter.tick(D.ack_s + 1)
+        self.assertEqual([a["action"] for a in first], [ACT_PING])
+        # Hook retry of the same tick emits nothing twice.
+        self.assertEqual(adapter.tick(D.ack_s + 1), [])
+        adapter.tick(D.ack_s + 1 + D.ping_interval_s)
+        actions = adapter.tick(D.ack_s + 1 + 2 * D.ping_interval_s)
+        self.assertEqual([a["action"] for a in actions],
+                         ["escalate_lead", ACT_TAKEOVER])
+        self.assertEqual(actions[-1]["new_fence"], 2)
+
+    def test_duplicate_record_and_empty_heartbeat_suppressed(self):
+        adapter = self._adapter_with_claim()
+        dupe = adapter.ingest({"trace_id": "c1", "event_id": EVENT,
+                               "kind": "claim", "at": 40.0, "fence": 1})
+        self.assertEqual(dupe["action"], ACT_SUPPRESS)
+        empty = adapter.ingest({"trace_id": "h1", "event_id": EVENT,
+                                "kind": "heartbeat", "at": 800.0,
+                                "fence": 1, "progress": " "})
+        self.assertEqual(empty["action"], "reject_empty_heartbeat")
+        # Empty heartbeat did not reset the ladder.
+        actions = adapter.tick(30.0 + D.heartbeat_s + 1)
+        self.assertEqual([a["action"] for a in actions], [ACT_PING])
+        self.assertEqual(
+            adapter.counters["duplicate_records_suppressed"], 1)
+        self.assertEqual(adapter.counters["empty_heartbeats_rejected"], 1)
+
+    def test_stale_status_reconciles_and_preserves_expectation(self):
+        adapter = self._adapter_with_claim()
+        actions = adapter.tick(D.done_s + 9999, status_updated_at=0.0)
+        self.assertEqual([a["action"] for a in actions], [ACT_RECONCILE])
+        tracked = adapter.coordinator.tracked[EVENT]
+        self.assertEqual(tracked.fence, 1)
+        self.assertEqual(tracked.takeover_count, 0)
+        # Fresh STATUS: ladder resumes, expectation was never deleted.
+        actions = adapter.tick(D.done_s + 9999,
+                               status_updated_at=D.done_s + 9999)
+        self.assertEqual(actions[0]["action"], ACT_PING)
+
+    def test_state_round_trip_keeps_fence_and_dedupe(self):
+        adapter = self._adapter_with_claim()
+        adapter.ingest({"trace_id": "e1", "event_id": EVENT,
+                        "kind": "run_ended", "at": 300.0, "fence": 1,
+                        "blocked_internally": True})
+        actions = adapter.tick(360.0)
+        self.assertEqual([a["action"] for a in actions],
+                         [ACT_INCIDENT, "escalate_lead", ACT_TAKEOVER])
+        restored = WatchdogTakeover.from_dict(
+            json.loads(json.dumps(adapter.to_dict())), deadlines=D)
+        self.assertEqual(restored.tick(420.0), [])
+        stale = restored.ingest({"trace_id": "d1", "event_id": EVENT,
+                                 "kind": "done", "at": 430.0, "fence": 1})
+        self.assertEqual(stale["action"], ACT_REJECT_STALE_FENCE)
+
+    def test_production_scenarios_all_deterministic(self):
+        for scenario in PROD_SCENARIOS:
+            result = simulate_production(scenario, deadlines=D)
+            actions = [row["action"] for row in result["timeline"]]
+            self.assertTrue(actions, scenario)
+            if scenario in ("dead_claim", "ping_no_wake",
+                            "empty_heartbeat", "end_without_terminal"):
+                self.assertIn(ACT_TAKEOVER, actions, scenario)
+                self.assertEqual(result["fence"], 2, scenario)
+            if scenario == "duplicate_claim_pr":
+                self.assertEqual(result["final_state"], DONE)
+                self.assertEqual(
+                    result["counters"]["duplicate_records_suppressed"], 2)
+            if scenario == "stale_status":
+                self.assertEqual(result["final_state"], DONE)
+                self.assertEqual(result["takeover_count"], 0)
+
+    def test_sync_dry_run_apply_and_hash_block(self):
+        import hashlib
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "src")
+            deployed = os.path.join(tmp, "deployed")
+            os.makedirs(os.path.join(source, "tools/lead_automation"))
+            os.makedirs(deployed)
+            payload = b"watchdog-bytes\n"
+            with open(os.path.join(
+                    source, "tools/lead_automation/watchdog_takeover.py"),
+                    "wb") as handle:
+                handle.write(payload)
+            with open(os.path.join(deployed, "watchdog_takeover.py"),
+                      "wb") as handle:
+                handle.write(b"old\n")
+            manifest = {"version": "test", "files": [{
+                "repo_path": "tools/lead_automation/watchdog_takeover.py",
+                "local_name": "watchdog_takeover.py",
+                "sha256": hashlib.sha256(payload).hexdigest()}]}
+            dry = sync_deployed(manifest, source, deployed)
+            self.assertEqual(dry["files"][0]["action"], "copy")
+            with open(os.path.join(deployed, "watchdog_takeover.py"),
+                      "rb") as handle:
+                self.assertEqual(handle.read(), b"old\n")  # dry-run no-op
+            applied = sync_deployed(manifest, source, deployed,
+                                    apply=True, now=0.0)
+            self.assertEqual(
+                applied["files"][0]["deployed_after_sha256"],
+                hashlib.sha256(payload).hexdigest())
+            self.assertTrue(os.path.exists(
+                applied["files"][0]["backup"]))
+            bad = {"version": "test", "files": [dict(
+                manifest["files"][0], sha256="0" * 64)]}
+            with self.assertRaises(SyncBlocked):
+                sync_deployed(bad, source, deployed, apply=True)
 
 
 if __name__ == "__main__":
