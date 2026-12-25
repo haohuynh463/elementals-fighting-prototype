@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-coordinator-takeover-wiring-20261225-1725
-at=2026-12-25T17:36:23+07:00
+at=2026-12-25T17:47:55+07:00
