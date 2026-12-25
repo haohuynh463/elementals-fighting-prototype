@@ -43,6 +43,8 @@ class ClaimDetectionTest(unittest.TestCase):
         for text in ("Fix candidate; awaiting QA verdict",
                      "Incident gate wiring, not fixed yet",
                      "Chưa sửa sự cố, chờ QA",
+                     "Incident gate: reject incomplete closure claims",
+                     "Incidental cleanup, completed",
                      "This PR adds a validator."):
             self.assertFalse(declares_closure(text), text)
 
