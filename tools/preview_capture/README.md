@@ -241,11 +241,14 @@ setup:
 - Output (`frames,gif,contact-sheet` + `manifest.json` + logs) is
   uploaded as artifact
   `preview-capture-<character>-<action>-<target-sha>` even on failure.
-  The job fails clearly when the manifest is missing/`status: error`,
-  when no non-empty PNG frames exist, when all frames are
-  byte-identical, or when sampled frames look blank (mean luma near
-  black/white) — an empty or blank capture is never reported as a
-  usable preview.
+  The job fails clearly when the manifest is missing or its
+  `status` is not `ok`, when `frame_count` (or the real frame PNG
+  count) is below the requested `frames` (truncated capture), when no
+  non-empty PNG frames exist, when all real frames are byte-identical
+  (the contact sheet is excluded from the hash/YAVG checks, so it
+  cannot mask a static capture), or when sampled frames look blank
+  (mean luma near black/white) — an empty, truncated or blank capture
+  is never reported as a usable preview.
 - On pull requests touching the workflow or this directory, the same
   job smoke-captures the PR head (`fire_knight`/`idle`) after running
   the harness unit tests, so CI proves the capture path with real

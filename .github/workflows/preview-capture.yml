@@ -184,12 +184,31 @@ jobs:
               fail(f"manifest missing: {manifest_path}")
           manifest = json.loads(manifest_path.read_text())
           summary.append(f"- manifest status: `{manifest.get('status')}`")
-          if manifest.get("status") == "error":
-              fail(f"manifest status=error: {manifest.get('error') or manifest.get('reason')}")
-          frames = sorted(p for p in out.rglob("*.png") if p.stat().st_size > 0)
-          summary.append(f"- png files: {len(frames)}")
+          if manifest.get("status") != "ok":
+              fail(f"manifest status={manifest.get('status')!r} (expected 'ok'): "
+                   f"{manifest.get('error') or manifest.get('reason')}")
+          # F2: lock the frame count to the request. The harness records
+          # status ok whenever any frame exists, so a truncated capture
+          # (Godot exited early) must fail here, not pass as a preview.
+          requested = int(os.environ.get("FRAMES")
+                          or manifest.get("requested_frames") or 0)
+          frame_count = manifest.get("frame_count")
+          summary.append(f"- frames requested/manifest: {requested}/{frame_count}")
+          if not isinstance(frame_count, int) or frame_count < requested:
+              fail(f"manifest frame_count={frame_count!r} < requested {requested} "
+                   "(truncated capture, not a usable preview)")
+          # F1: only real frames count. The contact sheet is always
+          # byte-different from the frames, so including it in the hash
+          # set (or the YAVG sample) would let 60 identical frames pass.
+          frames = sorted(
+              p for p in out.rglob("*.png")
+              if p.stat().st_size > 0 and "contact_sheet" not in p.name)
+          summary.append(f"- real frame png files (contact sheet excluded): {len(frames)}")
           if not frames:
               fail("no non-empty PNG frames produced")
+          if len(frames) < requested:
+              fail(f"only {len(frames)} real frame PNGs < requested {requested} "
+                   "(truncated capture, not a usable preview)")
           hashes = {hashlib.sha256(p.read_bytes()).hexdigest() for p in frames}
           summary.append(f"- distinct frame hashes: {len(hashes)}")
           if len(frames) > 1 and len(hashes) < 2:
