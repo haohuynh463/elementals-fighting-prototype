@@ -1,8 +1,8 @@
-seq=999
-gameplay=15099
+seq=1000
+gameplay=0
 presentation=0
 platform=0
 qa=0
-content=0
+content=15100
 lead=0
-updated=2026-12-25T19:31:29+07:00
+updated=2026-12-25T19:31:56+07:00
