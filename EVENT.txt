@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=141
-event_id=qa-helper-v144-deployed-sync-20261226-0255
-at=2026-12-26T03:38:16+07:00
+event_id=qa-official-percent-verdict-20261226-0626
+at=2026-12-26T06:29:06+07:00
