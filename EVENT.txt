@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-helper-v144-deployed-sync-20261226-0255
-at=2026-12-26T03:04:50+07:00
+at=2026-12-26T03:06:26+07:00
