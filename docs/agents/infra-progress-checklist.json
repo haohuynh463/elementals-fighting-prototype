@@ -2,11 +2,11 @@
   "checklist_version": "v1",
   "computed": {
     "denominator_weight": 100,
-    "items_blocked": 0,
-    "items_fail": 6,
+    "items_blocked": 1,
+    "items_fail": 9,
     "items_pass": 4,
     "items_total": 15,
-    "items_unknown": 5,
+    "items_unknown": 1,
     "numerator_weight": 20,
     "percent": 20.0
   },
@@ -62,19 +62,17 @@
       "weight": 8
     },
     {
-      "blocked_by": [
-        "platform-infra-progress-evidence-20261225-2220"
-      ],
+      "blocked_by": [],
       "description": "Lifecycle trace and observability reconstruct assignment, claim, heartbeat, PR, verdict and merge for every event without silent_unknown gaps",
       "evidence": [
-        "Issue #141 comment 8069936136: Dev-Platform evidence compilation in progress, checkpoint 2026-12-25T23:30+07:00, table not yet delivered at verification time"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): lifecycle-wiring-live-path fail - PR #215/#216 merged and deployed sync DONE 8066633389, but agent_helper.py at main cff6ffd contains 0 calls to lifecycle_gate/validate_payload_fields, so adapter payload-path cutover is not live on every deployed worker path"
       ],
       "gate": "Platform evidence table shows a complete trace for the current events, including bell commits and comment ids",
       "group": "lifecycle-trace-observability",
       "id": "INFRA-04",
       "owner": "Dev-Platform",
       "review_at": "2026-12-26T00:30:00+07:00",
-      "status": "unknown",
+      "status": "fail",
       "weight": 6
     },
     {
@@ -93,37 +91,33 @@
       "weight": 6
     },
     {
-      "blocked_by": [
-        "platform-infra-progress-evidence-20261225-2220"
-      ],
+      "blocked_by": [],
       "description": "Helper, bootstrap and prompt registry are the deployed versions for every role, verified by checksum",
       "evidence": [
-        "main 69569cc merges helper v1.4.3 (PR #224); deployed sync/checksum evidence for v1.4.3 for every role was not yet supplied at verification time",
-        "Issue #141 comment 8069936136: Platform sync evidence pending checkpoint 2026-12-25T23:30+07:00"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): helper-canonical fail - main 69569cc helper v1.4.4 (PR #224) but deployed local helper still v1.4.2; helper-other-roles-sync unknown - only Dev-Platform sync-verified, other roles not recorded from their own accounts"
       ],
       "gate": "Deployed helper/bootstrap/prompt versions match main with checksum evidence for all roles",
       "group": "helper-bootstrap-prompt-registry",
       "id": "INFRA-06",
       "owner": "Dev-Platform",
       "review_at": "2026-12-26T00:30:00+07:00",
-      "status": "unknown",
+      "status": "fail",
       "weight": 6
     },
     {
       "blocked_by": [
-        "platform-infra-progress-evidence-20261225-2220"
+        "coordinator-production-cutover-qa-reverdict"
       ],
       "description": "Queue, idle-guard and coordinator keep exactly one owner per event and never lose queued work",
       "evidence": [
-        "STATUS #15 updated 2026-12-25T22:47:43+07:00: three open PRs #227, #226, #200 and four claimed worker events; coordinator production evidence not yet supplied",
-        "Issue #141 comment 8069936136: Platform evidence pending"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): coordinator blocked - CG-5 PR #186 and PoC3 PR #194 awaiting QA re-verdict, auto-escalate PR #198 shadow/local only, no production coordinator cutover evidence"
       ],
       "gate": "Production-path evidence that queue/idle-guard/coordinator state matches STATUS and Issue traces for current events",
       "group": "queue-idle-guard-coordinator-watchdog",
       "id": "INFRA-07",
       "owner": "Dev-Platform",
       "review_at": "2026-12-26T00:30:00+07:00",
-      "status": "unknown",
+      "status": "blocked",
       "weight": 6
     },
     {
@@ -141,28 +135,26 @@
       "weight": 5
     },
     {
-      "blocked_by": [
-        "platform-infra-progress-evidence-20261225-2220"
-      ],
+      "blocked_by": [],
       "description": "Deployed sync is exactly the version on main for every role, proven by checksum or dry-run evidence",
       "evidence": [
-        "Issue #141 ASSIGN 8069735663 requires per-role sync deployed checksum/dry-run evidence; checkpoint 2026-12-25T23:30+07:00, not delivered at verification time"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): deployed helper v1.4.2 does not match main 69569cc v1.4.4; per-role deployed checksum evidence missing for Gameplay/Presentation/QA/Character-Content/Lead"
       ],
       "gate": "Per-role deployed checksum/dry-run evidence matches main 69569cc",
       "group": "sync-deployed",
       "id": "INFRA-09",
       "owner": "Dev-Platform",
       "review_at": "2026-12-26T00:30:00+07:00",
-      "status": "unknown",
+      "status": "fail",
       "weight": 8
     },
     {
       "blocked_by": [
-        "platform-infra-progress-evidence-20261225-2220"
+        "takeover-resume-live-fault-injection-evidence"
       ],
       "description": "Fault injection on the production path covers dead CLAIM, empty heartbeat, duplicate, takeover and stale fence",
       "evidence": [
-        "Issue #141 ASSIGN 8069735663 requires production fault-injection evidence; checkpoint 2026-12-25T23:30+07:00, not delivered at verification time"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): fault-injection-lifecycle pass for dead CLAIM/empty heartbeat/DONE-missing-fields/duplicate-claim/end-without-terminal (DONE 8066633389) and helper enforcement pass on deployed v1.4.2, but takeover/resume live fault injection not evidenced and v1.4.4 production fault injection pending deployed sync"
       ],
       "gate": "Fault-injection results on the production path, not only unit tests, are supplied with pointers",
       "group": "fault-injection-production-path",
@@ -206,7 +198,7 @@
       "blocked_by": [],
       "description": "Pilot of at least 20 production assignments meets pickup, duplicate, recovery and overhead criteria",
       "evidence": [
-        "STATUS #15 updated 2026-12-25T22:47:43+07:00: exception process-fail-pilot-fail-breaker-gate; Lead line states no new percent until QA pass"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): pilot-20 fail - 0/20 consecutive production assignments meet pickup/heartbeat/duplicate/overhead criteria; this event pickup 426s plus silence 22:30-22:57+07:00"
       ],
       "gate": "Pilot metrics for at least 20 production assignments pass the current infrastructure gate",
       "group": "pilot-20-overhead",
@@ -254,6 +246,6 @@
   "rounding": "percent reported to 2 decimal places; numerator and denominator are integers and are the source of truth",
   "schema_version": 1,
   "scope": "AI-team infrastructure only; Red Metal, game, animation and content work are excluded",
-  "status": "draft-awaiting-platform-evidence-and-qa-verification",
-  "verified_at": "2026-12-25T22:52:00+07:00"
+  "status": "draft-platform-evidence-incorporated-awaiting-qa-verification",
+  "verified_at": "2026-12-25T23:07:00+07:00"
 }
