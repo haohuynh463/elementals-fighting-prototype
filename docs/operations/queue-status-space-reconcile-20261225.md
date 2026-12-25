@@ -483,3 +483,140 @@ claimed updated. Proposed snapshot for Lead to paste/verify:
   ]
 }
 ```
+
+## Refresh — 2026-12-25 21:10+07 (QA FAIL PR #222, supersedes 20:40 snapshot)
+
+Issue #141, event `presentation-refresh-pr222-qa-fail-20261225-2058`
+(Dev-Presentation). QA verdict PR #222 exact-head
+`b46848ba005b1d60acd9af5309bdb88ce6585cdf` was code FAIL / process
+FAIL (`8067965364`, 20:52:20+07): the 20:40 current-queue/Space
+snapshot above is materially stale against `main`
+`30d8685ea3a94b039a6bb65f76d662aa7fa35a1d`. Lead ACCEPT + ASSIGN
+refresh on the same branch: `8068014741` (20:54:50+07); Lead PING
+`8068125730` (20:59:59+07); CLAIM `8068260639` (21:06:05+07, pickup
+675 seconds with LATE_PICKUP_REPORT, bell claim
+`f901c1be14d4f5d7ffe2b98ca57233b8b5a73a3d`). Evidence cut for this
+section: **2026-12-25T21:10+07:00**. Evidence read through Composio
+MCP: STATUS #15 updated `2026-12-25T21:04:38+07:00`
+(`main: 30d8685`, `open_PRS: 3`, `agent-status: seq=1035`),
+Issue #141 comments through `8068325329` (21:09:16+07), and
+PR #222/#224 state. This section supersedes the 20:40
+current-queue and Space snapshot only; the dated 18:09 / 18:53 /
+20:14 / 20:40 slices above stay as the historical snapshots they
+were labelled. After the evidence cut, STATUS #15 and Issue #141
+are the source of truth — this snapshot does not update itself.
+Nothing here declares the process FAIL / pilot FAIL / breaker gate
+closed, and head `b46848b` must not be merged as the current queue.
+
+### Merge / open-PR evidence refresh (A1)
+
+| PR | Exact head | QA / Lead evidence | Merge on `main` | State at cut |
+|---|---|---|---|---|
+| #219 | `d0ac3551de1e2a1e08f33415971472cd7f101a37` | PASS `8066828250`; post-merge DONE `8067169834` code PASS / process FAIL | `0bc51bd90d85d40127f2f297cc08584a3d0c3e9f` 19:57:24+07 | merged, not ready again |
+| #220 | `26a0aca3dff6893f42220a2f940815c6d2cf41e8` | PASS `8066944584` code PASS / process FAIL | `946c1529fb77312d86a7d33f01244a5cbba7b560` 20:03:21+07 | merged, not ready again |
+| #221 YAVG limited-range fix | `4aa838b378b8ed8d83eded4d19fd4311be7e5430` | re-verdict PASS `8067244846`; post-merge DONE `8067563817` code PASS / process FAIL | `c0109e28b49b3cd014af7a1febe3eeb129238e70` 20:22:32+07 | merged + postmerge-verified only, **not production-closed** |
+| #223 animation event metadata | `596b67f82b71490709a5d9d8f3a340d05552a912` | QA verdict PASS `8067712189`; post-merge QA PASS `8067838933`; Dev-Gameplay DONE `8067894163`; Lead ACCEPT | `30d8685ea3a94b039a6bb65f76d662aa7fa35a1d` 20:40:33+07, current `main` | merged, not ready again |
+| #200 Red Metal roster sync | `4b18fc96e67f4bb42febd3f851ce90bf153bc1c5` (bản C Attack01) | Character/Content DONE `8068007575`, Lead ACCEPT; QA visual gate CLAIM `8068229216`; Lead AMENDMENT guard-arm-crossing `8068229308` | not merged | open; guard arm đưa ngang ngực is a drawing defect, no QA PASS on `4b18fc9` while it remains |
+| #222 this docs PR | `b46848ba005b1d60acd9af5309bdb88ce6585cdf` pre-refresh, base `946c152` | QA verdict FAIL `8067965364` (stale 20:40 snapshot); refresh ASSIGN `8068014741` | not merged | open, being refreshed on the same branch; QA re-verdict on the new exact-head under a new Lead event after DONE |
+| #224 agent-bell false DONE-dedupe | `226f7dda4ab868441d8cd4aa159792b28d1c6c72`, base `30d8685` | Dev-Platform DONE `8067979867`, CI exact-head 7 runs completed/success; QA verdict FAIL `8068106840` (tilde-fence `~~~` event_id line still false-dedupes) | not merged | open; Dev-Platform fix assigned `8068163600` on the same branch, then QA re-verdict, then Lead merge/sync decision |
+
+Open pull requests at evidence cut: exactly #200, #222 and #224,
+matching STATUS #15 `open_PRS: 3` at 21:04:38+07 (the earlier
+`open_PRS: 2` discrepancy in the 20:40 slice is superseded).
+
+### Current queue refresh (evidence cut 21:10+07, 25/12/2026) (A2)
+
+| Queue item (event_id) | Owner | State | Checkpoint / deadline (+07) | Evidence | Next gate |
+|---|---|---|---|---|---|
+| `gameplay-animation-metadata-godot-loader-20261225-2055` | Dev-Gameplay | claimed/working | 22:15 / 23:30 | ASSIGN `8067965417`, PING `8068045391`, CLAIM `8068262194` 21:06:09+07 | Godot loader parity PR, QA verdict |
+| `presentation-refresh-pr222-qa-fail-20261225-2058` (this slice) | Dev-Presentation | claimed/working, refreshing PR #222 | 21:45 / 22:45 | QA FAIL `8067965364`, ASSIGN `8068014741`, PING `8068125730`, CLAIM `8068260639` | refreshed exact-head + CI, DONE A1–A5, QA re-verdict exact-head; no self-merge/verdict |
+| `platform-fix-pr224-tilde-fence-20261225-2102` | Dev-Platform | assigned, no CLAIM seen at cut (Lead PING pickup-late) | 22:00 / 23:00 | QA FAIL `8068106840`, ASSIGN `8068163600`, PING `8068325329` | CLAIM, tilde-fence fix on PR #224 same branch, push, QA re-verdict |
+| `qa-visual-gate-pr200-4b18fc9-20261225-2103` | QA | done, guard-arm-crossing FAIL/fix-list on `4b18fc9`, waiting for Content fixed head | 22:15 / 23:15 | ASSIGN `8068177174`, CLAIM `8068229216`, AMENDMENT `8068229308`, DONE `8068313745` | visual gate on the fixed exact-head; no PASS while guard arm crosses the chest |
+| `content-red-metal-attack01-c-guard-arm-fix-20261225-2105` | Character/Content | assigned (reference v2 redo bản C done, guard-arm fix next), no CLAIM seen at cut | 22:15 / 23:15 | RESUME `8067801805`, HEARTBEAT `8067925824`, DONE bản C `8068007575`, AMENDMENT `8068229308` | CLAIM, fix guard arm, preview/contact-sheet, QA visual gate |
+| Process / pilot / breaker gate | Lead | open | review at each checkpoint | STATUS `exception:process-fail-pilot-fail-breaker-gate` on every role line | pilot + breaker production evidence, not a docs claim |
+
+Completed events (PR #219–#223 merges and post-merge QA, QA
+verdict PR #222 FAIL, QA verdict PR #224 FAIL, Content bản C DONE)
+must not reappear as ready/assigned work; their follow-ups are the
+refresh/fix/visual-gate rows above.
+
+### STATUS #15 discrepancies at 21:04:38+07
+
+- `main: 30d8685`, `open_PRS: 3` and `seq=1035` match GitHub at
+  the cut; consumers still key on `updated:` plus latest Issue
+  comments.
+- Role lines still read `state:assigned` for Dev-Presentation and
+  Dev-Gameplay although CLAIMs `8068260639` / `8068262194` landed
+  at 21:06+07, after the STATUS update; Lead / `lead_automation`
+  to advance state (this slice does not edit STATUS #15).
+- `agent-status` tokens `g=0 p=0 t=0 q=0` still read idle-shaped
+  while Gameplay/Presentation/QA are claimed and Platform is
+  assigned — the assigned-token-zero defect from earlier slices
+  persists; only Content carries a distinguishing token
+  (`c=15135`).
+
+### Space evidence refresh (A3)
+
+Space percentage remains **unknown/stale**: still unreadable from
+the Dev-Presentation account; the last Lead snapshot (66% at
+17:22+07 on 25/12/2026, a Lead estimate) predates merges
+PR #214–#223 and the Red Metal bản C guard-arm finding. No
+percentage is invented here and the Space is not claimed updated.
+This proposed snapshot replaces the 20:40 one and is internally
+consistent with the queue table above (in particular, PR #223 is
+merged — it is not waiting for QA verdict or a Lead merge
+decision, fixing the 20:40 Space text inconsistency):
+
+> Cập nhật tối 25/12 (mốc 21:10): hạ tầng đội AI chưa đạt mốc
+> quay lại làm game (số 66% lúc 17:22 đã cũ, chờ Lead chốt số
+> mới). Đã xong: PR #219, #220, #221 và #223 qua QA độc lập và
+> merge, `main` ở `30d8685`; YAVG đóng ở mức merged +
+> postmerge-verified. PR đang mở: #200 (Red Metal Attack01 bản C
+> còn lỗi guard arm đưa ngang ngực, chờ bản sửa + QA visual
+> gate), #222 (docs hàng đợi/Space đang refresh sau QA FAIL),
+> #224 (agent-bell dedupe chờ sửa tilde-fence + QA re-verdict).
+> Đang chạy tối nay: Gameplay Godot loader parity (tới 23:30),
+> Presentation refresh PR #222 (tới 22:45), Platform sửa PR #224
+> (tới 23:00), Content sửa guard arm + QA visual gate (tới
+> 23:15). Chưa đạt: cổng quy trình/pilot/breaker vẫn mở;
+> merge/CI/QA PASS chưa đồng nghĩa bản deployed đã đồng bộ hay
+> cổng đã đóng. Sau mốc cắt, STATUS #15/Issue #141 là nguồn sự
+> thật.
+
+### Residual refresh (A4)
+
+- Process FAIL / pilot FAIL / breaker gate remains open; merges
+  PR #219–#223 and their QA PASSes do not close it.
+- Deployed sync of `watchdog_takeover.py` (PR #219) still
+  unproven: residual Lead hook-tick/manifest + Dev-Platform
+  deployed sync, then QA re-verify with a real trace.
+- Agent-bell false DONE-dedupe is not closed: PR #224 head
+  `226f7dd` failed QA on the tilde-fence case (`8068106840`);
+  the fix + QA re-verdict + Lead merge/sync are still pending.
+- Red Metal Attack01 bản C head `4b18fc9` is not QA-passed: the
+  guard-arm-crossing amendment (`8068229308`) supersedes the
+  guard part of the visual gate until a fixed head lands.
+- QA re-verdict exact-head for this refreshed PR #222 is still
+  missing by design (after DONE, under a new Lead event); no
+  self-verdict, no self-merge.
+- `docs/INCIDENT_GATE.md` is unchanged in this refresh: the QA
+  fix list required no change there, and this refresh adds no
+  PR #223 incident-gate run evidence.
+- Space percentage unknown/stale until Lead supplies a dated
+  snapshot or read access; reconcile enforcement remains
+  advisory until the proposed CI validator is assigned and lands.
+
+### Negative cases (refresh additions, 21:10 slice)
+
+```json
+{
+  "reconcile_negative_cases_refresh_2110": [
+    {"id": "pr223-still-open-awaiting-merge", "input": "queue/Space text records PR #223 open, awaiting QA verdict or Lead merge decision, after merge 30d8685 and postmerge PASS 8067838933", "expected": "flag stale: merged, not ready again; Gameplay moved to Godot loader parity"},
+    {"id": "pr224-recorded-done-awaiting-merge-only", "input": "queue records PR #224 DONE awaiting Lead merge after QA FAIL 8068106840 tilde-fence", "expected": "flag stale: Platform fix assigned 8068163600, QA re-verdict before any merge decision"},
+    {"id": "content-blocked-awaiting-reference-v2", "input": "queue records Content blocked awaiting reference v2 checkpoint 20:45 after RESUME 8067801805 and ban C DONE 8068007575", "expected": "flag stale: Content working guard-arm fix checkpoint 22:15 deadline 23:15"},
+    {"id": "pr200-ban-c-claimed-qa-pass", "input": "docs/Space claim PR #200 head 4b18fc9 QA visual PASS while guard-arm-crossing amendment 8068229308 stands", "expected": "flag wrong state: no PASS on 4b18fc9 until fixed head passes visual gate"},
+    {"id": "space-snapshot-queue-inconsistent-2108", "input": "Space snapshot queue/main text differs from the current-queue table at the same evidence cut", "expected": "flag inconsistency: rewrite Space snapshot from the same cut, percentage still unknown/stale 66% 17:22"},
+    {"id": "snapshot-treated-as-live-after-cut", "input": "21:10 snapshot cited as current queue after later STATUS #15/Issue #141 updates", "expected": "flag stale use: STATUS #15/Issue #141 are source of truth after the cut"}
+  ]
+}
+```
