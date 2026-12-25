@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-hud-touch-implementation-20261225-1353
-at=2026-12-25T14:28:29+07:00
+event_id=presentation-bootstrap-sync-verify-20261225-1453
+at=2026-12-25T15:07:12+07:00
