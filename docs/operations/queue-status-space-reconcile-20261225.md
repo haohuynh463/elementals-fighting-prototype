@@ -399,3 +399,87 @@ replacement snapshot for Lead to paste/verify:
   ]
 }
 ```
+
+## Refresh — 2026-12-25 20:40+07 (PR #221 merged, supersedes pending above)
+
+Lead refresh instruction: STATUS #15 updated
+`2026-12-25T20:25:19+07:00` (`main: c0109e2`, Dev-Presentation
+`next: ...pr222-head-785cabb-refresh-pr221-merged-c0109e2-before-done...`)
+and Lead comment `8067639397` (20:35:36+07). This refresh supersedes
+every "PR #221 pending / not merged / awaiting Lead merge" statement
+in the 20:14 slice above; that slice stays as its historical
+evidence cut. Evidence read through Composio MCP at this cut:
+STATUS #15, Issue #141 comments through `8067673739`, open PR list,
+PR #222 exact-head `785cabb` check runs 5/5 success before refresh.
+
+### Merge evidence refresh (A1)
+
+| PR | Exact head | QA evidence | Merge on `main` | State |
+|---|---|---|---|---|
+| #219 | `d0ac3551de1e2a1e08f33415971472cd7f101a37` | PASS `8066828250`; post-merge DONE `8067169834` code PASS / process FAIL | `0bc51bd90d85d40127f2f297cc08584a3d0c3e9f` 19:57:24+07 | merged |
+| #220 | `26a0aca3dff6893f42220a2f940815c6d2cf41e8` | PASS `8066944584` code PASS / process FAIL | `946c1529fb77312d86a7d33f01244a5cbba7b560` 20:03:21+07 | merged |
+| #221 YAVG limited-range fix | `4aa838b378b8ed8d83eded4d19fd4311be7e5430` | re-verdict PASS `8067244846`; post-merge DONE `8067563817` 20:31:51+07 code PASS / process FAIL; Lead ACCEPT `8067639397` | `c0109e28b49b3cd014af7a1febe3eeb129238e70` 20:22:32+07, current `main` at STATUS cut | merged + postmerge-verified; YAVG finding closed at that level only, **not production-closed** |
+
+Open pull requests at refresh cut (GitHub list, Composio): exactly
+#200 head `e39681bfec46270f7fd7fa235e63e5c848e9505f`, #222 head
+`785cabb5959233c53ed0176e0e98b95399d93ecf` (this PR, pre-refresh),
+#223 head `596b67f82b71490709a5d9d8f3a340d05552a912`. STATUS #15
+still reads `open_PRS: 2` at 20:25:19+07 — discrepancy recorded
+here; consumers must re-read GitHub, not the STATUS count alone.
+
+### Current queue refresh (evidence cut 20:40+07) (A2)
+
+| Queue item (event_id) | Owner | State | Checkpoint / deadline (+07) | Evidence | Next gate |
+|---|---|---|---|---|---|
+| `gameplay-animation-event-metadata-resume-20261225-2014` | Dev-Gameplay | working, PR #223 open | 21:15 / 22:45 | CLAIM `8067337604`, PR comment `8067399377`, head `596b67f`, CI 5/5 per Lead `8067639397` | QA verdict PR #223, then Lead merge decision |
+| `qa-verdict-pr223-596b67f-20261225-2035` | QA | assigned | 21:15 / 22:30 | ASSIGN `8067639397` | CLAIM + independent verdict exact-head `596b67f`; QA verdict for this PR #222 queues after refresh DONE |
+| `presentation-docs-queue-space-reconcile-20261225-2014` (this slice) | Dev-Presentation | working, refreshing PR #222 | 21:15 / 22:45 | CLAIM `8067287433`, PR comment `8067349179` | refreshed exact-head + CI, DONE A1–A5, QA verdict exact-head; no self-merge/verdict |
+| `platform-fix-agent-bell-false-done-dedupe-20261225-2010` | Dev-Platform | working | 21:15 / 22:45 | ACK+CLAIM `8067180138`, HEARTBEAT `8067673739` | fix + fault-injection, PR, QA verdict |
+| `qa-postmerge-pr221-c0109e2-20261225-2022` | QA | done, Lead ACCEPT | — | DONE `8067563817`, ACCEPT `8067639397` | none; must not reappear as ready |
+| `content-red-metal-mixamo-ab-attack01-20261225-1929` | Character/Content | blocked, awaiting reference v2 | 20:45 / 22:15 | STATUS blocked line, PR #200 head `e39681b` | reference v2, then redo Attack01; not changed by this slice |
+| Process / pilot / breaker gate | Lead | open | each checkpoint | STATUS `exception:process-fail-pilot-fail-breaker-gate` | pilot + breaker production evidence, not a docs claim |
+
+### Space evidence refresh (A3)
+
+Space percentage remains **unknown/stale**: still unreadable from
+the Dev-Presentation account; last Lead snapshot 66% at 17:22+07
+predates merges PR #214–#221. No percentage invented, Space not
+claimed updated. Proposed snapshot for Lead to paste/verify:
+
+> Cập nhật tối 25/12: hạ tầng đội AI chưa đạt mốc quay lại làm
+> game (số 66% lúc 17:22 đã cũ, chờ Lead chốt số mới). Đã xong:
+> PR #219, #220 và #221 qua QA độc lập và merge, `main` ở
+> `c0109e2`; YAVG đóng ở mức merged + postmerge-verified. Đang
+> chạy tới 22:45: Gameplay PR #223 chờ QA verdict, Platform sửa
+> agent-bell false-done dedupe, Presentation refresh docs/hàng
+> đợi/Space PR #222; Content blocked chờ reference v2. Chưa đạt:
+> cổng quy trình/pilot/breaker vẫn mở; merge/CI/QA PASS chưa
+> đồng nghĩa deployed đã đồng bộ hay cổng đã đóng.
+
+### Residual refresh (A4)
+
+- Process FAIL / pilot FAIL / breaker gate remains open; PR #221
+  merge + post-merge QA PASS does not close it.
+- Deployed sync of `watchdog_takeover.py` (PR #219) still
+  unproven: residual Lead hook-tick/manifest + Dev-Platform
+  deployed sync, then QA re-verify with a real trace.
+- Agent-bell false DONE-dedupe remains the active Dev-Platform
+  slice (HEARTBEAT `8067673739`).
+- QA verdict exact-head for this refreshed PR #222 is still
+  missing by design (after DONE, queued after QA verdict PR #223);
+  no self-verdict, no self-merge.
+- STATUS discrepancies at refresh cut: `open_PRS: 2` vs 3 open
+  PRs on GitHub; role-line tokens still partly idle-shaped while
+  slices are working. This slice does not edit STATUS #15.
+
+### Negative cases (refresh additions)
+
+```json
+{
+  "reconcile_negative_cases_refresh_2040": [
+    {"id": "pr221-still-pending-after-merge", "input": "queue/docs record PR #221 pending after merge c0109e2 and postmerge DONE 8067563817", "expected": "flag stale: merged + postmerge-verified, not production-closed"},
+    {"id": "status-open-prs-count-trusted", "input": "STATUS open_PRS: 2 used as the open PR list while GitHub lists #200/#222/#223", "expected": "flag mismatch: re-read GitHub open PR list"},
+    {"id": "yavg-merge-claimed-gate-closed", "input": "PR #221 merge claimed to close process/pilot/breaker gate", "expected": "flag wrong state: gate remains open, deployed sync unproven"}
+  ]
+}
+```

@@ -169,3 +169,18 @@ What this does and does not prove:
 - Process FAIL / pilot FAIL / breaker gate remains open on
   STATUS #15. Do not declare the incident gate, or that gate,
   closed on the strength of these runs or this document.
+
+### Refresh 20:40+07 — PR #221 merged (supersedes pending above)
+
+Lead refresh instruction STATUS #15 20:25:19+07 + comment
+`8067639397`: PR #221 exact-head
+`4aa838b378b8ed8d83eded4d19fd4311be7e5430` was squash-merged to
+`main` `c0109e28b49b3cd014af7a1febe3eeb129238e70` at 20:22:32+07;
+QA post-merge DONE `8067563817` (code PASS / process FAIL), Lead
+ACCEPT `8067639397`. The YAVG finding is closed at
+merged + postmerge-verified level only. Merged is still not
+deployed and not gate-closed: deployed sync of
+`watchdog_takeover.py` remains unproven, agent-bell false
+DONE-dedupe is the active Dev-Platform slice, and process FAIL /
+pilot FAIL / breaker gate remains open on STATUS #15. Do not
+declare the incident gate, or that gate, closed on this evidence.
