@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mock/dry-run tests for agent_bell.py. No GitHub writes (mock backend only)."""
-# v1.4.3: structured-marker-only dedupe fault-injection (Issue #141).
+# v1.4.3/v1.4.4: structured-marker-only dedupe + tilde-fence
+# fault-injection (Issue #141).
 import json, os, shutil, subprocess, sys, tempfile
 
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_bell.py")
@@ -530,6 +531,9 @@ def main():
         ("false-done-quoted-mention-not-dedupe",
          "[Dev-Platform] DONE — Issue #141\nevent_id: sync-other-event\n"
          f"> event_id: {ev_false}\n```\nevent_id: {ev_false}\n```"),
+        ("false-done-tilde-fence-mention-not-dedupe",
+         "[Dev-Platform] DONE — Issue #141\nevent_id: sync-other-event\n"
+         f"~~~\nevent_id: {ev_false}\n~~~"),
         ("false-done-free-text-mention-not-dedupe",
          "[Dev-Platform] DONE — Issue #141\n"
          f"next_step: lam {ev_false} tiep"),

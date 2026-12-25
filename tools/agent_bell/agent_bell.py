@@ -6,7 +6,8 @@ Single enforced path for worker lifecycle reports, parameterized by
 short ACK+CLAIM trace dedupe (v1.3.1) and heartbeat schema +
 continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix;
 v1.4.2 stale-time refusal, Issue #141 heartbeat-bypass enforcement;
-v1.4.3 structured-marker-only dedupe, Issue #141 false DONE-dedupe):
+v1.4.3 structured-marker-only dedupe, v1.4.4 tilde-fence,
+Issue #141 false DONE-dedupe):
 each role signs with its own
 canonical marker (content signs [Character/Content], not the legacy
 [Dev-Content]), rings only its own bell branch (EVENT.txt on
@@ -33,7 +34,7 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.4.3"
+VERSION = "1.4.4"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -303,13 +304,32 @@ def _marker_regexes(marker, signature, aliases=()):
     return [re.compile(r"^[ \t]*(?:" + p + r")") for p in patterns]
 
 def _visible_lines(body):
-    """Body lines outside fenced code blocks (quoted traces excluded)."""
-    in_fence = False
+    """Body lines outside fenced code blocks (quoted traces excluded).
+
+    Both backtick (```) and tilde (~~~) fences count (v1.4.4: a
+    tilde-fenced ``event_id:`` line of another event's DONE must not
+    false-dedupe, same as backtick). A fence only closes on a run of
+    the same character at least as long as the opening run, so a
+    backtick line inside a tilde fence (or vice versa) stays quoted.
+    """
+    fence_char = None
+    fence_len = 0
     for line in (body or "").splitlines():
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
+        stripped = line.lstrip()
+        marker = None
+        for char in ("`", "~"):
+            if stripped.startswith(char * 3):
+                marker = (char, len(stripped) - len(stripped.lstrip(char)))
+                break
+        if marker is not None:
+            char, run = marker
+            if fence_char is None:
+                fence_char, fence_len = char, run
+                continue
+            if char == fence_char and run >= fence_len:
+                fence_char, fence_len = None, 0
+                continue
+        if fence_char is None:
             yield line
 
 def _structured_event_ids(body, marker_regexes):
