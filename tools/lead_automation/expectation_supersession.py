@@ -42,6 +42,7 @@ incident stays open/advisory.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -83,9 +84,12 @@ def _check_seq(registry, status_seq):
 def validate_registry(registry):
     if not isinstance(registry, dict):
         raise ValueError("registry must be an object")
-    if registry.get("version") != REGISTRY_VERSION:
+    version = registry.get("version")
+    if isinstance(version, bool) or version != REGISTRY_VERSION:
         raise ValueError("registry version unsupported")
-    if not isinstance(registry.get("last_status_seq"), int):
+    last_seq = registry.get("last_status_seq")
+    if isinstance(last_seq, bool) or not isinstance(last_seq, int) \
+            or last_seq < 0:
         raise ValueError("registry last_status_seq invalid")
     expectations = registry.get("expectations")
     if not isinstance(expectations, dict):
@@ -122,13 +126,19 @@ def register_expectation(registry, event_id, work_key, deadline=None,
 
 
 def _matches(exp, work_key, head):
-    if exp.get("expected_work_key") is not None \
-            and exp["expected_work_key"] != work_key:
+    # Fail-closed (QA FAIL bb8a9bc): a missing/blank expected identity
+    # never matches. Treating expected None as match-all let a
+    # supersession declared without work_key/head tombstone on any
+    # completing identity, contrary to the invariant above.
+    expected_work_key = exp.get("expected_work_key")
+    expected_head = exp.get("expected_head")
+    if not isinstance(expected_work_key, str) \
+            or not expected_work_key.strip():
         return False
-    if exp.get("expected_head") is not None \
-            and exp["expected_head"] != head:
+    if not isinstance(expected_head, str) or not expected_head.strip():
         return False
-    return True
+    return expected_work_key.strip() == work_key \
+        and expected_head.strip() == head
 
 
 def _tombstone(exp, replacement_event_id, now):
@@ -149,6 +159,10 @@ def declare_supersession(registry, old_event_id, replacement_event_id,
     old_event_id = _require_text(old_event_id, "old_event_id")
     replacement_event_id = _require_text(replacement_event_id,
                                          "replacement_event_id")
+    # Fail-closed (QA FAIL bb8a9bc): expected identity is mandatory;
+    # declaring without it must not create a match-all tombstone.
+    work_key = _require_text(work_key, "expected work_key")
+    head = _require_text(head, "expected head")
     if old_event_id == replacement_event_id:
         raise ValueError("an expectation cannot supersede itself")
     if _check_seq(registry, status_seq):
@@ -221,19 +235,35 @@ def complete_event(registry, event_id, outcome="complete", work_key=None,
     return outcome, {"event_id": event_id, "tombstoned": sorted(tombstoned)}
 
 
+def _parse_instant(value, field):
+    """Parse an ISO-8601 instant; naive/unparseable is fail-closed."""
+    text = _require_text(value, field)
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"{field} must be ISO-8601 with offset") from None
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} must carry a UTC offset")
+    return parsed.astimezone(timezone.utc)
+
+
 def due_alerts(registry, now):
     """Mark and return pending past-deadline expectations, once each.
 
-    ``now`` and deadlines are ISO-8601 strings compared lexicographically;
-    callers use one consistent offset format (team convention +07:00).
-    Tombstoned/completed/failed expectations never alert.
+    ``now`` and deadlines are ISO-8601 instants compared as instants,
+    so mixed offsets (deadline +07:00, now Z) compare correctly
+    instead of lexicographically. Naive or unparseable values are
+    rejected fail-closed. Tombstoned/completed/failed expectations
+    never alert.
     """
     validate_registry(registry)
     now = _require_text(now, "now")
+    now_instant = _parse_instant(now, "now")
     alerts = []
     for exp in registry["expectations"].values():
         if exp["state"] == PENDING and exp.get("deadline") \
-                and exp["deadline"] <= now and exp.get("alerted_at") is None:
+                and _parse_instant(exp["deadline"], "deadline") \
+                <= now_instant and exp.get("alerted_at") is None:
             exp["alerted_at"] = now
             alerts.append(exp["event_id"])
     return sorted(alerts)

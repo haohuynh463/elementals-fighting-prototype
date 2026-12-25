@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 from tools.lead_automation.expectation_supersession import (
+    _matches,
     complete_event,
     declare_supersession,
     due_alerts,
@@ -21,6 +22,7 @@ from tools.lead_automation.expectation_supersession import (
     restore,
     save_registry,
     snapshot,
+    validate_registry,
 )
 
 OLD = "qa-reverdict-preview-capture-yavg-20261225-1902"
@@ -157,6 +159,64 @@ class SupersessionTest(unittest.TestCase):
             deadline=DEADLINE, status_seq=200)
         self.assertEqual(decision, "duplicate-blocked")
         self.assertEqual(registry["expectations"][OLD]["state"], "tombstoned")
+
+    def test_declare_without_expected_identity_fail_closed(self):
+        # QA FAIL bb8a9bc exact case: declare(old, new) with no
+        # work_key/head, then complete(new, totally:different,
+        # deadbee) tombstoned old. Declare must now refuse, and a
+        # restored registry carrying null expected identity must
+        # never match any completing identity.
+        for work_key, head in [(None, None), ("qa:x:v1", None),
+                               (None, "4aa838b"), ("", "4aa838b"),
+                               ("qa:x:v1", "  "), (True, "4aa838b")]:
+            registry = empty_registry()
+            register_expectation(registry, OLD, work_key="qa:preview:v1",
+                                 deadline=DEADLINE, status_seq=100)
+            with self.assertRaises(ValueError):
+                declare_supersession(registry, OLD, NEW,
+                                     work_key=work_key, head=head,
+                                     status_seq=101)
+            self.assertEqual(registry["expectations"][OLD]["state"],
+                             "pending")
+            self.assertIsNone(
+                registry["expectations"][OLD]["superseded_by"])
+        legacy = empty_registry()
+        register_expectation(legacy, OLD, work_key="qa:preview:v1",
+                             deadline=DEADLINE, status_seq=100)
+        legacy["expectations"][OLD]["superseded_by"] = NEW
+        legacy["expectations"][OLD]["expected_work_key"] = None
+        legacy["expectations"][OLD]["expected_head"] = None
+        self.assertFalse(_matches(legacy["expectations"][OLD],
+                                  "totally:different", "deadbee"))
+        _, detail = complete_event(
+            legacy, NEW, work_key="totally:different", head="deadbee",
+            status_seq=101)
+        self.assertEqual(detail["tombstoned"], [])
+        self.assertEqual(legacy["expectations"][OLD]["state"], "pending")
+        self.assertEqual(due_alerts(legacy, DEADLINE), [OLD])
+
+    def test_validate_registry_rejects_bool_version_and_seq(self):
+        for field in ("version", "last_status_seq"):
+            registry = empty_registry()
+            registry[field] = True
+            with self.assertRaises(ValueError):
+                validate_registry(registry)
+
+    def test_due_alerts_mixed_offset_and_naive_fail_closed(self):
+        registry = empty_registry()
+        register_expectation(registry, "mixed", work_key="w:v1",
+                             deadline=DEADLINE, status_seq=1)
+        # 23:44+07:00 == 16:44Z; lexicographic compare would miss it.
+        self.assertEqual(due_alerts(registry, "2026-12-25T16:43:59Z"), [])
+        self.assertEqual(due_alerts(registry, "2026-12-25T16:44:00Z"),
+                         ["mixed"])
+        naive = empty_registry()
+        register_expectation(naive, "naive", work_key="w:v1",
+                             deadline="2026-12-25T23:44:00", status_seq=1)
+        with self.assertRaises(ValueError):
+            due_alerts(naive, DEADLINE)
+        with self.assertRaises(ValueError):
+            due_alerts(naive, "2026-12-25T23:44:00")
 
 
 if __name__ == "__main__":

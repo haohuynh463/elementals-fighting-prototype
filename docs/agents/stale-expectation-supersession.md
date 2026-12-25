@@ -42,6 +42,12 @@ expectation from a genuinely silent worker at scan time.
   tombstones immediately.
 - Replacement FAIL, not-yet-completed, or complete with a different
   work_key/head never tombstones the old expectation.
+- Expected identity is mandatory and fail-closed (QA FAIL exact-head
+  `bb8a9bc`): `declare_supersession` refuses a missing/blank expected
+  `work_key` or `head`, and a restored registry carrying null expected
+  identity never matches any completing identity. Registry
+  `version`/`last_status_seq` booleans are rejected, and `due_alerts`
+  compares ISO-8601 instants across offsets (naive values rejected).
 - Stale STATUS (`status_seq` below the registry watermark),
   re-registration of a terminal event_id, duplicate completes and
   duplicate alerts are blocked; terminal states never resurrect,
@@ -55,7 +61,9 @@ expectation from a genuinely silent worker at scan time.
 manual replaced by exact-head complete; replacement FAIL; replacement
 not completed; different work_key/head; stale STATUS seq; duplicate
 complete/alert; registry lost/restored; declare-after-complete;
-silent worker alerts at deadline; terminal re-register blocked.
+silent worker alerts at deadline; terminal re-register blocked;
+declare without expected identity (exact QA case) plus null-identity
+restored registry; bool version/seq; mixed-offset deadline.
 The `--dry-run` replay reproduces the 2026-12-25 evidence scenario and
 asserts the old expectation is tombstoned with no alert at 23:44+07.
 
