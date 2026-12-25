@@ -2240,8 +2240,8 @@ Mục này là bản ghi kế hoạch/cổng, không chép lại luật.
   deploy nếu có). Registry khởi tạo khóa cả 6 vai, khóa game, chưa
   vai nào có curriculum/receipt/bài tập/verdict; không tuyên bố
   khóa học đã hoàn thành hay cổng game đã mở. Slice infra-progress
-  song song và PR #226 chờ QA verdict không bị mất; target files
-  không tranh nhau.
+  song song không bị mất; PR #226 đã QA PASS và merge `main`
+  `172bc7c`; target files không tranh nhau.
 - Owner/checkpoint: Dev-Presentation owner docs/roadmap/registry
   contract, checkpoint `2026-12-26T00:00+07:00`, DONE/BLOCKED
   `2026-12-26T02:00+07:00`; QA owner verdict độc lập exact-head;

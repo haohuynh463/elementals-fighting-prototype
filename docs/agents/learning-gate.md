@@ -39,17 +39,24 @@ lại lỗi cũ), hoặc mở khóa học bổ túc sau cổng hạ tầng. Khi 
 1. Dừng việc liên quan tới mảng yếu/sai/quên; không "làm tiếp rồi
    sửa sau". Correction/sửa sản phẩm không tự đóng incident học
    lại, không đảo process FAIL/pilot FAIL.
-2. Ghi incident vào registry (`incidents[]`): `incident_id`, `role`,
+2. Ghi incident vào registry (`incidents[]`, khóa này bắt buộc có,
+   xóa khóa là violation): `incident_id`, `role` (một trong 6 vai),
    `skill_area`, `evidence` (comment/PR/head truy lại được),
    `owner` là chính vai học, `examiner_role` độc lập, `deadline`,
-   `read_receipt`, `retest`, `verdict`, `gate_state: locked`.
+   `curriculum_path/version/sha256`, `read_receipt`,
+   `exercise_paths`, `test_path/sha256`, `tested_exact_head`,
+   `retest{result,comment_id,exact_head}`, `verdict`,
+   `gate_state: locked`. Mở khóa incident cần đủ bằng chứng học
+   lại như entry vai; `retest: "correction-only"` hay receipt
+   `null` không mở được.
 3. Lập curriculum theo mảng: tài liệu chọn lọc đúng vai/yếu điểm,
    không gom bừa/trùng lặp/lý thuyết thừa; nguồn truy lại được, có
    `curriculum_path`, `curriculum_version`, `curriculum_sha256`.
 4. Người học đọc từ Git và ghi read receipt: `reader_role` là chính
    người học, `curriculum_version` + `curriculum_sha256` khớp
-   curriculum, `read_at`. Receipt lệch version/checksum là chưa đọc
-   đúng bản.
+   curriculum, `read_at` ISO-8601 có timezone, không ở tương lai,
+   và `comment_id` của comment receipt trên GitHub. Receipt lệch
+   version/checksum là chưa đọc đúng bản.
 5. Làm bài tập (`exercise_paths`) và bài kiểm tra (`test_path`,
    `test_sha256`) theo tiêu chí PASS/FAIL ghi trước trong
    curriculum; không tự hạ tiêu chí sau khi làm.
@@ -74,7 +81,8 @@ Character/Content, QA. Mỗi entry có: `role`, `skill_area`,
 `curriculum_path`, `curriculum_version`, `curriculum_sha256`,
 `trigger_evidence`, `owner` (chính vai học), `examiner_role`,
 `read_receipt`, `exercise_paths`, `test_path`, `test_sha256`,
-`tested_exact_head`, `verdict{comment_id,exact_head,result}`,
+`tested_exact_head` (bắt buộc, verdict `exact_head` phải bằng),
+`current_event_id`, `verdict{comment_id,exact_head,result}`,
 `gate_state` (`locked|unlocked`), `incident_id`, `detected_at`,
 `deadline`, `blocked_work`, `blocked_by`, `review_at`,
 `applies_to`, `enforcement`, `source`, `related_work_state`.
@@ -97,8 +105,21 @@ tới khi Lead chỉ định trên GitHub.
 - `gate_state: locked` ở bất kỳ vai/incident nào, hoặc việc liên
   quan vẫn `related_work_state: active` khi đang khóa;
 - thiếu read receipt/bài tập/bài kiểm tra/verdict, verdict FAIL,
-  `comment_id`/`exact_head` thiếu hoặc lệch head đã kiểm tra;
-- checksum curriculum/receipt lệch, `test_sha256` thiếu/sai dạng;
+  `comment_id`/`exact_head` thiếu, `tested_exact_head` thiếu/`null`
+  hoặc verdict lệch `tested_exact_head`;
+- curriculum/exercise/test path không tồn tại dưới repo root
+  (`--root`), checksum khai không khớp sha256 file thật, receipt
+  lệch version/checksum, `read_at` sai dạng/tương lai/bool, receipt
+  thiếu `comment_id`;
+- incident mở khóa thiếu học lại (receipt/bài tập/retest cấu trúc
+  PASS/verdict độc lập đúng vai/owner), vai incident lạ, owner
+  lệch, hoặc registry thiếu khóa `incidents`;
+- metadata sai: `status`/`enforcement` khác `advisory`,
+  `applies_to` không phủ mọi vai gồm Lead, `source`/`review_at`/
+  `deadline` thiếu/sai dạng, evidence cổng hạ tầng không cấu trúc
+  (`comment_id`+`exact_head`+`result: pass`, chuỗi tự khai bị
+  chặn), `schema_version` không phải số nguyên 1 (bool bị chặn),
+  input sai kiểu cho violation thay vì crash;
 - examiner trùng người học (gồm Lead tự chấm, QA tự chấm) hoặc
   thiếu examiner khi đã mở khóa;
 - thiếu vai trong 6 vai, trùng vai, `schema_version` lạ, trường
@@ -112,16 +133,23 @@ game nhất quán với cổng hạ tầng. Chạy trên registry khởi tạo s
 exit 1 với danh sách vai đang khóa — đó là bằng chứng cổng đang
 đóng đúng, không phải lỗi của registry.
 
-Fault-injection ở `tools/agents/test_learning_gate.py`: registry
-hợp lệ PASS; khóa một vai, thiếu bài kiểm tra, thiếu receipt/bài
-tập, Lead tự chấm, QA tự chấm, verdict FAIL, checksum lệch,
-exact-head lệch, incident locked, mở game trước cổng hạ tầng, thiếu
-vai, việc liên quan active khi khóa — tất cả đều bị chặn.
+Fault-injection ở `tools/agents/test_learning_gate.py` (31 ca,
+gồm đúng các ca QA FAIL PR #232 exact-head `d1eed50` comment
+`8071873617`): registry hợp lệ với file thật PASS; khóa một vai,
+thiếu bài kiểm tra, thiếu receipt/bài tập, Lead/QA tự chấm, verdict
+FAIL, checksum tự khớp giả + path không tồn tại, file thật sai
+checksum, `tested_exact_head` thiếu/`null`, incident
+correction-only/vai lạ/owner lệch/xóa khóa `incidents`, `read_at`
+tương lai/bool, context event không liên quan, metadata
+production/null, evidence hạ tầng tự khai, `schema_version: true`,
+`role` sai kiểu không crash — tất cả đều bị chặn.
 
 Phân lớp context: nguyên tắc toàn đội ngắn ở `AGENTS.md`; chi tiết
 ở file này; trạng thái máy đọc ở registry. Validator context mode
-chỉ cấp slice đúng vai + mảng + event hiện tại và từ chối sai
-vai/mảng lệch/thiếu-sai dạng `event_id`:
+chỉ cấp slice đúng vai + mảng + event hiện tại (`event_id` phải
+bằng `event_id` của registry hoặc `current_event_id` của entry) và
+từ chối sai vai/mảng lệch/event không liên quan/thiếu-sai dạng
+`event_id`:
 
 ```text
 python3 tools/agents/learning_gate.py --role Lead \
@@ -142,8 +170,10 @@ hạn không dựa trí nhớ AI.
   khóa học của chính vai đó khi giai đoạn mở; review tại cổng hạ
   tầng và trước khi mở game.
 - Chỉ gọi lưu bền sau QA PASS exact-head + merge `main` có SHA +
-  sync/checksum nếu validator/helper được deploy. PR #226 (DONE chờ
-  QA verdict) và slice infra-progress song song không bị mất; target
-  files của slice này không tranh file với hai slice đó.
+  sync/checksum nếu validator/helper được deploy. PR #226 đã QA
+  PASS và merge `main` `172bc7c`; slice infra-progress song song
+  không bị mất; target files của slice này không tranh file với
+  hai slice đó (trừ `tools/agents/README.md` với PR #228, merge sau
+  rebase giữ cả hai mục).
 - Không đổi hướng game/nhân vật, không chi tiền, không secret,
   không tự merge, không tự verdict PR của mình.

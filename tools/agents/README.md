@@ -38,7 +38,12 @@ python3 -m unittest discover -s tools/agents -p 'test_*.py' -v
 ```
 
 Exit 0 chỉ khi mọi vai (kể cả Lead) mở khóa bằng verdict PASS độc
-lập và cổng game nhất quán với cổng hạ tầng. Registry khởi tạo đang
-khóa cả 6 vai nên validator exit 1 kèm danh sách violation — đúng
-trạng thái cổng đang đóng, advisory cho tới QA PASS exact-head +
-merge `main` có SHA + sync/checksum bản deploy (nếu có).
+lập và cổng game nhất quán với cổng hạ tầng. Validator đối chiếu
+file thật + sha256 dưới `--root` (mặc định thư mục hiện tại), bắt
+buộc `tested_exact_head` khớp verdict, incident mở khóa cần học
+lại + retest cấu trúc, metadata/`status`/`enforcement` giữ
+`advisory`, context mode ràng đúng event hiện tại. Registry khởi
+tạo đang khóa cả 6 vai nên validator exit 1 kèm đúng 6 violation
+`gate_locked` — đúng trạng thái cổng đang đóng, advisory cho tới
+QA PASS exact-head + merge `main` có SHA + sync/checksum bản
+deploy (nếu có).

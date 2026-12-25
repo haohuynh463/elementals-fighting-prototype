@@ -43,6 +43,7 @@
    "test_path": null,
    "test_sha256": null,
    "tested_exact_head": null,
+   "current_event_id": null,
    "verdict": {
     "comment_id": null,
     "exact_head": null,
@@ -78,6 +79,7 @@
    "test_path": null,
    "test_sha256": null,
    "tested_exact_head": null,
+   "current_event_id": null,
    "verdict": {
     "comment_id": null,
     "exact_head": null,
@@ -113,6 +115,7 @@
    "test_path": null,
    "test_sha256": null,
    "tested_exact_head": null,
+   "current_event_id": null,
    "verdict": {
     "comment_id": null,
     "exact_head": null,
@@ -148,6 +151,7 @@
    "test_path": null,
    "test_sha256": null,
    "tested_exact_head": null,
+   "current_event_id": null,
    "verdict": {
     "comment_id": null,
     "exact_head": null,
@@ -183,6 +187,7 @@
    "test_path": null,
    "test_sha256": null,
    "tested_exact_head": null,
+   "current_event_id": null,
    "verdict": {
     "comment_id": null,
     "exact_head": null,
@@ -218,6 +223,7 @@
    "test_path": null,
    "test_sha256": null,
    "tested_exact_head": null,
+   "current_event_id": null,
    "verdict": {
     "comment_id": null,
     "exact_head": null,
@@ -248,7 +254,14 @@
   "owner",
   "examiner_role",
   "deadline",
+  "curriculum_path",
+  "curriculum_version",
+  "curriculum_sha256",
   "read_receipt",
+  "exercise_paths",
+  "test_path",
+  "test_sha256",
+  "tested_exact_head",
   "retest",
   "verdict",
   "gate_state"

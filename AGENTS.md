@@ -763,11 +763,14 @@ vai chỉ pointer, không chép lại luật):
 - LG-2 Examiner độc lập: QA hoặc vai độc lập không phải người học;
   Lead học thì QA/vai độc lập chấm, QA học thì vai độc lập khác do
   Lead chỉ định trên GitHub. Không tự chấm, không tự mở khóa.
-- LG-3 Chỉ mở khóa khi read receipt khớp version/checksum, bài
-  tập/bài kiểm tra đủ và verdict PASS độc lập ghi comment_id +
-  exact_head. Thiếu/FAIL/lệch checksum/exact-head/examiner trùng
-  người học đều fail-closed giữ khóa. Quên/sai lặp lại thì khóa lại
-  và học/kiểm tra lại.
+- LG-3 Chỉ mở khóa khi curriculum/bài tập/bài kiểm tra là file
+  thật trong repo với checksum khớp file, read receipt khớp
+  version/checksum (read_at hợp lệ, không tương lai) và verdict
+  PASS độc lập ghi comment_id + exact_head bằng tested_exact_head
+  bắt buộc. Incident chỉ mở bằng học lại + retest độc lập,
+  correction không tự đóng. Thiếu/FAIL/lệch checksum/exact-head/
+  examiner trùng người học đều fail-closed giữ khóa. Quên/sai lặp
+  lại thì khóa lại và học/kiểm tra lại.
 - LG-4 Sau cổng hạ tầng, trước game: giai đoạn
   `post-infrastructure-learning-course` (`blocked_by:
   infrastructure-gate`) — mỗi vai gồm Lead hoàn thành khóa bổ túc
