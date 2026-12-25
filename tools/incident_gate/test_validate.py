@@ -91,6 +91,10 @@ class PrBodyGateTest(unittest.TestCase):
             verdict = validate_wired_record(record, now=NOW)
             self.assertFalse(verdict["ok"], variant)
 
+    def test_quoted_example_not_a_claim(self):
+        text = "Negative case: `Incident pickup: fixed` exits 2.\n"
+        self.assertTrue(check_pr_body(text, now=NOW)["ok"])
+
     def test_invalid_record_json_rejected(self):
         text = "Incident: fixed\n```incident-record\n{bad\n```\n"
         self.assertFalse(check_pr_body(text, now=NOW)["ok"])
