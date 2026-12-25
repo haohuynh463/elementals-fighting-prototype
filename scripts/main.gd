@@ -4,6 +4,7 @@ const VIEW_W := 1280.0
 const GROUND_Y := 620.0
 const GRAVITY := 2100.0
 const HitFeedback := preload("res://scripts/presentation/hit_feedback.gd")
+const HudTouch := preload("res://scripts/presentation/hud_touch.gd")
 const Hitstop := preload("res://scripts/combat/hitstop.gd")
 
 var touch := {}
@@ -30,6 +31,7 @@ var select_markers: Array = []
 var world_layer: Node2D
 var hit_feedback := HitFeedback.new()
 var hitstop := Hitstop.new()
+var hud_touch := HudTouch.new()
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
@@ -121,6 +123,7 @@ func _ready() -> void:
 	world_layer = Node2D.new()
 	world_layer.name = "WorldLayer"
 	add_child(world_layer)
+	add_child(hud_touch)
 	_build_background()
 	_build_hud()
 	_build_touch_controls()
@@ -130,6 +133,7 @@ func _ready() -> void:
 	print("[SYSTEM_READY]")
 	print("[HITSTOP_SELFTEST] PASS" if hitstop.self_test() else "[HITSTOP_SELFTEST] FAIL")
 	print("[CAMERA_SHAKE_SELFTEST] PASS" if hit_feedback.self_test() else "[CAMERA_SHAKE_SELFTEST] FAIL")
+	print("[HUD_TOUCH_SELFTEST] PASS" if hud_touch.self_test() else "[HUD_TOUCH_SELFTEST] FAIL")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -419,7 +423,8 @@ func _build_hud() -> void:
 	timer_label = _make_label("99", 42, Vector2(590, 48), Vector2(100, 55), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label = _make_label("", 64, Vector2(140, 255), Vector2(1000, 90), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
-	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J/K/L đánh 1/2/3 • U tuyệt chiêu • F bật/tắt rung • R đấu lại • Esc/C chọn nhân vật", 19, Vector2(0, 682), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER)
+	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J ĐÁNH • K SKILL 1 • L SKILL 2 • U TUYỆT CHIÊU (50 nộ) • F rung • G hitstop • R đấu lại • Esc/C chọn NV", 18, Vector2(0, 684), Vector2(VIEW_W, 28), HORIZONTAL_ALIGNMENT_CENTER)
+	hud_touch.build_passive_readouts(self)
 	hud_nodes = get_children().slice(hud_start)
 
 func _set_bar_fill_colour(bar: ProgressBar, color: Color) -> void:
@@ -459,35 +464,17 @@ func _make_bar(pos: Vector2, color: Color, reverse: bool, height := 24.0) -> Pro
 
 func _build_touch_controls() -> void:
 	touch_layer = CanvasLayer.new()
-	var layer := touch_layer
-	add_child(layer)
-	var defs := [
-		["left", "◀", Vector2(24, 548)], ["right", "▶", Vector2(118, 548)],
-		["jump", "NHẢY", Vector2(212, 548)], ["defend", "ĐỠ", Vector2(24, 622)],
-		["roll", "LĂN", Vector2(118, 622)],
-		["attack1", "ĐÁNH 1", Vector2(812, 548)], ["attack2", "ĐÁNH 2", Vector2(918, 548)],
-		["attack3", "ĐÁNH 3", Vector2(1024, 548)], ["special", "TUYỆT CHIÊU", Vector2(1090, 622)],
-		["restart", "ĐẤU LẠI", Vector2(812, 622)], ["select", "CHỌN NV", Vector2(581, 622)]
-	]
-	for d in defs:
-		var b := Button.new()
-		b.text = d[1]
-		b.position = d[2]
-		b.size = Vector2(150 if d[0] == "special" else 118 if d[0] == "select" else 88, 58)
-		b.focus_mode = Control.FOCUS_NONE
-		b.modulate = Color(1,1,1,0.78)
-		b.add_theme_font_size_override("font_size", 17)
-		var action: String = d[0]
-		b.button_down.connect(func() -> void:
-			touch[action] = true
+	add_child(touch_layer)
+	# Button layout/state presentation lives in the presentation
+	# module (Issue #141); main only receives press/release edges.
+	hud_touch.build_touch_controls(touch_layer, func(action: String, pressed: bool) -> void:
+		touch[action] = pressed
+		if pressed:
 			touch_pressed[action] = true
-		)
-		b.button_up.connect(func() -> void:
-			touch[action] = false
-		)
-		layer.add_child(b)
+	)
 
 func _reset_match() -> void:
+	hud_touch.reset_combo_indicator()
 	hit_feedback.reset()
 	hitstop.reset()
 	_set_world_frozen(false)
@@ -537,6 +524,13 @@ func _process_select() -> void:
 		_refresh_select()
 	if enter or kp_enter or confirm_j:
 		_start_match(selected_index)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		for action in touch.keys():
+			if not String(action).begins_with("key_"):
+				touch[action] = false
+		touch_pressed.clear()
 
 func _process(delta: float) -> void:
 	if mode == "select":
@@ -642,8 +636,15 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 			want_attack = ai.attack
 		if want_attack != "":
 			if want_attack == "special" and f.energy < 50.0:
-				want_attack = "attack2"
-			_start_attack(f, "air_attack" if not on_ground and want_attack != "special" else want_attack)
+				if human:
+					# HUD-5: chưa đủ nộ thì không kích hoạt, không trừ
+					# nộ và không tự đổi thành đòn khác; chỉ phản hồi.
+					hud_touch.note_unavailable("special")
+					want_attack = ""
+				else:
+					want_attack = "attack2"
+			if want_attack != "":
+				_start_attack(f, "air_attack" if not on_ground and want_attack != "special" else want_attack)
 		elif want_roll and on_ground:
 			_set_state(f, "roll", _anim_durations(f.id).roll)
 			f.vel.x = float(f.facing) * 520.0
@@ -830,6 +831,7 @@ func _update_hud() -> void:
 	bars.cpu_health.value = cpu.health
 	bars.player_energy.value = player.energy
 	bars.cpu_energy.value = cpu.energy
+	hud_touch.refresh(player, cpu, bars)
 
 func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> void:
 	var frames := SpriteFrames.new()
