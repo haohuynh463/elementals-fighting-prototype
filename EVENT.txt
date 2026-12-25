@@ -1,5 +1,5 @@
 role=content
-event=blocked
+event=done
 issue=141
 event_id=content-red-metal-attack1-pilot-20261225-1020
-at=2026-12-25T10:21:10+07:00
+at=2026-12-25T10:58:16+07:00
