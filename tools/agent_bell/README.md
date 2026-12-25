@@ -222,3 +222,26 @@ v1.4.2 (heartbeat-bypass enforcement, Issue #141): `ttl_deadline` /
 comment-API heartbeats bypass the helper by construction; the
 watchdog rejects those without extending the lease and records a
 120-second supplementary-ping deadline.
+
+Bootstrap tự sync/verify (Issue #141, sync-remaining): mỗi vai
+(gameplay/presentation/platform/qa/content) và Lead chạy đầu lượt,
+không dựa AI tự nhớ:
+
+```bash
+python3 tools/agent_bell/bootstrap_sync.py --role platform \
+  --local-dir ~/workspace/agent-bell-helper
+# Lead thêm watchdog (mặc định khi --role lead):
+python3 tools/agent_bell/bootstrap_sync.py --role lead \
+  --local-dir <thư-mục-helper-của-lead>
+```
+
+`bootstrap_sync.py` đối chiếu bản deployed với
+`tools/agent_bell/CANONICAL_MANIFEST.json` trên `main` (version +
+sha256 từng file): khớp thì `verified` exit 0; lệch/thiếu thì tải
+canonical bytes từ `main`, verify sha256, backup `.bak-<timestamp>`
+rồi thay atomic; fetch/hash lỗi hoặc `--check-only` mà lệch thì
+exit 2 BLOCKED và không ghi gì (tải+verify toàn bộ trước khi ghi,
+không half-sync). Một vai chỉ được coi là đã sync khi chính vai đó
+báo report `verified`/`synced` kèm sha256; không ai tuyên bố hộ vai
+khác. Comment tay một dòng bypass helper vẫn bị watchdog từ chối
+không gia hạn lease và ghi deadline ping bổ sung 120 giây.
