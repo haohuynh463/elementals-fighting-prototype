@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-red-metal-skill2-20261225-1305
-at=2026-12-25T13:13:29+07:00
+event_id=content-red-metal-visual-rework-pilot-20261225-1333
+at=2026-12-25T13:36:35+07:00
