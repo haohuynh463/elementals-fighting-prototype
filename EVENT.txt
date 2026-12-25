@@ -1,7 +1,7 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-incident-completeness-gate-20261225-1606
+event_id=presentation-fix-pr212-incident-gate-normalize-20261225-1645
 pr=212
-head=f6cc01c893db2c089de801139b99ec73e8ab86d5
-at=2026-12-25T16:30:58+07:00
+head=0de3b1bfba6a562e1b5816b6a926d17f029dbf36
+at=2026-12-25T16:51:12+07:00
