@@ -201,7 +201,7 @@ func _ready() -> void:
 	print("[RED_METAL] id=red_metal combo=3 skill1=jet_dash skill2=hand_beam special=chest_beam heat=25/35/50 overheat_lock=3.0")
 	print("[PASSIVES] fire_knight=fire_marks wind_hashashin=wind_rhythm ground_monk=stone_momentum red_metal=engine_heat")
 	print("[PASSIVE_SELFTEST] PASS" if _passive_self_test() else "[PASSIVE_SELFTEST] FAIL")
-	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_68 red_metal_visual_rework_pilot_idle=newly_hand_drawn_6 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_attack3=newly_hand_drawn_12 red_metal_skill1=newly_hand_drawn_12 red_metal_skill2=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=visual_rework_pilot_pending_capture")
+	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_68 red_metal_identity_rework_pilot_idle=newly_hand_drawn_6 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_attack3=newly_hand_drawn_12 red_metal_skill1=newly_hand_drawn_12 red_metal_skill2=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=identity_rework_pilot_pending_capture")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).

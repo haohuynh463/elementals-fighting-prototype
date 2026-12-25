@@ -1,6 +1,6 @@
 {
  "issue": 141,
- "event_id": "content-red-metal-visual-rework-pilot-20261225-1333",
+ "event_id": "content-red-metal-pilot-identity-rework-20261225-1458",
  "characters": {
   "fire_knight": {
    "name": "Fire Knight",
@@ -232,7 +232,7 @@
     "attack1": {
      "frames": 12,
      "mid_frame": "06.png",
-     "mid_frame_sha256": "3330a93563b004c93b8582358843a3068d7a692bb66281ee2de0624811d4de18"
+     "mid_frame_sha256": "7446d45086b809790b7e64ac3454431f36091a57d4dae6f0d49ecbcbc83ae733"
     },
     "attack2": {
      "frames": 12,
@@ -262,7 +262,7 @@
     "idle": {
      "frames": 6,
      "mid_frame": "00.png",
-     "mid_frame_sha256": "9281ffc5f99f8d84f6a6c761e1eb1a46c26e78f52642953777446ffee1756368"
+     "mid_frame_sha256": "2b2674b40cd92acab37333859121670be20d036102dad6fa95b4fac0e1286475"
     },
     "jump_down": {
      "frames": 3,
@@ -326,10 +326,10 @@
   "fire_knight": "original_reused (Phase 2 missing hand-drawn)",
   "wind_hashashin": "original_reused (Phase 2 missing hand-drawn)",
   "ground_monk": "original_reused (Phase 2 missing hand-drawn)",
-  "red_metal_phase1": "newly_hand_drawn (visual-rework pilot idle 6 + attack1 12 + attack2 12 + attack3 12 + skill1 12 + skill2 12 + 2 actions x 4 keyframes = 68 phase1 + 6 idle)",
+  "red_metal_phase1": "newly_hand_drawn (identity-rework pilot idle 6 + attack1 12 + attack2 12 + attack3 12 + skill1 12 + skill2 12 + 2 actions x 4 keyframes = 68 phase1 + 6 idle)",
   "red_metal_other_states": "transformed_old_frame placeholder (missing hand-drawn)",
   "newly_hand_drawn": "phase1_red_metal_only",
-  "note": "Visual-rework pilot idle+attack1 newly hand-drawn tall-slim, anchor offset fix feet on ground; attack2/attack3/skill1/skill2 not yet redone, pending Hao pilot approval; do not claim Red Metal visual quality or roster animation complete."
+  "note": "Identity-rework pilot idle+attack1 from one identity-lock sheet after Lead REJECT of visual-rework pilot; attack2/attack3/skill1/skill2 not redone, pending Hao pilot approval; do not claim Red Metal visual quality or roster animation complete; QA visual identity verdict required."
  },
  "passives": {
   "fire_knight": "fire_marks",
@@ -338,7 +338,7 @@
   "red_metal": "engine_heat"
  },
  "phase1_red_metal": {
-  "event_id": "content-red-metal-visual-rework-pilot-20261225-1333",
+  "event_id": "content-red-metal-pilot-identity-rework-20261225-1458",
   "keyframe_count": 68,
   "actions": [
    "attack1",
@@ -356,10 +356,10 @@
    "transition"
   ],
   "frame_source": "newly_hand_drawn",
-  "method": "Visual-rework pilot (Hao feedback 13:32-13:34+07 25/12/2026: ugly/floating/swaying): idle/guard 6 newly drawn poses + attack1 12 newly drawn poses, tall slim proportions (66px standing height on 288x128 canvas, small head, long limbs, gold mask/chest/upper-arm/forearm/knees, blue diamond core/circuits/palm lights), feet planted, whole-body punch coordination, no jitter/floating/falling. Attack2/attack3/skill1/skill2 keep previous 12 poses each pending Hao pilot approval before redo; other 2 Phase 1 actions 4 keyframes each. No old frame stretched, flipped, rotated, tweened or warped.",
+  "method": "Identity-rework pilot (Lead REJECT 8060371234, Hao 14:58+07 25/12/2026: idle and Attack 01 read as two different characters): idle/guard 6 + attack1 12 poses from ONE identity-lock model sheet, same height/proportions (61-63px on 288x128 canvas, baseline y=124, root x~140), same mask, gold chest/upper-arm/forearm/knee plates, blue diamond core/circuits, armor thickness; idle is a combat guard at the same angle/proportion as attack1, sequence idle->anticipation->hit->recovery->guard with small consecutive steps. Attack2/attack3/skill1/skill2 unchanged pending Hao pilot approval; no old frame stretched, flipped, rotated, tweened or warped; no per-pose cut/scale.",
   "contact_sheet": "assets/roster_sync/contact_sheet.png.b64 (original avatar side-by-side at left of each row)",
   "preview_gif": "assets/roster_sync/preview/preview_phase1.gif.b64 (frame-sequence preview only, NOT a real-game capture)",
-  "real_game_preview": "visual-rework pilot idle+attack1 in-game capture pending at the new head via preview-capture (preview-attack1-red-metal); previous attack1/attack2/attack3/skill1/skill2 captures do not prove pilot visual quality (Lead withdrew visual-quality claim, QA verdict skill2 held).",
+  "real_game_preview": "identity-rework pilot idle+attack1 in-game capture pending at the new head via preview-capture (preview-attack1-red-metal); visual-rework pilot capture at 98efd1b was REJECTed for identity mismatch and does not prove this pilot.",
   "frames": [
    {
     "action": "attack1",
@@ -371,7 +371,7 @@
      288,
      128
     ],
-    "sha256": "6c8e60bb98ebfa50ba4d6f1a1d5b7a35ae9364f1b2ed3edadfff07ccac853610"
+    "sha256": "d23ab13186e8164853e601e0e133b923b7981a8dcd32950b1bd7207f8ce4845c"
    },
    {
     "action": "attack1",
@@ -383,7 +383,7 @@
      288,
      128
     ],
-    "sha256": "92b2ed7910c57d2ccaf8b209df7cbd970e29453e54a26cc7ca973d5dad992a59"
+    "sha256": "318f75bc4fad4fd15ecb67681502f7388e97f29de2481d948c551a2ab43e1d55"
    },
    {
     "action": "attack1",
@@ -395,7 +395,7 @@
      288,
      128
     ],
-    "sha256": "9c14f95914b19ca7f08dcb1962060456bb8a834c84f892d2a0504c243e8632e6"
+    "sha256": "3f76e7c6cdd4d6be72ea2fe4a427d7733a7981479783c3775754f4c57452af66"
    },
    {
     "action": "attack1",
@@ -407,7 +407,7 @@
      288,
      128
     ],
-    "sha256": "11e6fb3bb6608ea57fcf3c3f08a65b08db1e918bf02e59594a8a491bf46672ce"
+    "sha256": "7f75bc4efae82bf8a3dd7180c005d69eb927cd116246b0d64123ceabec843181"
    },
    {
     "action": "attack1",
@@ -419,7 +419,7 @@
      288,
      128
     ],
-    "sha256": "fbb655b5e6a044b02898d252cdc438fa6dae60a753eb6e34f28e9f0a6298048e"
+    "sha256": "ab0b6bded0f9a052b1e3b55ae72a663e2c6223709631780027ef0f7f2d8572aa"
    },
    {
     "action": "attack1",
@@ -431,7 +431,7 @@
      288,
      128
     ],
-    "sha256": "f33ec7f77bd9dce4d65d7ce5ef83e2e4789592668027f97f9f0e403be6ca622e"
+    "sha256": "1e57d60f662b00156a486a9b71aaf08cf7da09ddd6301f32346d09e7da226d91"
    },
    {
     "action": "attack1",
@@ -443,7 +443,7 @@
      288,
      128
     ],
-    "sha256": "3330a93563b004c93b8582358843a3068d7a692bb66281ee2de0624811d4de18"
+    "sha256": "7446d45086b809790b7e64ac3454431f36091a57d4dae6f0d49ecbcbc83ae733"
    },
    {
     "action": "attack1",
@@ -455,7 +455,7 @@
      288,
      128
     ],
-    "sha256": "f6128b8ed5a2b4013b89f0fa247c560c485829fba0208307261e32f039b8aa16"
+    "sha256": "bf8377149d01de12eeedffe5733ff23a590d644b5827f7b102f45d1045a4503d"
    },
    {
     "action": "attack1",
@@ -467,7 +467,7 @@
      288,
      128
     ],
-    "sha256": "a98e5b28aac2d91b564f92966d4c41994589389524bace101c0df948ceded194"
+    "sha256": "cc7d2f3e8d6fc2cbd52b01da22504baa14b1229c8ae220622b287e25d819580a"
    },
    {
     "action": "attack1",
@@ -479,7 +479,7 @@
      288,
      128
     ],
-    "sha256": "a9b58a8de6678c9b9517724845b86e0a49f518888c3f0e50efd7fa53e39f82e8"
+    "sha256": "78caa48bb90939ffce2782ba3f38a79404718c60650c83de12686523a5c69b94"
    },
    {
     "action": "attack1",
@@ -491,7 +491,7 @@
      288,
      128
     ],
-    "sha256": "e89ebebe47f704ef83623e233549fb6f279811c72e6f67b868fd8b11934807e5"
+    "sha256": "21410692c31a04a001a5deb0ddaf7c66ab477a2e25235aae88223547da9458ba"
    },
    {
     "action": "attack1",
@@ -503,7 +503,7 @@
      288,
      128
     ],
-    "sha256": "250d852d055c488e81fd7c3f1bcaab9deaa9d5724ce3b2c89c08ec9e06c8e0ad"
+    "sha256": "7ba2d396ed61b4b1b392d3201ced07e7ff1af6455c9b974cfc59b966cec3853f"
    },
    {
     "action": "attack2",
@@ -1400,6 +1400,245 @@
     "feet_measurement": "idle/attack1 canvas bbox bottom y=124 all frames; in-game feet y = GROUND_Y + (124-128+4)*3 = 620 = ground line; head top y=58 canvas -> 620-(124-58)*3=422, standing height 198px"
    },
    "method": "Two newly drawn sheets from Lead avatar reference (idle/guard 3x2, attack1 4x3), white background removed by border flood-fill, one uniform scale per sheet (standing pose 66px), feet-region centroid anchored x=140, bottom baseline y=124, no clipping. No transform/tween/warp/morph of old frames; old idle/attack1 replaced, attack2/attack3/skill1/skill2 unchanged pending pilot approval.",
+   "source_identity_ref": "assets/mech_avatar/avatar_source.webp.b64",
+   "preview_type": "frame_sequence_preview_plus_pending_real_game_capture",
+   "real_game_preview": "pending_capture_at_new_head",
+   "superseded_by": "identity_rework_pilot (event content-red-metal-pilot-identity-rework-20261225-1458, Lead REJECT 8060371234)"
+  },
+  "identity_rework_pilot": {
+   "event_id": "content-red-metal-pilot-identity-rework-20261225-1458",
+   "reject_evidence": "Lead REJECT 8060371234 (Hao 14:58+07 25/12/2026): visual-rework pilot idle tall-slim near-frontal vs Attack 01 bulky different proportions read as two characters; identity-lock FAIL",
+   "idle": {
+    "frame_count": 6,
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "baseline_y": 124,
+    "height_px_range": [
+     62,
+     63
+    ],
+    "frames": [
+     {
+      "file": "assets/red_metal/idle/00.png",
+      "sha256": "2b2674b40cd92acab37333859121670be20d036102dad6fa95b4fac0e1286475",
+      "bbox": [
+       121,
+       62,
+       160,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/idle/01.png",
+      "sha256": "7e50b4cd13905d39924c03985f88c5b78649cebdaad4776614cfe024714848a6",
+      "bbox": [
+       122,
+       62,
+       162,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/idle/02.png",
+      "sha256": "cbf1053ae59333f1b3db12c770e5016488e50eb5a88769cf3e65c75a06dc6f2a",
+      "bbox": [
+       122,
+       61,
+       161,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/idle/03.png",
+      "sha256": "1c7923c20f84a2feca28b8e5d0c2d02b563b818e73103848f6fa62522e0ed28e",
+      "bbox": [
+       122,
+       62,
+       161,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/idle/04.png",
+      "sha256": "6a9f598991990082073670dea4fcdb76e334d5a67c20eebb305ceb32325a1b10",
+      "bbox": [
+       122,
+       62,
+       161,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/idle/05.png",
+      "sha256": "4693d687590dc126977da48015d5f595da656c0e274270fd38449983b1a00a1d",
+      "bbox": [
+       123,
+       62,
+       162,
+       124
+      ]
+     }
+    ]
+   },
+   "attack1": {
+    "frame_count": 12,
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "baseline_y": 124,
+    "height_px_range": [
+     61,
+     63
+    ],
+    "frames": [
+     {
+      "file": "assets/red_metal/attack1/00.png",
+      "sha256": "d23ab13186e8164853e601e0e133b923b7981a8dcd32950b1bd7207f8ce4845c",
+      "bbox": [
+       122,
+       61,
+       161,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/01.png",
+      "sha256": "318f75bc4fad4fd15ecb67681502f7388e97f29de2481d948c551a2ab43e1d55",
+      "bbox": [
+       121,
+       63,
+       164,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/02.png",
+      "sha256": "3f76e7c6cdd4d6be72ea2fe4a427d7733a7981479783c3775754f4c57452af66",
+      "bbox": [
+       122,
+       63,
+       166,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/03.png",
+      "sha256": "7f75bc4efae82bf8a3dd7180c005d69eb927cd116246b0d64123ceabec843181",
+      "bbox": [
+       121,
+       63,
+       166,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/04.png",
+      "sha256": "ab0b6bded0f9a052b1e3b55ae72a663e2c6223709631780027ef0f7f2d8572aa",
+      "bbox": [
+       118,
+       62,
+       179,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/05.png",
+      "sha256": "1e57d60f662b00156a486a9b71aaf08cf7da09ddd6301f32346d09e7da226d91",
+      "bbox": [
+       122,
+       62,
+       186,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/06.png",
+      "sha256": "7446d45086b809790b7e64ac3454431f36091a57d4dae6f0d49ecbcbc83ae733",
+      "bbox": [
+       121,
+       62,
+       182,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/07.png",
+      "sha256": "bf8377149d01de12eeedffe5733ff23a590d644b5827f7b102f45d1045a4503d",
+      "bbox": [
+       121,
+       62,
+       188,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/08.png",
+      "sha256": "cc7d2f3e8d6fc2cbd52b01da22504baa14b1229c8ae220622b287e25d819580a",
+      "bbox": [
+       121,
+       62,
+       163,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/09.png",
+      "sha256": "78caa48bb90939ffce2782ba3f38a79404718c60650c83de12686523a5c69b94",
+      "bbox": [
+       121,
+       62,
+       160,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/10.png",
+      "sha256": "21410692c31a04a001a5deb0ddaf7c66ab477a2e25235aae88223547da9458ba",
+      "bbox": [
+       121,
+       62,
+       160,
+       124
+      ]
+     },
+     {
+      "file": "assets/red_metal/attack1/11.png",
+      "sha256": "7ba2d396ed61b4b1b392d3201ced07e7ff1af6455c9b974cfc59b966cec3853f",
+      "bbox": [
+       121,
+       62,
+       160,
+       124
+      ]
+     }
+    ]
+   },
+   "sequence_consecutive_diff_pct_canvas": [
+    4.03,
+    3.86,
+    3.8,
+    3.69,
+    3.87,
+    3.94,
+    4.28,
+    4.42,
+    4.36,
+    4.95,
+    5.2,
+    4.61,
+    4.38,
+    4.66,
+    3.84,
+    3.76,
+    3.67
+   ],
+   "identity_self_check": "side-by-side original/idle00/attack1-00-guard/attack1-05-punch/attack1-11-guard/attack2-00-existing: same character, proportions, mask, gold plates, blue core; idle<->attack1 guard IoU 0.973 (idle00 vs attack11); worker self-check only, QA visual identity verdict still required before Lead sends to Hao",
+   "method": "One identity-lock sheet with 18 poses (idle 6 + attack1 12), one uniform scale (62/330), baseline y=124, root x~140, feet planted; no transform/tween/warp/morph of old frames; attack2/attack3/skill1/skill2 unchanged, no redo of remaining actions, no merge before Hao approves pilot",
    "source_identity_ref": "assets/mech_avatar/avatar_source.webp.b64",
    "preview_type": "frame_sequence_preview_plus_pending_real_game_capture",
    "real_game_preview": "pending_capture_at_new_head"
