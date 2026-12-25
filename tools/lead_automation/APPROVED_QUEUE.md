@@ -107,5 +107,7 @@ python3 tools/lead_automation/approved_queue.py \
 With `--role-states` the JSON output gains a `surface` object.
 Tests: `python3 tools/lead_automation/test_approved_queue.py`.
 
-Note: this file is the module documentation for docs-sync purposes;
-the lead_automation README stays the team-level overview.
+Note: this file is the module documentation for docs-sync purposes
+(`docs_sync: not_required` with reason on the PR, since the
+lead_automation README is held by another slice); the
+lead_automation README stays the team-level overview.
