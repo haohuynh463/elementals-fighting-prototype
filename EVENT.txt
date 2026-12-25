@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=pr
 issue=141
-event_id=presentation-infra-progress-exact-20261225-2220
-at=2026-12-25T23:21:51+07:00
+event_id=presentation-team-learning-gate-20261225-2211
+at=2026-12-25T23:41:07+07:00
