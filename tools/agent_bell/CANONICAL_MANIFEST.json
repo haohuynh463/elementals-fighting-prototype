@@ -1,21 +1,21 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.4",
   "issue": 141,
   "files": [
     {
       "repo_path": "tools/agent_bell/agent_bell.py",
       "local_name": "agent_bell.py",
-      "sha256": "8054f0d642ca5f7af358edef70c238e673fe95cb2661eda50a785cd96107f8a0"
+      "sha256": "ba37f5bd7b79d7138945b593843b6f39d33551aad1eaeea62094c4f2822fe368"
     },
     {
       "repo_path": "tools/agent_bell/test_agent_bell.py",
       "local_name": "test_agent_bell.py",
-      "sha256": "c51d9aaa1a78360b4bd200d861805ccbf289f870f635b043d9ac54ad9f35d695"
+      "sha256": "061fba1aacdc8a518f7e15807ef0602710d9a99f7db02e720256f0845ab1ad6d"
     },
     {
       "repo_path": "tools/agent_bell/README.md",
       "local_name": "README.md",
-      "sha256": "6a0a6b38d87a3b5b58ba1b5117e165f0529838a6620d56edc85f19e032578983"
+      "sha256": "e3bc6b5cc43e9081eb31b83b1eafb96f01f75243558e987a3be7401484bb960b"
     },
     {
       "repo_path": "tools/agent_bell/bootstrap_sync.py",

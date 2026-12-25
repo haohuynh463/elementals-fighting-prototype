@@ -1,7 +1,19 @@
-# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0, ACK+CLAIM dedupe v1.3.1)
+# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0, ACK+CLAIM dedupe v1.3.1, structured-marker-only dedupe v1.4.3, tilde-fence v1.4.4)
 
 Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông event qua một
-đường duy nhất cho mọi worker. Version 1.3.1: dedupe CLAIM nhận diện
+đường duy nhất cho mọi worker. Version 1.4.4: dedupe chỉ khớp marker
+có cấu trúc của chính event — dòng trường `event_id: <id>` hoặc
+`event_id[: ] <id>` trên chính dòng marker header, đúng vai/đúng loại,
+token khớp chính xác; `event_id` chỉ được nhắc trong
+`next_step`/văn bản tự do/trích dẫn blockquote/code fence (backtick lẫn tilde `~~~`)/comment của
+event khác không còn tạo false DONE/CLAIM-dedupe (incident sync DONE
+nhắc event YAVG trong `next_step` chặn claim/heartbeat của event đó).
+CLAIM/DONE thật cùng event vẫn chặn fail-closed; body truncated/API
+lỗi vẫn fail-closed không nới lỏng; cửa sổ dedupe/pagination/
+request-count giữ nguyên. Giới hạn còn lại: trace cũ không có
+`event_id` ở vị trí có cấu trúc (chỉ nhắc tự do) không còn được nhận
+diện dedupe — bell/state local vẫn là nguồn bền bù, và mọi trace
+canonical/ACK+CLAIM ngắn đều mang `event_id` có cấu trúc. Version 1.3.1: dedupe CLAIM nhận diện
 mọi trace claim-family cùng `event_id` của đúng vai, kể cả dạng ngắn
 `[Dev-Platform] ACK + CLAIM ... event_id ...` (replay comment
 `8006792522`), DONE/BLOCKED đã có cũng chặn CLAIM mới; comment Lead
@@ -67,7 +79,8 @@ Giới hạn dedupe đã biết (incident 23/12/2026): khi cửa sổ đuôi ch�
 
 ## HP-2: chống trùng ngoài cửa sổ + fail-closed
 
-- Duplicate trong cửa sổ: dedupe theo marker đúng vai + `event_id`,
+- Duplicate trong cửa sổ: dedupe theo marker đúng vai/đúng loại +
+  `event_id` có cấu trúc của chính comment (v1.4.3, xem trên),
   smaller-id-wins, CLAIM đầu tiên thắng.
 - Duplicate cũ ngoài cửa sổ: bắt bằng (a) `comment_id` trong state
   local của vai, (b) bell `EVENT.txt` của vai: claim sau khi bell đã
@@ -101,7 +114,11 @@ và transition trái guard (`done` terminal) đều fail-closed không
 ghi đè) + v1.3.1 (8 ca ACK+CLAIM dedupe: replay ACK+CLAIM ngắn
 `8006792522`, CLAIM canonical, DONE/BLOCKED chặn CLAIM, event khác
 không chặn, comment Lead nhắc CLAIM không tính trace worker,
-`wake_source` tường minh/mặc định `unknown`).
+`wake_source` tường minh/mặc định `unknown`) + v1.4.3/v1.4.4 (10 ca
+false-done-dedupe: DONE event khác nhắc `event_id` trong `next_step`/
+blockquote/code fence backtick/tilde-fence/văn bản tự do, token prefix/suffix gần giống,
+DONE sai vai, DONE trích trong HEARTBEAT đều không chặn CLAIM; DONE/
+CLAIM thật với dòng trường `event_id:` vẫn chặn/dedupe fail-closed).
 
 ## Expectation/ping dedupe (FI-1..FI-3)
 

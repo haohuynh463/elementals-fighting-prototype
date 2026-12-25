@@ -5,7 +5,10 @@ Single enforced path for worker lifecycle reports, parameterized by
 --role (v1.2.1) with persistent ping expectations (v1.3.0),
 short ACK+CLAIM trace dedupe (v1.3.1) and heartbeat schema +
 continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix;
-v1.4.2 stale-time refusal, Issue #141 heartbeat-bypass enforcement): each role signs with its own
+v1.4.2 stale-time refusal, Issue #141 heartbeat-bypass enforcement;
+v1.4.3 structured-marker-only dedupe, v1.4.4 tilde-fence,
+Issue #141 false DONE-dedupe):
+each role signs with its own
 canonical marker (content signs [Character/Content], not the legacy
 [Dev-Content]), rings only its own bell branch (EVENT.txt on
 agent-events-<role>) and keeps its own state file. Default role is
@@ -31,7 +34,7 @@ no secret is embedded, read, or logged. State/log live next to this file
 import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.4.2"
+VERSION = "1.4.4"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
@@ -282,6 +285,77 @@ MARKER_ALIASES = {"NEEDS_HELP": ("NEEDS_HELP", "NEEDS-HELP"),
                   "BLOCKED": ("BLOCKED", "BLOCKED_CONFIRMATION",
                               "BLOCKED_SYSTEM")}
 
+_EVENT_ID_TOKEN = r"[A-Za-z0-9][A-Za-z0-9._:-]*"
+_EVENT_ID_FIELD = re.compile(
+    r"^[ ]{0,3}(?:[-*][ \t]+)?`?event_id`?[ \t]*[:=][ \t]*"
+    rf"`?({_EVENT_ID_TOKEN})`?(?:[ \t]*[;,].*)?[ \t]*$")
+_EVENT_ID_HEADER = re.compile(
+    rf"\bevent_id[ \t]*[:=]?[ \t]*`?({_EVENT_ID_TOKEN})`?")
+
+def _marker_regexes(marker, signature, aliases=()):
+    markers = MARKER_ALIASES.get(marker, (marker,))
+    if marker == "CLAIM":
+        markers = ("CLAIM", "ACK + CLAIM", "ACK+CLAIM", "ACK/CLAIM", "ACK")
+    patterns = []
+    for m in markers:
+        for sig in (signature, *aliases):
+            patterns += [rf"\[{re.escape(sig)}\]\s+{re.escape(m)}\b",
+                         rf"\[{re.escape(m)}\]\s+\[{re.escape(sig)}\]"]
+    return [re.compile(r"^[ \t]*(?:" + p + r")") for p in patterns]
+
+def _visible_lines(body):
+    """Body lines outside fenced code blocks (quoted traces excluded).
+
+    Both backtick (```) and tilde (~~~) fences count (v1.4.4: a
+    tilde-fenced ``event_id:`` line of another event's DONE must not
+    false-dedupe, same as backtick). A fence only closes on a run of
+    the same character at least as long as the opening run, so a
+    backtick line inside a tilde fence (or vice versa) stays quoted.
+    """
+    fence_char = None
+    fence_len = 0
+    for line in (body or "").splitlines():
+        stripped = line.lstrip()
+        marker = None
+        for char in ("`", "~"):
+            if stripped.startswith(char * 3):
+                marker = (char, len(stripped) - len(stripped.lstrip(char)))
+                break
+        if marker is not None:
+            char, run = marker
+            if fence_char is None:
+                fence_char, fence_len = char, run
+                continue
+            if char == fence_char and run >= fence_len:
+                fence_char, fence_len = None, 0
+                continue
+        if fence_char is None:
+            yield line
+
+def _structured_event_ids(body, marker_regexes):
+    """Event ids a comment claims as its OWN identity (v1.4.3).
+
+    Only two structured positions count: an ``event_id: <id>`` field
+    line, or ``event_id[: ] <id>`` on the marker header line itself
+    (canonical render + short ACK+CLAIM trace). An event_id merely
+    mentioned in next_step/free text, a blockquote, a code fence, or
+    another event's comment is never the comment's identity, so it
+    cannot manufacture a false DONE/CLAIM dedupe hit (Issue #141:
+    a sync DONE mentioning the YAVG event in next_step blocked that
+    event's claim/heartbeat). Tokens match exactly: a prefix/suffix
+    neighbour (``<id>-extra``, ``pre-<id>``) is a different event.
+    """
+    ids = set()
+    for line in _visible_lines(body):
+        field = _EVENT_ID_FIELD.match(line)
+        if field:
+            ids.add(field.group(1))
+        elif any(rx.search(line) for rx in marker_regexes):
+            header = _EVENT_ID_HEADER.search(line)
+            if header:
+                ids.add(header.group(1))
+    return ids
+
 def find_existing(comments, marker, event_id, signature="Dev-Platform", aliases=()):
     # Recognize marker variants from parallel runs of the SAME role
     # (Issue #75 lesson: "[Dev-Platform] CLAIM ..." vs
@@ -295,18 +369,22 @@ def find_existing(comments, marker, event_id, signature="Dev-Platform", aliases=
     # line and requires this role's signature, so a Lead comment that
     # merely mentions CLAIM/event_id is never counted as a worker
     # trace, and a worker HEARTBEAT quoting the CLAIM is not adopted.
-    markers = MARKER_ALIASES.get(marker, (marker,))
-    if marker == "CLAIM":
-        markers = ("CLAIM", "ACK + CLAIM", "ACK+CLAIM", "ACK/CLAIM", "ACK")
-    patterns = []
-    for m in markers:
-        for sig in (signature, *aliases):
-            patterns += [rf"\[{re.escape(sig)}\]\s+{re.escape(m)}\b",
-                         rf"\[{re.escape(m)}\]\s+\[{re.escape(sig)}\]"]
-    regexes = [re.compile(r"(?m)^[ \t]*(?:" + p + r")") for p in patterns]
-    hits = [c for c in comments
-            if event_id in (c.get("body") or "")
-            and any(rx.search(c.get("body") or "") for rx in regexes)]
+    # v1.4.3: the marker alone is not enough -- the comment's own
+    # structured event_id (see _structured_event_ids) must equal the
+    # target exactly. Substring presence anywhere in the body no
+    # longer counts, so mentions in next_step/quotes/other events
+    # cannot false-dedupe, while a true CLAIM/DONE for the same
+    # event still blocks fail-closed. Truncated/API-error reads
+    # still raise in the backend before any post (unchanged).
+    regexes = _marker_regexes(marker, signature, aliases)
+    hits = []
+    for c in comments:
+        body = c.get("body") or ""
+        if not any(rx.search(line) for line in _visible_lines(body)
+                   for rx in regexes):
+            continue
+        if event_id in _structured_event_ids(body, regexes):
+            hits.append(c)
     return sorted(hits, key=lambda c: c["id"])  # smaller-id-wins
 
 def ping_decision(expectation, ping):
@@ -876,8 +954,11 @@ def run(args):
         # explicit wake_source (source + seq + wake time when the
         # caller passes them), or "unknown" when it does not.
         body += f"\n- wake_source: {args.wake_source or 'unknown'}"
-    if f"[{signature}] {marker}" not in body or args.event_id not in body:
-        raise HelperError(f"body must contain '[{signature}] {marker}' and event_id {args.event_id}")
+    if f"[{signature}] {marker}" not in body or args.event_id not in \
+            _structured_event_ids(body, _marker_regexes(marker, signature)):
+        raise HelperError(f"body must contain '[{signature}] {marker}' and "
+                          f"structured event_id {args.event_id} (event_id "
+                          "field line or marker header, not a mention)")
     for legacy in LEGACY_SIGNATURES.get(role, ()):
         if f"[{legacy}] {marker}" in body:
             raise HelperError(f"legacy marker [{legacy}] is dedupe-only; "
