@@ -22,7 +22,7 @@ not matching, until Lead supplies a snapshot or access.
 
 | Queue item (event_id) | Owner | blocked_by | Checkpoint / deadline (+07) | Evidence | QA / merge / sync gate | Real GitHub state | Stale / missing / duplicate |
 |---|---|---|---|---|---|---|---|
-| `gameplay-watchdog-takeover-production-20261225-1809` | Dev-Gameplay | none (PR #214 merged `5cd2e50`) | 19:30 / 21:00 25/12 | ASSIGN `8064323917`, PING `8064374213`, CLAIM `8064514076` | QA verdict + Lead merge + deployed sync checksum/dry-run evidence | claimed, no PR yet at check time | STATUS `next: claim-watchdog-...` is stale: CLAIM already exists |
+| `gameplay-watchdog-takeover-production-20261225-1809` | Dev-Gameplay | none (PR #214 merged `5cd2e50`) | 19:30 / 21:00 25/12 | ASSIGN `8064323917`, PING `8064374213`, CLAIM `8064514076` | QA verdict + Lead merge + deployed sync checksum/dry-run evidence | claimed; PR #217 opened after the 18:23 evidence cut, awaiting QA/merge/sync evidence | STATUS `next: claim-watchdog-...` is stale: CLAIM already exists |
 | `presentation-queue-status-space-reconcile-20261225-1809` (this slice) | Dev-Presentation | none | 19:30 / 21:00 25/12 | ASSIGN `8064329351`, PING `8064379655`, CLAIM `8064551390`, bell claim `cd484d91a251de619ee57a01ba652202742d3e3b` | QA verdict exact-head + Lead merge; no deployed sync (docs only) | claimed, this PR is the candidate | STATUS `next: claim-queue-...` is stale: CLAIM already exists |
 | `platform-sync-deployed-lifecycle-watchdog-20261225-1822` | Dev-Platform | none (PR #215/#216 merged `3282e77`) | 19:30 / 21:00 25/12 | ASSIGN `8064573825` | QA production-evidence gate + checksum/dry-run/fault-injection trace on the deployed path | assigned, no CLAIM seen up to `8064607565` | not stale yet at check time; becomes pickup-late if unclaimed past the Lead ping window |
 | `qa-postmerge-pr215-pr216-production-gate-20261225-1822` | QA | `platform-sync-deployed-lifecycle-watchdog-20261225-1822` for the production-evidence part; post-merge `main` check starts now | 19:30 / 21:00 25/12 | ASSIGN `8064580047`, CLAIM `8064607565` | verdict PASS/FAIL on `main` `3282e77`; merged ≠ deployed ≠ production-closed | claimed after the STATUS update | STATUS `next: claim-postmerge-...` was accurate at 18:22:39, stale after CLAIM `8064607565` at 18:23:56 |
@@ -34,7 +34,7 @@ not matching, until Lead supplies a snapshot or access.
 
 No duplicate CLAIM was found for this event before CLAIM
 `8064551390`, and no second PR for this slice existed at check time
-(open PR list contained only PR #200).
+(open PR list then contained only PR #200; PR #217 appeared afterwards).
 
 ## STATUS #15 evidence
 
