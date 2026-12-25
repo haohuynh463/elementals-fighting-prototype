@@ -1,5 +1,5 @@
 role=presentation
-event=pr
+event=done
 issue=141
 event_id=presentation-red-metal-hud-touch-spec-20261225-1240
-at=2026-12-25T12:55:33+07:00
+at=2026-12-25T12:59:32+07:00
