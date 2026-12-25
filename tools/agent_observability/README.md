@@ -79,3 +79,6 @@ Not claimed: production atomicity, pilot readiness, sub-minute wake,
 or that every deployed worker already routes through this gate; that
 needs QA PASS exact-head + merge + deployed sync + production
 evidence.
+- CI evidence head `a29d4ca`: lifecycle-tests success (run
+  51774171498); agent-helper fence gate failed on the pre-update PR
+  body, re-triggered after adding the fence trailer.
