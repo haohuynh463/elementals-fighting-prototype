@@ -1,7 +1,7 @@
 role: presentation
-event: pr
+event: done
 issue: 141
 pr: 215
 event_id: presentation-incident-gate-wiring-20261225-1725
-head_sha: d3e45c1b9b66e2dd7371f74977b9956b137beca6
-at: 2026-12-25T17:44:51+07:00
+head_sha: db3ee5426ec2d9bfca1005c3f8fff932175b7954
+at: 2026-12-25T17:59:53+07:00
