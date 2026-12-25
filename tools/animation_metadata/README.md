@@ -31,6 +31,30 @@ Per-frame bounding-box centering is forbidden: every frame declares
   otherwise, is used as a passing standard, and they make no claim that
   Red Metal animation is production-ready.
 - `test_validate_animation_metadata.py` — fault-injection suite.
+- `godot_loader_test.gd` — headless Godot parity test for the consumer
+  side (below): valid fixtures load, negative cases are rejected.
+
+## Godot loader (consumer parity)
+
+`scripts/animation/animation_metadata_loader.gd` is the Godot-side
+loader/validator with the same rules and error names as
+`validate_animation_metadata.py`, so producer and consumer reach the
+same verdict on the same JSON. It is fail-closed: unknown/missing
+fields, canvas not 256x256, pivot/root/baseline drift from (128, 240),
+`frame_order` not a permutation, events outside the frame range or of
+unknown type, `hitbox_enable` without `hitbox_disable` or
+`cancel_safe: true`, spawn references to undeclared projectile/VFX
+ids, boxes not `separate_from_sprite`, and facing other than
+right-only + `flip_h` are all rejected with explicit errors; nothing
+is auto-fixed or guessed.
+
+```gdscript
+var Loader := preload("res://scripts/animation/animation_metadata_loader.gd")
+var result := Loader.load_metadata("res://path/to/metadata.json")
+if not result["ok"]:
+    push_error(str(result["errors"]))
+var active := Loader.active_hitboxes_at(result["data"], frame, cancelled_at)
+```
 
 ## Hitbox cancel safety
 
@@ -47,6 +71,7 @@ python3 tools/animation_metadata/validate_animation_metadata.py \
   tools/animation_metadata/fixtures/red_metal_idle.json \
   tools/animation_metadata/fixtures/red_metal_attack01.json
 python3 -m unittest discover -s tools/animation_metadata -v
+godot --headless --path . --script tools/animation_metadata/godot_loader_test.gd
 ```
 
 Exit codes: `0` all PASS, `1` validation FAIL, `2` usage error.
