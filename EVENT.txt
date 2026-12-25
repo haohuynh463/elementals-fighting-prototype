@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=pr
 issue=141
 event_id=presentation-docs-refresh-postmerge222-20261225-2135
-at=2026-12-25T21:37:07+07:00
+at=2026-12-25T21:40:00+07:00
