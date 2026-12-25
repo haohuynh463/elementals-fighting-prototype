@@ -216,3 +216,36 @@ references only, compared side-by-side on the contact sheet, and must
 never be transformed into animation frames. Preview evidence must come
 from the real game — missing frame/VFX/action is recorded as
 missing/blocked, never replaced with a static fake.
+
+## CI capture (GitHub Actions)
+
+`.github/workflows/preview-capture.yml` (Issue #141) runs this harness on
+a GitHub runner so a real-game preview does not need a local Godot/xvfb
+setup:
+
+- `workflow_dispatch` inputs: `target_ref` (required; branch or SHA of
+  the game to capture), `character` (default `red_metal`), `action`
+  (default `idle`), `frames`, `fps`, `scene`, `demo_args`
+  (space-separated, forwarded as `--demo-arg` each) and
+  `source_identity_ref`.
+- The harness is checked out from the ref the workflow runs on and the
+  game from `target_ref` into separate directories, so a target head
+  that predates this harness can still be captured. The target's
+  `tools/unpack_assets.py` (when present) and a headless `--import` run
+  before capture; Godot 4.3-stable + xvfb + ffmpeg are installed on the
+  runner, matching the Android CI / Headless Regression setup.
+- Output (`frames,gif,contact-sheet` + `manifest.json` + logs) is
+  uploaded as artifact
+  `preview-capture-<character>-<action>-<target-sha>` even on failure.
+  The job fails clearly when the manifest is missing/`status: error`,
+  when no non-empty PNG frames exist, when all frames are
+  byte-identical, or when sampled frames look blank (mean luma near
+  black/white) — an empty or blank capture is never reported as a
+  usable preview.
+- On pull requests touching the workflow or this directory, the same
+  job smoke-captures the PR head (`fire_knight`/`idle`) after running
+  the harness unit tests, so CI proves the capture path with real
+  frames before merge. After merge, dispatch the workflow with the
+  exact head SHA to capture (for example a character PR head) and
+  record the run id, artifact name/id, captured head SHA and manifest
+  summary in the DONE report.
