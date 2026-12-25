@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-sync-remaining-heartbeat-20261225-1338
-at=2026-12-25T13:45:22+07:00
+at=2026-12-25T14:05:05+07:00
