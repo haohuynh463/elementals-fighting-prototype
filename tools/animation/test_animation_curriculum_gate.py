@@ -25,6 +25,8 @@ CHAPTER_IDS = [
     "pixel-clusters-palette-light-outline",
     "reference-reading",
     "onion-skin-self-review",
+    "character-design-sheet",
+    "splash-art-16x9",
 ]
 
 
@@ -32,7 +34,7 @@ def make_registry():
     return {
         "schema_version": 1,
         "doc_path": "docs/animation/animation-curriculum.md",
-        "doc_version": "1.0.0",
+        "doc_version": "1.1.0",
         "doc_sha256": DOC_SHA,
         "required_roles": ["Character/Content"],
         "chapters": [{"id": cid, "title": cid, "exercise": "e",
@@ -81,7 +83,7 @@ def make_manifest():
         "event_id": "content-red-metal-anatomy-pixel-idle-20261225-2200",
         "role": "Character/Content",
         "doc_path": "docs/animation/animation-curriculum.md",
-        "doc_version": "1.0.0",
+        "doc_version": "1.1.0",
         "doc_sha256": DOC_SHA,
         "main_sha": "c" * 40,
         "chapters": [{
@@ -205,6 +207,25 @@ class GateTest(unittest.TestCase):
     def test_incident_qa_fail_locked(self):
         m = copy.deepcopy(self.manifest)
         m["relearning_incidents"][0]["qa_verdict"]["result"] = "fail"
+        self.assertTrue(self.errors(m))
+
+    def test_missing_character_design_chapter_locked(self):
+        m = copy.deepcopy(self.manifest)
+        m["chapters"] = [c for c in m["chapters"]
+                         if c["chapter_id"] != "character-design-sheet"]
+        self.assertTrue(self.errors(m))
+
+    def test_missing_splash_art_chapter_locked(self):
+        m = copy.deepcopy(self.manifest)
+        m["chapters"] = [c for c in m["chapters"]
+                         if c["chapter_id"] != "splash-art-16x9"]
+        self.assertTrue(self.errors(m))
+
+    def test_splash_art_qa_fail_locked(self):
+        m = copy.deepcopy(self.manifest)
+        for c in m["chapters"]:
+            if c["chapter_id"] == "splash-art-16x9":
+                c["qa_verdict"]["result"] = "fail"
         self.assertTrue(self.errors(m))
 
     def test_incident_missing_read_receipt_locked(self):

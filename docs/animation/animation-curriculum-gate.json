@@ -1,8 +1,8 @@
 {
  "schema_version": 1,
  "doc_path": "docs/animation/animation-curriculum.md",
- "doc_version": "1.0.0",
- "doc_sha256": "7764f8e8367b911a3ec132c86defd7c51e1fe47c88082e5076bed806a2b0a030",
+ "doc_version": "1.1.0",
+ "doc_sha256": "f8f35a3be44b93e5e8e4884d9b3e6e6ac8862db968c09a2a7a27269d760797e4",
  "required_roles": [
   "Character/Content"
  ],
@@ -76,12 +76,26 @@
    "exercise": "Idle thử 4 frame onion-skin + GIF thường/chậm 0.25x + contact sheet + overlay",
    "test": "Checklist tự kiểm ký từng mục + sha256 file bằng chứng",
    "pass_criteria": "Đủ bằng chứng, overlay đếm đúng, GIF chậm không teleport; thiếu GIF chậm/overlay/nguồn/root dịch là FAIL"
+  },
+  {
+   "id": "character-design-sheet",
+   "title": "Thiết kế nhân vật: identity lock, turnaround, bản thiết kế tĩnh",
+   "exercise": "Bản thiết kế thử một nhân vật: turnaround 6 góc trước/3-4 trái/trái/3-4 phải/phải/sau + mặt/tay nắm-mở-cầm vũ khí/chân/vũ khí + palette hex + bảng số đo, canvas 256x256 pivot (128,240) baseline y=240",
+   "test": "Bảng đo lại chiều cao/vai/hông/chân từng góc + đếm tay/chân/ngón/khớp + kiểm chi tiết bất đối xứng đúng phía + palette khớp hex",
+   "pass_criteria": "6 góc cùng một nhân vật, đường gióng khớp, số đo nhất quán, đủ tay/chân/góc phải, palette hex đủ; thiếu góc phải/lật phía/đổi mặt-tỉ lệ/pose đánh trong bản tĩnh là FAIL"
+  },
+  {
+   "id": "splash-art-16x9",
+   "title": "Splash art: bố cục, ánh sáng, kể chuyện bằng hình",
+   "exercise": "3 thumbnail bố cục 16:9 một nhân vật + 1 color script + bản thang xám, câu chuyện một câu, khai nguồn sáng chính/phụ",
+   "test": "Thu nhỏ còn đọc nhân vật/hành động, đếm tay/chân/khớp, đối chiếu identity/palette bản thiết kế, vùng an toàn 16:9",
+   "pass_criteria": "Điểm nhấn rõ, identity/anatomy giữ nguyên, sáng/màu có hệ, VFX không che mặt/tay/vũ khí; đổi identity/thừa-thiếu chi/nền nuốt nhân vật/sai 16:9 là FAIL"
   }
  ],
  "pilot_blocked_until": [
   "doc_merged_main",
-  "read_receipts_10_chapters",
-  "exercises_tests_10_chapters",
+  "read_receipts_12_chapters",
+  "exercises_tests_12_chapters",
   "qa_per_chapter_pass",
   "qa_overall_pass",
   "relearning_incidents_unlocked",
