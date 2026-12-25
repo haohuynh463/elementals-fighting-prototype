@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-helper-v144-deployed-sync-20261226-0255
-at=2026-12-26T03:06:26+07:00
+event_id=gameplay-semantic-duplicate-guard-20261226-0626
+at=2026-12-26T06:35:41+07:00
