@@ -30,3 +30,7 @@ Chạy tests:
 ```bash
 python3 tools/animation/test_animation_curriculum_gate.py
 ```
+
+Manifest mẫu và thứ tự cổng học nằm trong
+`docs/animation/animation-curriculum.md`; registry là nguồn máy đọc
+được cho version/sha256/chapters, không tự khai đã học thay QA.
