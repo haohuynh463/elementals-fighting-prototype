@@ -409,7 +409,7 @@ and Lead comment `8067639397` (20:35:36+07). This refresh supersedes
 every "PR #221 pending / not merged / awaiting Lead merge" statement
 in the 20:14 slice above; that slice stays as its historical
 evidence cut. Evidence read through Composio MCP at this cut:
-STATUS #15, Issue #141 comments through `8067673739`, open PR list,
+STATUS #15, Issue #141 comments through `8067712189`, open PR list,
 PR #222 exact-head `785cabb` check runs 5/5 success before refresh.
 
 ### Merge evidence refresh (A1)
@@ -431,8 +431,8 @@ here; consumers must re-read GitHub, not the STATUS count alone.
 
 | Queue item (event_id) | Owner | State | Checkpoint / deadline (+07) | Evidence | Next gate |
 |---|---|---|---|---|---|
-| `gameplay-animation-event-metadata-resume-20261225-2014` | Dev-Gameplay | working, PR #223 open | 21:15 / 22:45 | CLAIM `8067337604`, PR comment `8067399377`, head `596b67f`, CI 5/5 per Lead `8067639397` | QA verdict PR #223, then Lead merge decision |
-| `qa-verdict-pr223-596b67f-20261225-2035` | QA | assigned | 21:15 / 22:30 | ASSIGN `8067639397` | CLAIM + independent verdict exact-head `596b67f`; QA verdict for this PR #222 queues after refresh DONE |
+| `gameplay-animation-event-metadata-resume-20261225-2014` | Dev-Gameplay | working, PR #223 open, QA PASS | 21:15 / 22:45 | CLAIM `8067337604`, PR comment `8067399377`, head `596b67f`, CI 5/5 per Lead `8067639397`, QA verdict PASS `8067712189` code PASS / process FAIL | Lead merge decision PR #223 |
+| `qa-verdict-pr223-596b67f-20261225-2035` | QA | done PASS | — | ASSIGN `8067639397`, CLAIM `8067679866`, DONE `8067712189` 20:39:18+07 code PASS / process FAIL | none; QA verdict for this PR #222 after refresh DONE |
 | `presentation-docs-queue-space-reconcile-20261225-2014` (this slice) | Dev-Presentation | working, refreshing PR #222 | 21:15 / 22:45 | CLAIM `8067287433`, PR comment `8067349179` | refreshed exact-head + CI, DONE A1–A5, QA verdict exact-head; no self-merge/verdict |
 | `platform-fix-agent-bell-false-done-dedupe-20261225-2010` | Dev-Platform | working | 21:15 / 22:45 | ACK+CLAIM `8067180138`, HEARTBEAT `8067673739` | fix + fault-injection, PR, QA verdict |
 | `qa-postmerge-pr221-c0109e2-20261225-2022` | QA | done, Lead ACCEPT | — | DONE `8067563817`, ACCEPT `8067639397` | none; must not reappear as ready |
@@ -466,7 +466,7 @@ claimed updated. Proposed snapshot for Lead to paste/verify:
 - Agent-bell false DONE-dedupe remains the active Dev-Platform
   slice (HEARTBEAT `8067673739`).
 - QA verdict exact-head for this refreshed PR #222 is still
-  missing by design (after DONE, queued after QA verdict PR #223);
+  missing by design (after DONE, after DONE (QA verdict PR #223 already PASS `8067712189`));
   no self-verdict, no self-merge.
 - STATUS discrepancies at refresh cut: `open_PRS: 2` vs 3 open
   PRs on GitHub; role-line tokens still partly idle-shaped while
