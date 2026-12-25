@@ -127,8 +127,12 @@ def declares_closure(text: str) -> bool:
                 "fix candidate", "candidate fix", "awaiting qa",
                 "cho qa", "pending qa")):
             continue
-        if (any(s in line for s in _SUBJECT_WORDS)
-                and any(c in line for c in _CLOSURE_WORDS)):
+        # Word boundaries: "incomplete closure claims" and
+        # "incidental" must not read as a closure declaration.
+        if (any(re.search(r"\b" + re.escape(s) + r"\b", line)
+                for s in _SUBJECT_WORDS)
+                and any(re.search(r"\b" + re.escape(c) + r"\b", line)
+                        for c in _CLOSURE_WORDS)):
             return True
     return False
 
