@@ -122,3 +122,60 @@ bản thân module không đăng comment, không rung chuông, không đánh th�
 worker, và không sửa `tools/agent_observability` hay incident gate
 (slice riêng). Chưa QA PASS + merge + sync + production evidence thì
 không tuyên bố wiring đã đóng ở production.
+
+## Watchdog production wiring/sync (sau PR #214)
+
+Issue #141, event `gameplay-watchdog-takeover-production-20261225-1809`
+(ASSIGN Lead `8064323917`, 25/12/2026). Module:
+`watchdog_takeover.py`, test: `test_coordinator_takeover.py`
+(`WatchdogProductionTest`).
+
+PR #214 merge lõi coordinator nhưng chưa ai gọi trong đường chạy.
+`watchdog_takeover.WatchdogTakeover` là entrypoint production mà hook
+watchdog 60 giây của Lead gọi cạnh `watchdog.py`:
+
+```bash
+python3 tools/lead_automation/watchdog_takeover.py tick \
+  --state <deployed-state.json> --events <events.json> \
+  --now <epoch> --status-updated-at <epoch>
+python3 tools/lead_automation/watchdog_takeover.py simulate all
+python3 tools/lead_automation/watchdog_takeover.py benchmark
+python3 tools/lead_automation/watchdog_takeover.py sync \
+  --manifest <manifest.json> --source-dir <repo-checkout> \
+  --deployed-dir <deployed-dir> [--apply]
+```
+
+Hợp đồng production:
+
+- Ingest idempotent theo `trace_id`: record trùng (duplicate
+  CLAIM/PR/trace) bị suppress và đếm, không hành động hai lần;
+  duplicate ở tầng coordinator vẫn bị chặn như cũ.
+- Heartbeat rỗng (không có `progress`/`next_step`) bị từ chối tại
+  nguồn `reject_empty_heartbeat`, không reset thang ping.
+- Record `run_ended` (kết thúc không DONE/BLOCKED/HANDOFF) sinh đúng
+  một incident rồi escalate + takeover fence+1 ở tick kế tiếp.
+- STATUS stale chỉ reconcile: giữ nguyên expectation, không xóa hay
+  tạo lại event đã DONE, chặn ping/takeover tới khi có snapshot tươi.
+- Action phát ra được dedupe theo khóa bền
+  (event/action/fence/ping_count/new_fence): hook retry cùng tick
+  không ping/escalate trùng. State (gồm fence) lưu atomic
+  (temp + replace) sau mỗi tick; restart không hồi sinh lượt cũ.
+- Sync deployed exact-bytes: manifest checksum
+  (repo_path/local_name/sha256), dry-run mặc định không ghi gì;
+  `--apply` kiểm mọi hash nguồn trước khi ghi, backup `.bak-<UTC>`,
+  replace atomic, verify lại sau ghi, rollback từ backup khi lỗi.
+  Nguồn lệch hash chặn toàn bộ sync — không sync dở dang rồi tuyên bố
+  production.
+
+Fault-injection trên đường production (`simulate_production`):
+`dead_claim`, `ping_no_wake`, `duplicate_claim_pr`, `stale_status`,
+`empty_heartbeat`, `end_without_terminal`, `stale_fence_returns` —
+mọi ca kết thúc ở takeover fence+1, terminal DONE, hoặc trace fence cũ
+bị từ chối; không ca nào im lặng.
+
+Giới hạn còn lại: adapter phát action record cho hook/Lead hành động
+(ping/escalate/takeover), tự nó không đăng comment/rung chuông.
+`watchdog.py` (107300 byte) không sửa trong slice này; Lead thêm một
+lời gọi `watchdog_takeover.py tick` vào hook 60 giây và thêm file vào
+canonical manifest deployed (ngoài target_files của slice) thì wiring
+production mới đóng hoàn toàn, kèm QA PASS + merge + sync từng vai.
