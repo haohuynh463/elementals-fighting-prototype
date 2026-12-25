@@ -79,3 +79,29 @@ Sửa đúng frame C2-C6 (`attack01_c_02..06.png.b64` ghi đè bản C cũ; C00/
 | attack01_c_06.png | [62, 40, 174, 240] | 131..169 | 62..84 | 128.6 | 112.3 | 16.3 | 9.9 | 173 | 80..92 | 60.7 | `531b5b7a82d860193869aeb4395bb496daf9dedd65bb92d88a024242d5b7e8ce` |
 
 Bằng chứng sửa guard: `guard-before-after-c2-c6.png.b64` (SHA-256 `5585822ec5476ac2537646cb4307700749f3db1a25a83dec1a562d91595af8c2`, hàng trên C2-C6 trước/sửa crossing, hàng dưới sau/guard dọc), `contact-sheet-c-guard-marked.png.b64` (SHA-256 `750ae7bb188c46ed324225ec1807e7ff5d8b4929055057ff929b4d599b69c344`, baseline/pivot root/chân trước/chân sau/trục thân/trục tay đấm + khung guard vertical C2-C6), `preview-c-guard-normal.gif.b64` (SHA-256 `9bbb530dca456eaa70d23d3a61e2a1ab7353f76736e3b56fa98b1555a5a62ab2`, 12 FPS), `preview-c-guard-slow-0.25x.gif.b64` (SHA-256 `36c4d3d16b0eda7b753034b9afd5bd02edd8fcbdba5056f002b515e00a9e47b6`, 0.25x). Residual: chưa preview game thật bộ C 256x256; chi tiết pixel frame kề còn nhiễu vẽ tay. QA visual gate bản sửa phải có guard-arm-crossing PASS/FAIL riêng cùng punch-force/arm-extension, torso-control, rear-foot-grounded-pivot, weight-transfer, hip-shoulder-rotation; không tự verdict/merge PR #200, chỉ sau QA PASS visual + Hào duyệt hướng mới đi tiếp.
+
+## Bản C sửa three-arm C2-C4, rà C0-C6 (REJECT/AMENDMENT 2026-12-25 21:47+07)
+
+Hào xem preview chậm bản sửa guard lúc 21:47+07 và chỉ rõ xuất hiện 3 tay; Lead REJECT PR #200 exact-head `5423ced967374e9b8a33ce6780bdb276419be997` (frames C2-C4 đọc thành 3 tay/3 nắm/đoạn thừa), event `content-red-metal-attack01-three-arm-fix-20261225-2147`, work_key `content:red-metal:attack01:three-arm-fix:5423ced`, CLAIM 8069123147 kèm LATE_PICKUP_REPORT. Không merge PR #200.
+
+Sửa đúng C2-C4 (`attack01_c_02..04.png.b64` ghi đè; C00/C01/C05/C06 giữ nguyên sau khi rà crop thân trên): vẽ lại mới vùng tay thủ/giáp vai sau theo onion-skin pose C — bỏ hẳn cẳng tay chéo xuyên thân và đoạn vàng buông dưới giáp vai sau; tay thủ là một chuỗi liên tục duy nhất vai (giáp vai sau) -> khuỷu ép sát sườn -> cổ tay -> nắm đấm sát cằm, cẳng tay dựng dọc trước ngực; tay đấm duỗi thẳng trục vai. Mỗi frame C0-C6 chỉ đúng 2 vai/2 khuỷu/2 cổ tay/2 nắm đấm (bảng đếm + overlay skeleton 2 tay bên dưới), không đoạn tay/nắm thừa, không tay thứ ba do giáp/mảng màu/đường viền. Giữ punch-force (C02 fist_x 231 reach 127.2; impact C03 fist_x 243 fist_y 80..88 reach 140.5; hold C04 fist_x 244 fist_y 79..89 reach 139.4), torso-control (torso_dx C2-C4 25.0/24.6/24.3), rear-foot grounded pivot (chân sau C2 20..39, C3 28..47, C4 24..41; bbox bottom y=240), weight-transfer/hip-shoulder rotation, root/baseline/pivot (canvas 256x256, pivot (128,240), baseline y=240, cao 200px, chân trước 131..132..168..169), identity Red Metal. Cấm stretch/scale/flip/rotate/tween/warp frame cũ; đóng gói chỉ cắt pose/tách nền chroma/chuẩn hoá đồng nhất.
+
+| file | bbox | front_foot_x | rear_foot_x | torso_dx | fist_x | reach_from_hip | sha256 |
+|---|---|---|---|---|---|---|---|
+| attack01_c_02.png | [20, 40, 232, 240] | 132..169 | 20..39 | 25.0 | 231 | 127.2 | `1ddc0051ac8bd0603dca43b67e6a18d4b3a1ba407e008747ab5f74cecd19e707` |
+| attack01_c_03.png | [28, 40, 244, 240] | 131..168 | 28..47 | 24.6 | 243 | 140.5 | `a65628c0adcaac42681eb709dd60d845cc1eea5a7d1ad0f59c91242825f200b0` |
+| attack01_c_04.png | [24, 40, 245, 240] | 132..169 | 24..41 | 24.3 | 244 | 139.4 | `76699d070661da1ef953eeb64c4758fa9eea1a550ef5543daad465a6d902d67b` |
+
+Bảng đếm giải phẫu từng frame (A = tay thủ/giáp vai sau, B = tay lead/đấm; tọa độ S vai/E khuỷu/W cổ tay/F nắm trên canvas 256x256, khớp `overlay-skeleton-2arm-c0-c6.png.b64`):
+
+| frame | vai | khuỷu | cổ tay | nắm đấm | chuỗi A (S-E-W-F) | chuỗi B (S-E-W-F) |
+|---|---|---|---|---|---|---|
+| C00 | 2 | 2 | 2 | 2 | (92,90)-(96,120)-(122,108)-(134,92) | (130,84)-(150,124)-(154,104)-(158,86) |
+| C01 | 2 | 2 | 2 | 2 | (104,88)-(112,124)-(136,112)-(150,94) | (132,84)-(144,116)-(154,104)-(160,92) |
+| C02 | 2 | 2 | 2 | 2 | (88,92)-(96,132)-(122,104)-(130,88) | (142,84)-(176,84)-(208,84)-(224,84) |
+| C03 | 2 | 2 | 2 | 2 | (92,92)-(100,132)-(126,104)-(134,88) | (146,82)-(182,82)-(214,82)-(236,84) |
+| C04 | 2 | 2 | 2 | 2 | (92,92)-(100,132)-(126,104)-(134,88) | (146,82)-(184,82)-(216,82)-(237,84) |
+| C05 | 2 | 2 | 2 | 2 | (92,92)-(98,128)-(118,106)-(128,92) | (136,84)-(154,122)-(156,104)-(160,86) |
+| C06 | 2 | 2 | 2 | 2 | (94,92)-(100,128)-(120,106)-(130,92) | (138,84)-(156,122)-(158,104)-(162,86) |
+
+Bằng chứng sửa three-arm: `three-arm-before-after-c2-c4.png.b64` (SHA-256 `867de0afe27251d4e06162e24e9a436f46781e27e1575dd666708305e95bc6e4`, trên C2-C4 trước/đọc 3 tay 5423ced, dưới sau/đúng 2 tay), `contact-sheet-c-2arm.png.b64` (SHA-256 `ea5a6499f2f54320010cd9f8cf43619774af33de402139157869fbc900858574`, C0-C6 baseline/pivot/chân/trục thân), `upper-crop-c0-c6-2arm.png.b64` (SHA-256 `eda29bb0f02c6835ecaad7c0e3a3b01c0f38fed8b1a11666de73d489df82d51d`, crop thân trên từng frame C0-C6), `overlay-skeleton-2arm-c0-c6.png.b64` (SHA-256 `ce1a935128514b7eb03f1e8ce8e9279ea80cf551cf0d796b78d9908b37599e77`, skeleton đúng 2 tay S/E/W/F từng frame), `preview-c-2arm-normal.gif.b64` (SHA-256 `5220787c6fe2ff7bcffd2bfe1ce8165f8a080f1bc470214d929fd70685c89097`, 12 FPS), `preview-c-2arm-slow-0.25x.gif.b64` (SHA-256 `58d3bc0ed4d9c366afd97f9363e4296c3dd8db0a9817096b46db1b3348b0f25a`, 0.25x). Residual: chưa preview game thật bộ C 256x256; chi tiết pixel frame kề còn nhiễu vẽ tay; C00/C01/C05/C06 không vẽ lại (rà crop thấy 2 nắm/2 chuỗi, QA đếm độc lập). QA visual gate exact-head mới bắt buộc acceptance_map có arm-count-anatomy đếm riêng vai-khuỷu-cổ tay-nắm từng frame C0-C6 đối chiếu overlay; bất kỳ frame nào đọc 3 tay/3 nắm/đoạn thừa là FAIL, không waive; không tự verdict/merge PR #200, chỉ sau QA PASS visual + Hào duyệt hướng mới đi tiếp.
