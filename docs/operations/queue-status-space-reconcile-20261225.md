@@ -287,3 +287,7 @@ to assign, because a docs-only checklist is not enforcement.
 - Hook tick wiring, canonical manifest/sync deployed per role and
   reconcile enforcement remain advisory/residual per Lead ASSIGN;
   merged ≠ deployed ≠ gate closure.
+- CI note: PR body carries `docs_sync: updated`; the first
+  docs-sync run failed before that field was added, and a rerun of
+  the original event still saw the old body, so this line also
+  serves as the synchronize trigger for a fresh exact-head run.
