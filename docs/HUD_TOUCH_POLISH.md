@@ -212,6 +212,48 @@ thoại/PC, phản hồi chưa sẵn sàng theo nguyên nhân, hay test matrix
 HUD theo ID. Đó là phần tài liệu này bổ sung; không tạo rule gameplay
 mới và không trùng lặp định nghĩa skill/nội tại.
 
+## Trạng thái tích hợp Dev-Presentation (Issue #141, event `presentation-hud-touch-implementation-20261225-1353`)
+
+Slice HUD/nút cảm ứng của Dev-Presentation thêm module trình bày
+`scripts/presentation/hud_touch.gd` và wiring tối thiểu trong
+`scripts/main.gd`:
+
+- Nút cảm ứng đổi nhãn thành ĐÁNH (`J`) / SKILL 1 (`K`) / SKILL 2
+  (`L`) / TUYỆT CHIÊU (`U`), bố cục góc dưới phải với ĐÁNH rộng nhất
+  và TUYỆT CHIÊU tách phía trên cụm; nút di chuyển/nhảy/đỡ/lăn ở
+  góc dưới trái. Vùng chạm thiết kế tối thiểu 96×56 px ở viewport
+  1280×720, khoảng hở tối thiểu 12 px.
+- Trạng thái nút theo thứ tự ưu tiên HUD-1 đọc từ fighter state:
+  `locked_overheat` > `charging` > `active` (kèm giây còn lại) >
+  `cooldown` (overlay + giây, khi gameplay cung cấp `cooldowns`) >
+  `insufficient_resource` > `ready`/`ultimate_ready`. TUYỆT CHIÊU
+  hiện nộ hiện tại/50 khi chưa đủ và `SẴN SÀNG` khi đủ; bấm khi chưa
+  đủ nộ không kích hoạt, không trừ nộ, không tự đổi thành đòn khác,
+  chỉ nháy nút + thanh nộ (HUD-5).
+- Chỉ báo chuỗi ĐÁNH `stage/max` (Fire 3, Wind 4, Ground 3, Red
+  Metal 4 theo thiết kế mix amend `8059013267`) ưu tiên field
+  gameplay `combo_stage` khi có; trên main hiện tại chưa có combo
+  gameplay nên chỉ báo đếm lần kích hoạt ĐÁNH liên tiếp trong cửa sổ
+  trình bày và reset khi dùng skill/lăn/nhảy/trúng đòn/hết cửa sổ.
+  Chỉ báo này không đổi đòn, sát thương hay cân bằng.
+- HUD nội tại hai phía hiện tên nội tại; khi gameplay cung cấp field
+  (`fire_marks`, `wind_rhythm`, `stone_armor`, `arc_charge`, `heat`,
+  `overheated`, `charging`) HUD hiện số thật, gồm Arc Charge
+  `[####] n/4`, thanh nhiệt và nhãn QUÁ NHIỆT/CHARGED cho Red Metal.
+  Trên main hiện tại ba nhân vật chưa có state nội tại gameplay nên
+  HUD hiện `—` thay vì bịa số; Red Metal chưa có trong roster main
+  (PR #200 đang mở và chạm `scripts/main.gd`, rủi ro conflict khi
+  merge hai PR cần Lead/QA xử lý theo thứ tự merge).
+- Trượt ngón khỏi nút di chuyển/đỡ hủy trạng thái giữ; mất focus cửa
+  sổ xóa mọi nút đang giữ (HUD-4.4/HUD-4.5). Đa chạm đồng thời dựa
+  vào `Button.button_down/button_up` từng nút của Godot.
+- Kiểm chứng slice: `[HUD_TOUCH_SELFTEST] PASS` (state priority,
+  combo max, Arc/heat, charging), Godot 4.3 headless import/run,
+  screenshot chọn nhân vật + trận đấu điện thoại/PC trong PR/DONE.
+  Các dòng HUD-T08..HUD-T14 (nội tại/nhiệt/nạp tia thật) vẫn gated
+  bởi gameplay state của Character/Content/Dev-Gameplay; slice này
+  không tuyên bố các dòng đó đã đạt trên main hiện tại.
+
 ## Điểm chưa rõ / chờ owner khai báo
 
 | # | Điểm chưa rõ | Owner chốt | Ảnh hưởng HUD |
