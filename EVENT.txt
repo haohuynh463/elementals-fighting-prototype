@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=141
 event_id=platform-stale-expectation-supersession-20261225-2324
-at=2026-12-25T23:30:34+07:00
+at=2026-12-25T23:34:35+07:00
