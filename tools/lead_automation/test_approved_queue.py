@@ -17,10 +17,11 @@ from pathlib import Path
 
 try:
     from tools.lead_automation.approved_queue import (
-        validate_approved_queue)
+        surface_ready_work, validate_approved_queue)
 except ImportError:  # direct script run next to the module
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from approved_queue import validate_approved_queue  # type: ignore
+    from approved_queue import (  # type: ignore
+        surface_ready_work, validate_approved_queue)
 
 MERGED = {
     "platform:pr189": "f78339e",
@@ -407,6 +408,130 @@ class EvidenceSchemaTest(unittest.TestCase):
                                "qa_verdict": "PASS"}})
         self.assertFalse(result["ok"])
         self.assertIn("done_merge_sha_mismatch", codes(result, "a:v1"))
+
+
+class SurfaceReadyWorkTest(unittest.TestCase):
+    """Idle-queue reconcile surface (Issue #141, 2026-12-25).
+
+    Acceptance map: stale-after-merge, blocker satisfied, blocker
+    unsatisfied, idle role with independent ready work, idle role
+    with only gated work, overlapping target_files, and an empty
+    ready surface that still names unclassified approved items.
+    """
+
+    IDLE = {"gameplay": "done", "presentation": "idle",
+            "platform": "working"}
+
+    def item(self, work_key, role="gameplay", status="ready", **kw):
+        return {"work_key": work_key, "role": role,
+                "status": status, **kw}
+
+    def test_stale_after_merge_not_surfaced(self):
+        queue = [self.item("gameplay:old:v1", status="assigned"),
+                 self.item("gameplay:qa-passed:v1")]
+        evidence = {
+            "gameplay:old:v1": {"merged": True, "merge_sha": "abc1234",
+                                "qa_verdict": "PASS"},
+            "gameplay:qa-passed:v1": {"merged": False,
+                                      "qa_verdict": "PASS"}}
+        result = surface_ready_work(queue, evidence=evidence,
+                                    role_states=self.IDLE)
+        self.assertEqual([], result["ready"])
+        self.assertEqual({"evidence_merged", "evidence_qa_pass"},
+                         {e["reason"] for e in result["stale"]})
+        self.assertEqual(["gameplay", "presentation"],
+                         result["idle_roles_without_ready"])
+
+    def test_blocker_satisfied_promotes_with_stale_note(self):
+        queue = [self.item("gameplay:dep:v1", status="done",
+                           merge_sha="abc1234"),
+                 self.item("gameplay:next:v1", status="blocked",
+                           blocked_by=["gameplay:dep:v1"],
+                           target_files=["scripts/main.gd"])]
+        evidence = {"gameplay:dep:v1": {"merged": True,
+                                        "merge_sha": "abc1234"}}
+        result = surface_ready_work(queue, evidence=evidence,
+                                    role_states=self.IDLE)
+        self.assertEqual(["gameplay:next:v1"],
+                         [e["work_key"] for e in result["ready"]])
+        self.assertEqual(["gameplay:dep:v1"],
+                         result["ready"][0]["stale_blockers_cleared"])
+        self.assertEqual(["scripts/main.gd"],
+                         result["ready"][0]["target_files"])
+
+    def test_blocker_unsatisfied_stays_gated_with_owner_review(self):
+        queue = [self.item("gameplay:dep:v1", status="working"),
+                 self.item("gameplay:next:v1", status="blocked",
+                           blocked_by=["gameplay:dep:v1"],
+                           owner="gameplay", review="lead",
+                           review_deadline="2026-12-26T09:00:00+07:00",
+                           reason="waiting on dep")]
+        result = surface_ready_work(queue, role_states=self.IDLE)
+        self.assertEqual([], result["ready"])
+        gated = result["gated"][0]
+        self.assertEqual("blocked_by_unsatisfied", gated["reason"])
+        self.assertEqual(["gameplay:dep:v1"], gated["blocked_by"])
+        self.assertEqual("lead", gated["review"])
+        self.assertEqual("2026-12-26T09:00:00+07:00",
+                         gated["review_deadline"])
+        self.assertTrue(gated["known_gate"])
+
+    def test_idle_role_independent_ready_surfaced(self):
+        queue = [self.item("presentation:hud:v1",
+                           role="presentation", status="approved",
+                           target_files=["docs/HUD.md"], issue=141)]
+        result = surface_ready_work(queue, role_states=self.IDLE)
+        self.assertEqual(1, len(result["ready"]))
+        ready = result["ready"][0]
+        self.assertEqual(("presentation", "presentation:hud:v1"),
+                         (ready["role"], ready["work_key"]))
+        self.assertEqual(["gameplay"],
+                         result["idle_roles_without_ready"])
+
+    def test_idle_role_only_gated_work_not_silent(self):
+        queue = [self.item("gameplay:pilot:v1", status="blocked",
+                           blocked_by=["pilot:breaker-gate"])]
+        result = surface_ready_work(
+            queue, role_states=self.IDLE,
+            known_gates=["pilot:breaker-gate"])
+        self.assertEqual([], result["ready"])
+        self.assertEqual(1, len(result["gated"]))
+        self.assertIn("gameplay", result["idle_roles_without_ready"])
+
+    def test_overlapping_target_files_never_both_ready(self):
+        queue = [self.item("gameplay:a:v1",
+                           target_files=["scripts/main.gd"]),
+                 self.item("presentation:b:v1", role="presentation",
+                           target_files=["scripts/main.gd"]),
+                 self.item("gameplay:c:v1",
+                           target_files=["assets/red_metal/skill1/00.png"])]
+        result = surface_ready_work(
+            queue, role_states=self.IDLE,
+            active_target_files=["assets/red_metal/skill1/00.png"])
+        self.assertEqual(["gameplay:a:v1"],
+                         [e["work_key"] for e in result["ready"]])
+        held = {e["work_key"]: e for e in result["held"]}
+        self.assertEqual("target_files_overlap",
+                         held["presentation:b:v1"]["reason"])
+        self.assertEqual(["scripts/main.gd"],
+                         held["presentation:b:v1"]["overlap_files"])
+        self.assertEqual("target_files_overlap",
+                         held["gameplay:c:v1"]["reason"])
+
+    def test_empty_ready_names_unclassified_approved(self):
+        queue = [self.item("gameplay:mystery:v1", status="approved",
+                           role="unknown-role"),
+                 {"work_key": "gameplay:no-role:v1",
+                  "status": "approved"},
+                 self.item("gameplay:odd:v1", status="someday")]
+        result = surface_ready_work(queue, role_states=self.IDLE)
+        self.assertEqual([], result["ready"])
+        self.assertEqual(3, len(result["unclassified"]))
+        self.assertEqual(3, result["counts"]["items"])
+        reasons = {e["reason"] for e in result["unclassified"]}
+        self.assertIn("role_state_unknown", reasons)
+        self.assertIn("missing_role_or_work_key", reasons)
+        self.assertIn("status_not_classified:someday", reasons)
 
 
 class CliTest(unittest.TestCase):
