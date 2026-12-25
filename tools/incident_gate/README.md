@@ -61,3 +61,8 @@ python3 -m unittest tools.incident_gate.test_validate -v
 is not gate evidence; `--require-records` fails on zero), and
 `check-changed-files` rejects a deleted incident record file instead
 of letting deletion evade the gate.
+
+PR bodies also carry the docs-sync gate field (`docs_sync: updated`
+when documentation changed in the same PR, as here); the
+incident-gate workflow re-runs on PR edits so a corrected closure
+declaration is re-checked without a new commit.
