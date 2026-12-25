@@ -1,6 +1,6 @@
 {
  "issue": 141,
- "event_id": "content-red-metal-attack2-20261225-1125",
+ "event_id": "content-red-metal-attack3-20261225-1202",
  "characters": {
   "fire_knight": {
    "name": "Fire Knight",
@@ -240,9 +240,9 @@
      "mid_frame_sha256": "9ea0107863b24ac975dd7d2671e2d167d21d712c5ef502d8e6840604e12670ed"
     },
     "attack3": {
-     "frames": 9,
-     "mid_frame": "04.png",
-     "mid_frame_sha256": "834355042a6be977e46a431b275bb736899a46701ee4265f936f79a479265f17"
+     "frames": 12,
+     "mid_frame": "06.png",
+     "mid_frame_sha256": "b18b9eeef3b2b4d1f0c93b670bff3f9bb0b716608b47aa6b17bb702b52fa37f3"
     },
     "death": {
      "frames": 8,
@@ -326,10 +326,10 @@
   "fire_knight": "original_reused (Phase 2 missing hand-drawn)",
   "wind_hashashin": "original_reused (Phase 2 missing hand-drawn)",
   "ground_monk": "original_reused (Phase 2 missing hand-drawn)",
-  "red_metal_phase1": "newly_hand_drawn (attack1 pilot 12 frames + attack2 12 frames + 5 actions x 4 keyframes = 44)",
+  "red_metal_phase1": "newly_hand_drawn (attack1 pilot 12 frames + attack2 12 frames + attack3 12 frames + 4 actions x 4 keyframes = 52)",
   "red_metal_other_states": "transformed_old_frame placeholder (missing hand-drawn)",
   "newly_hand_drawn": "phase1_red_metal_only",
-  "note": "Attack1 pilot + attack2 12-frame newly hand-drawn sequences in PR #200; other 5 Phase 1 actions still 4 keyframes, states outside Phase 1 placeholder, real-game preview captured for attack1 and pending for attack2 at the new head. Do not claim roster animation complete."
+  "note": "Attack1 pilot + attack2 + attack3 12-frame newly hand-drawn sequences in PR #200; other 4 Phase 1 actions still 4 keyframes, states outside Phase 1 placeholder, real-game preview captured for attack1 and attack2 and pending for attack3 at the new head. Do not claim roster animation complete."
  },
  "passives": {
   "fire_knight": "fire_marks",
@@ -338,8 +338,8 @@
   "red_metal": "engine_heat"
  },
  "phase1_red_metal": {
-  "event_id": "content-red-metal-attack2-20261225-1125",
-  "keyframe_count": 44,
+  "event_id": "content-red-metal-attack3-20261225-1202",
+  "keyframe_count": 52,
   "actions": [
    "attack1",
    "attack2",
@@ -356,10 +356,10 @@
    "transition"
   ],
   "frame_source": "newly_hand_drawn",
-  "method": "Attack1 pilot: 12 newly drawn poses (see attack1_pilot). Attack2: 12 newly drawn poses (see attack2). Other 5 Phase 1 actions remain 4 newly drawn keyframes each from the previous sheet. No old frame was stretched, flipped, rotated, tweened or warped to substitute a frame.",
+  "method": "Attack1 pilot: 12 newly drawn poses (see attack1_pilot). Attack2: 12 newly drawn poses (see attack2). Attack3: 12 newly drawn poses (see attack3). Other 4 Phase 1 actions remain 4 newly drawn keyframes each from the previous sheet. No old frame was stretched, flipped, rotated, tweened or warped to substitute a frame.",
   "contact_sheet": "assets/roster_sync/contact_sheet.png.b64 (original avatar side-by-side at left of each row)",
   "preview_gif": "assets/roster_sync/preview/preview_phase1.gif.b64 (frame-sequence preview only, NOT a real-game capture)",
-  "real_game_preview": "attack1 in-game capture done at head 5684779352200d20c0b294a73202734f16bcd7c4 (preview-capture run 51720333974, artifact 17822462768, QA PASS 8055772717); attack2 in-game capture pending at the new head via preview-capture workflow; missing for the other 5 Phase 1 actions.",
+  "real_game_preview": "attack1 in-game capture done at head 5684779352200d20c0b294a73202734f16bcd7c4 (preview-capture run 51720333974, artifact 17822462768, QA PASS 8055772717); attack2 in-game capture done at head 9b1206e681e12f2e88cfabd94d6f96bc37c13070 (preview-capture run 51726999498, artifact 17825253263, QA PASS 8056547148); attack3 in-game capture pending at the new head via preview-capture workflow; missing for the other 4 Phase 1 actions.",
   "frames": [
    {
     "action": "attack1",
@@ -651,7 +651,7 @@
    },
    {
     "action": "attack3",
-    "phase": "anticipation",
+    "phase": "transition_from_attack2",
     "frame_id": "red_metal/attack3/00",
     "file": "assets/red_metal/attack3/00.png",
     "frame_source": "newly_hand_drawn",
@@ -659,11 +659,11 @@
      288,
      128
     ],
-    "sha256": "7e512b594f00f52f187293b823a679e134016efb61a62dc4ca6b31fb328c0271"
+    "sha256": "a0f1886b5e5f67cb2b8178b06195cb0957c40309866d485394691b78d763fe63"
    },
    {
     "action": "attack3",
-    "phase": "active",
+    "phase": "anticipation",
     "frame_id": "red_metal/attack3/01",
     "file": "assets/red_metal/attack3/01.png",
     "frame_source": "newly_hand_drawn",
@@ -671,11 +671,11 @@
      288,
      128
     ],
-    "sha256": "6482394b58c2b6b998edb593e8856dc0beddfca8ab5853146997e769a3ba2eb7"
+    "sha256": "f4b3b08274322f92a4efba7585d2777bcf4b89fea05a52bb4ed89353adb6e4c9"
    },
    {
     "action": "attack3",
-    "phase": "recovery",
+    "phase": "anticipation",
     "frame_id": "red_metal/attack3/02",
     "file": "assets/red_metal/attack3/02.png",
     "frame_source": "newly_hand_drawn",
@@ -683,11 +683,11 @@
      288,
      128
     ],
-    "sha256": "073b800e7cbc71b41551ed7bae176516f7a550b970ad91d5ab808dc4ac6ea9f8"
+    "sha256": "715cb29785a8a07ecbacf588a26e15693cd5db65b91ca8f0dc838e5a7741a216"
    },
    {
     "action": "attack3",
-    "phase": "transition",
+    "phase": "anticipation",
     "frame_id": "red_metal/attack3/03",
     "file": "assets/red_metal/attack3/03.png",
     "frame_source": "newly_hand_drawn",
@@ -695,7 +695,103 @@
      288,
      128
     ],
-    "sha256": "526244551fd4094a8ab55bcd1daaa4836d91cf4d605fa03be3a154129c2ee660"
+    "sha256": "fe57bfb43f6a247152095e63153baa64c7dd2ab7e1f964a974af1820cf9665f7"
+   },
+   {
+    "action": "attack3",
+    "phase": "anticipation_peak",
+    "frame_id": "red_metal/attack3/04",
+    "file": "assets/red_metal/attack3/04.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "eadd05e8c7b75f294a277cc739d37e6c8a074f8fd3fb23cbfc4f29f74c19ac17"
+   },
+   {
+    "action": "attack3",
+    "phase": "anticipation_peak",
+    "frame_id": "red_metal/attack3/05",
+    "file": "assets/red_metal/attack3/05.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "413dc19e1988168b645e970dc5118ae0458de5e6623f79b5b8fc8f3e1c2e9c08"
+   },
+   {
+    "action": "attack3",
+    "phase": "active",
+    "frame_id": "red_metal/attack3/06",
+    "file": "assets/red_metal/attack3/06.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "b18b9eeef3b2b4d1f0c93b670bff3f9bb0b716608b47aa6b17bb702b52fa37f3"
+   },
+   {
+    "action": "attack3",
+    "phase": "active",
+    "frame_id": "red_metal/attack3/07",
+    "file": "assets/red_metal/attack3/07.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "741e4069161b8f60e533c2e8d13082af715219ab60c9f2efc8d5ae679594c7c7"
+   },
+   {
+    "action": "attack3",
+    "phase": "active_impact",
+    "frame_id": "red_metal/attack3/08",
+    "file": "assets/red_metal/attack3/08.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "b5c29f2dff3a76feb048a65c0f8e6dc2fa824fdaa136450c713d3279c4d18b33"
+   },
+   {
+    "action": "attack3",
+    "phase": "active_follow_through",
+    "frame_id": "red_metal/attack3/09",
+    "file": "assets/red_metal/attack3/09.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "e2b7c12218e6682719847b70c80088ae9a60590c03d9117a053fc6b9d65991e7"
+   },
+   {
+    "action": "attack3",
+    "phase": "recovery",
+    "frame_id": "red_metal/attack3/10",
+    "file": "assets/red_metal/attack3/10.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "d11fe03e22dd062b35404e6e480033005780f146249888e7b03e462c240e8779"
+   },
+   {
+    "action": "attack3",
+    "phase": "transition",
+    "frame_id": "red_metal/attack3/11",
+    "file": "assets/red_metal/attack3/11.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "c737483111095ab2a25ebc691908a6ac6e0af64a2e7eb2f0a66e5895e8863a3d"
    },
    {
     "action": "skill1",
@@ -928,6 +1024,22 @@
    "continuity_attack1_last_to_attack2_first_diff_pct_canvas": 2.64,
    "consecutive_diff_pct_canvas_min": 2.11,
    "consecutive_diff_pct_canvas_max": 7.13,
+   "preview_type": "real_game_capture_done",
+   "real_game_preview": "captured at head 9b1206e681e12f2e88cfabd94d6f96bc37c13070, preview-capture run 51726999498, artifact 17825253263; QA PASS 8056547148 (residual frame_source/preview_type missing in harness manifest, action label normal-combo)"
+  },
+  "attack3": {
+   "event_id": "content-red-metal-attack3-20261225-1202",
+   "frame_count": 12,
+   "previous_frame_count": 4,
+   "duration_s": 0.95,
+   "fps": 12.63,
+   "frame_source": "newly_hand_drawn",
+   "method": "Newly drawn 12-pose attack3 sheet (4x3) from the Lead avatar reference (gold mask, gold chest plate, blue diamond core, blue circuits), continuing from the final attack2 guard pose into an overhead double-fist hammer slam; sliced per pose, white background removed, one uniform scale for all 12 poses (standing guard pose 62px body height, overhead/slam poses keep natural height 34-76px) on 288x128 canvas, feet baseline y=124, bbox center x=144. No old frame was stretched, flipped, rotated, tweened, warped or morphed; previous 4 keyframes were visual reference only and are replaced by the 12 new poses. Attack1 and attack2 frames unchanged.",
+   "source_identity_ref": "assets/mech_avatar/avatar_source.webp.b64",
+   "source_webp_sha256": "11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5",
+   "continuity_attack2_last_to_attack3_first_diff_pct_canvas": 3.83,
+   "consecutive_diff_pct_canvas_min": 1.04,
+   "consecutive_diff_pct_canvas_max": 6.49,
    "preview_type": "frame_sequence_preview_only_until_in_game_capture",
    "real_game_preview": "pending_capture_at_new_head"
   }

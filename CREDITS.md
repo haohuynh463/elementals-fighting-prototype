@@ -15,7 +15,7 @@
 
 - **Red Metal** — prototype nội bộ từ avatar hiện tại của Lead (Issue #141, yêu cầu trực tiếp của Hào 24/12/2026)
   - Nguồn staging: branch `lead/mech-avatar-source-20261224`, commit `b4a3d2a46c85d284b637d5982a9536e9ac271fab`, file `assets/mech_avatar/avatar_source.webp.b64`, SHA-256 ảnh WebP gốc `11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5`.
-  - Phase 1 (25/12/2026): attack1 pilot 12 frame + attack2 12 frame vẽ tay mới + 5 action còn lại mỗi action 4 keyframe vẽ mới theo hình tượng avatar gốc cho combo/Skill 1/Skill 2/tuyệt chiêu/nội tại nhiệt (`frame_source=newly_hand_drawn`, manifest `assets/roster_sync/manifest.json`); state ngoài Phase 1 còn transform kỹ thuật của cùng cutout làm placeholder. Credit/license của ba nhân vật chierit ở trên giữ nguyên; frame phái sinh không xoá credit gốc.
+  - Phase 1 (25/12/2026): attack1 pilot 12 frame + attack2 12 frame + attack3 12 frame vẽ tay mới + 4 action còn lại mỗi action 4 keyframe vẽ mới theo hình tượng avatar gốc cho combo/Skill 1/Skill 2/tuyệt chiêu/nội tại nhiệt (`frame_source=newly_hand_drawn`, manifest `assets/roster_sync/manifest.json`); state ngoài Phase 1 còn transform kỹ thuật của cùng cutout làm placeholder. Credit/license của ba nhân vật chierit ở trên giữ nguyên; frame phái sinh không xoá credit gốc.
   - **Hào không có ý định phát hành**; repo hiện public nên asset vẫn lộ trên GitHub. Không tuyên bố asset hết bản quyền. Nếu đổi ý phát hành/thương mại phải thay hoặc nguyên bản hoá asset trước phát hành.
 
 ## Ứng viên nhân vật (chưa tích hợp, chưa tải asset vào repo)

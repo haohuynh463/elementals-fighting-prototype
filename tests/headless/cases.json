@@ -84,9 +84,9 @@
       "pattern": "\\[PASSIVE_SELFTEST\\] PASS"
     },
     {
-      "description": "Frame source audit is explicit (Red Metal attack1 pilot + attack2 each 12 newly hand-drawn frames, Phase 1 total 44, rest placeholder/Phase 2, real-game preview captured for attack1, pending for attack2)",
+      "description": "Frame source audit is explicit (Red Metal attack1 pilot + attack2 + attack3 each 12 newly hand-drawn frames, Phase 1 total 52, rest placeholder/Phase 2, real-game preview captured for attack1 and attack2, pending for attack3)",
       "id": "frame_source_audit",
-      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_44.*red_metal_attack1_pilot=newly_hand_drawn_12.*red_metal_attack2=newly_hand_drawn_12.*real_game_preview=attack1_capture_done_attack2_pending_capture"
+      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_52.*red_metal_attack1_pilot=newly_hand_drawn_12.*red_metal_attack2=newly_hand_drawn_12.*red_metal_attack3=newly_hand_drawn_12.*real_game_preview=attack1_attack2_capture_done_attack3_pending_capture"
     }
   ],
   "version": 1
