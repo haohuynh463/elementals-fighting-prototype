@@ -746,3 +746,37 @@ checklist con trỏ, prompt vai/work order không chép lại nguyên văn):
   metadata, schema lạ) phải bị điểm ép từ chối xác định,
   fail-closed, không ghi trạng thái nửa vời. Ca âm chưa chạy/chưa
   đạt thì giữ `advisory` theo ME-3.
+
+## Learning gate (canonical, Issue #141)
+
+Nguyên tắc toàn đội (nơi canonical duy nhất; chi tiết ở
+`docs/agents/learning-gate.md`, registry máy đọc ở
+`docs/agents/learning-gate.json`, validator ở
+`tools/agents/learning_gate.py`; `CONTRIBUTING.md`/roadmap/prompt
+vai chỉ pointer, không chép lại luật):
+
+- LG-1 Áp dụng cho mọi AI kể cả Lead, không ngoại lệ. Yếu/sai/quên ở
+  mảng nào thì dừng việc liên quan, ghi incident truy lại được, học
+  lại mảng đó theo curriculum trên Git (version/checksum), làm bài
+  tập/bài kiểm tra; chưa đạt thì không làm tiếp việc liên quan.
+  Correction không tự đóng incident, không đảo process/pilot FAIL.
+- LG-2 Examiner độc lập: QA hoặc vai độc lập không phải người học;
+  Lead học thì QA/vai độc lập chấm, QA học thì vai độc lập khác do
+  Lead chỉ định trên GitHub. Không tự chấm, không tự mở khóa.
+- LG-3 Chỉ mở khóa khi read receipt khớp version/checksum, bài
+  tập/bài kiểm tra đủ và verdict PASS độc lập ghi comment_id +
+  exact_head. Thiếu/FAIL/lệch checksum/exact-head/examiner trùng
+  người học đều fail-closed giữ khóa. Quên/sai lặp lại thì khóa lại
+  và học/kiểm tra lại.
+- LG-4 Sau cổng hạ tầng, trước game: giai đoạn
+  `post-infrastructure-learning-course` (`blocked_by:
+  infrastructure-gate`) — mỗi vai gồm Lead hoàn thành khóa bổ túc
+  đúng vai/yếu điểm mới vào việc game liên quan; game/Combat
+  Feel/tính năng mới khóa trong giai đoạn này, trừ yêu cầu trực
+  tiếp mới của Hào hoặc sửa lỗi nghiêm trọng.
+- LG-5 Trạng thái `advisory` cho tới khi QA PASS exact-head + merge
+  `main` có SHA + sync/checksum bản validator/helper deploy (nếu
+  có); registry khởi tạo khóa cả 6 vai và khóa game, validator exit
+  khác 0 là bằng chứng cổng đang đóng. Metadata
+  `applies_to`/`owner`/`enforcement`/`source`/`review_at` ở
+  registry; context chỉ cấp đúng vai + mảng + event hiện tại.
