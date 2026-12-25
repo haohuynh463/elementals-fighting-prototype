@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=blocked
 issue=141
 event_id=content-red-metal-model-sheet-plan-20261225-1725
-at=2026-12-25T17:35:45+07:00
+at=2026-12-25T17:38:58+07:00
