@@ -2214,3 +2214,53 @@ docs_sync: updated — mục này + ghi chú queue 22:10+07 ở mục Idle
 guard; `docs/agents/prompt-reset/README.md` ghi cùng trạng thái
 prep/gated của PR #193. README/ROSTER gốc không đổi vì không có
 thay đổi tính năng game hay prompt canonical trong slice này.
+
+## Post-infrastructure learning course — learning gate toàn đội (Issue #141, 2026-12-25)
+
+Event `presentation-team-learning-gate-20261225-2211` (Lead ASSIGN
+`8069549907`, AMEND `8069591470`). Quyết định của Hào: quy tắc học
+lại áp dụng cho mọi AI kể cả Lead, không ngoại lệ; làm hạ tầng xong
+thì khoan làm game, mỗi AI hoàn thành khóa bổ túc đúng vai/yếu điểm
+trước khi quay lại game. Luật canonical ngắn ở `AGENTS.md` mục
+"Learning gate" (LG-1..LG-5); chi tiết ở
+`docs/agents/learning-gate.md`; registry máy đọc ở
+`docs/agents/learning-gate.json`; validator + fault-injection ở
+`tools/agents/learning_gate.py` / `tools/agents/test_learning_gate.py`.
+Mục này là bản ghi kế hoạch/cổng, không chép lại luật.
+
+- Giai đoạn: `post-infrastructure-learning-course`, nằm sau cổng hạ
+  tầng và trước game; `blocked_by: infrastructure-gate` (chỉ mở khi
+  cổng hạ tầng đạt bằng chứng production theo tiêu chí hiện hành,
+  gồm trial unknown + pilot ≥20 assignment; process FAIL/pilot
+  FAIL/breaker gate còn mở nên chưa mở). Trong giai đoạn này
+  game/Combat Feel/tính năng mới bị khóa, trừ yêu cầu trực tiếp mới
+  của Hào hoặc sửa lỗi nghiêm trọng.
+- Trạng thái: **advisory** cho tới khi điểm ép chạy thật (QA PASS
+  exact-head + merge `main` có SHA + sync/checksum validator/helper
+  deploy nếu có). Registry khởi tạo khóa cả 6 vai, khóa game, chưa
+  vai nào có curriculum/receipt/bài tập/verdict; không tuyên bố
+  khóa học đã hoàn thành hay cổng game đã mở. Slice infra-progress
+  song song không bị mất; PR #226 đã QA PASS và merge `main`
+  `172bc7c`; target files không tranh nhau.
+- Owner/checkpoint: Dev-Presentation owner docs/roadmap/registry
+  contract, checkpoint `2026-12-26T00:00+07:00`, DONE/BLOCKED
+  `2026-12-26T02:00+07:00`; QA owner verdict độc lập exact-head;
+  mỗi vai owner khóa học của chính vai đó khi giai đoạn mở; review
+  tại cổng hạ tầng và trước khi mở game.
+
+| Vai (người học/owner) | Examiner độc lập | blocked_by | Gate mở khóa |
+|---|---|---|---|
+| Lead | QA hoặc vai độc lập (Lead không tự chấm/tự mở khóa) | infrastructure-gate | curriculum version/checksum + read receipt + bài tập/bài kiểm tra + verdict PASS comment_id/exact_head |
+| Dev-Gameplay | QA | infrastructure-gate | như trên, đúng mảng yếu của vai |
+| Dev-Presentation | QA | infrastructure-gate | như trên, đúng mảng yếu của vai |
+| Dev-Platform | QA | infrastructure-gate | như trên, đúng mảng yếu của vai |
+| Character/Content | QA | infrastructure-gate | như trên, đúng mảng yếu của vai |
+| QA | Vai độc lập khác do Lead chỉ định trên GitHub (QA không tự chấm) | infrastructure-gate + Lead chỉ định examiner | như trên, đúng mảng yếu của vai |
+
+Evidence gate: PR exact-head + CI + docs_sync + acceptance matrix +
+fault-injection âm/dương (khóa, thiếu receipt/bài tập/bài kiểm tra,
+tự chấm gồm Lead, QA FAIL, checksum/exact-head lệch, incident
+locked, mở game trước cổng hạ tầng) + registry mẫu đủ 6 vai.
+Validator exit khác 0 khi cổng hạ tầng chưa đạt mà đã mở game, một
+vai chưa PASS nhưng vẫn nhận việc game liên quan, hoặc bất kỳ bằng
+chứng mở khóa nào thiếu/lệch.
