@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "character_id": "red_metal",
+  "canvas": {
+    "width": 256,
+    "height": 256
+  },
+  "pivot": {
+    "x": 128,
+    "y": 240
+  },
+  "root": {
+    "x": 128,
+    "y": 240
+  },
+  "baseline_y": 240,
+  "fps": 12,
+  "facing": "right",
+  "flip_h_for_left": true,
+  "animation_id": "attack01",
+  "is_attack": true,
+  "loop": false,
+  "frame_count": 7,
+  "frame_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "frames": [
+    {
+      "index": 0,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 1,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 2,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 3,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 4,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 5,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    },
+    {
+      "index": 6,
+      "alignment": "fixed_pivot",
+      "pivot": {
+        "x": 128,
+        "y": 240
+      }
+    }
+  ],
+  "hit_frames": [
+    3
+  ],
+  "events": [
+    {
+      "type": "attack_start",
+      "frame": 0
+    },
+    {
+      "type": "hitbox_enable",
+      "frame": 3,
+      "hitbox_id": "fist",
+      "cancel_safe": true
+    },
+    {
+      "type": "vfx_spawn",
+      "frame": 3,
+      "vfx_id": "punch_trail"
+    },
+    {
+      "type": "hitbox_disable",
+      "frame": 4,
+      "hitbox_id": "fist"
+    },
+    {
+      "type": "animation_complete",
+      "frame": 6
+    }
+  ],
+  "hitboxes": [
+    {
+      "id": "fist",
+      "separate_from_sprite": true,
+      "rect": {
+        "x": 160,
+        "y": 100,
+        "width": 72,
+        "height": 36
+      }
+    }
+  ],
+  "hurtboxes": [
+    {
+      "id": "body",
+      "separate_from_sprite": true,
+      "rect": {
+        "x": 96,
+        "y": 80,
+        "width": 64,
+        "height": 160
+      }
+    }
+  ],
+  "projectiles": [],
+  "vfx": [
+    {
+      "id": "punch_trail",
+      "separate_from_sprite": true
+    }
+  ]
+}
