@@ -44,6 +44,23 @@ and rolls back from the backups on any failure. A source whose bytes
 do not match the manifest blocks the whole sync -- partial sync is
 never reported as production.
 
+Trace-ingest (Issue #141, event
+gameplay-trace-ingest-pr-comments-duplicate-fence-20261225-1853):
+CLAIM/HEARTBEAT/DONE/BLOCKED/verdict traces are ingested from BOTH
+Issue comments and PR comments (``ingest_comment``), keyed by
+event_id/work_key/head/comment_id/trace_id and idempotent across
+sources and repeated polls. The first CLAIM (earliest ``at``) wins;
+a later duplicate CLAIM, and any DONE/verdict from the losing run or
+after an official verdict, is classified ``duplicate_non_official``,
+counted in ``duplicate_attempts``/``duplicate_sources``, and never
+completes an expectation or opens a merge path. A verdict whose head
+or work_key does not match the assignment is rejected
+(``reject_wrong_head``/``reject_wrong_event``). False-ping guard:
+when the PR comment source was not read for a tick
+(``pr_source_read=False``), the tick emits ``unknown_degraded`` and
+runs no ping/escalate/takeover ladder -- unread PR traces must never
+be reported as worker silence.
+
 This module posts no comments and wakes no worker by itself; it emits
 the action records the hook/Lead acts on (ping/escalate/takeover).
 """
@@ -52,6 +69,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -63,11 +81,95 @@ from fault_injection import Deadlines  # noqa: E402
 
 STATE_VERSION = 1
 RECORD_KINDS = ("assign", "ack", "claim", "heartbeat", "checkpoint",
-                "done", "blocked", "handoff", "run_ended")
+                "done", "blocked", "handoff", "run_ended", "verdict")
+COMMENT_SOURCES = ("issue", "pr")
+ACT_DUPLICATE_NON_OFFICIAL = "duplicate_non_official"
+ACT_VERDICT_OFFICIAL = "verdict_official"
+ACT_UNKNOWN_DEGRADED = "unknown_degraded"
 
 
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+_EVENT_ID_RE = re.compile(r"event_id:\s*`?([A-Za-z0-9][A-Za-z0-9._:-]*)`?")
+_WORK_KEY_RE = re.compile(r"work_key:\s*`?([^`\s]+)`?")
+_HEAD_RE = re.compile(
+    r"(?:exact-head|head[:=]?\s*)`?([0-9a-f]{7,40})`?")
+_ROLE_RE = re.compile(r"^\[([^\]]+)\]")
+_ASSIGN_OWNER_RE = re.compile(
+    r"ASSIGN\s+(Dev-[A-Za-z-]+|QA|Character/Content)")
+_FENCE_RE = re.compile(r"fence[:=]?\s*(\d+)")
+
+
+def _comment_epoch(value) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value:
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(
+                value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def parse_comment_trace(comment: dict, source: str) -> dict | None:
+    """Parse one Issue/PR comment into an ingest record, or None.
+
+    Kind is read from the first line marker (CLAIM/HEARTBEAT/DONE/
+    BLOCKED/ACK/PASS/FAIL/ASSIGN); event_id/work_key/head/fence are
+    read from the body. A comment without an event_id or a known
+    marker is not a trace and returns None (never guessed).
+    """
+    if source not in COMMENT_SOURCES or not isinstance(comment, dict):
+        return None
+    body = str(comment.get("body") or "")
+    comment_id = comment.get("id")
+    at = _comment_epoch(comment.get("created_at", comment.get("at")))
+    event_match = _EVENT_ID_RE.search(body)
+    if not body or comment_id is None or at is None or not event_match:
+        return None
+    first = body.splitlines()[0] if body.splitlines() else ""
+    role_match = _ROLE_RE.match(first.strip())
+    owner = role_match.group(1) if role_match else None
+    kind = None
+    result = None
+    for marker, mapped in (("CLAIM", "claim"), ("HEARTBEAT", "heartbeat"),
+                           ("DONE", "done"), ("BLOCKED", "blocked"),
+                           ("ACK", "ack")):
+        if marker in first:
+            kind = mapped
+            break
+    if kind is None and ("PASS" in first or "FAIL" in first):
+        kind = "verdict"
+        result = "pass" if "PASS" in first else "fail"
+    if kind is None and "ASSIGN" in first:
+        kind = "assign"
+        owner_match = _ASSIGN_OWNER_RE.search(first)
+        owner = owner_match.group(1) if owner_match else owner
+    if kind is None:
+        return None
+    record = {"trace_id": f"comment:{comment_id}",
+              "comment_id": comment_id, "source": source,
+              "event_id": event_match.group(1), "kind": kind,
+              "at": at, "owner": owner,
+              "fence": int(_FENCE_RE.search(body).group(1))
+              if _FENCE_RE.search(body) else 1}
+    work_key = _WORK_KEY_RE.search(body)
+    if work_key:
+        record["work_key"] = work_key.group(1)
+    head = _HEAD_RE.search(body)
+    if head:
+        record["head"] = head.group(1)
+    if result:
+        record["result"] = result
+    if kind == "heartbeat":
+        # A posted HEARTBEAT comment is a sign of life by construction;
+        # keep the empty-heartbeat guard for structured records only.
+        record["progress"] = first
+    return record
 
 
 class WatchdogTakeover:
@@ -77,11 +179,16 @@ class WatchdogTakeover:
         self.deadlines = deadlines
         self.coordinator = Coordinator(deadlines=deadlines)
         self.processed_trace_ids: set = set()
+        self.processed_comment_ids: set = set()
         self.emitted_action_keys: set = set()
+        # event_id -> claim/done/verdict winner + duplicate evidence.
+        self.trace_events: dict = {}
         self.counters = {
             "duplicate_records_suppressed": 0,
             "empty_heartbeats_rejected": 0,
             "records_rejected": 0,
+            "duplicate_non_official": 0,
+            "wrong_head_rejected": 0,
         }
 
     # -- persistence ----------------------------------------------------
@@ -90,6 +197,9 @@ class WatchdogTakeover:
             "version": STATE_VERSION,
             "coordinator": self.coordinator.to_dict(),
             "processed_trace_ids": sorted(self.processed_trace_ids),
+            "processed_comment_ids": sorted(
+                self.processed_comment_ids, key=str),
+            "trace_events": self.trace_events,
             "emitted_action_keys": sorted(self.emitted_action_keys),
             "counters": dict(self.counters),
         }
@@ -105,6 +215,9 @@ class WatchdogTakeover:
         adapter.coordinator = Coordinator.from_dict(
             data["coordinator"], deadlines=deadlines)
         adapter.processed_trace_ids = set(data["processed_trace_ids"])
+        adapter.processed_comment_ids = set(
+            data.get("processed_comment_ids", []))
+        adapter.trace_events = data.get("trace_events", {})
         adapter.emitted_action_keys = set(data["emitted_action_keys"])
         adapter.counters.update(data.get("counters", {}))
         return adapter
@@ -132,6 +245,139 @@ class WatchdogTakeover:
             return cls.from_dict(json.load(handle), deadlines=deadlines)
 
     # -- ingest ---------------------------------------------------------
+    # -- trace-ingest duplicate fence -----------------------------------
+    def _trace_entry(self, event_id: str) -> dict:
+        return self.trace_events.setdefault(event_id, {
+            "claim_winner": None, "done_winner": None,
+            "verdict_winner": None, "expectation_complete": False,
+            "verdict_result": None, "duplicate_attempts": 0,
+            "duplicate_sources": [], "sources_seen": [],
+            "expected_head": None, "work_key": None})
+
+    @staticmethod
+    def _winner_of(record: dict) -> dict:
+        return {"comment_id": record.get("comment_id"),
+                "source": record.get("source"),
+                "owner": record.get("owner"),
+                "at": float(record["at"]),
+                "head": record.get("head")}
+
+    def _duplicate(self, entry: dict, record: dict, reason: str) -> dict:
+        entry["duplicate_attempts"] += 1
+        entry["duplicate_sources"].append(
+            f"{record.get('source')}:{record.get('comment_id')}")
+        self.counters["duplicate_non_official"] += 1
+        return {"accepted": False, "action": ACT_DUPLICATE_NON_OFFICIAL,
+                "event_id": record["event_id"], "kind": record["kind"],
+                "source": record.get("source"),
+                "comment_id": record.get("comment_id"),
+                "duplicate_attempts": entry["duplicate_attempts"],
+                "duplicate_sources": list(entry["duplicate_sources"]),
+                "expectation_complete": entry["expectation_complete"],
+                "reason": reason}
+
+    def _fence_check(self, record: dict) -> dict | None:
+        """Duplicate/verdict fence; returns a result to short-circuit
+        ingest, or None to let the record through to the coordinator.
+
+        Earliest ``at`` wins, so an out-of-order earlier CLAIM/verdict
+        arriving late replaces the winner and the replaced trace is
+        counted as the duplicate. Only comment-sourced claim/done and
+        verdict records are fenced; structured records keep the
+        existing coordinator duplicate suppression.
+        """
+        kind = record["kind"]
+        entry = self._trace_entry(record["event_id"])
+        source = record.get("source")
+        if source and source not in entry["sources_seen"]:
+            entry["sources_seen"].append(source)
+        if kind == "assign":
+            if record.get("head"):
+                entry["expected_head"] = record["head"]
+            if record.get("work_key"):
+                entry["work_key"] = record["work_key"]
+            return None
+        if kind == "verdict":
+            if entry["work_key"] and record.get("work_key") \
+                    and record["work_key"] != entry["work_key"]:
+                self.counters["records_rejected"] += 1
+                return {"accepted": False,
+                        "action": "reject_wrong_event",
+                        "event_id": record["event_id"], "kind": kind,
+                        "source": source,
+                        "comment_id": record.get("comment_id"),
+                        "expectation_complete":
+                            entry["expectation_complete"],
+                        "reason": "verdict_work_key_mismatch"}
+            expected = entry["expected_head"]
+            head = record.get("head")
+            if expected and head and not (
+                    expected.startswith(head)
+                    or head.startswith(expected)):
+                self.counters["wrong_head_rejected"] += 1
+                self.counters["records_rejected"] += 1
+                return {"accepted": False,
+                        "action": "reject_wrong_head",
+                        "event_id": record["event_id"], "kind": kind,
+                        "source": source,
+                        "comment_id": record.get("comment_id"),
+                        "expectation_complete":
+                            entry["expectation_complete"],
+                        "reason": f"verdict_head_{head}_!=_{expected}"}
+            winner = entry["verdict_winner"]
+            if winner is not None and float(record["at"]) >= winner["at"]:
+                return self._duplicate(
+                    entry, record,
+                    "verdict_after_official_winner_not_official")
+            if winner is not None:
+                entry["duplicate_attempts"] += 1
+                entry["duplicate_sources"].append(
+                    f"{winner.get('source')}:{winner.get('comment_id')}")
+                self.counters["duplicate_non_official"] += 1
+            entry["verdict_winner"] = self._winner_of(record)
+            entry["verdict_result"] = record.get("result")
+            entry["expectation_complete"] = record.get("result") == "pass"
+            return {"accepted": True, "action": ACT_VERDICT_OFFICIAL,
+                    "event_id": record["event_id"], "kind": kind,
+                    "source": source,
+                    "comment_id": record.get("comment_id"),
+                    "duplicate_attempts": entry["duplicate_attempts"],
+                    "duplicate_sources":
+                        list(entry["duplicate_sources"]),
+                    "expectation_complete":
+                        entry["expectation_complete"],
+                    "reason": "official_verdict_winner"}
+        if kind in ("claim", "done") \
+                and record.get("comment_id") is not None:
+            slot = "claim_winner" if kind == "claim" else "done_winner"
+            winner = entry[slot]
+            if winner is not None \
+                    and winner["comment_id"] != record["comment_id"]:
+                if float(record["at"]) < winner["at"]:
+                    entry["duplicate_attempts"] += 1
+                    entry["duplicate_sources"].append(
+                        f"{winner.get('source')}:"
+                        f"{winner.get('comment_id')}")
+                    self.counters["duplicate_non_official"] += 1
+                    entry[slot] = self._winner_of(record)
+                    return None  # earlier trace wins, let it through
+                return self._duplicate(
+                    entry, record,
+                    f"duplicate_{kind}_losing_run_not_official")
+            entry[slot] = self._winner_of(record)
+        return None
+
+    def ingest_comment(self, comment: dict, source: str) -> dict:
+        """Ingest one Issue/PR comment as a trace (idempotent)."""
+        record = parse_comment_trace(comment, source)
+        if record is None:
+            self.counters["records_rejected"] += 1
+            return {"accepted": False, "action": "reject_not_a_trace",
+                    "source": source,
+                    "comment_id": (comment or {}).get("id"),
+                    "reason": "no_event_id_or_known_marker"}
+        return self.ingest(record)
+
     def ingest(self, record: dict) -> dict:
         """Apply one production record; returns a result dict.
 
@@ -148,6 +394,15 @@ class WatchdogTakeover:
             return {"accepted": False, "action": "reject_malformed_record",
                     "event_id": event_id, "kind": kind,
                     "reason": "missing trace_id/event_id/kind/at"}
+        comment_id = record.get("comment_id")
+        if comment_id is not None \
+                and comment_id in self.processed_comment_ids:
+            self.counters["duplicate_records_suppressed"] += 1
+            return {"accepted": False, "action": "suppress_duplicate",
+                    "event_id": event_id, "kind": kind,
+                    "source": record.get("source"),
+                    "comment_id": comment_id,
+                    "reason": "duplicate_comment_across_sources"}
         if trace_id in self.processed_trace_ids:
             self.counters["duplicate_records_suppressed"] += 1
             return {"accepted": False, "action": "suppress_duplicate",
@@ -156,6 +411,12 @@ class WatchdogTakeover:
         # Mark processed before applying: a crash after this point must
         # not re-apply the same record on hook retry.
         self.processed_trace_ids.add(trace_id)
+        if comment_id is not None:
+            self.processed_comment_ids.add(comment_id)
+
+        fenced = self._fence_check(record)
+        if fenced is not None:
+            return fenced
 
         if kind == "assign":
             owner = record.get("owner")
@@ -168,6 +429,10 @@ class WatchdogTakeover:
             result = self.coordinator.register(
                 event_id, owner, at=float(at),
                 fence=int(record.get("fence", 1)))
+        elif kind == "verdict":  # pragma: no cover - fence returns first
+            return {"accepted": False, "action": "reject_malformed_record",
+                    "event_id": event_id, "kind": kind,
+                    "reason": "verdict_without_fence"}
         elif kind == "run_ended":
             result = self.coordinator.report_run_ended(
                 event_id, fence=int(record.get("fence", 0)),
@@ -195,13 +460,43 @@ class WatchdogTakeover:
 
     # -- tick -----------------------------------------------------------
     def tick(self, now: float, *, status_updated_at: float | None = None,
-             trace_lag_s: float = 0.0) -> list:
+             trace_lag_s: float = 0.0,
+             pr_source_read: bool = True) -> list:
         """One watchdog tick; returns newly emitted action dicts only.
 
         Stale STATUS (older than ``status_stale_s``) reconciles and
         blocks ping/takeover inside the coordinator; expectations and
-        terminal events are preserved either way.
+        terminal events are preserved either way. False-ping guard:
+        with ``pr_source_read=False`` no ladder runs at all -- a
+        CLAIM/PASS may exist only on the PR (the PR #214 false-ping
+        class), so the tick reports ``unknown_degraded`` per live
+        event instead of asserting worker silence.
         """
+        if not pr_source_read:
+            degraded = []
+            for tracked in self.coordinator.tracked.values():
+                a = tracked.assignment
+                if a.state in ("done", "blocked", "handoff"):
+                    continue
+                entry = self.trace_events.get(tracked.event_id, {})
+                if entry.get("expectation_complete"):
+                    continue
+                key = "|".join((tracked.event_id, ACT_UNKNOWN_DEGRADED,
+                                str(tracked.fence), str(a.ping_count),
+                                a.state))
+                if key in self.emitted_action_keys:
+                    continue
+                self.emitted_action_keys.add(key)
+                degraded.append({
+                    "action": ACT_UNKNOWN_DEGRADED,
+                    "event_id": tracked.event_id,
+                    "owner": tracked.owner, "fence": tracked.fence,
+                    "new_fence": None, "at": float(now),
+                    "ping_count": a.ping_count,
+                    "reason": "pr_comments_not_read_cannot_assert_silence",
+                    "sources_seen": list(entry.get("sources_seen", [])),
+                })
+            return degraded
         status_age_s = 0.0
         if status_updated_at is not None:
             status_age_s = max(0.0, now - float(status_updated_at))
@@ -210,6 +505,9 @@ class WatchdogTakeover:
             trace_lag_s=trace_lag_s)
         emitted = []
         for action in actions:
+            entry = self.trace_events.get(action.event_id, {})
+            if entry.get("expectation_complete"):
+                continue  # official PASS verdict already closed it
             key = "|".join((action.event_id, action.action,
                             str(action.fence), str(action.ping_count),
                             str(action.new_fence)))
@@ -226,9 +524,12 @@ class WatchdogTakeover:
         return emitted
 
     def run_tick(self, records, now: float, *,
-                 status_updated_at: float | None = None) -> dict:
+                 status_updated_at: float | None = None,
+                 sources_read=None) -> dict:
         results = [self.ingest(record) for record in records]
-        actions = self.tick(now, status_updated_at=status_updated_at)
+        pr_read = sources_read is None or "pr" in sources_read
+        actions = self.tick(now, status_updated_at=status_updated_at,
+                            pr_source_read=pr_read)
         return {"ingest": results, "actions": actions,
                 "counters": dict(self.counters)}
 
@@ -418,11 +719,84 @@ def simulate_production(scenario: str,
                fence=2)
         ingest("t-new-done", "done", now + 2 * d.ping_interval_s + 30,
                fence=2)
+    elif scenario == "pr_only_claim_pass":
+        # Replay PR #214 class: QA CLAIM/PASS exist only on the PR;
+        # ingesting PR comments means no false ping/escalate.
+        ingest("t-claim-pr", "claim", 30.0, fence=1, source="pr",
+               comment_id=214001, owner="Dev-Gameplay")
+        tick(d.ack_s + 1)
+        ingest("t-done-issue", "done", 60.0, fence=1, source="issue",
+               comment_id=141001, owner="Dev-Gameplay")
+        ingest("t-verdict-pr", "verdict", 70.0, fence=1, source="pr",
+               comment_id=214002, owner="QA", result="pass")
+        tick(10 ** 6)
+    elif scenario == "duplicate_verdict_after_winner":
+        # Replay PR #217/#218 class: duplicate QA verdict after the
+        # winner ping is duplicate_non_official, never a second
+        # official verdict or merge path.
+        ingest("t-claim", "claim", 30.0, fence=1, source="issue",
+               comment_id=141010, owner="Dev-Gameplay")
+        ingest("t-done", "done", 60.0, fence=1, source="issue",
+               comment_id=141011, owner="Dev-Gameplay")
+        ingest("t-verdict-win", "verdict", 70.0, fence=1, source="pr",
+               comment_id=217001, owner="QA", result="pass")
+        ingest("t-verdict-dupe", "verdict", 80.0, fence=1, source="pr",
+               comment_id=217002, owner="QA", result="pass")
+        ingest("t-verdict-dupe", "verdict", 90.0, fence=1, source="issue",
+               comment_id=217002, owner="QA", result="pass")
+        tick(10 ** 6)
+    elif scenario == "pr_source_unread_no_false_ping":
+        # PR comments not read this tick: unknown/degraded, and the
+        # ping ladder does not advance on unverified silence.
+        actions = adapter.tick(d.ack_s + 1, pr_source_read=False)
+        for action in actions:
+            timeline.append({"at": d.ack_s + 1,
+                             "action": action["action"],
+                             "fence": action["fence"],
+                             "new_fence": action["new_fence"],
+                             "ping_count": action["ping_count"]})
+        ingest("t-claim-pr", "claim", d.ack_s + 2, fence=1, source="pr",
+               comment_id=214010, owner="Dev-Gameplay")
+        tick(d.ack_s + 3)
+    elif scenario == "out_of_order_pr_before_issue_done":
+        # PR verdict arrives before the Issue DONE, and an earlier
+        # PR CLAIM arrives after a later Issue CLAIM: earliest wins,
+        # the later duplicate is counted, expectation still closes.
+        ingest("t-claim-issue", "claim", 50.0, fence=1, source="issue",
+               comment_id=141020, owner="Dev-Gameplay")
+        ingest("t-claim-pr", "claim", 30.0, fence=1, source="pr",
+               comment_id=214020, owner="Dev-Gameplay")
+        ingest("t-verdict-pr", "verdict", 70.0, fence=1, source="pr",
+               comment_id=214021, owner="QA", result="pass")
+        ingest("t-done-issue", "done", 60.0, fence=1, source="issue",
+               comment_id=141021, owner="Dev-Gameplay")
+        tick(10 ** 6)
+    elif scenario == "wrong_head_verdict":
+        ingest("t-claim", "claim", 30.0, fence=1, source="issue",
+               comment_id=141030, owner="Dev-Gameplay")
+        ingest("t-done", "done", 60.0, fence=1, source="issue",
+               comment_id=141031, owner="Dev-Gameplay")
+        # assign carried no head in this harness; set expectation via
+        # a second assign-shaped record is suppressed, so seed entry:
+        adapter.trace_events[event]["expected_head"] = "abc1234"
+        ingest("t-verdict-wrong", "verdict", 70.0, fence=1,
+               source="pr", comment_id=214030, owner="QA",
+               result="pass", head="fff9999")
+        ingest("t-verdict-right", "verdict", 80.0, fence=1,
+               source="pr", comment_id=214031, owner="QA",
+               result="pass", head="abc1234")
+        tick(10 ** 6)
     else:
         raise ValueError(f"unknown scenario {scenario!r}")
 
     tracked = adapter.coordinator.tracked[event]
+    entry = adapter.trace_events.get(event, {})
     return {"scenario": scenario, "timeline": timeline,
+            "duplicate_attempts": entry.get("duplicate_attempts", 0),
+            "duplicate_sources": entry.get("duplicate_sources", []),
+            "expectation_complete":
+                entry.get("expectation_complete", False),
+            "sources_seen": entry.get("sources_seen", []),
             "final_state": tracked.assignment.state,
             "fence": tracked.fence,
             "takeover_count": tracked.takeover_count,
@@ -431,7 +805,10 @@ def simulate_production(scenario: str,
 
 SCENARIOS = ("dead_claim", "ping_no_wake", "duplicate_claim_pr",
              "stale_status", "empty_heartbeat", "end_without_terminal",
-             "stale_fence_returns")
+             "stale_fence_returns", "pr_only_claim_pass",
+             "duplicate_verdict_after_winner",
+             "pr_source_unread_no_false_ping",
+             "out_of_order_pr_before_issue_done", "wrong_head_verdict")
 
 
 def measure_overhead(n_assignments: int = 200, rounds: int = 20) -> dict:
@@ -446,9 +823,24 @@ def measure_overhead(n_assignments: int = 200, rounds: int = 20) -> dict:
         adapter.tick(10.0 + round_index)
         samples.append((time.perf_counter() - start) * 1000.0)
     samples.sort()
+    comment_samples = []
+    for index in range(rounds):
+        start = time.perf_counter()
+        for offset in range(50):
+            adapter.ingest_comment(
+                {"id": 900000 + index * 50 + offset,
+                 "created_at": 100.0 + offset,
+                 "body": "[QA] PASS exact-head `abc1234`\n"
+                         f"event_id: bench-{index}-{offset}"},
+                "pr")
+        comment_samples.append(
+            (time.perf_counter() - start) * 1000.0 / 50)
+    comment_samples.sort()
     return {"assignments": n_assignments, "rounds": rounds,
             "median_ms": samples[len(samples) // 2],
-            "max_ms": samples[-1]}
+            "max_ms": samples[-1],
+            "comment_ingest_median_ms_per_comment":
+                comment_samples[len(comment_samples) // 2]}
 
 
 def main(argv=None) -> int:
