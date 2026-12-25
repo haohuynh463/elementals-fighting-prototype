@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-team-learning-gate-20261225-2211
-at=2026-12-25T23:52:17+07:00
+event_id=presentation-fix-pr232-qa-fail-20261226-0022
+at=2026-12-26T00:25:32+07:00
