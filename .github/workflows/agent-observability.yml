@@ -34,10 +34,10 @@ jobs:
       - name: Lifecycle gate enforcement smoke
         shell: bash
         run: |
-          set -u
+          set +e
           printf '[Dev-Platform] ACK + CLAIM one line\n' > /tmp/one-line-claim.md
-          python3 tools/agent_observability/trace_gate.py check-comment --file /tmp/one-line-claim.md
-          test $? -eq 2
+          python3 tools/agent_observability/trace_gate.py check-comment --file /tmp/one-line-claim.md; code=$?
+          test $code -eq 2 || exit 1
           cat > /tmp/stalled.json <<'JSON'
           [{"stage":"assign","at":"2026-12-25T17:24:28+07:00","event_id":"evt-ci"},
            {"stage":"claim","at":"2026-12-25T17:27:54+07:00","event_id":"evt-ci",
@@ -46,7 +46,7 @@ jobs:
                       "current_step":"wiring",
                       "next_checkpoint_at":"2026-12-25T18:30:00+07:00"}}]
           JSON
-          python3 tools/agent_observability/trace_gate.py check-events --file /tmp/stalled.json --now 2026-12-25T17:45:00+07:00 --event-id evt-ci --incident-file /tmp/incident.json
-          test $? -eq 1
-          grep -q stalled_after_claim /tmp/incident.json
+          python3 tools/agent_observability/trace_gate.py check-events --file /tmp/stalled.json --now 2026-12-25T17:45:00+07:00 --event-id evt-ci --incident-file /tmp/incident.json; code=$?
+          test $code -eq 1 || exit 1
+          grep -q stalled_after_claim /tmp/incident.json || exit 1
           python3 tools/agent_observability/trace_gate.py sync-check --canonical-dir tools/agent_observability --deployed-dir tools/agent_observability
