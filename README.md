@@ -4,7 +4,7 @@ Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn 
 
 ## Chạy source
 
-Repo lưu 617 file PNG trong `assets.tar.gz.b64` (gồm Red Metal Phase 1: attack1 pilot 12 frame vẽ tay mới chuyển động mượt + 6 action còn lại mỗi action 4 keyframe vẽ tay mới = 36 frame; state Red Metal ngoài Phase 1 còn placeholder transform, xem `ROSTER.md`) vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
+Repo lưu 625 file PNG trong `assets.tar.gz.b64` (gồm Red Metal Phase 1: attack1 pilot 12 frame + attack2 12 frame vẽ tay mới chuyển động mượt nối tiếp nhau + 5 action còn lại mỗi action 4 keyframe vẽ tay mới = 44 frame; state Red Metal ngoài Phase 1 còn placeholder transform, xem `ROSTER.md`) vì kênh push hiện tại chỉ nhận file văn bản. Giải nén asset một lần:
 
 ```bash
 python3 tools/unpack_assets.py

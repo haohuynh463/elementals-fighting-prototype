@@ -36,6 +36,8 @@ var world_layer: Node2D
 var hit_feedback := HitFeedback.new()
 var hitstop := Hitstop.new()
 var preview_attack1 := false
+var preview_attack2 := false
+var preview_attack2_stage := 0
 var preview_timer := 0.0
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
@@ -193,7 +195,7 @@ func _ready() -> void:
 	print("[RED_METAL] id=red_metal combo=3 skill1=jet_dash skill2=hand_beam special=chest_beam heat=25/35/50 overheat_lock=3.0")
 	print("[PASSIVES] fire_knight=fire_marks wind_hashashin=wind_rhythm ground_monk=stone_momentum red_metal=engine_heat")
 	print("[PASSIVE_SELFTEST] PASS" if _passive_self_test() else "[PASSIVE_SELFTEST] FAIL")
-	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_36 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=missing_except_attack1_pilot_pending_capture")
+	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_44 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=attack1_capture_done_attack2_pending_capture")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -212,6 +214,15 @@ func _ready() -> void:
 		preview_attack1 = true
 		_start_match(3)
 		print("[PREVIEW_ATTACK1] red_metal attack1 pilot capture mode")
+	# --preview-attack2-red-metal: capture game thật attack2 (Issue #141):
+	# vào trận Red Metal, lặp chuỗi attack1 -> attack2 để kiểm chứng nối
+	# chuyển động, CPU đứng yên làm mốc đối chiếu. Nhận cả token trần
+	# "preview-attack2-red-metal" như attack1 (harness argparse).
+	if "--preview-attack2-red-metal" in args or "preview-attack2-red-metal" in args:
+		preview_attack2 = true
+		preview_attack2_stage = 0
+		_start_match(3)
+		print("[PREVIEW_ATTACK2] red_metal attack1->attack2 combo capture mode")
 	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args or "--screenshot-fight-red-metal" in args:
 		await get_tree().create_timer(1.2).timeout
 		var img := get_viewport().get_texture().get_image()
@@ -685,16 +696,25 @@ func _process(delta: float) -> void:
 		if match_time <= 0.0:
 			_finish(player if player.health >= cpu.health else cpu)
 		if not frozen:
-			if preview_attack1:
+			if preview_attack1 or preview_attack2:
 				preview_timer -= delta
 				cpu.health = 100.0
 				cpu.vel = Vector2.ZERO
 				if preview_timer <= 0.0 and player.state in ["idle", "run"]:
-					_reset_combo(player)
-					_start_attack(player, "attack1")
-					preview_timer = 0.9
+					if preview_attack2 and preview_attack2_stage == 1:
+						_start_attack(player, "attack2")
+						preview_attack2_stage = 2
+						preview_timer = 1.15
+					else:
+						_reset_combo(player)
+						_start_attack(player, "attack1")
+						if preview_attack2:
+							preview_attack2_stage = 1
+							preview_timer = 0.62
+						else:
+							preview_timer = 0.9
 			_update_fighter(player, cpu, delta, true)
-			if preview_attack1:
+			if preview_attack1 or preview_attack2:
 				cpu.vel = Vector2.ZERO
 				if cpu.state not in ["idle", "hurt"]:
 					_set_state(cpu, "idle", 999.0)
