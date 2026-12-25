@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-red-metal-skill2-20261225-1305
-at=2026-12-25T13:05:17+07:00
+at=2026-12-25T13:13:29+07:00
