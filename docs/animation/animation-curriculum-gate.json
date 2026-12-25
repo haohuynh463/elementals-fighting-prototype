@@ -1,0 +1,130 @@
+{
+ "schema_version": 1,
+ "doc_path": "docs/animation/animation-curriculum.md",
+ "doc_version": "1.1.1",
+ "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+ "required_roles": [
+  "Character/Content"
+ ],
+ "chapters": [
+  {
+   "id": "anatomy-proportions-joints",
+   "title": "Giải phẫu, tỉ lệ, khớp",
+   "exercise": "Overlay skeleton 6 pose idle/guard/windup/cross_peak/retract/thruster_landing, root/baseline/trọng tâm/trục hông/trục vai",
+   "test": "Bảng đếm 2 vai/2 khuỷu/2 cổ tay/2 nắm + 2 hông/2 gối/2 cổ chân/2 bàn chân kèm tọa độ từng pose",
+   "pass_criteria": "Đủ 6 pose, đếm đúng, tay thủ dọc gần cằm, tay đấm trục vai, chân bám baseline, cao thon; 3 tay/tay thủ ngang ngực/cúi gập/ba lê/đậm người là FAIL"
+  },
+  {
+   "id": "pose-silhouette-line-of-action",
+   "title": "Pose, silhouette, đường hành động",
+   "exercise": "6 pose tô đen silhouette thu nhỏ 25% + động từ từng pose",
+   "test": "Chỉ nhìn silhouette gọi đúng hành động, đếm tay/chân 2/2",
+   "pass_criteria": "Silhouette đọc đúng, khoảng âm rõ, line of action một đường; cục/tay dính thân/3 tay là FAIL"
+  },
+  {
+   "id": "weight-center-inertia",
+   "title": "Trọng lượng, trọng tâm, quán tính",
+   "exercise": "Đánh dấu trọng tâm/đường trọng lực/chân chịu lực trên 6 pose",
+   "test": "Bảng trọng tâm x so đế chân + cân bằng/brace từng pose",
+   "pass_criteria": "Trọng tâm/đế hợp lý, chuyển trọng lượng rõ, root khóa; ngoài đế không brace/root trượt là FAIL"
+  },
+  {
+   "id": "timing-spacing",
+   "title": "Timing, spacing, easing",
+   "exercise": "Timing chart idle 8 frame + cross 7 frame, spacing nắm từng frame",
+   "test": "Bảng frame/duration/spacing, slow-in/slow-out/hold",
+   "pass_criteria": "Chart khớp GIF, easing/hold có lý do, FPS khai đúng; spacing đều/không hold impact là FAIL"
+  },
+  {
+   "id": "anticipation-impact-recovery",
+   "title": "Anticipation, impact, recovery",
+   "exercise": "Chuỗi windup/cross_peak/retract/guard + mũi tên lực",
+   "test": "Frame anticipation/impact/recovery + lý do số frame",
+   "pass_criteria": "Đủ ba pha, impact hold, recovery về guard; không windup/teleport tay là FAIL"
+  },
+  {
+   "id": "perspective-volume-rotation",
+   "title": "Phối cảnh, khối, xoay",
+   "exercise": "3 pose guard/windup/cross_peak vẽ khối ngực/hông + trục",
+   "test": "Góc trục vai/hông + mảng vàng bám mặt khối",
+   "pass_criteria": "Xoay đọc được, khối giữ thể tích, side-view nhất quán; xẹp giấy/mảng trôi/mất khuỷu là FAIL"
+  },
+  {
+   "id": "secondary-motion",
+   "title": "Chuyển động phụ",
+   "exercise": "Bảng pha phụ idle 8 frame: thở/mạch xanh/đèn tay",
+   "test": "Độ trễ pha + biên độ từng phần phụ",
+   "pass_criteria": "Phụ trễ pha, nhỏ, không che chính; cùng pha cứng/che nắm/đọc thành tay thừa là FAIL"
+  },
+  {
+   "id": "pixel-clusters-palette-light-outline",
+   "title": "Pixel clusters, palette, ánh sáng, viền",
+   "exercise": "Frame idle tĩnh + bảng palette + đếm cluster/orphan đã sửa",
+   "test": "Side-by-side mẫu gốc, palette không màu lạ, không orphan/jaggies",
+   "pass_criteria": "Cluster sạch, palette identity, sáng nhất quán; nhiễu lẻ/màu lạ/viền đen đều/đậm người là FAIL"
+  },
+  {
+   "id": "reference-reading",
+   "title": "Đọc reference/mocap/video",
+   "exercise": "Trích 6 keyframe cực trị + nguồn/license/credit + root/baseline",
+   "test": "Đối chiếu nguồn: pose khớp, tỉ lệ không méo, credit đủ",
+   "pass_criteria": "Keyframe đúng cực trị, root khóa, license rõ; trace sai tỉ lệ/thiếu credit là FAIL"
+  },
+  {
+   "id": "onion-skin-self-review",
+   "title": "Onion-skin và tự kiểm",
+   "exercise": "Idle thử 4 frame onion-skin + GIF thường/chậm 0.25x + contact sheet + overlay",
+   "test": "Checklist tự kiểm ký từng mục + sha256 file bằng chứng",
+   "pass_criteria": "Đủ bằng chứng, overlay đếm đúng, GIF chậm không teleport; thiếu GIF chậm/overlay/nguồn/root dịch là FAIL"
+  },
+  {
+   "id": "character-design-sheet",
+   "title": "Thiết kế nhân vật: identity lock, turnaround, bản thiết kế tĩnh",
+   "exercise": "Bản thiết kế thử một nhân vật: turnaround 6 góc trước/3-4 trái/trái/3-4 phải/phải/sau + mặt/tay nắm-mở-cầm vũ khí/chân/vũ khí + palette hex + bảng số đo, canvas 256x256 pivot (128,240) baseline y=240",
+   "test": "Bảng đo lại chiều cao/vai/hông/chân từng góc + đếm tay/chân/ngón/khớp + kiểm chi tiết bất đối xứng đúng phía + palette khớp hex",
+   "pass_criteria": "6 góc cùng một nhân vật, đường gióng khớp, số đo nhất quán, đủ tay/chân/góc phải, palette hex đủ; thiếu góc phải/lật phía/đổi mặt-tỉ lệ/pose đánh trong bản tĩnh là FAIL"
+  },
+  {
+   "id": "splash-art-16x9",
+   "title": "Splash art: bố cục, ánh sáng, kể chuyện bằng hình",
+   "exercise": "3 thumbnail bố cục 16:9 một nhân vật + 1 color script + bản thang xám, câu chuyện một câu, khai nguồn sáng chính/phụ",
+   "test": "Thu nhỏ còn đọc nhân vật/hành động, đếm tay/chân/khớp, đối chiếu identity/palette bản thiết kế, vùng an toàn 16:9",
+   "pass_criteria": "Điểm nhấn rõ, identity/anatomy giữ nguyên, sáng/màu có hệ, VFX không che mặt/tay/vũ khí; đổi identity/thừa-thiếu chi/nền nuốt nhân vật/sai 16:9 là FAIL"
+  }
+ ],
+ "pilot_blocked_until": [
+  "doc_merged_main",
+  "read_receipts_12_chapters",
+  "exercises_tests_12_chapters",
+  "qa_per_chapter_pass",
+  "qa_overall_pass",
+  "relearning_incidents_unlocked",
+  "validator_exit_0"
+ ],
+ "relearning_incidents": [
+  {
+   "incident_id": "relearn-red-metal-20261225-anatomy-pose-identity",
+   "detected_at": "2026-12-25T22:02:51+07:00",
+   "event_id": "content-red-metal-anatomy-pixel-idle-20261225-2200",
+   "pr": 200,
+   "frame_or_action": "Attack01 guard/three-arm/identity/root-foot errors before head 9478569; trigger chapters anatomy/pose/pixel/onion-skin",
+   "chapter_id": "anatomy-proportions-joints",
+   "evidence_paths": [
+    "docs/characters/red-metal-mixamo-ab.md",
+    "assets/red_metal/pilot_mixamo_ab/"
+   ],
+   "owner": "Character/Content",
+   "qa_owner": "QA",
+   "deadline": "2026-12-26T04:00:00+07:00",
+   "read_receipt": null,
+   "retest_path": null,
+   "retest_sha256": null,
+   "qa_verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": "pending"
+   },
+   "gate_state": "locked"
+  }
+ ]
+}
