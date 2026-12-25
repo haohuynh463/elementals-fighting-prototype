@@ -1,0 +1,26 @@
+name: Agent Observability
+
+on:
+  pull_request:
+    paths:
+      - "tools/agent_observability/**"
+      - ".github/workflows/agent-observability.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/agent_observability/**"
+      - ".github/workflows/agent-observability.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fault-injection lifecycle tests
+        run: python3 -m unittest discover -s tools/agent_observability -p "test_*.py" -v
