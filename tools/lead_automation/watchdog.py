@@ -66,7 +66,13 @@ CG-1/CG-2 contract (heartbeat schema + continuation gate, Issue #141
   ``heartbeat_progress_unchanged_no_extend``), never extends the lease,
   records an incident in ``state["heartbeat_incidents"]`` and carries
   ``ping_required: true`` so Lead pings deterministically instead of
-  treating the trace as progress.
+  treating the trace as progress.  Heartbeat-bypass enforcement
+  (25/12/2026): a ``next_checkpoint_at`` at/before the heartbeat trace
+  timestamp is ``stale_field:next_checkpoint_at`` (wrong-time heartbeat
+  rejected, lease unchanged), and every invalid-heartbeat observation
+  + incident carries ``ping_within_s: 120`` and
+  ``ping_deadline_epoch: trace_epoch + 120`` so the supplementary ping
+  deadline is machine-checkable, not prose.
 * ``continuation_gate`` is the end-of-run check: a claimed/working
   expectation whose only progress is ACK/CLAIM (rank <= 1) past its
   threshold, or whose heartbeat lease expired with no accepted
@@ -489,7 +495,7 @@ def progress_fingerprint(fields) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
-def validate_heartbeat(trace, exp=None):
+def validate_heartbeat(trace, exp=None, trace_epoch=None):
     """CG-1: (ok, errors, fields, fingerprint) for one heartbeat trace.
 
     ``blocker`` must be present but may be ``none``; every other field
@@ -511,8 +517,18 @@ def validate_heartbeat(trace, exp=None):
         elif not str(target).strip("[] ,"):
             errors.append("empty_field:target_files")
     checkpoint = fields.get("next_checkpoint_at")
-    if _field_present(checkpoint) and _parse_epoch(checkpoint) is None:
-        errors.append("malformed_field:next_checkpoint_at")
+    if _field_present(checkpoint):
+        checkpoint_epoch = _parse_epoch(checkpoint)
+        if checkpoint_epoch is None:
+            errors.append("malformed_field:next_checkpoint_at")
+        else:
+            ref_epoch = trace_epoch
+            if ref_epoch is None:
+                ref_epoch = _parse_epoch(trace.get(
+                    "timestamp_epoch",
+                    trace.get("timestamp", trace.get("created_at"))))
+            if ref_epoch is not None and checkpoint_epoch <= ref_epoch:
+                errors.append("stale_field:next_checkpoint_at")
     if exp is not None and fields.get("event_id") \
             and str(fields["event_id"]) != str(exp.get("event_id")):
         errors.append("event_id_mismatch")
@@ -709,27 +725,33 @@ def ingest_traces(expectations, state, traces, now,
                                  "result": "empty_heartbeat_no_extend",
                                  "trace_at": iso(ts),
                                  "ping_required": True,
+                                 "ping_within_s": 120,
+                                 "ping_deadline_epoch": ts + 120,
                                  "reason": "empty heartbeat never extends"})
             state.setdefault("heartbeat_incidents", []).append({
                 **base, "trace_at": iso(ts),
                 "result": "empty_heartbeat_no_extend",
+                "ping_within_s": 120, "ping_deadline_epoch": ts + 120,
                 "errors": ["empty_heartbeat"]})
             continue
         heartbeat_fingerprint = None
         if kind == "heartbeat":
             ok, errors, _fields, heartbeat_fingerprint = \
-                validate_heartbeat(trace, exp)
+                validate_heartbeat(trace, exp, trace_epoch=ts)
             if not ok:
                 observations.append({
                     **base,
                     "result": "heartbeat_schema_rejected_no_extend",
                     "trace_at": iso(ts), "errors": errors,
-                    "ping_required": True,
+                    "ping_required": True, "ping_within_s": 120,
+                    "ping_deadline_epoch": ts + 120,
                     "reason": "heartbeat missing/invalid schema fields; "
                               "lease not extended"})
                 state.setdefault("heartbeat_incidents", []).append({
                     **base, "trace_at": iso(ts),
                     "result": "heartbeat_schema_rejected_no_extend",
+                    "ping_within_s": 120,
+                    "ping_deadline_epoch": ts + 120,
                     "errors": errors})
                 continue
             if heartbeat_fingerprint and any(
@@ -739,11 +761,15 @@ def ingest_traces(expectations, state, traces, now,
                     **base,
                     "result": "heartbeat_progress_unchanged_no_extend",
                     "trace_at": iso(ts), "ping_required": True,
+                    "ping_within_s": 120,
+                    "ping_deadline_epoch": ts + 120,
                     "reason": "progress fingerprint unchanged; "
                               "lease not extended"})
                 state.setdefault("heartbeat_incidents", []).append({
                     **base, "trace_at": iso(ts),
                     "result": "heartbeat_progress_unchanged_no_extend",
+                    "ping_within_s": 120,
+                    "ping_deadline_epoch": ts + 120,
                     "errors": ["progress_unchanged"]})
                 continue
         for exp in targets:
