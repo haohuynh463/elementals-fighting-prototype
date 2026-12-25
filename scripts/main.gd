@@ -41,6 +41,7 @@ var preview_attack2_stage := 0
 var preview_attack3 := false
 var preview_attack3_stage := 0
 var preview_skill1 := false
+var preview_skill2 := false
 var preview_timer := 0.0
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
@@ -198,7 +199,7 @@ func _ready() -> void:
 	print("[RED_METAL] id=red_metal combo=3 skill1=jet_dash skill2=hand_beam special=chest_beam heat=25/35/50 overheat_lock=3.0")
 	print("[PASSIVES] fire_knight=fire_marks wind_hashashin=wind_rhythm ground_monk=stone_momentum red_metal=engine_heat")
 	print("[PASSIVE_SELFTEST] PASS" if _passive_self_test() else "[PASSIVE_SELFTEST] FAIL")
-	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_60 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_attack3=newly_hand_drawn_12 red_metal_skill1=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=attack1_attack2_attack3_capture_done_skill1_pending_capture")
+	print("[FRAME_SOURCE_AUDIT] fire_knight=original_reused wind_hashashin=original_reused ground_monk=original_reused red_metal_phase1=newly_hand_drawn_68 red_metal_attack1_pilot=newly_hand_drawn_12 red_metal_attack2=newly_hand_drawn_12 red_metal_attack3=newly_hand_drawn_12 red_metal_skill1=newly_hand_drawn_12 red_metal_skill2=newly_hand_drawn_12 red_metal_other=transformed_old_frame_placeholder real_game_preview=attack1_attack2_attack3_skill1_capture_done_skill2_pending_capture")
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -243,6 +244,14 @@ func _ready() -> void:
 		preview_skill1 = true
 		_start_match(3)
 		print("[PREVIEW_SKILL1] red_metal skill1 jet dash capture mode")
+	# --preview-skill2-red-metal: capture game thật Skill 2 Tia năng lượng
+	# tay (Issue #141): vào trận Red Metal, lặp skill2 từ vị trí cố định
+	# (reset pos/heat/cooldown mỗi vòng), CPU đứng yên làm mốc đối chiếu.
+	# Nhận cả token trần "preview-skill2-red-metal".
+	if "--preview-skill2-red-metal" in args or "preview-skill2-red-metal" in args:
+		preview_skill2 = true
+		_start_match(3)
+		print("[PREVIEW_SKILL2] red_metal skill2 hand beam capture mode")
 	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args or "--screenshot-fight-red-metal" in args:
 		await get_tree().create_timer(1.2).timeout
 		var img := get_viewport().get_texture().get_image()
@@ -716,12 +725,20 @@ func _process(delta: float) -> void:
 		if match_time <= 0.0:
 			_finish(player if player.health >= cpu.health else cpu)
 		if not frozen:
-			if preview_attack1 or preview_attack2 or preview_attack3 or preview_skill1:
+			if preview_attack1 or preview_attack2 or preview_attack3 or preview_skill1 or preview_skill2:
 				preview_timer -= delta
 				cpu.health = 100.0
 				cpu.vel = Vector2.ZERO
 				if preview_timer <= 0.0 and player.state in ["idle", "run"]:
-					if preview_skill1:
+					if preview_skill2:
+						player.pos = Vector2(300, GROUND_Y)
+						player.vel = Vector2.ZERO
+						player.heat = 0.0
+						player.overheat_timer = 0.0
+						player.skill2_cd = 0.0
+						_start_attack(player, "skill2")
+						preview_timer = 1.4
+					elif preview_skill1:
 						player.pos = Vector2(300, GROUND_Y)
 						player.vel = Vector2.ZERO
 						player.heat = 0.0
@@ -753,7 +770,7 @@ func _process(delta: float) -> void:
 						else:
 							preview_timer = 0.9
 			_update_fighter(player, cpu, delta, true)
-			if preview_attack1 or preview_attack2 or preview_attack3 or preview_skill1:
+			if preview_attack1 or preview_attack2 or preview_attack3 or preview_skill1 or preview_skill2:
 				cpu.vel = Vector2.ZERO
 				if cpu.state not in ["idle", "hurt"]:
 					_set_state(cpu, "idle", 999.0)

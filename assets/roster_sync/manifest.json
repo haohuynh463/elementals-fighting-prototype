@@ -1,6 +1,6 @@
 {
  "issue": 141,
- "event_id": "content-red-metal-skill1-20261225-1229",
+ "event_id": "content-red-metal-skill2-20261225-1305",
  "characters": {
   "fire_knight": {
    "name": "Fire Knight",
@@ -290,9 +290,9 @@
      "mid_frame_sha256": "a9bb934c5d7ab2adb0ac831a14b76dc8b9b81c656b11b8a73d86272e26b43295"
     },
     "skill2": {
-     "frames": 8,
-     "mid_frame": "04.png",
-     "mid_frame_sha256": "43185c23318797b4e3695523ca2559bd956e6f804ed5e407b6ba82adfe6cc202"
+     "frames": 12,
+     "mid_frame": "06.png",
+     "mid_frame_sha256": "47ac41c64cffbc2d62d78cd43e9af853db3c1f116df373056980cd971ada516a"
     },
     "special": {
      "frames": 10,
@@ -326,10 +326,10 @@
   "fire_knight": "original_reused (Phase 2 missing hand-drawn)",
   "wind_hashashin": "original_reused (Phase 2 missing hand-drawn)",
   "ground_monk": "original_reused (Phase 2 missing hand-drawn)",
-  "red_metal_phase1": "newly_hand_drawn (attack1 pilot 12 frames + attack2 12 frames + attack3 12 frames + skill1 12 frames + 3 actions x 4 keyframes = 60)",
+  "red_metal_phase1": "newly_hand_drawn (attack1 pilot 12 frames + attack2 12 frames + attack3 12 frames + skill1 12 frames + skill2 12 frames + 2 actions x 4 keyframes = 68)",
   "red_metal_other_states": "transformed_old_frame placeholder (missing hand-drawn)",
   "newly_hand_drawn": "phase1_red_metal_only",
-  "note": "Attack1 pilot + attack2 + attack3 + skill1 12-frame newly hand-drawn sequences in PR #200; other 3 Phase 1 actions still 4 keyframes, states outside Phase 1 placeholder, real-game preview captured for attack1, attack2 and attack3 and pending for skill1 at the new head. Do not claim roster animation complete."
+  "note": "Attack1 pilot + attack2 + attack3 + skill1 + skill2 12-frame newly hand-drawn sequences in PR #200; other 2 Phase 1 actions still 4 keyframes, states outside Phase 1 placeholder, real-game preview captured for attack1, attack2, attack3 and skill1 and pending for skill2 at the new head. Do not claim roster animation complete."
  },
  "passives": {
   "fire_knight": "fire_marks",
@@ -338,8 +338,8 @@
   "red_metal": "engine_heat"
  },
  "phase1_red_metal": {
-  "event_id": "content-red-metal-skill1-20261225-1229",
-  "keyframe_count": 60,
+  "event_id": "content-red-metal-skill2-20261225-1305",
+  "keyframe_count": 68,
   "actions": [
    "attack1",
    "attack2",
@@ -356,10 +356,10 @@
    "transition"
   ],
   "frame_source": "newly_hand_drawn",
-  "method": "Attack1 pilot: 12 newly drawn poses (see attack1_pilot). Attack2: 12 newly drawn poses (see attack2). Attack3: 12 newly drawn poses (see attack3). Skill1: 12 newly drawn poses (see skill1). Other 3 Phase 1 actions remain 4 newly drawn keyframes each from the previous sheet. No old frame was stretched, flipped, rotated, tweened or warped to substitute a frame.",
+  "method": "Attack1 pilot: 12 newly drawn poses (see attack1_pilot). Attack2: 12 newly drawn poses (see attack2). Attack3: 12 newly drawn poses (see attack3). Skill1: 12 newly drawn poses (see skill1). Skill2: 12 newly drawn poses (see skill2). Other 2 Phase 1 actions remain 4 newly drawn keyframes each from the previous sheet. No old frame was stretched, flipped, rotated, tweened or warped to substitute a frame.",
   "contact_sheet": "assets/roster_sync/contact_sheet.png.b64 (original avatar side-by-side at left of each row)",
   "preview_gif": "assets/roster_sync/preview/preview_phase1.gif.b64 (frame-sequence preview only, NOT a real-game capture)",
-  "real_game_preview": "attack1 in-game capture done at head 5684779352200d20c0b294a73202734f16bcd7c4 (preview-capture run 51720333974, artifact 17822462768, QA PASS 8055772717); attack2 in-game capture done at head 9b1206e681e12f2e88cfabd94d6f96bc37c13070 (preview-capture run 51726999498, artifact 17825253263, QA PASS 8056547148); attack3 in-game capture done at head a6aa7c80e392d39eac3bbe6c8fc3b80cdf00f3b4 (preview-capture run 51729769710, artifact 17826389660, QA PASS 8057092619); skill1 in-game capture pending at the new head via preview-capture workflow; missing for the other 3 Phase 1 actions.",
+  "real_game_preview": "attack1 in-game capture done at head 5684779352200d20c0b294a73202734f16bcd7c4 (preview-capture run 51720333974, artifact 17822462768, QA PASS 8055772717); attack2 in-game capture done at head 9b1206e681e12f2e88cfabd94d6f96bc37c13070 (preview-capture run 51726999498, artifact 17825253263, QA PASS 8056547148); attack3 in-game capture done at head a6aa7c80e392d39eac3bbe6c8fc3b80cdf00f3b4 (preview-capture run 51729769710, artifact 17826389660, QA PASS 8057092619); skill1 in-game capture done at head 9a4df5e22e0468096fb12025e80bb80678cef368 (preview-capture run 51734007834, artifact 17827743213, QA PASS 8057764712); skill2 in-game capture pending at the new head via preview-capture workflow; missing for the other 2 Phase 1 actions.",
   "frames": [
    {
     "action": "attack1",
@@ -939,7 +939,7 @@
    },
    {
     "action": "skill2",
-    "phase": "anticipation",
+    "phase": "transition_guard",
     "frame_id": "red_metal/skill2/00",
     "file": "assets/red_metal/skill2/00.png",
     "frame_source": "newly_hand_drawn",
@@ -947,11 +947,11 @@
      288,
      128
     ],
-    "sha256": "9055671b249152c6a021bf939c1f74e0e89da9dba16de705070b4ab2474c170c"
+    "sha256": "013a1131be280805fdc002765ab0e12204b2b2b272238d9246b7eab9a263d6f9"
    },
    {
     "action": "skill2",
-    "phase": "active",
+    "phase": "anticipation",
     "frame_id": "red_metal/skill2/01",
     "file": "assets/red_metal/skill2/01.png",
     "frame_source": "newly_hand_drawn",
@@ -959,11 +959,11 @@
      288,
      128
     ],
-    "sha256": "1e8c0e45ef77cb2e7703ecaabf44e895d5d505cb71008e05fd694bee08e1d3ba"
+    "sha256": "ef578421b76fa398a3c6eb73413a65b7bd481b8fe94fb2b2a02337d7328cc236"
    },
    {
     "action": "skill2",
-    "phase": "recovery",
+    "phase": "anticipation",
     "frame_id": "red_metal/skill2/02",
     "file": "assets/red_metal/skill2/02.png",
     "frame_source": "newly_hand_drawn",
@@ -971,11 +971,11 @@
      288,
      128
     ],
-    "sha256": "e19a770866b769daabdda58db801d7ae9aa4657d200b81a1f6f7d40ca06b0a4a"
+    "sha256": "03eaefd797c4db5f347af8e2a25ccd016ced3cbe749e6015da374bc22070671b"
    },
    {
     "action": "skill2",
-    "phase": "transition",
+    "phase": "anticipation_peak",
     "frame_id": "red_metal/skill2/03",
     "file": "assets/red_metal/skill2/03.png",
     "frame_source": "newly_hand_drawn",
@@ -983,7 +983,103 @@
      288,
      128
     ],
-    "sha256": "38c6e3c427c317634e35fb2e2be909982388701a2c8b11645e56d2a0842bfc34"
+    "sha256": "49dd6b92f7cfa3cd1d3482073938e7cc88e41f6b70a83b28e75c3c08c197627b"
+   },
+   {
+    "action": "skill2",
+    "phase": "active",
+    "frame_id": "red_metal/skill2/04",
+    "file": "assets/red_metal/skill2/04.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "11f87fb82a6ad721139ad38e00013df83c60c59baa0c303b9ff7a12de0c0d36b"
+   },
+   {
+    "action": "skill2",
+    "phase": "active",
+    "frame_id": "red_metal/skill2/05",
+    "file": "assets/red_metal/skill2/05.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "e4e6785cd8fcbba92aa25814863d3f18a43d8903a6da961eac435fcec9a873a5"
+   },
+   {
+    "action": "skill2",
+    "phase": "active_peak",
+    "frame_id": "red_metal/skill2/06",
+    "file": "assets/red_metal/skill2/06.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "47ac41c64cffbc2d62d78cd43e9af853db3c1f116df373056980cd971ada516a"
+   },
+   {
+    "action": "skill2",
+    "phase": "active_peak",
+    "frame_id": "red_metal/skill2/07",
+    "file": "assets/red_metal/skill2/07.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "af27014a1c49d2624f907704979e679dec4656912a9f2213633f3955882214e0"
+   },
+   {
+    "action": "skill2",
+    "phase": "recovery",
+    "frame_id": "red_metal/skill2/08",
+    "file": "assets/red_metal/skill2/08.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "79a67f82bf7ce60b4756500f7e3a8a380b3aa031c80dbb2b5426795fbaef1ec6"
+   },
+   {
+    "action": "skill2",
+    "phase": "recovery",
+    "frame_id": "red_metal/skill2/09",
+    "file": "assets/red_metal/skill2/09.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "486f12edfdb7ce401da8a51138b8c28a25c1745133a263cf00dbcc05e813166a"
+   },
+   {
+    "action": "skill2",
+    "phase": "recovery",
+    "frame_id": "red_metal/skill2/10",
+    "file": "assets/red_metal/skill2/10.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "64040b9dfd9054d299d4a2c29f36e5b88a63042a442652bae0af0b3db4323f85"
+   },
+   {
+    "action": "skill2",
+    "phase": "transition",
+    "frame_id": "red_metal/skill2/11",
+    "file": "assets/red_metal/skill2/11.png",
+    "frame_source": "newly_hand_drawn",
+    "canvas": [
+     288,
+     128
+    ],
+    "sha256": "dd3f69e635b58fa196dfd324617ba79d5e44a3628dbcc97b559e5efac85c951e"
    },
    {
     "action": "special",
@@ -1152,6 +1248,22 @@
    "continuity_attack3_last_to_skill1_first_diff_pct_canvas": 2.75,
    "consecutive_diff_pct_canvas_min": 4.93,
    "consecutive_diff_pct_canvas_max": 10.24,
+   "preview_type": "real_game_capture_done",
+   "real_game_preview": "captured at head 9a4df5e22e0468096fb12025e80bb80678cef368, preview-capture run 51734007834, artifact 17827743213; QA PASS 8057764712 (residual frame_source/preview_type missing in harness manifest, action label normal-combo)"
+  },
+  "skill2": {
+   "event_id": "content-red-metal-skill2-20261225-1305",
+   "frame_count": 12,
+   "previous_frame_count": 4,
+   "duration_s": 0.9,
+   "fps": 13.33,
+   "frame_source": "newly_hand_drawn",
+   "method": "Newly drawn 12-pose skill2 (Hand Beam / Tia nang luong tay) sheet (4x3) from the Lead avatar reference (gold mask, gold chest plate, blue diamond core, blue circuits): guard -> palm charge with blue energy ring -> hand beam burst -> full beam at peak -> beam shrink/dissipate -> guard; sliced per pose, white background removed by border flood-fill (beam white core preserved), one uniform scale for all 12 poses (standing guard pose 62px body height, pose heights 59-65px) on 288x128 canvas, pose bottom baseline y=124, bbox center x=144, no clipping. No old frame was stretched, flipped, rotated, tweened, warped or morphed; previous 4 keyframes were visual reference only and are replaced by the 12 new poses. Attack1, attack2, attack3 and skill1 frames unchanged.",
+   "source_identity_ref": "assets/mech_avatar/avatar_source.webp.b64",
+   "source_webp_sha256": "11a64b7058cac3d01baa7a4adf896cd6f77eafc26bb73d86b5b4896cb7b445b5",
+   "continuity_skill1_last_to_skill2_first_diff_pct_canvas": 4.14,
+   "consecutive_diff_pct_canvas_min": 5.02,
+   "consecutive_diff_pct_canvas_max": 12.45,
    "preview_type": "frame_sequence_preview_only_until_in_game_capture",
    "real_game_preview": "pending_capture_at_new_head"
   }
