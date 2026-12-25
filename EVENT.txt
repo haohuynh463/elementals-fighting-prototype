@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-helper-v144-deployed-sync-20261226-0255
-at=2026-12-26T02:57:52+07:00
+at=2026-12-26T03:38:16+07:00
