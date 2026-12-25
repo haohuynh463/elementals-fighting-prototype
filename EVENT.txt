@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-fix-agent-bell-false-done-dedupe-20261225-2010
-at=2026-12-25T20:52:39+07:00
+event_id=platform-fix-pr224-tilde-fence-20261225-2102
+at=2026-12-25T21:14:36+07:00
