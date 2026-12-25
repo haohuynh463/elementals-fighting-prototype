@@ -179,3 +179,48 @@ Giới hạn còn lại: adapter phát action record cho hook/Lead hành động
 lời gọi `watchdog_takeover.py tick` vào hook 60 giây và thêm file vào
 canonical manifest deployed (ngoài target_files của slice) thì wiring
 production mới đóng hoàn toàn, kèm QA PASS + merge + sync từng vai.
+
+## Trace-ingest Issue + PR comments + duplicate fence (25/12/2026)
+
+Event `gameplay-trace-ingest-pr-comments-duplicate-fence-20261225-1853`
+sửa gốc hai lỗi: Lead poll chỉ đọc Issue #141 nên bỏ sót CLAIM/PASS
+trên PR #214 và ping/escalate giả; QA lượt trùng vẫn đăng verdict sau
+winner ping (PR #217/#218).
+
+- `WatchdogTakeover.ingest_comment(comment, source)` với
+  `source` là `issue` hoặc `pr`: parse marker dòng đầu
+  (CLAIM/HEARTBEAT/DONE/BLOCKED/ACK/PASS/FAIL/ASSIGN) +
+  `event_id`/`work_key`/`exact-head`/`fence` trong body thành record;
+  comment không có `event_id`/marker không phải trace, bị từ chối
+  `reject_not_a_trace`, không đoán.
+- Idempotent theo `comment_id` xuyên nguồn và `trace_id`: cùng
+  comment xuất hiện ở cả Issue lẫn PR, hoặc poll lặp/out-of-order,
+  chỉ xử lý một lần (`suppress_duplicate`); CLAIM/verdict sớm nhất
+  theo `at` thắng, trace bị thay thế tính là duplicate.
+- Duplicate fence: CLAIM đầu thắng; CLAIM trùng, DONE của lượt thua
+  và verdict sau verdict chính thức bị classify
+  `duplicate_non_official`, đếm `duplicate_attempts` +
+  `duplicate_sources` (`<source>:<comment_id>`), không complete
+  expectation, không mở đường merge. Verdict chính thức đầu tiên
+  (winner) ghi `verdict_official`; PASS mới complete expectation.
+- Verdict sai head bị `reject_wrong_head`, sai `work_key` bị
+  `reject_wrong_event`; cả hai không complete expectation.
+- False-ping guard: tick với `pr_source_read=False` (chưa đọc PR
+  comments) phát `unknown_degraded`
+  (`pr_comments_not_read_cannot_assert_silence`) cho mỗi event đang
+  sống và không chạy thang ping/escalate/takeover — chưa đọc nguồn
+  PR thì không khẳng định worker im lặng. `run_tick(...,
+  sources_read=[...])` suy ra cờ này từ danh sách nguồn đã đọc.
+- State bền gồm `trace_events` (winner/duplicate evidence) và
+  `processed_comment_ids`; restart không hồi sinh verdict trùng.
+- Fault-injection bắt buộc trong `simulate_production` +
+  `TraceIngestDuplicateFenceTest`: `pr_only_claim_pass` (replay QA
+  PR #214 CLAIM/PASS chỉ trên PR), `duplicate_verdict_after_winner`
+  (replay PR #217/#218), `pr_source_unread_no_false_ping`,
+  `out_of_order_pr_before_issue_done`, `wrong_head_verdict`; poll
+  lặp/stale STATUS giữ nguyên hợp đồng cũ. Overhead đo bằng
+  `benchmark` gồm `comment_ingest_median_ms_per_comment`.
+- Giới hạn: hook 60 giây phải thật sự poll cả Issue lẫn PR comments
+  và truyền `sources_read` trung thực; chưa QA exact-head + merge +
+  sync deployed từng vai + trace thật thì không tuyên bố
+  production-closed.
