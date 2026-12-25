@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -31,6 +32,30 @@ REQUIRED_ITEM_FIELDS = {
 }
 # Scope guard: game/content work never enters the infrastructure denominator.
 FORBIDDEN_SCOPE_TERMS = ("red metal", "animation", "combat feel", "pixel idle")
+# Denominator lock: weights are frozen per checklist version. Changing any
+# weight (even while keeping the sum), adding or removing an item requires a
+# new checklist_version; the validator rejects in-version nudging.
+VERSION_DENOMINATORS = {"v1": 100}
+VERSION_WEIGHT_FINGERPRINTS = {
+    "v1": {
+        "INFRA-01": 8,
+        "INFRA-02": 5,
+        "INFRA-03": 8,
+        "INFRA-04": 6,
+        "INFRA-05": 6,
+        "INFRA-06": 6,
+        "INFRA-07": 6,
+        "INFRA-08": 5,
+        "INFRA-09": 8,
+        "INFRA-10": 8,
+        "INFRA-11": 6,
+        "INFRA-12": 8,
+        "INFRA-13": 10,
+        "INFRA-14": 4,
+        "INFRA-15": 6,
+    }
+}
+EXACT_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def compute(items: list[dict]) -> dict:
@@ -57,8 +82,25 @@ def validate(data: dict) -> list[str]:
             errors.append(f"missing_top_level:{field}")
     if errors:
         return errors
-    if data.get("official_percent") is not None and not data.get("qa_verdict"):
+    version = data.get("checklist_version")
+    if version not in VERSION_DENOMINATORS:
+        errors.append(f"unknown_checklist_version:{version}")
+    qa_verdict = data.get("qa_verdict")
+    if data.get("official_percent") is not None and not qa_verdict:
         errors.append("official_percent_without_qa_verdict")
+    if qa_verdict is not None:
+        # A verdict must be traceable: structured pass + comment id + exact
+        # head. A bare string such as "x" never unlocks official_percent.
+        if not isinstance(qa_verdict, dict):
+            errors.append("qa_verdict_unstructured")
+        else:
+            if qa_verdict.get("verdict") != "pass":
+                errors.append("qa_verdict_not_pass")
+            comment_id = qa_verdict.get("comment_id")
+            if type(comment_id) is not int or comment_id <= 0:
+                errors.append("qa_verdict_comment_id_invalid")
+            if not EXACT_HEAD_RE.match(str(qa_verdict.get("exact_head", ""))):
+                errors.append("qa_verdict_exact_head_invalid")
 
     items = data["items"]
     if not isinstance(items, list) or not items:
@@ -75,7 +117,8 @@ def validate(data: dict) -> list[str]:
         seen.add(item_id)
         if item["status"] not in STATUSES:
             errors.append(f"{item_id}:bad_status:{item['status']}")
-        if not isinstance(item["weight"], int) or item["weight"] <= 0:
+        # bool is a subclass of int: weight true/false is never a weight.
+        if type(item["weight"]) is not int or item["weight"] <= 0:
             errors.append(f"{item_id}:bad_weight")
         if "pass_i" in item or "partial" in item or "score" in item:
             errors.append(f"{item_id}:subjective_credit_field")
@@ -85,6 +128,11 @@ def validate(data: dict) -> list[str]:
                 errors.append(f"{item_id}:out_of_scope:{term}")
         if not isinstance(item["evidence"], list) or not item["evidence"]:
             errors.append(f"{item_id}:evidence_required")
+        elif any(
+            not isinstance(entry, str) or not entry.strip()
+            for entry in item["evidence"]
+        ):
+            errors.append(f"{item_id}:evidence_empty_string")
         if item["status"] == "pass" and not item["evidence"]:
             errors.append(f"{item_id}:pass_without_evidence")
         if item["status"] in ("unknown", "blocked") and not item["blocked_by"]:
@@ -93,10 +141,37 @@ def validate(data: dict) -> list[str]:
             if not str(item[field]).strip():
                 errors.append(f"{item_id}:empty_{field}")
 
+    if version in VERSION_WEIGHT_FINGERPRINTS:
+        fingerprint = VERSION_WEIGHT_FINGERPRINTS[version]
+        actual_weights = {
+            item.get("id"): item.get("weight")
+            for item in items
+            if isinstance(item, dict)
+        }
+        if actual_weights != fingerprint:
+            errors.append(f"weight_fingerprint_mismatch:{version}")
+    weights_valid = all(
+        isinstance(item, dict) and type(item.get("weight")) is int
+        for item in items
+    )
+    if not weights_valid:
+        return errors
     expected = compute(items)
+    if version in VERSION_DENOMINATORS:
+        locked = VERSION_DENOMINATORS[version]
+        if expected["denominator_weight"] != locked:
+            errors.append(
+                f"denominator_not_locked:{version}:"
+                f"{expected['denominator_weight']}!={locked}"
+            )
     if data["computed"] != expected:
         errors.append(
             f"computed_mismatch:file={data['computed']} recomputed={expected}"
+        )
+    official = data.get("official_percent")
+    if official is not None and official != expected["percent"]:
+        errors.append(
+            f"official_percent_mismatch:{official}!={expected['percent']}"
         )
     return errors
 

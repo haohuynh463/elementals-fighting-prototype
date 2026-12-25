@@ -99,6 +99,86 @@ class InfraProgressTest(unittest.TestCase):
             infra_progress.validate(data),
         )
 
+    def test_weight_change_with_recompute_is_rejected(self) -> None:
+        # QA fault injection: 8 -> 9 with computed recomputed (denominator
+        # 101 inside v1) must still fail the denominator/fingerprint lock.
+        data = load()
+        data["items"][0]["weight"] += 1
+        data["computed"] = infra_progress.compute(data["items"])
+        errors = infra_progress.validate(data)
+        self.assertTrue(
+            any(e.startswith("denominator_not_locked") for e in errors)
+        )
+        self.assertTrue(
+            any(e.startswith("weight_fingerprint_mismatch") for e in errors)
+        )
+
+    def test_weight_swap_keeping_denominator_is_rejected(self) -> None:
+        data = load()
+        data["items"][0]["weight"] += 1
+        data["items"][1]["weight"] -= 1
+        data["computed"] = infra_progress.compute(data["items"])
+        self.assertTrue(
+            any(
+                e.startswith("weight_fingerprint_mismatch")
+                for e in infra_progress.validate(data)
+            )
+        )
+
+    def test_official_percent_with_bare_string_verdict_is_rejected(
+        self,
+    ) -> None:
+        data = load()
+        data["official_percent"] = 99
+        data["qa_verdict"] = "x"
+        errors = infra_progress.validate(data)
+        self.assertIn("qa_verdict_unstructured", errors)
+        self.assertTrue(
+            any(e.startswith("official_percent_mismatch") for e in errors)
+        )
+
+    def test_official_percent_with_structured_pass_verdict(self) -> None:
+        data = load()
+        data["official_percent"] = data["computed"]["percent"]
+        data["qa_verdict"] = {
+            "verdict": "pass",
+            "comment_id": 8071178145,
+            "exact_head": "ea40d8c7a76f79e32f380eeaccf1904411233088",
+        }
+        self.assertEqual(infra_progress.validate(data), [])
+
+    def test_official_percent_with_fail_verdict_is_rejected(self) -> None:
+        data = load()
+        data["official_percent"] = data["computed"]["percent"]
+        data["qa_verdict"] = {
+            "verdict": "fail",
+            "comment_id": 8071178145,
+            "exact_head": "ea40d8c7a76f79e32f380eeaccf1904411233088",
+        }
+        self.assertIn(
+            "qa_verdict_not_pass", infra_progress.validate(data)
+        )
+
+    def test_pass_with_empty_string_evidence_is_rejected(self) -> None:
+        data = load()
+        for item in data["items"]:
+            if item["status"] == "pass":
+                item["evidence"] = [""]
+                break
+        self.assertTrue(
+            any(
+                "evidence_empty_string" in e
+                for e in infra_progress.validate(data)
+            )
+        )
+
+    def test_bool_weight_is_rejected(self) -> None:
+        data = load()
+        data["items"][0]["weight"] = True
+        self.assertTrue(
+            any("bad_weight" in e for e in infra_progress.validate(data))
+        )
+
     def test_unknown_without_blocked_by_is_rejected(self) -> None:
         data = load()
         for item in data["items"]:

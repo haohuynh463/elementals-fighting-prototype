@@ -4,11 +4,11 @@
     "denominator_weight": 100,
     "items_blocked": 1,
     "items_fail": 9,
-    "items_pass": 4,
+    "items_pass": 3,
     "items_total": 15,
-    "items_unknown": 1,
-    "numerator_weight": 20,
-    "percent": 20.0
+    "items_unknown": 2,
+    "numerator_weight": 14,
+    "percent": 14.0
   },
   "denominator_rule": "Weights in this version sum to the fixed denominator 100. Changing any weight, adding or removing an item, or changing a gate requires a new checklist_version, a recorded reason, and an independent QA verdict; the percent must never be nudged inside a version.",
   "event_id": "presentation-infra-progress-exact-20261225-2220",
@@ -35,8 +35,8 @@
       "description": "CLAIM/HEARTBEAT/DONE structured schema, target_files, ttl_deadline and LATE_PICKUP_REPORT are enforced before posting",
       "evidence": [
         "Issue #141 comment 8070370760: helper v1.4.2 fields_validated=true for HEARTBEAT event presentation-infra-progress-exact-20261225-2220",
-        "Issue #141 comment 8069936136: Dev-Platform structured HEARTBEAT supplement with target_files, ttl_deadline and LATE_PICKUP_REPORT",
-        "main 69569cc: PR #224 merged, agent_bell false DONE-dedupe structured-marker-only v1.4.3"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json item fault-injection-helper (Dev-Platform DONE 8070647427): helper v1.4.2 heartbeat enforcement fault injection exit2 no-post on the deployed production path (PR #205 head a98ba99, DONE 8057791242)",
+        "Version counted pass here is deployed helper v1.4.2 only; main helper v1.4.4 (PR #224, main 69569cc) is not yet deployed/synced and is not counted here - that sync gap is fail in INFRA-06/INFRA-09"
       ],
       "gate": "Helper rejects schema-incomplete CLAIM/HEARTBEAT/DONE and validates structured fields on the production path",
       "group": "handoff-ack-claim-heartbeat-done",
@@ -212,9 +212,8 @@
       "blocked_by": [],
       "description": "Canonical docs and roadmap are merged on main and kept in sync by the docs-sync gate",
       "evidence": [
-        "PR #222 head b46848ba005b1d60acd9af5309bdb88ce6585cdf: CI 5/5 unique success exact-head including docs-sync, merged before main 69569cc",
-        "main 69569cc includes merged PR #223, #224 and #225 after PR #222",
-        "PR #226 head 91e24b435b65ee63093b6289ff2d631b067cbe72 is a pending docs refresh awaiting QA verdict; it is not counted as merged evidence"
+        "PR #222 merged head c148c255316ba0f046bea2b5b11d9c01ac90f204, merge_commit fa9308ff130f099ea216f23a6781e9445658e064, CI 5/5 success exact-head including docs-sync; earlier head b46848ba005b1d60acd9af5309bdb88ce6585cdf received QA FAIL and is not counted as merged evidence (QA FAIL comment 8071178145 on PR #228)",
+        "PR #226 merged before main 172bc7c3ffa4e730d0d024e1fdd462c787d15a3b (STATUS #15 updated 2026-12-26T00:04:09+07:00)"
       ],
       "gate": "Canonical infrastructure docs are on main and docs-sync CI passes on the merged heads",
       "group": "docs-roadmap-canonical-sync",
@@ -225,27 +224,30 @@
       "weight": 4
     },
     {
-      "blocked_by": [],
+      "blocked_by": [
+        "qa-pass-exact-head-for-this-checklist"
+      ],
       "description": "Independent QA verdict on the exact head is required and obtained before merge or official percent claims",
       "evidence": [
-        "Issue #141 ASSIGN 8069741851: QA independent verification, checkpoint 2026-12-26T01:00+07:00, verdict deadline 02:00+07:00",
-        "Issue #141 comment 8069814048: QA CLAIM for independent verification; official_percent in this file is null until that verdict"
+        "Issue #141 ASSIGN 8069741851 and QA CLAIM 8069814048: independent QA verification assigned and claimed; official_percent in this file is null until QA PASS",
+        "PR #228 comment 8071178145: QA FAIL exact-head ea40d8c7a76f79e32f380eeaccf1904411233088 proves the independent exact-head verdict mechanism operated, but the gate as written requires QA PASS for this checklist, so status is unknown (counts 0) until re-verdict PASS on the fixed head; the mechanism is not self-counted as pass"
       ],
       "gate": "QA verdicts are independent, exact-head, and no official percent is claimed before QA PASS for this checklist",
       "group": "qa-independent-verdict",
       "id": "INFRA-15",
       "owner": "QA",
       "review_at": "2026-12-26T02:00:00+07:00",
-      "status": "pass",
+      "status": "unknown",
       "weight": 6
     }
   ],
-  "main_sha": "69569ccefe2f7d1e51ef926bbea91872e987a922",
+  "main_sha": "172bc7c3ffa4e730d0d024e1fdd462c787d15a3b",
   "official_percent": null,
   "pass_rule": "pass requires production-grade evidence for the gate as written: merged code alone is not pass when the gate requires deployed sync, a production-path fault injection, trial, or pilot evidence. fail means positive evidence the gate is not met. unknown means the required evidence has not been supplied or verified yet and counts as 0. blocked means a named dependency prevents verification and counts as 0.",
+  "qa_verdict": null,
   "rounding": "percent reported to 2 decimal places; numerator and denominator are integers and are the source of truth",
   "schema_version": 1,
   "scope": "AI-team infrastructure only; Red Metal, game, animation and content work are excluded",
-  "status": "draft-platform-evidence-incorporated-awaiting-qa-verification",
-  "verified_at": "2026-12-25T23:07:00+07:00"
+  "status": "draft-qa-fail-fix-awaiting-reverdict",
+  "verified_at": "2026-12-26T00:13:00+07:00"
 }
