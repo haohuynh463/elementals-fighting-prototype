@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-red-metal-pilot-frames-20261225-1849
-at=2026-12-25T19:11:48+07:00
+event_id=content-red-metal-mixamo-ab-attack01-20261225-1929
+at=2026-12-25T19:34:20+07:00
