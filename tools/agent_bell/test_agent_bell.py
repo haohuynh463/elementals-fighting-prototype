@@ -693,6 +693,22 @@ def main():
           and "malformed_field:next_checkpoint_at" in out.get("error", "")
           and "missing_field:current_step" in out.get("error", ""),
           out.get("error", "")[:120])
+    # v1.4.2 heartbeat-bypass enforcement: past/wrong times refused
+    # before posting (stale checkpoint, checkpoint after TTL).
+    rc, out = raw(cg, "heartbeat", "cg-stale", extra=("--fields-json",
+        json.dumps({**hb_fields,
+                    "next_checkpoint_at": "2020-01-01T00:00:00+07:00"})))
+    check("cg1-stale-checkpoint-heartbeat-rejected",
+          rc == 2 and "stale_field:next_checkpoint_at"
+          in out.get("error", ""), out.get("error", "")[:120])
+    rc, out = raw(cg, "claim", "cg-stale", extra=("--fields-json",
+        json.dumps({"target_files": ["a.py"],
+                    "ttl_deadline": "2027-01-15T16:00:00+07:00",
+                    "current_step": "code",
+                    "next_checkpoint_at": "2027-01-15T18:00:00+07:00"})))
+    check("cg1-checkpoint-after-ttl-claim-rejected",
+          rc == 2 and "next_checkpoint_at_after_ttl_deadline"
+          in out.get("error", ""), out.get("error", "")[:120])
     for action in ("blocked", "needs-help"):
         rc, out = raw(cg, action, f"cg-ws-{action}",
                       extra=("--fields-json", json.dumps(
