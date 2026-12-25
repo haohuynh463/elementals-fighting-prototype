@@ -767,6 +767,167 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertLess(second["timings_ms"]["guard_ms"], 1000)
 
 
+    # -- SEM: semantic duplicate guard (PR #232 incident 01:20) ------
+    def test_sem1_incident_replay_pr232_different_event_and_work_key(self):
+        # Fault-injection replay: hai lượt Lead song song giao
+        # Dev-Presentation cập nhật branch PR #232 với event/work_key
+        # khác nhau (8073286498 seq1089, 8073292006 seq1090). Lượt hai
+        # phải duplicate_existing, 0 comment/STATUS/signal/expectation
+        # mới, audit ghi semantic_key + reason.
+        coord = FakeCoord(body=OLD_STATUS)
+        first = self.do_assign(
+            coord, role="presentation", event_id="evt-pr232-a",
+            work_key="presentation:pr232-branch-update:v1",
+            action="update-branch", target="pr232")
+        self.assertNotIn("duplicate_existing", first)
+        self.assertEqual(first["semantic_key"],
+                         "presentation:141:update-branch:pr232")
+        armed = self.armed("evt-pr232-a")
+        self.assertTrue(all(
+            e["semantic_key"] == "presentation:141:update-branch:pr232"
+            and e["action"] == "update-branch" and e["target"] == "pr232"
+            for e in armed))
+        calls_after_first = list(coord.calls)
+        registry_after_first = la.load_registry()
+        second = self.do_assign(
+            coord, role="presentation", event_id="evt-pr232-b",
+            work_key="presentation:other-key:v9",
+            action="branch_update", target="PR #232")
+        self.assertTrue(second["duplicate_existing"])
+        self.assertEqual(second["event_id"], "evt-pr232-a")
+        self.assertEqual(second["duplicate_source"], "registry-semantic")
+        self.assertEqual(second["reason"], "same_semantic_target")
+        self.assertEqual(coord.calls, calls_after_first)
+        self.assertEqual(la.load_registry(), registry_after_first)
+        dup_audit = [r for r in self.audit_records()
+                     if r["event"] == "assign_duplicate_existing"]
+        self.assertEqual(dup_audit[-1]["semantic_key"],
+                         "presentation:141:update-branch:pr232")
+        self.assertEqual(dup_audit[-1]["reason"], "same_semantic_target")
+        self.assertLess(second["timings_ms"]["guard_ms"], 1000)
+
+    def test_sem2_status_semantic_duplicate_without_registry(self):
+        # Registry mất/rỗng nhưng STATUS còn sem:: vẫn chặn trùng ngữ
+        # nghĩa dù work_key khác hẳn.
+        body = status_body(
+            1115, "Dev-Presentation: state:assigned; assigned:#141; "
+                  "event_id:evt-pr232-a; "
+                  "work_key:presentation:pr232-branch-update:v1; "
+                  "sem:presentation:141:update-branch:pr232; next:claim")
+        coord = FakeCoord(body=body)
+        result = self.do_assign(
+            coord, role="presentation", event_id="evt-pr232-b",
+            work_key="presentation:other-key:v9",
+            action="update-branch", target="pull/232")
+        self.assertTrue(result["duplicate_existing"])
+        self.assertEqual(result["duplicate_source"], "status-semantic")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(la.load_registry()["expectations"], [])
+
+    def test_sem2_negative_cases_not_blocked(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, role="presentation", event_id="evt-a",
+                       work_key="wk-a", action="update-branch",
+                       target="pr232")
+        # Ping cùng event_id: không chặn.
+        ping = self.do_assign(coord, role="presentation",
+                              event_id="evt-a", work_key="wk-a",
+                              action="update-branch", target="pr232")
+        self.assertNotIn("duplicate_existing", ping)
+        # Target khác thật: không chặn.
+        other_target = self.do_assign(
+            coord, role="presentation", event_id="evt-b",
+            work_key="wk-b", action="update-branch", target="pr233")
+        self.assertNotIn("duplicate_existing", other_target)
+        # Action khác trên cùng target: không chặn.
+        other_action = self.do_assign(
+            coord, role="presentation", event_id="evt-c",
+            work_key="wk-c", action="verdict", target="pr232")
+        self.assertNotIn("duplicate_existing", other_action)
+        # Supersede tường minh: qua được, expectation cũ cùng semantic
+        # bị dọn, audit ghi supersede.
+        supersede = self.do_assign(
+            coord, role="presentation", event_id="evt-d",
+            work_key="wk-d", action="update-branch", target="pr232",
+            supersede=True)
+        self.assertNotIn("duplicate_existing", supersede)
+        events = {e["event_id"]
+                  for e in la.load_registry()["expectations"]
+                  if e.get("semantic_key")
+                  == "presentation:141:update-branch:pr232"}
+        self.assertEqual(events, {"evt-d"})
+        cleared = [r for r in self.audit_records()
+                   if r["event"] == "assign_cleared_stale_work_key"]
+        self.assertTrue(cleared[-1]["supersede"])
+        # Reuse sau terminal-fresh: STATUS tươi hơn + idle thì dùng
+        # lại semantic target được, expectation cũ bị dọn.
+        coord.body = status_body(
+            9999, "Dev-Presentation: state:idle-after-done; "
+                  "assigned:none; exception:none; next:wait")
+        reuse = self.do_assign(
+            coord, role="presentation", event_id="evt-e",
+            work_key="wk-e", action="update-branch", target="pr232")
+        self.assertNotIn("duplicate_existing", reuse)
+        events = {e["event_id"]
+                  for e in la.load_registry()["expectations"]
+                  if e.get("semantic_key")
+                  == "presentation:141:update-branch:pr232"}
+        self.assertEqual(events, {"evt-e"})
+
+    def test_sem3_corrupt_registry_and_bad_inputs_fail_closed(self):
+        # Registry hỏng + STATUS hợp lệ: fail-closed, audit reason,
+        # 0 write, file registry nguyên vẹn.
+        for corrupt in ("{corrupt json", '{"expectations": {}}',
+                        '{"expectations": [{"event_id": "x"}]}',
+                        '["not-a-dict"]'):
+            with self.subTest(corrupt=corrupt[:24]):
+                la.EXPECTATIONS.write_text(corrupt, encoding="utf-8")
+                coord = FakeCoord(body=OLD_STATUS)
+                with self.assertRaises(ValueError):
+                    self.do_assign(coord, event_id="evt-blind",
+                                   work_key="wk-blind",
+                                   action="update-branch", target="pr232")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(
+                    la.EXPECTATIONS.read_text(encoding="utf-8"), corrupt)
+                fails = [r for r in self.audit_records()
+                         if r["event"]
+                         == "assign_failed_before_expectations"]
+                self.assertTrue(fails[-1]["reason"].startswith("registry_"))
+        la.EXPECTATIONS.unlink()
+        # Action/target dạng injection: raise trước mọi write.
+        for kw in ({"action": "update;sem:evil", "target": "pr232"},
+                   {"action": "update-branch", "target": "pr232;evil"},
+                   {"action": "update-branch",
+                    "target": "pr232\nQA: state:idle"},
+                   {"action": "update-branch", "target": "head:xyz"}):
+            with self.subTest(kw=str(kw)[:40]):
+                coord = FakeCoord(body=OLD_STATUS)
+                with self.assertRaises(ValueError):
+                    self.do_assign(coord, event_id="evt-inject",
+                                   work_key="wk-inject", **kw)
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(la.load_registry()["expectations"], [])
+
+    def test_sem4_normalization_and_head_prefix(self):
+        # Chuẩn hoá: PR spellings, file path ./, head viết tắt vs đầy đủ.
+        self.assertEqual(la.normalize_target("PR #232"), "pr232")
+        self.assertEqual(la.normalize_target("pull/232"), "pr232")
+        self.assertEqual(la.normalize_target("./tools//x.py/"),
+                         "tools/x.py")
+        self.assertEqual(la.normalize_action("Branch_Update"),
+                         "update-branch")
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-head-a", work_key="wk-h1",
+                       action="fix", head="c49c8e3ba6e353e4264e4f50b4f99d554586c394")
+        # Explicit work_key khác nhưng cùng head target (viết tắt):
+        # trước SEM đây là supersede ngầm, nay duplicate_existing.
+        second = self.do_assign(coord, event_id="evt-head-b",
+                                work_key="wk-h2", action="fix",
+                                target="head:c49c8e3")
+        self.assertTrue(second["duplicate_existing"])
+        self.assertEqual(second["event_id"], "evt-head-a")
+
     # -- QA FAIL round 1 PR #156: blind assign / head injection -------
     def test_qafail1_garbage_or_truncated_status_assign_fails_loud(self):
         # STATUS body rác/cụt + registry rỗng: guard không còn nguồn
