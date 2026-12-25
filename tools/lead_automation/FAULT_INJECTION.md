@@ -205,6 +205,14 @@ winner ping (PR #217/#218).
   (winner) ghi `verdict_official`; PASS mới complete expectation.
 - Verdict sai head bị `reject_wrong_head`, sai `work_key` bị
   `reject_wrong_event`; cả hai không complete expectation.
+  Fail-closed (QA FAIL PR #219 comment `8066063684`, event
+  `gameplay-fix-pr219-verdict-fence-failclosed-20261225-1931`): khi
+  assignment đã có expected head/`work_key` mà verdict thiếu head
+  (`verdict_head_missing`) hoặc thiếu `work_key`
+  (`verdict_work_key_missing`) cũng bị reject như lệch giá trị —
+  không `verdict_official`, không complete expectation, không mở
+  đường merge. Negative test riêng cho thiếu head, thiếu `work_key`
+  và thiếu cả hai trong `TraceIngestDuplicateFenceTest`.
 - False-ping guard: tick với `pr_source_read=False` (chưa đọc PR
   comments) phát `unknown_degraded`
   (`pr_comments_not_read_cannot_assert_silence`) cho mỗi event đang
