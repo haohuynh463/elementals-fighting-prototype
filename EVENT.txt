@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-helper-v144-deployed-sync-20261226-0255
-at=2026-12-26T03:06:05+07:00
+at=2026-12-26T03:08:49+07:00
