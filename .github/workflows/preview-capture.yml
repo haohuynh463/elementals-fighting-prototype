@@ -213,20 +213,26 @@ jobs:
           summary.append(f"- distinct frame hashes: {len(hashes)}")
           if len(frames) > 1 and len(hashes) < 2:
               fail("all frames byte-identical (static/blank capture, not a real preview)")
-          # Mean luma of first/middle/last frame via ffmpeg signalstats:
-          # a blank white frame is ~255, a blank black frame ~0.
+          # Mean luma of first/middle/last frame via ffmpeg signalstats.
+          # signalstats reports limited-range luma by default (pure white
+          # YAVG=235, pure black YAVG=16), so scale to full range first:
+          # then blank white is ~255 and blank black ~0. The >=245 / <=10
+          # margin also fails near-white/near-black frames with light
+          # variation (distinct hashes), which a real game frame's mean
+          # luma does not reach.
           picks = sorted({frames[0], frames[len(frames)//2], frames[-1]})
           for frame in picks:
               proc = subprocess.run(
-                  ["ffmpeg", "-i", str(frame), "-vf", "signalstats,metadata=print",
+                  ["ffmpeg", "-i", str(frame), "-vf",
+                   "scale=out_range=full,signalstats,metadata=print",
                    "-f", "null", "-"], capture_output=True, text=True)
               yavg = None
               for line in (proc.stderr + proc.stdout).splitlines():
                   if "lavfi.signalstats.YAVG=" in line:
                       yavg = float(line.rsplit("=", 1)[1])
-              summary.append(f"- {frame.name}: YAVG={yavg}")
-              if yavg is None or yavg > 250 or yavg < 1:
-                  fail(f"frame {frame.name} looks blank (YAVG={yavg})")
+              summary.append(f"- {frame.name}: YAVG(full-range)={yavg}")
+              if yavg is None or yavg >= 245 or yavg <= 10:
+                  fail(f"frame {frame.name} looks blank (YAVG full-range={yavg})")
           print("[PASS] real non-blank frames verified")
           summary.append("- result: PASS (real non-blank frames)")
           pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
@@ -250,3 +256,4 @@ jobs:
           echo "verify outcome: ${{ steps.verify.outcome }}"
           echo "Preview capture failed; manifest/log are in the artifact. Not a usable preview."
           exit 1
+

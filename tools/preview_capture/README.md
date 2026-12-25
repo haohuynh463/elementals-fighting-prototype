@@ -246,8 +246,14 @@ setup:
   count) is below the requested `frames` (truncated capture), when no
   non-empty PNG frames exist, when all real frames are byte-identical
   (the contact sheet is excluded from the hash/YAVG checks, so it
-  cannot mask a static capture), or when sampled frames look blank
-  (mean luma near black/white) — an empty, truncated or blank capture
+  cannot mask a static capture), or when sampled frames look blank.
+  Blank detection scales to full range before `signalstats`
+  (`scale=out_range=full,signalstats`): signalstats alone reports
+  limited-range luma (pure white `YAVG=235`, pure black `YAVG=16`), so
+  full-range thresholds are required — a sampled frame fails when its
+  full-range mean luma is `>= 245` (near-white, including light
+  variation around white) or `<= 10` (near-black, including light
+  variation around black). An empty, truncated or blank capture
   is never reported as a usable preview.
 - On pull requests touching the workflow or this directory, the same
   job smoke-captures the PR head (`fire_knight`/`idle`) after running
@@ -256,3 +262,4 @@ setup:
   exact head SHA to capture (for example a character PR head) and
   record the run id, artifact name/id, captured head SHA and manifest
   summary in the DONE report.
+
