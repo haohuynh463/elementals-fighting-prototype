@@ -63,6 +63,62 @@ Overhead đo local khi viết: tick coordinator trên 200 assignment median
 ## Giới hạn
 
 Đây là simulator/spec thuần (không I/O): không đăng comment, không rung
-chuông, không đánh thức worker. Nối vào watchdog/coordinator sản xuất là
-slice riêng (observability của Dev-Platform). Chưa QA PASS + merge + sync
-thì không tuyên bố lớp incident treo-im-lặng đã đóng.
+chuông, không đánh thức worker. Lớp ép phía coordinator nằm ở mục
+"Coordinator takeover wiring" bên dưới; observability của Dev-Platform
+là slice riêng. Chưa QA PASS + merge + sync thì không tuyên bố lớp
+incident treo-im-lặng đã đóng.
+
+## Coordinator takeover wiring (PR sau #211)
+
+Issue #141, event `gameplay-coordinator-takeover-wiring-20261225-1725`
+(ASSIGN Lead `8063417300`, 25/12/2026). Module:
+`coordinator_takeover.py`, test: `test_coordinator_takeover.py`.
+
+`fault_injection.py` ở trên là simulator/spec thuần: nó quyết định
+coordinator *nên* làm gì nhưng không có gì trong đường chạy ép buộc.
+`coordinator_takeover.Coordinator` là điểm ép phía coordinator:
+
+- Registry assignment theo `event_id`, mỗi assignment giữ một `fence`
+  token tăng đơn điệu. Mọi trace của worker (ACK/CLAIM/heartbeat/
+  checkpoint/DONE/BLOCKED/HANDOFF) phải trình đúng fence hiện tại mới
+  được nhận; fence cũ (lượt đã bị takeover quay lại), fence tương lai,
+  sai owner, kind lạ, trace cho assignment đã terminal đều bị từ chối
+  tại nguồn, không sửa state. Duplicate trace/đăng ký trùng bị suppress
+  và đếm.
+- Mỗi `tick(now)` chạy thang quyết định của PR #211: quá hạn
+  ACK/CLAIM/heartbeat — và checkpoint bị lỡ dù heartbeat vẫn đều
+  (thang checkpoint riêng, heartbeat không reset được) — ping tối đa 2
+  lần cách nhau `ping_interval_s`; cạn ping thì escalate Lead đồng thời
+  takeover: `fence += 1`, assignment reset về `assigned` cho lượt thay
+  thế với deadline ACK/CLAIM mới. Lượt thay thế cũng im lặng thì thang
+  lặp lại, fence tiếp tục tăng, mỗi chu kỳ một escalation — không chu
+  kỳ nào kết thúc bằng im lặng.
+- STATUS stale quá `status_stale_s`: tick chỉ phát
+  `reconcile_stale_status`, chặn ping/takeover trong tick đó, không tin
+  tuổi giai đoạn từ snapshot cũ. Lượt kết thúc không có
+  DONE/BLOCKED/HANDOFF sinh một incident rồi takeover fence+1 như trên.
+- Registry serialize/deserialize JSON (`to_dict`/`from_dict`) gồm cả
+  fence và bộ đếm, nên coordinator restart không làm lượt cũ hết bị
+  fence chặn.
+
+Fault-injection: `simulate(scenario)` phát lại `healthy`,
+`claim_dies`, `ping_does_not_wake`, `stale_fence_returns`,
+`duplicate_trace`, `stale_status`, `checkpoint_missed`,
+`run_ends_midway` trên đồng hồ ảo; mọi ca fault kết thúc ở
+escalate+takeover hoặc trace fence cũ bị từ chối.
+
+```bash
+python3 tools/lead_automation/coordinator_takeover.py --simulate stale_fence_returns
+python3 tools/lead_automation/coordinator_takeover.py --benchmark
+python3 tools/lead_automation/test_coordinator_takeover.py
+```
+
+Overhead đo local khi viết: tick coordinator trên 200 assignment
+median 1.146 ms, max 2.283 ms (50 rounds) — `measure_overhead()` đo
+lại được.
+
+Giới hạn còn lại: đây là lõi coordinator để vòng watchdog/Lead gọi;
+bản thân module không đăng comment, không rung chuông, không đánh thức
+worker, và không sửa `tools/agent_observability` hay incident gate
+(slice riêng). Chưa QA PASS + merge + sync + production evidence thì
+không tuyên bố wiring đã đóng ở production.
