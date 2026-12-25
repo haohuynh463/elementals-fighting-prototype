@@ -400,6 +400,12 @@ class TraceIngestDuplicateFenceTest(unittest.TestCase):
         return adapter
 
     def _comment(self, cid, first, at, extra=""):
+        # Real traces carry the assignment work_key; the fence is
+        # fail-closed, so fixtures include it unless a test overrides
+        # it explicitly (wrong/missing work_key negative cases).
+        if "work_key:" not in extra:
+            extra = (extra + "\nwork_key: gameplay:trace-ingest:test"
+                     ).strip()
         return {"id": cid, "created_at": at,
                 "body": f"{first}\n\nevent_id: {EVENT}\n{extra}"}
 
@@ -502,6 +508,51 @@ class TraceIngestDuplicateFenceTest(unittest.TestCase):
             214033, "[QA] PASS — exact-head `abc1234`", 80.0), "pr")
         self.assertEqual(right["action"], ACT_VERDICT_OFFICIAL)
         self.assertTrue(entry["expectation_complete"])
+
+    def test_verdict_missing_head_rejected_fail_closed(self):
+        # QA FAIL PR #219 (8066063684): assignment has expected head
+        # abc1234 + work_key; verdict with work_key but no head must
+        # not become verdict_official or complete the expectation.
+        adapter = self._adapter()
+        result = adapter.ingest_comment(self._comment(
+            219001, "[QA] PASS — no head", 70.0), "pr")
+        self.assertFalse(result["accepted"])
+        self.assertEqual(result["action"], "reject_wrong_head")
+        self.assertEqual(result["reason"], "verdict_head_missing")
+        self.assertFalse(result["expectation_complete"])
+        entry = adapter.trace_events[EVENT]
+        self.assertFalse(entry["expectation_complete"])
+        self.assertIsNone(entry["verdict_winner"])
+        # A later verdict carrying the exact head still wins.
+        right = adapter.ingest_comment(self._comment(
+            219002, "[QA] PASS — exact-head `abc1234`", 80.0), "pr")
+        self.assertEqual(right["action"], ACT_VERDICT_OFFICIAL)
+        self.assertTrue(entry["expectation_complete"])
+
+    def test_verdict_missing_work_key_rejected_fail_closed(self):
+        # Same QA FAIL: verdict with exact head but no work_key.
+        adapter = self._adapter()
+        result = adapter.ingest_comment(
+            {"id": 219003, "created_at": 70.0,
+             "body": "[QA] PASS — exact-head `abc1234`\n\n"
+                     f"event_id: {EVENT}"}, "pr")
+        self.assertFalse(result["accepted"])
+        self.assertEqual(result["action"], "reject_wrong_event")
+        self.assertEqual(result["reason"], "verdict_work_key_missing")
+        self.assertFalse(result["expectation_complete"])
+        entry = adapter.trace_events[EVENT]
+        self.assertFalse(entry["expectation_complete"])
+        self.assertIsNone(entry["verdict_winner"])
+        # Verdict missing both head and work_key (exact QA repro).
+        both = adapter.ingest_comment(
+            {"id": 219004, "created_at": 75.0,
+             "body": "[QA] PASS — no head no work_key\n\n"
+                     f"event_id: {EVENT}"}, "pr")
+        self.assertFalse(both["accepted"])
+        self.assertIn(both["action"],
+                      ("reject_wrong_event", "reject_wrong_head"))
+        self.assertFalse(entry["expectation_complete"])
+        self.assertIsNone(entry["verdict_winner"])
 
     def test_parse_comment_trace_rejects_non_trace(self):
         self.assertIsNone(parse_comment_trace(
