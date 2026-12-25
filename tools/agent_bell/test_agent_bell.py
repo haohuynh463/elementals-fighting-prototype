@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Mock/dry-run tests for agent_bell.py. No GitHub writes (mock backend only)."""
+# v1.4.3: structured-marker-only dedupe fault-injection (Issue #141).
 import json, os, shutil, subprocess, sys, tempfile
 
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_bell.py")
