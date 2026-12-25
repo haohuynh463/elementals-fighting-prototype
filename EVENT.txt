@@ -1,6 +1,6 @@
 role=gameplay
-event=claim
+event=heartbeat
 issue=141
 event_id=gameplay-lifecycle-continuation-fault-20261225-2308
-comment_id=8070922527
-timestamp=2026-12-25T23:19:11+07:00
+comment_id=8071549311
+timestamp=2026-12-25T23:50:42+07:00
