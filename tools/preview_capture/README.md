@@ -234,6 +234,10 @@ setup:
   `tools/unpack_assets.py` (when present) and a headless `--import` run
   before capture; Godot 4.3-stable + xvfb + ffmpeg are installed on the
   runner, matching the Android CI / Headless Regression setup.
+- The capture output directory is absolute (`$GITHUB_WORKSPACE/build/
+  preview-capture/...`): Godot resolves a relative `--write-movie` path
+  inside `--path target`, which would write frames under `target/build/`
+  while the harness looks in the workspace and reports 0 frames.
 - Output (`frames,gif,contact-sheet` + `manifest.json` + logs) is
   uploaded as artifact
   `preview-capture-<character>-<action>-<target-sha>` even on failure.
