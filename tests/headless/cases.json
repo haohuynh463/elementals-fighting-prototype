@@ -84,9 +84,9 @@
       "pattern": "\\[PASSIVE_SELFTEST\\] PASS"
     },
     {
-      "description": "Frame source audit is explicit (Red Metal Phase 1 newly hand-drawn, rest placeholder/Phase 2, real-game preview missing)",
+      "description": "Frame source audit is explicit (Red Metal attack1 pilot 12 newly hand-drawn frames, Phase 1 total 36, rest placeholder/Phase 2, real-game preview missing except pending attack1 capture)",
       "id": "frame_source_audit",
-      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_28.*real_game_preview=missing"
+      "pattern": "\\[FRAME_SOURCE_AUDIT\\].*red_metal_phase1=newly_hand_drawn_36.*red_metal_attack1_pilot=newly_hand_drawn_12.*real_game_preview=missing"
     }
   ],
   "version": 1
