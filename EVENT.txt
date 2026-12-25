@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-red-metal-attack01-c-guard-arm-fix-20261225-2105
-at=2026-12-25T21:20:47+07:00
+at=2026-12-25T21:25:23+07:00
