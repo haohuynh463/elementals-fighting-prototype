@@ -761,3 +761,39 @@ merge decision, and PR #225 QA PASS is not a merge):
   ]
 }
 ```
+
+### Addendum — 2026-12-25 21:48+07 (PR #225 merged after the 21:38 cut)
+
+Evidence read through Composio MCP after the 21:38 cut, before
+DONE for this event: Lead ACCEPT QA PASS PR #225 + merge +
+ASSIGN QA re-verdict PR #224 `8068935989` (21:39:58+07), and QA
+CLAIM `8069028874` (21:44:43+07). This addendum supersedes only
+the PR #225 / QA queue rows above; everything else in the 21:38
+slice stands.
+
+- PR #225 exact-head `79ccde932ee1874cec07f9b4403a8d1392ae175f`
+  was squash-merged by Lead (sha-guard) into `main`
+  `6a5e8d6330c64b19762ae9fb2e53c87d73a5c4c2` and is closed/merged,
+  not ready again. The 21:38 "awaiting Lead merge decision" row
+  was accurate at its cut and is now history.
+- QA queue now: QA re-verdict PR #224 `1e200a4` claimed
+  (`8069028874`, event `qa-verdict-pr224-1e200a4-20261225-2140`,
+  checkpoint 22:30 / deadline 23:30+07, still no QA PASS on
+  `1e200a4`) → QA visual gate PR #200 `5423ced` + Hào direction
+  approval (still no QA visual PASS, not merged) → post-merge
+  PR #222/#225 check. This docs PR #226 still needs its own QA
+  verdict exact-head after DONE; no self-merge, no self-verdict.
+- Space snapshot text above is updated by this addendum only in
+  that PR #225 is merged at `main` `6a5e8d6`; percentage remains
+  unknown/stale (66% at 17:22+07), Space is not claimed updated,
+  and the process FAIL / pilot FAIL / breaker gate remains open.
+  After 21:48+07, STATUS #15 and Issue #141 are the source of
+  truth.
+
+```json
+{
+  "reconcile_negative_cases_addendum_2148": [
+    {"id": "pr225-still-awaiting-lead-merge-after-2139", "input": "queue/Space text after 21:39+07 records PR #225 awaiting Lead merge decision after Lead merge record 8068935989 main 6a5e8d6", "expected": "flag stale: PR #225 merged and closed, QA moved to re-verdict PR #224 claimed 8069028874"}
+  ]
+}
+```
