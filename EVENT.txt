@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-bootstrap-sync-verify-20261225-1440
-at=2026-12-25T14:50:45+07:00
+at=2026-12-25T14:53:27+07:00
