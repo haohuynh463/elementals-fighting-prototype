@@ -99,3 +99,17 @@ O(1), no network, no comment scan, no secret material):
 Not claimed: production atomicity (GitHub comments are not a lock),
 pilot readiness, or sub-minute wake. No free-AI/router, secret, webhook,
 prompt, schedule, hook, cron, or branch-protection change.
+
+## Lifecycle gate adapter (Issue #141, ASSIGN 8063428496)
+
+`lifecycle_gate.py` exposes the lifecycle schema from
+`tools/agent_observability/trace_gate.py` to the helper side:
+`validate_payload_fields(kind, fields)` raises `ValueError` naming
+every missing CLAIM/HEARTBEAT/DONE/BLOCKED lifecycle field, and
+`validate_comment_text(body)` rejects a one-line CLAIM comment.
+Call it before consuming a claim token / writing pending state so a
+rejected payload loses nothing. `agent_helper.py` is checksum-pinned
+in the contract registry, so wiring the call into the payload path
+itself is a contract/checksum rollout step outside this slice; this
+adapter + the observability CI enforcement smoke are the wired gate
+ready for that cutover, not a claim it already happened.

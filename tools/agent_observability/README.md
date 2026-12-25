@@ -38,3 +38,47 @@ pairs keep every latency as `a->b`, `a->b#2`, ...).
 Advisory until QA PASS + merge + sync of the deployed helper/watchdog:
 classifications are evidence, not a claim that the process is fixed, and
 no pilot/trial runs before the existing gate.
+
+## Wiring gate (Issue #141, ASSIGN 8063428496)
+
+`trace_gate.py` wires this core into the run path; it is no longer
+advisory-only logic:
+
+- `trace_gate.py emit --file trace.jsonl --stage claim --at <ISO>
+  --event-id <id> --fields-json '{...}'` — helper/watchdog/coordinator
+  record each segment (assign/signal/hook_poll/run_start/claim/
+  heartbeat/checkpoint/tool_block/end/done/blocked/handoff) with its
+  timestamp. Missing lifecycle fields or a duplicate claim/done for the
+  same `event_id` are refused before writing (exit 2). `end` without a
+  terminal done/blocked/handoff writes an incident naming the faulty
+  segment (exit 1).
+- `trace_gate.py check-comment --file <comment.md>` — rejects a
+  one-line CLAIM/HEARTBEAT/DONE missing structured fields at the
+  source (regression CLAIM 8063497569, 25/12/2026), exit 2 with the
+  exact missing fields.
+- `trace_gate.py check-events --file <trace.json|jsonl> --now <ISO>
+  [--incident-file incident.json]` — classifies the trace; dead CLAIM,
+  empty heartbeat, late trace, duplicate, ping-no-wake, STATUS stale
+  and ended-without-terminal exit 1 with an incident record and
+  per-segment latencies.
+- `trace_gate.py sync-check --canonical-dir tools/agent_observability
+  --deployed-dir <deployed>` — exact-bytes sha256 deployed sync,
+  dry-run by default (drift exits 1, nothing written); `--apply`
+  copies exact bytes and re-verifies checksums.
+- `tools/agent_helper/lifecycle_gate.py` exposes the same schema to
+  the helper payload path (`validate_payload_fields`) without
+  duplicating it; `agent_helper.py` itself is checksum-pinned, so
+  calling the adapter from the payload path is a contract rollout
+  step, stated honestly rather than claimed done here.
+- CI (`.github/workflows/agent-observability.yml`) runs the
+  fault-injection tests plus an enforcement smoke: one-line CLAIM must
+  exit 2, dead-CLAIM trace must exit 1 with `stalled_after_claim`
+  incident, in-sync sync-check must exit 0.
+
+Not claimed: production atomicity, pilot readiness, sub-minute wake,
+or that every deployed worker already routes through this gate; that
+needs QA PASS exact-head + merge + deployed sync + production
+evidence.
+- CI evidence head `a29d4ca`: lifecycle-tests success (run
+  51774171498); agent-helper fence gate failed on the pre-update PR
+  body, re-triggered after adding the fence trailer.
