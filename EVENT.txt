@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-bootstrap-sync-verify-20261225-1440
-at=2026-12-25T14:53:27+07:00
+event_id=gameplay-fault-injection-state-machine-20261225-1606
+at=2026-12-25T16:19:51+07:00
