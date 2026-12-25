@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-infra-progress-evidence-20261225-2220
-at=2026-12-25T23:04:47+07:00
+at=2026-12-25T23:05:27+07:00
