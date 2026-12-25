@@ -166,7 +166,7 @@ FI-4 (bell lỗi sau comment) giữ nguyên cơ chế `bell-pending` ở mục
 Quy trình ép buộc bước 7: chạy lại cùng lệnh chỉ bổ sung chuông,
 không đăng comment trùng.
 
-## Heartbeat schema + continuation gate (v1.4.1, CG-1/CG-2, Issue #141)
+## Heartbeat schema + continuation gate (v1.4.2, CG-1/CG-2, Issue #141)
 
 CLAIM/HEARTBEAT/DONE phải đi qua trường có cấu trúc
 (`--fields-json`/`--fields-file`) hoặc body đủ dòng `field: value`;
@@ -214,3 +214,11 @@ python3 tools/agent_bell/agent_bell.py continuation-check \
 
 Rollout/sync bản local cho từng vai sau merge + QA verdict là event
 riêng; merge PR này không tự tuyên bố process/pilot đạt.
+
+v1.4.2 (heartbeat-bypass enforcement, Issue #141): `ttl_deadline` /
+`next_checkpoint_at` in the past are refused before posting
+(`stale_field:<name>`), as is a checkpoint after the TTL
+(`malformed_field:next_checkpoint_at_after_ttl_deadline`). Manual
+comment-API heartbeats bypass the helper by construction; the
+watchdog rejects those without extending the lease and records a
+120-second supplementary-ping deadline.
