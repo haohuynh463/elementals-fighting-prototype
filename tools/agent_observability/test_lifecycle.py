@@ -11,7 +11,8 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lifecycle import TraceEvent, classify, incident_for, validate_event
+from lifecycle import (TraceEvent, classify, incident_for,
+                       segment_latencies, validate_event)
 
 T0 = "2026-12-25T16:00:00+07:00"
 CLAIM_FIELDS = {"target_files": ["tools/agent_observability/lifecycle.py"],
@@ -117,6 +118,58 @@ class FaultInjection(unittest.TestCase):
                             "next_step": "QA"})]
         c2 = classify(done, "2026-12-25T16:31:00+07:00")
         self.assertEqual(c2["classification"], "completed")
+
+    def test_empty_target_files_is_valid_qa_claim_and_heartbeat(self):
+        # OBS-TARGET-FILES-EMPTY (QA FAIL 8062698760): QA verdict work
+        # edits no files, target_files=[] is present-and-valid (PR #108
+        # precedent), not a missing field.
+        claim = dict(CLAIM_FIELDS, target_files=[])
+        self.assertEqual(validate_event(ev("claim", T0, claim)), [])
+        beat = dict(BEAT, target_files=[])
+        self.assertEqual(validate_event(ev("heartbeat", T0, beat)), [])
+        trace = [ev("assign", T0),
+                 ev("claim", "2026-12-25T16:00:40+07:00", claim),
+                 ev("heartbeat", "2026-12-25T16:03:00+07:00", beat)]
+        c = classify(trace, "2026-12-25T16:04:00+07:00")
+        self.assertEqual(c["classification"], "working")
+        # Absent / None / blank target_files is still missing.
+        for bad_value in (None, "", "   "):
+            bad = ev("claim", T0, dict(CLAIM_FIELDS,
+                                       target_files=bad_value))
+            self.assertIn("target_files", validate_event(bad))
+        absent = {k: v for k, v in CLAIM_FIELDS.items()
+                  if k != "target_files"}
+        self.assertIn("target_files",
+                      validate_event(ev("claim", T0, absent)))
+
+    def test_missing_assign_old_claim_is_not_blind_working(self):
+        trace = [ev("claim", "2026-12-25T14:00:00+07:00", CLAIM_FIELDS)]
+        c = classify(trace, "2026-12-25T16:00:00+07:00")
+        self.assertEqual(c["classification"], "incomplete_trace")
+        self.assertEqual(c["segment"], "assign")
+        self.assertNotEqual(c["action"], "none")
+        self.assertEqual(c["evidence"]["missing"], "assign")
+        self.assertIsNotNone(incident_for(c, "e1"))
+
+    def test_unknown_stage_is_classified_not_ignored(self):
+        trace = [ev("assign", T0),
+                 ev("claim", "2026-12-25T16:00:40+07:00", CLAIM_FIELDS),
+                 ev("bogus", "2026-12-25T16:01:00+07:00")]
+        c = classify(trace, "2026-12-25T16:02:00+07:00")
+        self.assertEqual(c["classification"], "unknown_stage")
+        self.assertEqual(c["evidence"]["stage"], "bogus")
+        self.assertIsNotNone(incident_for(c, "e1"))
+
+    def test_segment_latencies_keeps_repeated_pairs(self):
+        trace = [ev("assign", T0),
+                 ev("heartbeat", "2026-12-25T16:01:00+07:00", BEAT),
+                 ev("heartbeat", "2026-12-25T16:03:00+07:00",
+                    dict(BEAT, progress="p2")),
+                 ev("heartbeat", "2026-12-25T16:06:30+07:00",
+                    dict(BEAT, progress="p3"))]
+        lat = segment_latencies(trace)
+        self.assertEqual(lat["heartbeat->heartbeat"], 120)
+        self.assertEqual(lat["heartbeat->heartbeat#2"], 210)
 
 
 if __name__ == "__main__":

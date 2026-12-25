@@ -75,9 +75,12 @@ class TraceEvent:
 def _missing(name, value):
     if value is None or (isinstance(value, str) and not value.strip()):
         return True
-    # Empty containers are missing only where content is the point;
-    # duplicate_sources=[] / duplicate_attempts=0 are real DONE values.
-    return name in ("target_files", "acceptance_map", "overhead") \
+    # Empty containers are missing only where content is the point.
+    # target_files=[] is a real value (QA verdict / read-only work edits
+    # no files; precedent PR #108), as are duplicate_sources=[] and
+    # duplicate_attempts=0. Only an absent/None/blank target_files is
+    # missing, handled above.
+    return name in ("acceptance_map", "overhead") \
         and isinstance(value, (list, dict)) and not value
 
 
@@ -90,11 +93,21 @@ def validate_event(event):
 
 
 def segment_latencies(events):
-    """Seconds between consecutive stages, keyed 'a->b'."""
+    """Seconds between consecutive stages, keyed 'a->b'.
+
+    A repeated pair (e.g. heartbeat->heartbeat) keeps every segment:
+    the first keeps the plain key, later ones get '#2', '#3', ... so
+    earlier latencies are never overwritten/lost.
+    """
     ordered = sorted(events, key=lambda e: e.ts)
     out = {}
+    seen = {}
     for prev, cur in zip(ordered, ordered[1:]):
-        out[f"{prev.stage}->{cur.stage}"] = (cur.ts - prev.ts).total_seconds()
+        key = f"{prev.stage}->{cur.stage}"
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > 1:
+            key = f"{key}#{seen[key]}"
+        out[key] = (cur.ts - prev.ts).total_seconds()
     return out
 
 
@@ -130,6 +143,13 @@ def classify(events, now, status_updated_at=None):
         if len(ids) != len(set(ids)):
             return result("duplicate", stage,
                           evidence={"stage": stage, "count": len(ids)})
+
+    # Unknown stage: never silently ignored by classify.
+    for e in ordered:
+        if e.stage not in STAGES:
+            return result("unknown_stage", e.stage,
+                          evidence={"stage": e.stage,
+                                    "at": e.ts.isoformat()})
 
     # Schema: a claim/heartbeat/done missing fields does not extend lease.
     for e in ordered:
@@ -169,7 +189,18 @@ def classify(events, now, status_updated_at=None):
 
     assign = by_stage.get("assign", [None])[0]
     if assign is None:
-        return result("working", "unknown")
+        # No assign segment: the trace is incomplete, never blind
+        # working/none. An old claim without assign is still a stall
+        # risk, so escalate by the age of the last progress point.
+        progress = [e for s in ("claim", "heartbeat", "checkpoint",
+                                "tool_block") for e in by_stage.get(s, [])]
+        last = max(progress, key=lambda e: e.ts) if progress else ordered[-1]
+        age = (now - last.ts).total_seconds()
+        return result("incomplete_trace", "assign",
+                      age - HEARTBEAT_DEADLINE_S, HEARTBEAT_DEADLINE_S,
+                      {"missing": "assign",
+                       "last_progress_stage": last.stage,
+                       "last_progress_at": last.ts.isoformat()})
 
     started = by_stage.get("run_start") or by_stage.get("claim")
     if not started:
