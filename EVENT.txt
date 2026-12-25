@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-fix-pr219-verdict-fence-failclosed-20261225-1931
-at=2026-12-25T19:39:32+07:00
+event_id=gameplay-animation-event-metadata-resume-20261225-2014
+at=2026-12-25T20:20:51+07:00
