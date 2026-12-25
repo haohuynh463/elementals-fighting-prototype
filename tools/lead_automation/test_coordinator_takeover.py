@@ -21,8 +21,10 @@ from fault_injection import (
     MAX_PINGS, Deadlines,
 )
 from watchdog_takeover import (
-    SCENARIOS as PROD_SCENARIOS, SyncBlocked, WatchdogTakeover,
-    simulate_production, sync_deployed,
+    ACT_DUPLICATE_NON_OFFICIAL, ACT_UNKNOWN_DEGRADED,
+    ACT_VERDICT_OFFICIAL, SCENARIOS as PROD_SCENARIOS, SyncBlocked,
+    WatchdogTakeover, parse_comment_trace, simulate_production,
+    sync_deployed,
 )
 
 D = Deadlines()
@@ -384,6 +386,167 @@ class WatchdogProductionTest(unittest.TestCase):
                 manifest["files"][0], sha256="0" * 64)]}
             with self.assertRaises(SyncBlocked):
                 sync_deployed(bad, source, deployed, apply=True)
+
+
+class TraceIngestDuplicateFenceTest(unittest.TestCase):
+    """Issue #141 trace-ingest: Issue+PR comments, duplicate fence."""
+
+    def _adapter(self):
+        adapter = WatchdogTakeover(deadlines=D)
+        adapter.ingest({"trace_id": "a1", "event_id": EVENT,
+                        "kind": "assign", "at": 0.0,
+                        "owner": "Dev-Gameplay", "head": "abc1234",
+                        "work_key": "gameplay:trace-ingest:test"})
+        return adapter
+
+    def _comment(self, cid, first, at, extra=""):
+        return {"id": cid, "created_at": at,
+                "body": f"{first}\n\nevent_id: {EVENT}\n{extra}"}
+
+    def test_pr_only_claim_and_pass_no_false_ping(self):
+        # Replay PR #214: CLAIM/PASS only on the PR comment source.
+        adapter = self._adapter()
+        claim = adapter.ingest_comment(self._comment(
+            214001, "[QA] CLAIM + LATE_PICKUP_REPORT — PR #214", 30.0),
+            "pr")
+        # QA claim owner differs; use worker claim for the ladder:
+        self.assertIn(claim["action"],
+                      ("accepted", "reject_owner_mismatch"))
+        adapter2 = self._adapter()
+        adapter2.ingest_comment(self._comment(
+            214002, "[Dev-Gameplay] CLAIM — Issue #141", 30.0), "pr")
+        self.assertEqual(adapter2.tick(D.ack_s + 1), [])
+        adapter2.ingest_comment(self._comment(
+            141001, "[Dev-Gameplay] DONE — Issue #141", 60.0), "issue")
+        verdict = adapter2.ingest_comment(self._comment(
+            214003, "[QA] PASS — exact-head `abc1234`", 70.0), "pr")
+        self.assertEqual(verdict["action"], ACT_VERDICT_OFFICIAL)
+        self.assertTrue(verdict["expectation_complete"])
+        self.assertEqual(adapter2.tick(10 ** 6), [])
+
+    def test_duplicate_verdict_after_winner_non_official(self):
+        # Replay PR #217/#218 duplicate verdict after winner ping.
+        adapter = self._adapter()
+        adapter.ingest_comment(self._comment(
+            141010, "[Dev-Gameplay] CLAIM", 30.0), "issue")
+        adapter.ingest_comment(self._comment(
+            141011, "[Dev-Gameplay] DONE", 60.0), "issue")
+        winner = adapter.ingest_comment(self._comment(
+            217001, "[QA] PASS — exact-head `abc1234`", 70.0), "pr")
+        dupe = adapter.ingest_comment(self._comment(
+            217002, "[QA] PASS — exact-head `abc1234`", 80.0), "pr")
+        self.assertEqual(winner["action"], ACT_VERDICT_OFFICIAL)
+        self.assertEqual(dupe["action"], ACT_DUPLICATE_NON_OFFICIAL)
+        self.assertFalse(dupe["accepted"])
+        self.assertEqual(dupe["duplicate_attempts"], 1)
+        self.assertEqual(dupe["duplicate_sources"], ["pr:217002"])
+        # Same comment re-polled from the other source: suppressed,
+        # not counted as a second duplicate attempt.
+        again = adapter.ingest_comment(self._comment(
+            217002, "[QA] PASS — exact-head `abc1234`", 80.0), "issue")
+        self.assertEqual(again["action"], ACT_SUPPRESS)
+        entry = adapter.trace_events[EVENT]
+        self.assertEqual(entry["duplicate_attempts"], 1)
+        self.assertTrue(entry["expectation_complete"])
+
+    def test_duplicate_claim_loser_done_non_official(self):
+        adapter = self._adapter()
+        adapter.ingest_comment(self._comment(
+            141020, "[Dev-Gameplay] CLAIM", 30.0), "issue")
+        dupe_claim = adapter.ingest_comment(self._comment(
+            141021, "[Dev-Gameplay] CLAIM", 40.0), "issue")
+        self.assertEqual(dupe_claim["action"],
+                         ACT_DUPLICATE_NON_OFFICIAL)
+        adapter.ingest_comment(self._comment(
+            141022, "[Dev-Gameplay] DONE", 60.0), "issue")
+        dupe_done = adapter.ingest_comment(self._comment(
+            214020, "[Dev-Gameplay] DONE", 70.0), "pr")
+        self.assertEqual(dupe_done["action"],
+                         ACT_DUPLICATE_NON_OFFICIAL)
+        self.assertEqual(
+            adapter.trace_events[EVENT]["duplicate_attempts"], 2)
+
+    def test_pr_unread_tick_unknown_degraded_no_ladder(self):
+        adapter = self._adapter()
+        actions = adapter.tick(D.ack_s + 1, pr_source_read=False)
+        self.assertEqual([a["action"] for a in actions],
+                         [ACT_UNKNOWN_DEGRADED])
+        self.assertEqual(actions[0]["reason"],
+                         "pr_comments_not_read_cannot_assert_silence")
+        # Ladder did not advance: a later verified tick pings once.
+        self.assertEqual(adapter.tick(D.ack_s + 1,
+                                      pr_source_read=False), [])
+        actions = adapter.tick(D.ack_s + 2)
+        self.assertEqual([a["action"] for a in actions], [ACT_PING])
+        self.assertEqual(actions[0]["ping_count"], 1)
+
+    def test_out_of_order_and_wrong_head_and_wrong_event(self):
+        adapter = self._adapter()
+        adapter.ingest_comment(self._comment(
+            141030, "[Dev-Gameplay] CLAIM", 50.0), "issue")
+        earlier = adapter.ingest_comment(self._comment(
+            214030, "[Dev-Gameplay] CLAIM", 30.0), "pr")
+        self.assertEqual(earlier["action"], ACT_SUPPRESS)
+        entry = adapter.trace_events[EVENT]
+        self.assertEqual(entry["claim_winner"]["comment_id"], 214030)
+        self.assertEqual(entry["duplicate_sources"], ["issue:141030"])
+        wrong_head = adapter.ingest_comment(self._comment(
+            214031, "[QA] PASS — exact-head `fff9999`", 70.0), "pr")
+        self.assertEqual(wrong_head["action"], "reject_wrong_head")
+        self.assertFalse(entry["expectation_complete"])
+        wrong_event = adapter.ingest_comment(self._comment(
+            214032, "[QA] PASS — exact-head `abc1234`", 75.0,
+            extra="work_key: gameplay:other:event"), "pr")
+        self.assertEqual(wrong_event["action"], "reject_wrong_event")
+        right = adapter.ingest_comment(self._comment(
+            214033, "[QA] PASS — exact-head `abc1234`", 80.0), "pr")
+        self.assertEqual(right["action"], ACT_VERDICT_OFFICIAL)
+        self.assertTrue(entry["expectation_complete"])
+
+    def test_parse_comment_trace_rejects_non_trace(self):
+        self.assertIsNone(parse_comment_trace(
+            {"id": 1, "created_at": 0.0, "body": "hello"}, "issue"))
+        self.assertIsNone(parse_comment_trace(
+            {"id": 2, "created_at": 0.0,
+             "body": "[QA] PASS\nevent_id: x"}, "webhook"))
+        parsed = parse_comment_trace(
+            {"id": 3, "created_at": "2026-12-25T12:00:00Z",
+             "body": "[Lead] ASSIGN Dev-Gameplay — x\n"
+                     "event_id: ev-1\nwork_key: k:1"}, "issue")
+        self.assertEqual(parsed["kind"], "assign")
+        self.assertEqual(parsed["owner"], "Dev-Gameplay")
+
+    def test_trace_state_round_trip_keeps_fence(self):
+        adapter = self._adapter()
+        adapter.ingest_comment(self._comment(
+            141040, "[Dev-Gameplay] CLAIM", 30.0), "issue")
+        adapter.ingest_comment(self._comment(
+            214040, "[QA] PASS — exact-head `abc1234`", 70.0), "pr")
+        restored = WatchdogTakeover.from_dict(
+            json.loads(json.dumps(adapter.to_dict())), deadlines=D)
+        dupe = restored.ingest_comment(self._comment(
+            214041, "[QA] PASS — exact-head `abc1234`", 80.0), "pr")
+        self.assertEqual(dupe["action"], ACT_DUPLICATE_NON_OFFICIAL)
+        self.assertEqual(restored.tick(10 ** 6), [])
+
+    def test_trace_ingest_scenarios(self):
+        for scenario in ("pr_only_claim_pass",
+                         "duplicate_verdict_after_winner",
+                         "pr_source_unread_no_false_ping",
+                         "out_of_order_pr_before_issue_done",
+                         "wrong_head_verdict"):
+            result = simulate_production(scenario, deadlines=D)
+            actions = [row["action"] for row in result["timeline"]]
+            self.assertNotIn(ACT_PING, actions, scenario)
+            self.assertNotIn(ACT_TAKEOVER, actions, scenario)
+        dupe = simulate_production("duplicate_verdict_after_winner",
+                                   deadlines=D)
+        self.assertEqual(dupe["duplicate_attempts"], 1)
+        self.assertTrue(dupe["expectation_complete"])
+        degraded = simulate_production(
+            "pr_source_unread_no_false_ping", deadlines=D)
+        self.assertIn(ACT_UNKNOWN_DEGRADED,
+                      [row["action"] for row in degraded["timeline"]])
 
 
 if __name__ == "__main__":
