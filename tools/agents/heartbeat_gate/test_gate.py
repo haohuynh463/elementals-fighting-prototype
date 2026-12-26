@@ -86,5 +86,69 @@ class T(unittest.TestCase):
         self.assertTrue(check(fresh_bell, seen={other_event})["valid"])
 
 
+    def test_g1_surrogate_control_del_c1(self):
+        bad_chars = ["\ud800", "\udfff", "\x00", "\x01", "\x1f",
+                     "\x7f", "\x80", "\x9f"]
+        for ch in bad_chars:
+            # In progress, event_id, bell_sha, keys, bell set, seen.
+            self.assertBad(check({**GOOD, "progress": ch + "a b c"}))
+            self.assertBad(check({**GOOD, "progress": "a b c" + ch}))
+            ev = "e" + ch
+            self.assertBad(check({**GOOD, "event_id": ev}, ev=ev))
+            bell = "abc" + ch
+            self.assertBad(check({**GOOD, "bell_sha": bell},
+                                 bs={bell}))
+            self.assertBad(check({**GOOD, "zzz" + ch: 1}))
+            self.assertBad(check(bs={"abc", "def" + ch}))
+            self.assertBad(check(seen={("e", "platform",
+                                        "x y z" + ch, "abc")}))
+            self.assertBad(check(seen={("e" + ch, "platform",
+                                        "x y z", "abc")}))
+        # Clean non-ASCII progress still passes (only controls rejected).
+        self.assertTrue(check({**GOOD,
+                               "progress": "dang sua loi"})["valid"])
+
+    def test_g2_unknown_deep_fence_path_alias(self):
+        deep = cur = []
+        for _ in range(300):
+            nxt = []
+            cur.append(nxt)
+            cur = nxt
+        for extra in ({"zzz_unknown": 1}, {"fence": 0}, {"fence": 1},
+                      {"generation": 0}, {"generation": 1},
+                      {"zzz": deep}, {"extra": {"a": {"b": 1}}}):
+            self.assertBad(check({**GOOD, **extra}))
+        # Deeply nested / wrong-typed known-field values fail closed.
+        for field in ("progress", "bell_sha", "event_id", "role",
+                      "timestamp", "ttl_deadline", "replay"):
+            self.assertBad(check({**GOOD, field: deep}))
+            self.assertBad(check({**GOOD, field: {"x": deep}}))
+        for bad_replay in (0, 1, "false", [], None):
+            self.assertBad(check({**GOOD, "replay": bad_replay}))
+        self.assertTrue(check({**GOOD, "replay": False})["valid"])
+        # Path-alias event_id / bell_sha never pass, even if the bell
+        # set itself contains the alias.
+        for ev in ("../e", "a/b", "a\\b", "..", ".", "a..b", " e",
+                   "e ", "e f", "/e", "e/"):
+            self.assertBad(check({**GOOD, "event_id": ev}, ev=ev))
+        for bell in ("../abc", "abc/../abc", "a/b", "a\\b", " abc",
+                     "abc ", "ab c", "ghij", ""):
+            self.assertBad(check({**GOOD, "bell_sha": bell},
+                                 bs={bell, "abc"}))
+        self.assertBad(check(seen={("../e", "platform", "x y z",
+                                    "abc")}))
+        self.assertBad(check(seen={("e", "platform", "x y z",
+                                    "../abc")}))
+        self.assertBad(check(seen={("e", "bogus-role", "x y z",
+                                    "abc")}))
+        # Valid shapes still pass.
+        self.assertTrue(check()["valid"])
+        self.assertTrue(check(
+            {**GOOD, "event_id": "presentation-fix-pr256-g1-g2-20261226-1945",
+             "bell_sha": "e99ebd2fe6d9e5acddc552a02b10b02d2d6eabe2"},
+            ev="presentation-fix-pr256-g1-g2-20261226-1945",
+            bs={"e99ebd2fe6d9e5acddc552a02b10b02d2d6eabe2"})["valid"])
+
+
 if __name__ == "__main__":
     unittest.main()
