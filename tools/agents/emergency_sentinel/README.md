@@ -116,3 +116,38 @@ Fault-injection: `python3 test_sentinel.py` (mock feed, không mạng thật)
 gồm flap quan sát thật, A-B-A, equal-seq, seq reset, token reuse/rearm,
 restart, mất state, corrupt state, Sentinel chết/hook cứu, timeout
 restart, clock skew. Chưa nhân rộng trước QA verdict exact-head.
+
+## Watchdog + event file (Issue #259)
+
+`watchdog.py supervise` chạy `sentinel.py` canonical làm child và ghi
+`heartbeat-<role>.json` atomic mỗi 10 giây (supervisor/child PID, mốc
+start/heartbeat, baseline/title, sentinel sha256, restarts_used); flock
+`watchdog-<role>.lock` chống chạy trùng. Hook 60 giây gọi
+`timeout 10 python3 watchdog.py check --role <role>` trước signal thường
+(flock chờ tối đa 5 giây). Heartbeat stale sau 90 giây hoặc PID chết:
+restart tối đa 1 lần trong cửa sổ 300 giây, ghi `restart.jsonl`
+(timestamp, nguyên nhân, old/new PID, kết quả); chết lại trong cửa sổ
+hoặc state corrupt: exit 5, ghi `BLOCKED_SYSTEM-<role>.json`, không
+restart. Lỗi mạng `error_budget`: trace + backoff 30 giây + 1 restart
+trong ngân sách.
+
+Exit semantics của `check` (nguồn duy nhất, hook bám theo):
+0 = Sentinel khỏe, không restart, hook đi tiếp signal thường, 0 token;
+10 = đã restart thành công/đang restart hoặc có unacked event cần wake,
+hook wake đúng một lần; 5 = corrupt/invalid state hoặc hết ngân sách
+restart, không restart, BLOCKED_SYSTEM + trace, hook wake;
+4 = lỗi tạm thời lock/duplicate/timeout, backoff + trace, hook đi tiếp
+signal, không bị chặn vô hạn.
+
+Event file `events-<role>.jsonl`: stdout supervisor ghi JSONL dưới
+flock + fsync, mỗi event có `event_id` uuid chống trùng; ack qua
+`acks-<role>.jsonl` (`watchdog.py ack --event-id <id>` hoặc `consume`),
+unacked event wake lại ở lượt check sau, acked không wake lại; rotation
+1 MiB keep 3, reader đọc file xoay cũ→mới; stdout thô của child chỉ vào
+`sentinel-<role>.stdout.log`. Fault-injection:
+`python3 test_watchdog.py` (16 ca: alive, kill/stale restart 1 lần,
+duplicate lock, dead-again BLOCKED, corrupt exit 5 không restart, mạng
+backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
+ack/consume, rotation, concurrent append 8×25, concurrent check đúng
+1 restart). Chưa nhân rộng toàn đội trước QA verdict exact-head + Lead
+merge; bản local pilot giữ rollback tới khi Lead ACCEPT.
