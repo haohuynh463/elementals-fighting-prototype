@@ -1289,6 +1289,64 @@ class RoleBusyLeasePingTests(unittest.TestCase):
     def test_corrupt_fail_closed(self):
         self.assertFalse(la.role_busy_gate(["x"],"platform","e2")["ok"])
         self.assertFalse(la.ping_gate("x",1000)["ok"])
+    def test_corrupt_expectation_variants_fail_closed(self):
+        # F1: missing/wrong-typed fields or unknown state/role never
+        # return role_free; every rejection is zero-write.
+        for bad in ([{}],
+                    [{"role":"platform","event_id":"e1"}],
+                    [{"role":"platform","event_id":"e1","state":"Working"}],
+                    [{"role":"platform","event_id":"e1","state":"bogus"}],
+                    [{"role":123,"event_id":"e1","state":"working"}],
+                    [{"role":" platform","event_id":"e1","state":"working"}],
+                    [{"role":"platform","event_id":"","state":"working"}],
+                    [{"role":"platform","event_id":" e1","state":"working"}],
+                    [{"role":"platform","event_id":7,"state":"working"}],
+                    [{"role":"platform","event_id":"e1","state":None}]):
+            r=la.role_busy_gate(bad,"platform","e2")
+            self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
+        # Corrupt entry for another role still fails closed.
+        r=la.role_busy_gate([{"role":"qa"}],"platform","e2")
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
+        # Strict role/event_id arguments.
+        for role,event in ((123,"e2"),(" platform","e2"),("unknown","e2"),
+                           ("platform",""),("platform"," e2"),
+                           ("platform",None)):
+            r=la.role_busy_gate([],role,event)
+            self.assertFalse(r["ok"],(role,event)); self.assertEqual(r["writes"],0)
+        # done is terminal/free; needs-help stays busy.
+        done=[{"role":"platform","event_id":"e1","state":"done"}]
+        self.assertTrue(la.role_busy_gate(done,"platform","e2")["ok"])
+        nh=[{"role":"platform","event_id":"e1","state":"needs-help"}]
+        self.assertFalse(la.role_busy_gate(nh,"platform","e2")["ok"])
+    def test_supersede_strict_and_all_active_leases(self):
+        # F2: only supersede is True supersedes; truthy non-bool rejects.
+        act=[{"role":"platform","event_id":"e1","state":"working"}]
+        for bad in ("false","true",1,0,None,[]):
+            r=la.role_busy_gate(act,"platform","e2",supersede=bad)
+            self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
+        # Two active leases: supersede covers both deterministically.
+        two=[{"role":"platform","event_id":"e1","state":"working"},
+             {"role":"platform","event_id":"e0","state":"claimed"},
+             {"role":"qa","event_id":"e9","state":"working"},
+             {"role":"platform","event_id":"e8","state":"done"}]
+        r=la.role_busy_gate(two,"platform","e2",supersede=True)
+        self.assertTrue(r["ok"]); self.assertEqual(r["superseded"],["e1","e0"])
+        r=la.role_busy_gate(two,"platform","e2")
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
+        self.assertEqual(r["existing_events"],["e1","e0"])
+    def test_ping_gate_corrupt_last_ping_fail_closed(self):
+        # F3: bool/NaN/inf/negative/future last_ping_at rejects zero-write.
+        import math
+        for bad in (True,False,math.nan,math.inf,-math.inf,-10000,-1):
+            r=la.ping_gate(bad,0)
+            self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
+        r=la.ping_gate(2000,1000)
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
+        # Cooldown retry_after stays finite within [0, cooldown].
+        r=la.ping_gate(1000,1000)
+        self.assertFalse(r["ok"]); self.assertEqual(r["retry_after_s"],180)
+        r=la.ping_gate(1000,1179)
+        self.assertFalse(r["ok"]); self.assertEqual(r["retry_after_s"],1)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
