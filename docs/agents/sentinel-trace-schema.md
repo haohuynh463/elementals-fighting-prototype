@@ -40,7 +40,12 @@ must be a non-empty string at any gap size. No secret/credential
 fields anywhere; `last_seen_token` is only a distinguishing token
 (digits) or `sha256:<hex>`. Unknown or extra fields reject
 (fail-closed), booleans are not ints, huge ints and wrong-typed
-inputs reject as faults, never as exceptions.
+inputs reject as faults, never as exceptions. In particular an
+out-of-range `poll_interval_seconds` (0, negative, huge, wrong type)
+is `bad_poll_interval_seconds` and the poll-count/duration math is
+skipped for it, so `validate_chain`, the gate and the CLI return a
+fault / `pass=false` / exit 2 with one-line JSON instead of raising
+`ZeroDivisionError`/`OverflowError` (QA FAIL 8102469551).
 
 Chain rules: one `chain_id`/`role`/`sentinel_hash` per chain (optional
 `expected_hash` pin), unique `(run_id, record_type)`, `previous_run_id`

@@ -322,6 +322,49 @@ class QaFail20261227Test(unittest.TestCase):
         self.assertEqual(result["duplicate_no_claim"], 0)
         self.assertTrue(result["faults"])
 
+    def test_poll_interval_zero_negative_huge_wrong_type_no_crash(self):
+        # QA FAIL 8102469551: interval=0 crashed validate_chain/gate/CLI
+        # with ZeroDivisionError instead of a fault. Every out-of-range
+        # or wrong-typed interval stays bad_poll_interval_seconds.
+        for value in (0, -20, 14, 31, 10 ** 400, "20", 20.0, True, None,
+                      [20]):
+            for indexes in ((0, 1), (1,)):
+                chain = valid_chain()
+                for index in indexes:
+                    chain[index]["poll_interval_seconds"] = value
+                errors = validate_chain(chain)
+                self.assertIn("bad_poll_interval_seconds", errors,
+                              (value, indexes, errors))
+                gate = fallback_reduction_gate(
+                    chain, now="2026-12-26T20:05:00Z")
+                self.assertFalse(gate["pass"], (value, indexes, gate))
+                self.assertIn("bad_poll_interval_seconds", gate["errors"])
+
+    def test_cli_poll_interval_zero_exit2_one_line_json(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        chain = valid_chain()
+        chain[0]["poll_interval_seconds"] = 0
+        chain[1]["poll_interval_seconds"] = 0
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            json.dump({"records": chain,
+                       "now": "2026-12-26T20:05:00Z"}, handle)
+            path = handle.name
+        try:
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(here, "sentinel_trace_schema.py"), path],
+                capture_output=True, text=True, timeout=30)
+        finally:
+            os.unlink(path)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(len(proc.stdout.strip().splitlines()), 1)
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertFalse(payload["gate"]["pass"])
+        self.assertIn("bad_poll_interval_seconds",
+                      payload["gate"]["errors"])
+
     def test_cli_exit_nonzero_when_gate_fails(self):
         here = os.path.dirname(os.path.abspath(__file__))
         payloads = [

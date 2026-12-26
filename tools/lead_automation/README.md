@@ -839,7 +839,10 @@ unexplained gap > 180s; CLI exit 0 only when the gate passes) and
 per-wake_source pickup-latency stats (ack before Sentinel exit and
 malformed duplicate samples are faults, never stats). EXIT shared
 fields must match START exactly and `poll_count` is bounded on both
-sides (QA FAIL 8101963643 fix).
+sides (QA FAIL 8101963643 fix); an out-of-range
+`poll_interval_seconds` (0/negative/huge/wrong type) is a fault,
+never a `ZeroDivisionError`/`OverflowError` in validate/gate/CLI
+(QA FAIL 8102469551 fix).
 Acceptance fixtures: `test_sentinel_trace_schema.py`. Shared-sink /
 watchdog / alarm proposal and pilot rules:
 `docs/agents/sentinel-trace-schema.md`. Canonical emitter + watchdog

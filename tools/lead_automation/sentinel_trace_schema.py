@@ -188,7 +188,12 @@ def validate_record(record):
         duration = (ended - started).total_seconds()
         if duration < 0:
             errors.append("timestamp_not_monotonic")
-        elif _is_int(interval) and _is_int(max_runtime):
+        elif _is_int(interval) and 15 <= interval <= 30 and \
+                _is_int(max_runtime) and 60 <= max_runtime <= 3600:
+            # Feasibility/duration math only on in-range values:
+            # interval 0/negative/huge/wrong-type already recorded
+            # bad_poll_interval_seconds above and must stay a fault,
+            # never ZeroDivisionError/OverflowError (QA 8102469551).
             polls = record["poll_count"]
             if _is_int(polls):
                 feasible_max = int(duration // interval) + 2
