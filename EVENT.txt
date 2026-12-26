@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-fix-pr242-preflight-20261226-0900
-at=2026-12-26T09:03:31+07:00
+at=2026-12-26T09:09:58+07:00
