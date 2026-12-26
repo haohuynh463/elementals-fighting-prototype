@@ -89,6 +89,8 @@ def _no_duplicate_keys(pairs):
 def load_json_strict(path):
     """Load JSON rejecting duplicate keys and NaN/Infinity constants."""
     text = Path(path).read_text(encoding="utf-8")
+    if text.count("[") + text.count("{") > 200:
+        raise ValueError("json_too_deep")
     return json.loads(
         text,
         object_pairs_hook=_no_duplicate_keys,
