@@ -809,3 +809,20 @@ containers) fails closed with a `persisted_state_malformed` alert,
 Tests: `test_alert_enforcement.py`, run by the lead-automation CI workflow
 with `alert_enforcement.py --dry-run`.
 Adapter payload-path gate: see docs/agents/adapter-payload-path-lifecycle-trace-gate.md
+
+## Takeover/duplicate fence poison (Issue #259)
+
+`watchdog_takeover.py` duplicate-fence winner slots (CLAIM/DONE) are
+only claimed by traces carrying the coordinator's current fence and
+the assignment owner; stale/future-fence or wrong-owner traces after a
+takeover are rejected at the source and never poison the winner slot.
+Verdicts are fence-checked against the current fence, and malformed
+records (non-integer fence, non-finite/boolean `at`, unhashable ids)
+fail closed as `reject_malformed_record`. Huge-int `at` (beyond the
+float range) is compared exactly against `sys.float_info.max`
+instead of crashing `math.isfinite`, and claim/done/verdict traces
+missing an owner (`None`/empty) fail closed before any winner slot
+or processed marking. Detail and fault-injection
+evidence: `FAULT_INJECTION.md` (takeover/duplicate fence poison
+section); regression: `TakeoverDuplicateFencePoisonTest` in
+`test_coordinator_takeover.py`.

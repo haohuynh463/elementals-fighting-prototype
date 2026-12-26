@@ -232,3 +232,58 @@ winner ping (PR #217/#218).
   và truyền `sources_read` trung thực; chưa QA exact-head + merge +
   sync deployed từng vai + trace thật thì không tuyên bố
   production-closed.
+
+## Takeover/duplicate fence poison + malformed ingest (26/12/2026)
+
+Event `gameplay-fault-injection-takeover-duplicate-20261226-2137`
+(ASSIGN Lead `8095523292`, Issue #259) chạy fault-injection trên main
+`232f51e` (takeover fence cũ/mới, duplicate CLAIM/DONE/verdict,
+stale/missing/future fence) và tìm thấy ba lỗ hổng production trong
+`watchdog_takeover.py`, đã sửa cùng PR:
+
+- CLAIM/DONE comment mang fence cũ/tương lai (hoặc sai owner) đến sau
+  takeover từng được ghi vào winner slot của duplicate fence *trước*
+  khi coordinator kiểm fence, nên CLAIM/DONE hợp lệ của lượt thay thế
+  (fence mới) bị classify `duplicate_non_official` và assignment kẹt
+  `assigned`/`claimed`. Nay chỉ trace đúng current fence + đúng owner
+  mới được giữ winner slot; trace lệch fence/owner bị reject tại
+  nguồn (`reject_stale_fence`/`reject_unknown_fence`/
+  `reject_owner_mismatch`), không chạm winner/duplicate evidence.
+  Event chưa đăng ký cũng không set winner.
+- Verdict từng bỏ qua fence hoàn toàn: verdict fence cũ, thiếu fence
+  (mặc định legacy 1 khi parse comment) hoặc fence tương lai vẫn
+  thành `verdict_official` + `expectation_complete` sau takeover.
+  Nay verdict đối chiếu current fence của coordinator khi event đã
+  đăng ký; lệch fence bị reject (`verdict_fence_stale`/
+  `verdict_fence_missing`/`verdict_fence_future`), không complete
+  expectation, không mở đường merge. Verdict đúng fence mới vẫn
+  official như cũ.
+- Record malformed từng crash ingest (`int(None/list/dict/NaN/Inf)`
+  cho fence, id unhashable) hoặc được chấp nhận với `at`
+  bool/NaN/Inf. Nay `ingest` validate fail-closed
+  `reject_malformed_record` (fence nguyên không âm, assign fence >= 1,
+  `at` hữu hạn không bool, id scalar, owner/source/head/work_key/
+  result là string) và không đánh dấu processed, nên bản sửa gửi lại
+  cùng `trace_id` vẫn land được.
+
+Regression: `TakeoverDuplicateFencePoisonTest` trong
+`test_coordinator_takeover.py` (stale DONE/CLAIM, future CLAIM,
+wrong-owner CLAIM, verdict stale/missing/future sau takeover,
+malformed matrix).
+
+Bổ sung sau QA FAIL PR #268 `8096746406` (event
+`gameplay-fix-pr268-at-owner-poison-20261226-2242`): `at` int cực lớn
+(`at=+-10**400`) từng crash `OverflowError` ngay trong
+`math.isfinite(at)`; nay int so sánh exact
+`abs(at) <= sys.float_info.max` không qua float, float mới dùng
+`math.isfinite`. CLAIM/DONE/verdict thiếu owner (`None`/rỗng) từng
+lọt qua owner-mismatch check, chiếm winner slot và làm CLAIM hợp lệ
+bị `suppress_duplicate`; nay fail-closed `reject_malformed_record`
+(reason `owner_missing_for_worker_trace`) trước winner/processed.
+Regression: malformed matrix thêm `at=+-10**400`, `owner=None`/`""` và
+`test_missing_owner_claim_does_not_poison_winner`. Giới hạn còn lại: verdict cho event chưa từng
+đăng ký assign với coordinator không có current fence để đối chiếu
+(vẫn theo head/work_key winner như cũ); coordinator API trực tiếp
+vẫn giả định fence là `int` theo type hint — đường production qua
+`watchdog_takeover.ingest` đã validate. Chưa QA PASS + merge + sync
+deployed từng vai thì không tuyên bố production-closed.
