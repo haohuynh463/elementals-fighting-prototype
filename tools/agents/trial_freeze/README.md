@@ -19,3 +19,19 @@ A sample is clean only when pickup and Lead response are each
 monotonic, and duplicate/card/continuation/breaker/sentinel checks pass;
 a dirty sample is excluded with recorded reasons and resets the
 20-consecutive-clean pilot streak.
+
+Fail-closed hardening (QA FAIL F1-F4, PR #266): `evaluate_pilot` and
+`classify_sample` never pass before activation — the manifest must be
+`activated` with a valid freeze, each sample `exact_head`/`main_sha`
+must be 40-hex and equal to the freeze, and `assign_at` must be
+strictly after `frozen_at`. Every nested manifest object
+(`start_gate`, `freeze`, `phases[]`, `thresholds_seconds`,
+`sample_template` + its `timestamps`, `clean_sample_rule`,
+`dirty_sample_exclusion`, `fail_declaration`) has an exact key
+allowlist with validated rule values. JSON ingestion (`loads_strict`
+and the CLI) rejects duplicate keys at every level and
+NaN/Infinity. Wrong types return errors instead of raising,
+thresholds/counters are strict ints (no bool/float), sample
+timestamps are allowlisted, `heartbeat_at` must be strictly
+increasing, and control/surrogate characters in
+`sample_id`/`role`/`event_id` make a sample dirty.

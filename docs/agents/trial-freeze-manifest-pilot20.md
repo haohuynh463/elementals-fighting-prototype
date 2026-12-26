@@ -85,3 +85,21 @@ PR #266 mở trên base `c5797b1da9ffb886c019dea67fc7adf65613ea8e`; `main`
 sau đó tiến tới `f4f70654378cd61e44ba05581e2a16fb97089483` (merge
 PR #260). Protocol không đổi: `main_sha`/`exact_head` vẫn chỉ freeze tại
 comment kích hoạt của Lead theo mục "Freeze tại kích hoạt" ở trên.
+
+## Fail-closed F1-F4 (QA FAIL PR #266)
+
+- **F1:** Trước kích hoạt (`frozen_not_started`) không mẫu nào sạch và
+  pilot không thể pass. Chỉ khi manifest `activated` với freeze hợp lệ,
+  `exact_head`/`main_sha` của mẫu là 40-hex khớp freeze và
+  `assign_at` sau `frozen_at` thì mẫu mới có thể sạch.
+- **F2:** Mọi object lồng nhau (`start_gate`, `freeze`, `phases[]`,
+  `thresholds_seconds`, `sample_template` + `timestamps`,
+  `clean_sample_rule`, `dirty_sample_exclusion`, `fail_declaration`)
+  có allowlist khóa chính xác và giá trị rule được kiểm chứng đầy đủ;
+  khóa lạ lồng nhau (kể cả `sentinel_enabled` lồng) bị từ chối.
+- **F3:** Đọc JSON (`loads_strict`/CLI) từ chối duplicate key ở mọi
+  cấp và `NaN`/`Infinity`.
+- **F4:** Sai kiểu trả danh sách lỗi/mẫu bẩn thay vì crash; ngưỡng và
+  bộ đếm là int nghiêm ngặt (không bool/float); `timestamps` của mẫu
+  theo allowlist; `heartbeat_at` tăng nghiêm ngặt; ký tự
+  control/surrogate trong `sample_id`/`role`/`event_id` làm mẫu bẩn.

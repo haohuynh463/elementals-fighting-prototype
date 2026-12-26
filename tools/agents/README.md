@@ -67,3 +67,11 @@ python3 tools/agents/trial_freeze/trial_freeze_validator.py \
   docs/agents/trial-freeze-manifest-pilot20.json
 python3 -m unittest discover -s tools/agents/trial_freeze -p 'test_*.py' -v
 ```
+
+Fail-closed F1-F4 (QA FAIL PR #266): no clean sample or pilot pass
+before activation (valid freeze, sample 40-hex `exact_head`/`main_sha`
+matching the freeze, `assign_at` after `frozen_at`); exact key
+allowlists for every nested manifest object; duplicate JSON keys and
+NaN/Infinity rejected on ingestion; wrong types fail closed without
+raising, strict-int thresholds, allowlisted sample timestamps,
+strictly increasing `heartbeat_at`, no control/surrogate ids.
