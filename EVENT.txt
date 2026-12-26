@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=141
 event_id=platform-continuation-endofrun-gate-20261226-0626
-at=2026-12-26T06:54:36+07:00
+at=2026-12-26T07:01:26+07:00
