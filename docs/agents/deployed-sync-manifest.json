@@ -22,7 +22,7 @@
     "platform": "unknown_from_presentation_account",
     "qa": "unknown_from_presentation_account",
     "content": "unknown_from_presentation_account",
-    "lead": "unknown_from_presentation_account"
+    "lead": "unknown_from_presentation_account; lead_automation.py deployed sha256 af413cbb4f7abfaa997428b96810e6d2de9de163559fb6f806871f9b3442e5c2 match per Lead comment 8080356109"
   },
   "rules": [
     "Dry-run reads only: no fetch, no write, no card, no signal/bell test, breaker gate untouched.",

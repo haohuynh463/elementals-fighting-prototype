@@ -25,8 +25,13 @@ sau PR #234 đã khác — sync theo manifest cũ sẽ fail-closed
 version `1.4.5` với sha256 của bytes trong chính PR (sau merge,
 `main` khớp manifest), đồng thời lập manifest exact-bytes toàn đội
 ở dưới. Guard semantic PR #235 chỉ có hiệu lực khi bản deployed
-Lead sync đúng checksum `lead_automation.py` trong bảng; trước bằng
-chứng đó guard vẫn là repo-only.
+Lead sync đúng checksum `lead_automation.py` trong bảng. Bằng chứng
+sau ASSIGN: Lead báo 8080356109 đã sync deployed Lead
+`lead_automation.py` exact-bytes sha256
+`af413cbb4f7abfaa997428b96810e6d2de9de163559fb6f806871f9b3442e5c2`
+(68010 B, khớp entry manifest này) kèm fault-injection
+`duplicate_existing` zero-write; residual legacy expectation chưa có
+`semantic_key` và QA verify deployed vẫn còn, incident chưa đóng.
 
 Lưu ý base: mọi entry trừ `bootstrap_sync.py`/`test_bootstrap_sync.py`
 hash đúng bytes `main` `752928cd6e239acf6878cff06bc1e93666429ebd`;
