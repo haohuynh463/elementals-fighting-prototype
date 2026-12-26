@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Fault-injection tests for queue_snapshot.py (Issue #141).
+
+Run: python3 tools/agents/queue_snapshot/test_queue_snapshot.py
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import queue_snapshot as qs  # noqa: E402
+
+ACTIVE = (
+    "state:assigned; assigned:#141; event_id:{event}; main:0daa416; "
+    "open_prs:16; exception:process-fail-pilot-fail-breaker-gate; "
+    "checkpoint:2026-12-26T15:15+07:00; deadline:2026-12-26T19:15+07:00; "
+    "next:next-step; work_key:{work}; sem:{sem}"
+)
+
+
+def status_body(presentation=None, seq=1250, lead=True, extra=""):
+    lines = [
+        "updated: 2026-12-26T12:15:00+07:00",
+        "main: 0daa416",
+        "open_PRS: 16",
+        "mode: production-after-trial-20",
+        "agent-status: seq=%d g=0 p=0 t=0 q=0 c=0 l=0" % seq,
+        "",
+        "Dev-Gameplay: " + ACTIVE.format(event="g-1", work="gameplay:x:v1", sem="g"),
+        "Dev-Presentation: "
+        + (presentation or "state:idle; main:0daa416; open_prs:16; next:cho-viec"),
+        "Dev-Platform: " + ACTIVE.format(event="p-1", work="platform:x:v1", sem="p"),
+        "QA: " + ACTIVE.format(event="q-1", work="qa:x:v1", sem="q"),
+        "Character/Content: " + ACTIVE.format(event="c-1", work="content:x:v1", sem="c"),
+    ]
+    if lead:
+        lines.append("Lead: state:production; last:lead-1215; next:watch")
+    if extra:
+        lines.append(extra)
+    lines += ["", "## History", "- Dev-Presentation mentioned in prose, not a role line."]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def queue_bytes(items):
+    return json.dumps(items).encode()
+
+
+def item(work_key="presentation:infra:x:v1", role="Dev-Presentation",
+         status="ready", blocked_by=None, **extra):
+    entry = {"work_key": work_key, "role": role, "status": status,
+             "blocked_by": [] if blocked_by is None else blocked_by}
+    entry.update(extra)
+    return entry
+
+
+class BuilderTest(unittest.TestCase):
+    def build(self, status=None, approved=None, nxt=None):
+        return qs.build(
+            status_body() if status is None else status,
+            queue_bytes([]) if approved is None else approved,
+            queue_bytes([]) if nxt is None else nxt,
+        )
+
+    def assert_ok(self, result):
+        code, out = result
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["errors"], [])
+        return out
+
+    def assert_fail(self, result, needle=None):
+        code, out = result
+        self.assertEqual(code, 2, out)
+        self.assertEqual(out["status"], "fail_closed")
+        self.assertIsNone(out["snapshot"])
+        if needle:
+            self.assertTrue(
+                any(needle in error for error in out["errors"]),
+                "%r not in %r" % (needle, out["errors"]),
+            )
+        return out
+
+    # -- A5 real-ish case: seq1250 reduced, Presentation idle, empty queue
+    def test_idle_empty_queue_snapshot(self):
+        out = self.assert_ok(self.build())
+        snap = out["snapshot"]
+        self.assertEqual(set(snap), {"schema_version", "roles", "queue"})
+        self.assertEqual(snap["schema_version"], 1)
+        self.assertEqual(
+            [r["role"] for r in snap["roles"]],
+            ["Dev-Gameplay", "Dev-Presentation", "Dev-Platform",
+             "Character/Content", "QA"],
+        )
+        states = {r["role"]: r["state"] for r in snap["roles"]}
+        self.assertEqual(states["Dev-Presentation"], "idle")
+        self.assertEqual(snap["queue"], [])
+        self.assertEqual(out["source"]["status_seq"], 1250)
+        self.assertEqual(out["source"]["main"], "0daa416")
+        self.assertEqual(out["source"]["open_prs"], 16)
+        self.assertEqual(out["source"]["approved_count"], 0)
+        self.assertEqual(out["source"]["next_count"], 0)
+
+    def test_idle_with_ready_item_and_blocked_ready(self):
+        out = self.assert_ok(self.build(
+            approved=queue_bytes([item()]),
+            nxt=queue_bytes([item("presentation:infra:y:v1",
+                                  blocked_by=["gate:b", "gate:a", "gate:a"])]),
+        ))
+        queue = out["snapshot"]["queue"]
+        self.assertEqual([q["work_key"] for q in queue],
+                         ["presentation:infra:x:v1", "presentation:infra:y:v1"])
+        self.assertEqual(queue[0]["status"], "ready")
+        self.assertEqual(queue[1]["blocked_by"], ["gate:a", "gate:b"])
+        self.assertEqual(out["source"]["queue_count"], 2)
+
+    def test_status_mapping_table(self):
+        cases = {
+            "ready": "ready", "approved": "not_ready", "pending": "not_ready",
+            "queued": "not_ready", "not_ready": "not_ready",
+            "blocked": "blocked", "needs-help": "blocked",
+            "blocked_by_unresolved": "blocked",
+            "assigned": "active", "claimed": "active", "working": "active",
+            "active": "active", "done": "done", "completed": "done",
+            "complete": "done", "closed": "done", "cancelled": "done",
+            "canceled": "done",
+        }
+        items = [item("k:%02d" % i, status=src) for i, src in enumerate(cases)]
+        out = self.assert_ok(self.build(approved=queue_bytes(items)))
+        got = {q["work_key"]: q["status"] for q in out["snapshot"]["queue"]}
+        for i, (src, mapped) in enumerate(cases.items()):
+            self.assertEqual(got["k:%02d" % i], mapped, src)
+
+    def test_ready_never_inferred_from_title_priority_empty_blocked(self):
+        out = self.assert_ok(self.build(approved=queue_bytes([
+            item(status="approved", title="ready to go", priority=1),
+        ])))
+        self.assertEqual(out["snapshot"]["queue"][0]["status"], "not_ready")
+        self.assertNotIn("title", out["snapshot"]["queue"][0])
+        self.assertNotIn("priority", out["snapshot"]["queue"][0])
+
+    def test_queue_doc_object_shapes_and_stamps(self):
+        approved = json.dumps({"queue": [item()], "status_seq": 1250,
+                               "main": "0daa416"}).encode()
+        nxt = json.dumps({"version": 1, "status_seq": 1250, "queue": [],
+                          "observations": [], "surface": {}}).encode()
+        self.assert_ok(self.build(approved=approved, nxt=nxt))
+
+    def test_output_byte_stable_and_sorted(self):
+        approved = queue_bytes([item("z:1"), item("a:1", role="QA")])
+        first = qs.render(self.build(approved=approved)[1])
+        second = qs.render(self.build(approved=approved)[1])
+        self.assertEqual(first, second)
+        self.assertNotIn("\n", first)
+        queue = json.loads(first)["snapshot"]["queue"]
+        self.assertEqual([q["work_key"] for q in queue], ["a:1", "z:1"])
+
+    def test_lead_line_optional(self):
+        self.assert_ok(self.build(status=status_body(lead=False)))
+
+    def test_active_presentation_line(self):
+        body = status_body(presentation=ACTIVE.format(
+            event="presentation-queue-snapshot-builder-20261226-1215",
+            work="presentation:infra:queue-snapshot-builder:v1", sem="p"))
+        out = self.assert_ok(self.build(status=body))
+        states = {r["role"]: r["state"] for r in out["snapshot"]["roles"]}
+        self.assertEqual(states["Dev-Presentation"], "assigned")
+
+    # -- A1 STATUS faults
+    def test_status_missing_role(self):
+        body = status_body().replace(b"QA: state:assigned", b"QA-x: state:assigned")
+        self.assert_fail(self.build(status=body), "status_unknown_role:QA-x")
+
+    def test_status_duplicate_role(self):
+        body = status_body(extra="QA: state:idle")
+        self.assert_fail(self.build(status=body), "status_duplicate_role:QA")
+
+    def test_status_case_mismatched_role(self):
+        body = status_body().replace(b"Dev-Presentation:", b"dev-presentation:")
+        self.assert_fail(self.build(status=body), "status_unknown_role")
+
+    def test_status_unknown_state(self):
+        body = status_body(presentation="state:sleeping")
+        self.assert_fail(self.build(status=body), "status_unknown_state")
+
+    def test_status_active_missing_fields(self):
+        for missing in ("assigned", "event_id", "work_key", "checkpoint", "deadline"):
+            line = ACTIVE.format(event="e", work="w", sem="p")
+            line = "; ".join(s for s in line.split("; ")
+                             if not s.startswith(missing + ":"))
+            self.assert_fail(
+                self.build(status=status_body(presentation=line)),
+                "status_active_missing_field:Dev-Presentation:%s" % missing,
+            )
+
+    def test_status_idle_carries_active_field(self):
+        body = status_body(presentation="state:idle; event_id:e-1; next:x")
+        self.assert_fail(self.build(status=body),
+                         "status_idle_carries_active_field")
+
+    def test_status_duplicate_field(self):
+        body = status_body(presentation="state:idle; next:a; next:b")
+        self.assert_fail(self.build(status=body), "status_duplicate_field")
+
+    def test_status_header_type_faults(self):
+        for old, new, needle in [
+            (b"agent-status: seq=1250", b"agent-status: seq=abc", "status_agent_status_invalid"),
+            (b"main: 0daa416", b"main: not-a-sha!", "status_main_invalid"),
+            (b"open_PRS: 16", b"open_PRS: sixteen", "status_open_prs_invalid"),
+            (b"open_PRS: 16", b"open_PRS: -1", "status_open_prs_invalid"),
+            (b"updated: 2026-12-26T12:15:00+07:00", b"updated: 2026-12-26 12:15",
+             "status_updated_invalid"),
+        ]:
+            self.assert_fail(self.build(status=status_body().replace(old, new)), needle)
+
+    def test_status_checkpoint_after_deadline(self):
+        line = ACTIVE.format(event="e", work="w", sem="p").replace(
+            "checkpoint:2026-12-26T15:15", "checkpoint:2026-12-26T20:15")
+        self.assert_fail(self.build(status=status_body(presentation=line)),
+                         "status_checkpoint_after_deadline")
+
+    def test_status_role_stamp_mismatch(self):
+        body = status_body(presentation="state:idle; main:abc1234; open_prs:99")
+        out = self.assert_fail(self.build(status=body), "status_role_main_mismatch")
+        self.assertTrue(any("open_prs_mismatch" in e for e in out["errors"]))
+
+    def test_status_non_utf8_and_empty(self):
+        self.assert_fail(self.build(status=b"\xff\xfe"), "status_non_utf8_input")
+        self.assert_fail(self.build(status=b"  \n"), "status_empty_input")
+
+    # -- A2 queue faults
+    def test_queue_corrupt_family(self):
+        for raw, needle in [
+            (b"{not json", "approved_corrupt_json"),
+            (b"\xff\xfe[]", "approved_non_utf8_input"),
+            (b'[{"work_key":"a","work_key":"b"}]', "approved_duplicate_key:work_key"),
+            (b'[{"work_key":"a","role":"QA","status":"ready","priority":NaN}]',
+             "approved_non_finite_number:NaN"),
+            (b'[{"work_key":"a","role":"QA","status":"ready","priority":Infinity}]',
+             "approved_non_finite_number:Infinity"),
+            (b'[{"work_key":"a","role":"QA","status":"ready","priority":1234567890123456789}]',
+             "approved_huge_int"),
+            (b"", "approved_empty_input"),
+        ]:
+            self.assert_fail(self.build(approved=raw), needle)
+
+    def test_queue_not_list(self):
+        self.assert_fail(self.build(approved=b'{"queue": {"a": 1}}'),
+                         "approved_queue_not_list")
+        self.assert_fail(self.build(approved=b'"ready"'), "approved_queue_not_list")
+        self.assert_fail(self.build(approved=b'{"items": [], "queue": []}'),
+                         "approved_queue_list_key_invalid")
+        self.assert_fail(self.build(approved=b'{"bogus": []}'),
+                         "approved_unknown_top_level_keys")
+
+    def test_queue_item_missing_or_unknown(self):
+        for entry, needle in [
+            ({"role": "QA", "status": "ready"}, "approved_item_work_key_invalid"),
+            ({"work_key": "a", "status": "ready"}, "approved_item_unknown_role"),
+            ({"work_key": "a", "role": "QA"}, "approved_item_status_unmapped"),
+            (item(role="dev-presentation"), "approved_item_unknown_role"),
+            (item(status="gated"), "approved_item_status_unmapped:gated"),
+            (item(status="READY"), "approved_item_status_unmapped:READY"),
+            (item(blocked_by="gate:a"), "approved_item_blocked_by_invalid"),
+            (item(blocked_by=[{"kind": "decision", "ref": "lead"}]),
+             "approved_item_blocked_by_invalid"),
+            (item(blocked_by=[""]), "approved_item_blocked_by_invalid"),
+            (item(blockedby=[]), "approved_item_unknown_keys:blockedby"),
+            ("not-an-object", "approved_item_not_object"),
+        ]:
+            self.assert_fail(self.build(approved=queue_bytes([entry])), needle)
+
+    def test_duplicate_work_key_within_and_across(self):
+        self.assert_fail(
+            self.build(approved=queue_bytes([item(), item()])),
+            "duplicate_work_key",
+        )
+        self.assert_fail(
+            self.build(approved=queue_bytes([item()]),
+                       nxt=queue_bytes([item()])),
+            "duplicate_work_key",
+        )
+
+    def test_queue_stamp_mismatch(self):
+        approved = json.dumps({"queue": [], "status_seq": 999}).encode()
+        self.assert_fail(self.build(approved=approved),
+                         "approved_status_seq_mismatch")
+        nxt = json.dumps({"queue": [], "main": "abc1234"}).encode()
+        self.assert_fail(self.build(nxt=nxt), "next_main_mismatch")
+
+    # -- A4 CLI behaviour
+    def run_cli(self, args, stdin=b""):
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("queue_snapshot.py"))] + args,
+            input=stdin, capture_output=True, timeout=30,
+        )
+        self.assertEqual(proc.stderr, b"", proc.stderr)
+        lines = proc.stdout.decode().strip().splitlines()
+        self.assertEqual(len(lines), 1, proc.stdout)
+        return proc.returncode, json.loads(lines[0])
+
+    def test_cli_files_and_stdin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status.txt"
+            approved = Path(tmp) / "approved.json"
+            status.write_bytes(status_body())
+            approved.write_bytes(queue_bytes([item()]))
+            code, out = self.run_cli(
+                ["--status", str(status), "--approved", str(approved),
+                 "--next", "-"],
+                stdin=b"[]",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(out["snapshot"]["queue"][0]["status"], "ready")
+
+    def test_cli_errors_one_json_line_no_traceback(self):
+        for args in ([], ["--status"], ["--bogus", "x"],
+                     ["--status", "-", "--approved", "-", "--next", "-"],
+                     ["--status", "/nonexistent", "--approved", "-",
+                      "--next", "/nonexistent"]):
+            code, out = self.run_cli(args, stdin=b"[]")
+            self.assertEqual(code, 2, args)
+            self.assertEqual(out["status"], "fail_closed")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

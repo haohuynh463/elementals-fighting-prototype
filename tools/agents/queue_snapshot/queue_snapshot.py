@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""Queue snapshot builder (Issue #141, Dev-Presentation).
+
+Fail-closed builder that turns three read-only inputs into the snapshot
+schema consumed by the queue-ready audit validator (PR #257):
+
+* ``--status``   STATUS issue body text (header + one line per role),
+* ``--approved`` approved-queue JSON,
+* ``--next``     next-queue JSON.
+
+Each input is a file path or ``-`` for stdin (at most one stdin input).
+The builder never writes GitHub, STATUS, or any queue, never infers
+readiness, prints exactly one line of JSON, and exits ``0`` on success
+or ``2`` when it fails closed (malformed input, no traceback).
+
+Output on success::
+
+    {"status": "ok", "errors": [],
+     "snapshot": {"schema_version": 1,
+                  "roles": [{"role": ..., "state": ...}, ...],
+                  "queue": [{"work_key": ..., "role": ...,
+                             "status": ..., "blocked_by": [...]}, ...]},
+     "source": {"approved_count": n, "next_count": n, "queue_count": n,
+                "role_count": 5, "status_seq": n, "main": "...",
+                "open_prs": n, "updated": "..."}}
+
+``snapshot`` is exactly the audit input schema (no extra keys, so the
+strict audit validator accepts it unchanged); provenance counts and the
+STATUS stamps live in the sibling ``source`` object instead. Roles are
+in canonical STATUS order, queue items are sorted by ``work_key``,
+``blocked_by`` is sorted and de-duplicated, and no timestamp is
+self-generated, so the same input yields byte-for-byte the same line.
+
+Status mapping (explicit; anything else fails closed, readiness is
+never inferred from title/priority/an empty ``blocked_by``):
+
+* ``ready`` -> ``ready`` (only an explicit ready is ready;
+  ``approved``/``pending``/``queued`` are *not* ready yet)
+* ``approved``/``pending``/``queued``/``not_ready`` -> ``not_ready``
+* ``blocked``/``needs-help``/``blocked_by_unresolved`` -> ``blocked``
+* ``assigned``/``claimed``/``working``/``active`` -> ``active``
+* ``done``/``completed``/``complete``/``closed``/``cancelled``/
+  ``canceled`` -> ``done``
+
+See ``docs/agents/queue-snapshot-builder.md`` for the full contract.
+This builder is not production wiring yet.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+# Canonical STATUS order for worker roles.
+WORKER_ROLES = (
+    "Dev-Gameplay",
+    "Dev-Presentation",
+    "Dev-Platform",
+    "Character/Content",
+    "QA",
+)
+KNOWN_ROLES = WORKER_ROLES + ("Lead",)
+
+ACTIVE_STATES = frozenset(
+    (
+        "assigned",
+        "claimed",
+        "working",
+        "blocked",
+        "needs-help",
+        "pickup-late",
+        "long-running",
+    )
+)
+KNOWN_STATES = ACTIVE_STATES | {"idle", "done", "production"}
+
+# Fields that only make sense while a role holds work. An idle (or done)
+# line carrying a real value for any of these fails closed; the literal
+# ``none`` is the explicit "nothing held" marker and is accepted.
+ACTIVE_FIELDS = ("assigned", "event_id", "work_key", "checkpoint", "deadline", "head")
+REQUIRED_ACTIVE_FIELDS = ("assigned", "event_id", "work_key", "checkpoint", "deadline")
+
+ROLE_LINE_FIELDS = frozenset(
+    ACTIVE_FIELDS
+    + (
+        "state",
+        "main",
+        "open_prs",
+        "exception",
+        "next",
+        "sem",
+        "last",
+        "ttl",
+        "ttl_deadline",
+    )
+)
+
+HEADER_FIELDS = frozenset(("updated", "main", "open_prs", "mode", "agent-status"))
+AGENT_STATUS_KEYS = frozenset(("seq", "g", "p", "t", "q", "c", "l"))
+
+STATUS_MAP = {
+    "ready": "ready",
+    "approved": "not_ready",
+    "pending": "not_ready",
+    "queued": "not_ready",
+    "not_ready": "not_ready",
+    "blocked": "blocked",
+    "needs-help": "blocked",
+    "blocked_by_unresolved": "blocked",
+    "assigned": "active",
+    "claimed": "active",
+    "working": "active",
+    "active": "active",
+    "done": "done",
+    "completed": "done",
+    "complete": "done",
+    "closed": "done",
+    "cancelled": "done",
+    "canceled": "done",
+}
+
+# Queue documents are either a bare list or an object carrying the list
+# under exactly one of these keys (the shapes the approved-queue and
+# next-queue producers already emit). Any other top-level key fails
+# closed so a typo cannot silently drop the queue.
+QUEUE_LIST_KEYS = ("queue", "items", "next_queue", "next-queue")
+QUEUE_DOC_KEYS = frozenset(
+    QUEUE_LIST_KEYS
+    + (
+        "version",
+        "status_seq",
+        "seq",
+        "main",
+        "generated_at",
+        "updated_at",
+        "observations",
+        "surface",
+    )
+)
+
+# Item fields the existing queue producers emit. They are accepted and
+# dropped (only the audit schema fields survive); an unknown field
+# fails closed so a typo such as ``blockedby`` cannot drop a blocker.
+KNOWN_ITEM_FIELDS = frozenset(
+    (
+        "work_key",
+        "event_id",
+        "id",
+        "status",
+        "state",
+        "blocked_by",
+        "merge_sha",
+        "main_sha",
+        "merged_sha",
+        "sha",
+        "head_sha",
+        "pr",
+        "issue",
+        "owner",
+        "role",
+        "assignee",
+        "title",
+        "kind",
+        "gate",
+        "gated_by",
+        "gate_cleared",
+        "clearance",
+        "clearance_evidence",
+        "deadline",
+        "ttl_deadline",
+        "priority",
+        "branch",
+        "qa_verdict",
+        "merged",
+        "note",
+        "notes",
+        "created_at",
+        "updated_at",
+        "assigned_at",
+        "claim",
+        "claim_comment_id",
+        "work",
+        "target_files",
+        "review",
+        "review_deadline",
+        "reason",
+        "label",
+        "source",
+    )
+)
+
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+INT_RE = re.compile(r"^(0|[1-9][0-9]*)$")
+TOKEN_RE = re.compile(r"^\S+$")
+ASSIGNED_RE = re.compile(r"^#[0-9]+$")
+ROLE_LIKE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_/-]*):\s*state:")
+
+MAX_INT_DIGITS = 18
+
+
+class FailClosed(Exception):
+    """Raised for any malformed input; carries sorted error codes."""
+
+    def __init__(self, errors):
+        super().__init__("; ".join(errors))
+        self.errors = sorted(set(errors))
+
+
+# ---------------------------------------------------------------------------
+# Strict JSON decoding (shared by both queue inputs)
+# ---------------------------------------------------------------------------
+
+def _reject_constant(value):
+    raise FailClosed(["non_finite_number:%s" % value])
+
+
+def _parse_int(text):
+    if len(text.lstrip("-")) > MAX_INT_DIGITS:
+        raise FailClosed(["huge_int"])
+    return int(text)
+
+
+def _parse_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise FailClosed(["non_finite_number:%s" % text])
+    return value
+
+
+def _object_no_duplicates(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise FailClosed(["duplicate_key:%s" % key])
+        obj[key] = value
+    return obj
+
+
+def parse_json_bytes(raw, label):
+    if not isinstance(raw, (bytes, bytearray)):
+        raise FailClosed(["%s_input_not_bytes" % label])
+    try:
+        text = bytes(raw).decode("utf-8")
+    except UnicodeDecodeError:
+        raise FailClosed(["%s_non_utf8_input" % label])
+    if not text.strip():
+        raise FailClosed(["%s_empty_input" % label])
+    try:
+        return json.loads(
+            text,
+            object_pairs_hook=_object_no_duplicates,
+            parse_constant=_reject_constant,
+            parse_int=_parse_int,
+            parse_float=_parse_float,
+        )
+    except FailClosed as exc:
+        raise FailClosed(["%s_%s" % (label, code) for code in exc.errors])
+    except (ValueError, RecursionError):
+        raise FailClosed(["%s_corrupt_json" % label])
+
+
+def _is_nonempty_str(value):
+    return isinstance(value, str) and bool(value.strip()) and value == value.strip()
+
+
+# ---------------------------------------------------------------------------
+# STATUS parsing
+# ---------------------------------------------------------------------------
+
+def _parse_iso_tz(value):
+    """Aware ISO-8601 datetime or None (naive timestamps are rejected)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _parse_role_fields(rest, role, errors):
+    fields = {}
+    for segment in rest.split(";"):
+        segment = segment.strip()
+        if not segment:
+            errors.append("status_role_field_empty:%s" % role)
+            continue
+        key, sep, value = segment.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if not sep or not key or not value:
+            errors.append("status_role_field_malformed:%s" % role)
+            continue
+        if key in fields:
+            errors.append("status_duplicate_field:%s:%s" % (role, key))
+            continue
+        if key not in ROLE_LINE_FIELDS:
+            errors.append("status_unknown_field:%s:%s" % (role, key))
+            continue
+        fields[key] = value
+    return fields
+
+
+def _validate_role_line(role, fields, header, errors):
+    state = fields.get("state")
+    if state is None:
+        errors.append("status_missing_state:%s" % role)
+        return None
+    if state not in KNOWN_STATES:
+        errors.append("status_unknown_state:%s:%s" % (role, state))
+        return None
+    if role == "Lead":
+        if state != "production":
+            errors.append("status_lead_state_not_production:%s" % state)
+        return None  # Lead is validated, then ignored in the snapshot.
+    if state == "production":
+        errors.append("status_production_state_non_lead:%s" % role)
+        return None
+
+    if state in ACTIVE_STATES:
+        for name in REQUIRED_ACTIVE_FIELDS:
+            if name not in fields or fields[name] == "none":
+                errors.append("status_active_missing_field:%s:%s" % (role, name))
+    else:  # idle / done must not carry live assignment fields
+        for name in ACTIVE_FIELDS:
+            if name in fields and fields[name] != "none":
+                errors.append("status_%s_carries_active_field:%s:%s" % (state, role, name))
+
+    assigned = fields.get("assigned")
+    if assigned is not None and assigned != "none" and not ASSIGNED_RE.match(assigned):
+        errors.append("status_assigned_invalid:%s" % role)
+    for name in ("event_id", "work_key"):
+        value = fields.get(name)
+        if value is not None and value != "none" and not TOKEN_RE.match(value):
+            errors.append("status_%s_invalid:%s" % (name, role))
+    checkpoint = deadline = None
+    for name in ("checkpoint", "deadline"):
+        value = fields.get(name)
+        if value is not None and value != "none":
+            parsed = _parse_iso_tz(value)
+            if parsed is None:
+                errors.append("status_%s_invalid:%s" % (name, role))
+            elif name == "checkpoint":
+                checkpoint = parsed
+            else:
+                deadline = parsed
+    if checkpoint is not None and deadline is not None and checkpoint > deadline:
+        errors.append("status_checkpoint_after_deadline:%s" % role)
+    head = fields.get("head")
+    if head is not None and head != "none" and not SHA_RE.match(head):
+        errors.append("status_head_invalid:%s" % role)
+    # Per-role stamps, when present, must agree with the header.
+    if "main" in fields and header.get("main") is not None and fields["main"] != header["main"]:
+        errors.append("status_role_main_mismatch:%s" % role)
+    if "open_prs" in fields:
+        if not INT_RE.match(fields["open_prs"]):
+            errors.append("status_role_open_prs_invalid:%s" % role)
+        elif header.get("open_prs") is not None and int(fields["open_prs"]) != header["open_prs"]:
+            errors.append("status_role_open_prs_mismatch:%s" % role)
+    return state
+
+
+def parse_status(raw):
+    """Return (header, {role: state}) or raise FailClosed."""
+    if not isinstance(raw, (bytes, bytearray)):
+        raise FailClosed(["status_input_not_bytes"])
+    try:
+        text = bytes(raw).decode("utf-8")
+    except UnicodeDecodeError:
+        raise FailClosed(["status_non_utf8_input"])
+    if not text.strip():
+        raise FailClosed(["status_empty_input"])
+
+    errors = []
+    header_raw = {}
+    role_fields = {}
+    seen_roles = set()
+    in_role_block = False
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        role_match = ROLE_LIKE_RE.match(stripped)
+        if role_match:
+            in_role_block = True
+            role = role_match.group(1)
+            if role not in KNOWN_ROLES:
+                errors.append("status_unknown_role:%s" % role)
+                continue
+            if role in seen_roles:
+                errors.append("status_duplicate_role:%s" % role)
+                continue
+            seen_roles.add(role)
+            rest = stripped[len(role) + 1 :].strip()
+            role_fields[role] = _parse_role_fields(rest, role, errors)
+            continue
+        if in_role_block:
+            continue  # STATUS prose/history below the role block.
+        if not stripped:
+            continue
+        key, sep, value = stripped.partition(":")
+        key = key.strip().lower()
+        value = value.strip()
+        if not sep or key not in HEADER_FIELDS:
+            errors.append("status_unknown_header:%s" % (key or stripped[:40]))
+            continue
+        if key in header_raw:
+            errors.append("status_duplicate_header:%s" % key)
+            continue
+        header_raw[key] = value
+
+    header = {}
+    updated = header_raw.get("updated")
+    if updated is None:
+        errors.append("status_missing_header:updated")
+    elif _parse_iso_tz(updated) is None:
+        errors.append("status_updated_invalid")
+    else:
+        header["updated"] = updated
+    main = header_raw.get("main")
+    if main is None:
+        errors.append("status_missing_header:main")
+    elif not SHA_RE.match(main):
+        errors.append("status_main_invalid")
+    else:
+        header["main"] = main
+    open_prs = header_raw.get("open_prs")
+    if open_prs is None:
+        errors.append("status_missing_header:open_prs")
+    elif not INT_RE.match(open_prs):
+        errors.append("status_open_prs_invalid")
+    else:
+        header["open_prs"] = int(open_prs)
+    agent_status = header_raw.get("agent-status")
+    if agent_status is None:
+        errors.append("status_missing_header:agent-status")
+    else:
+        counters = {}
+        for token in agent_status.split():
+            ckey, sep, cvalue = token.partition("=")
+            if not sep or ckey not in AGENT_STATUS_KEYS or not INT_RE.match(cvalue):
+                errors.append("status_agent_status_invalid")
+                continue
+            if ckey in counters:
+                errors.append("status_agent_status_duplicate:%s" % ckey)
+                continue
+            counters[ckey] = int(cvalue)
+        if "seq" not in counters:
+            errors.append("status_missing_seq")
+        else:
+            header["status_seq"] = counters["seq"]
+    if "mode" in header_raw and not TOKEN_RE.match(header_raw["mode"]):
+        errors.append("status_mode_invalid")
+
+    states = {}
+    for role in WORKER_ROLES:
+        if role not in role_fields:
+            errors.append("status_missing_role:%s" % role)
+    for role, fields in role_fields.items():
+        state = _validate_role_line(role, fields, header, errors)
+        if state is not None and role in WORKER_ROLES:
+            states[role] = state
+
+    if errors:
+        raise FailClosed(errors)
+    return header, states
+
+
+# ---------------------------------------------------------------------------
+# Queue parsing
+# ---------------------------------------------------------------------------
+
+def _queue_items(document, label, header, errors):
+    """Extract and stamp-check the item list of one queue document."""
+    if isinstance(document, list):
+        return document
+    if not isinstance(document, dict):
+        errors.append("%s_queue_not_list" % label)
+        return []
+    unknown = set(document) - QUEUE_DOC_KEYS
+    if unknown:
+        errors.append("%s_unknown_top_level_keys:%s" % (label, ",".join(sorted(unknown))))
+    present = [key for key in QUEUE_LIST_KEYS if key in document]
+    if len(present) != 1:
+        errors.append("%s_queue_list_key_invalid" % label)
+        return []
+    items = document[present[0]]
+    if not isinstance(items, list):
+        errors.append("%s_queue_not_list" % label)
+        return []
+    for stamp_key in ("status_seq", "seq"):
+        if stamp_key in document:
+            stamp = document[stamp_key]
+            if not isinstance(stamp, int) or isinstance(stamp, bool):
+                errors.append("%s_status_seq_invalid" % label)
+            elif stamp != header["status_seq"]:
+                errors.append("%s_status_seq_mismatch" % label)
+    if "main" in document:
+        stamp = document["main"]
+        if not isinstance(stamp, str) or not SHA_RE.match(stamp):
+            errors.append("%s_main_invalid" % label)
+        elif stamp != header["main"]:
+            errors.append("%s_main_mismatch" % label)
+    if "version" in document:
+        version = document["version"]
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            errors.append("%s_version_invalid" % label)
+    return items
+
+
+def _validate_items(items, label, errors, seen_work_keys):
+    normalized = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            errors.append("%s_item_not_object" % label)
+            continue
+        unknown = set(entry) - KNOWN_ITEM_FIELDS
+        if unknown:
+            errors.append("%s_item_unknown_keys:%s" % (label, ",".join(sorted(unknown))))
+            continue
+        work_key = entry.get("work_key")
+        role = entry.get("role")
+        status = entry.get("status")
+        blocked_by = entry.get("blocked_by", [])
+        valid = True
+        if not _is_nonempty_str(work_key):
+            errors.append("%s_item_work_key_invalid" % label)
+            valid = False
+        if not isinstance(role, str) or role not in KNOWN_ROLES:
+            errors.append(
+                "%s_item_unknown_role:%s"
+                % (label, role if isinstance(role, str) else type(role).__name__)
+            )
+            valid = False
+        mapped = STATUS_MAP.get(status) if isinstance(status, str) else None
+        if mapped is None:
+            errors.append(
+                "%s_item_status_unmapped:%s"
+                % (label, status if isinstance(status, str) else type(status).__name__)
+            )
+            valid = False
+        if not isinstance(blocked_by, list) or any(
+            not _is_nonempty_str(blocker) for blocker in blocked_by
+        ):
+            errors.append("%s_item_blocked_by_invalid" % label)
+            valid = False
+        if "title" in entry and not isinstance(entry["title"], str):
+            errors.append("%s_item_title_invalid" % label)
+            valid = False
+        if "priority" in entry and (
+            not isinstance(entry["priority"], int) or isinstance(entry["priority"], bool)
+        ):
+            errors.append("%s_item_priority_invalid" % label)
+            valid = False
+        if not valid:
+            continue
+        if work_key in seen_work_keys:
+            errors.append("duplicate_work_key:%s" % work_key)
+            continue
+        seen_work_keys.add(work_key)
+        normalized.append(
+            {
+                "work_key": work_key,
+                "role": role,
+                "status": mapped,
+                # Sorted + de-duplicated: the controlled normalization
+                # the audit schema requires (it rejects duplicates).
+                "blocked_by": sorted(set(blocked_by)),
+            }
+        )
+    return normalized
+
+
+# ---------------------------------------------------------------------------
+# Builder + CLI
+# ---------------------------------------------------------------------------
+
+def build(status_raw, approved_raw, next_raw):
+    """Return (exit_code, output_dict). Pure; reads nothing itself."""
+    try:
+        header, states = parse_status(status_raw)
+        approved_doc = parse_json_bytes(approved_raw, "approved")
+        next_doc = parse_json_bytes(next_raw, "next")
+        errors = []
+        approved_items = _queue_items(approved_doc, "approved", header, errors)
+        next_items = _queue_items(next_doc, "next", header, errors)
+        seen = set()
+        queue = _validate_items(approved_items, "approved", errors, seen)
+        queue.extend(_validate_items(next_items, "next", errors, seen))
+        if errors:
+            raise FailClosed(errors)
+    except FailClosed as exc:
+        return 2, _fail_output(exc.errors)
+
+    queue.sort(key=lambda item: item["work_key"])
+    snapshot = {
+        "schema_version": SCHEMA_VERSION,
+        "roles": [{"role": role, "state": states[role]} for role in WORKER_ROLES],
+        "queue": queue,
+    }
+    source = {
+        "approved_count": len(approved_items),
+        "next_count": len(next_items),
+        "queue_count": len(queue),
+        "role_count": len(WORKER_ROLES),
+        "status_seq": header["status_seq"],
+        "main": header["main"],
+        "open_prs": header["open_prs"],
+        "updated": header["updated"],
+    }
+    return 0, {"status": "ok", "errors": [], "snapshot": snapshot, "source": source}
+
+
+def _fail_output(errors):
+    return {
+        "status": "fail_closed",
+        "errors": sorted(set(errors)),
+        "snapshot": None,
+        "source": None,
+    }
+
+
+def render(output):
+    return json.dumps(output, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _parse_args(argv):
+    """--status/--approved/--next, each exactly once; else FailClosed."""
+    paths = {}
+    index = 0
+    while index < len(argv):
+        flag = argv[index]
+        if flag not in ("--status", "--approved", "--next"):
+            raise FailClosed(["cli_unknown_argument:%s" % flag])
+        name = flag[2:]
+        if name in paths:
+            raise FailClosed(["cli_duplicate_argument:%s" % flag])
+        if index + 1 >= len(argv):
+            raise FailClosed(["cli_missing_value:%s" % flag])
+        paths[name] = argv[index + 1]
+        index += 2
+    for name in ("status", "approved", "next"):
+        if name not in paths:
+            raise FailClosed(["cli_missing_argument:--%s" % name])
+    if list(paths.values()).count("-") > 1:
+        raise FailClosed(["cli_multiple_stdin"])
+    return paths
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        paths = _parse_args(argv)
+        raw = {}
+        for name in ("status", "approved", "next"):
+            if paths[name] == "-":
+                raw[name] = sys.stdin.buffer.read()
+            else:
+                try:
+                    raw[name] = Path(paths[name]).read_bytes()
+                except OSError:
+                    raise FailClosed(["%s_input_unreadable" % name])
+        exit_code, output = build(raw["status"], raw["approved"], raw["next"])
+    except FailClosed as exc:
+        exit_code, output = 2, _fail_output(exc.errors)
+    except Exception:  # never leak a traceback; fail closed instead
+        exit_code, output = 2, _fail_output(["internal_error"])
+    sys.stdout.write(render(output) + "\n")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
