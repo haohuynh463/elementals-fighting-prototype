@@ -753,4 +753,4 @@ budget, coordinator ledger race, malformed ledger fail-safe, and
 the short ACK+CLAIM comment replay with no false alert) and
 `watchdog.py --dry-run` (CG-5 replay case included).
 
-Role-busy lease + ping idempotency gate: role_busy_gate/ping_gate fail-closed, cooldown >=180s.
+Role-busy lease + ping idempotency gate: role_busy_gate/ping_gate fail-closed, cooldown >=180s. Strict validation (PR #255 F1-F3): corrupt expectation (missing/wrong-typed/unknown role/event_id/state) rejects zero-write; only `supersede is True` supersedes and it covers all active leases of the role; `last_ping_at` must be finite, non-negative, not future. Detail: `docs/agents/lead-automation-role-busy-lease.md`.
