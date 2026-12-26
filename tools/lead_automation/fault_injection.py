@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -356,6 +358,479 @@ def simulate(fault: str, deadlines: Deadlines = Deadlines(),
     return timeline
 
 
+# ---------------------------------------------------------------------------
+# Dead CLAIM -> ping (<= MAX_PINGS) -> fence takeover -> replacement
+# CLAIM/PR/DONE end-to-end matrix (Issue #259, event
+# gameplay-dead-claim-takeover-fi-20261227-0027).
+#
+# The simulator above proves no state hangs silently, but it has no fence,
+# no lease and no trace validation, so it cannot prove the production
+# takeover chain: a CLAIM whose owner dies must be pinged at most twice,
+# then taken over exactly once with fence+1 after the lease expires; the
+# replacement worker CLAIMs/PRs/DONEs under the new fence; every trace
+# from the old fence (including a late DONE) is rejected; duplicate
+# terminal/PR traces are suppressed and counted, never acted on twice;
+# empty or one-line heartbeats and malformed traces are rejected
+# fail-closed without resetting the ping ladder or touching state.
+#
+# This is still a pure simulator/spec: it posts nothing and wakes nobody.
+# The production caller is watchdog_takeover/coordinator_takeover
+# (Dev-Platform wiring); until that caller runs this exact matrix against
+# live traces with QA PASS + merge + deployed sync, the residual is
+# "simulator-proven, production caller not closed by this slice".
+# ---------------------------------------------------------------------------
+
+ACT_TAKEOVER = "takeover_fence_plus_one"
+ACT_WAIT_LEASE = "wait_lease_expiry"
+ACT_REJECT = "reject_trace"
+
+TAKEOVER_ACTIONS = (ACT_NONE, ACT_PING, ACT_TAKEOVER, ACT_WAIT_LEASE,
+                    ACT_SUPPRESS, ACT_REJECT)
+
+TRACE_KINDS = ("claim", "heartbeat", "checkpoint", "pr", "done",
+               "blocked", "handoff")
+TERMINAL_TRACE_KINDS = ("done", "blocked", "handoff")
+
+
+@dataclass(frozen=True)
+class TakeoverPolicy:
+    """Dead-CLAIM takeover timing, seconds on the virtual clock."""
+
+    ack_s: int = 60            # ASSIGN/takeover -> replacement CLAIM
+    heartbeat_s: int = 300     # CLAIM/last valid heartbeat -> overdue
+    ping_interval_s: int = 180  # spacing between the <=2 pings
+    lease_s: int = 900         # CLAIM -> lease expiry (takeover gate)
+
+
+def _is_finite_number(value: object) -> bool:
+    """True for a real finite int/float; bool/NaN/Inf/huge-int safe."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        # Exact compare, never float(value): +-10**400 must not crash.
+        return abs(value) <= sys.float_info.max
+    return math.isfinite(value)
+
+
+def validate_trace(trace: object) -> str | None:
+    """Return a rejection reason for a malformed trace, else None.
+
+    Fail-closed: anything that is not a well-formed trace dict is
+    rejected before it can touch state or occupy a winner slot, and it
+    is not marked processed, so a corrected resend can still land.
+    """
+    if not isinstance(trace, dict):
+        return "trace_not_a_dict"
+    kind = trace.get("kind")
+    if kind not in TRACE_KINDS:
+        return "unknown_trace_kind"
+    fence = trace.get("fence")
+    if isinstance(fence, bool) or not isinstance(fence, int) or fence < 1:
+        return "fence_not_positive_int"
+    owner = trace.get("owner")
+    if not isinstance(owner, str) or not owner.strip():
+        return "owner_missing"
+    if not _is_finite_number(trace.get("at")):
+        return "at_not_finite_number"
+    trace_id = trace.get("trace_id")
+    if trace_id is not None and not isinstance(trace_id, (str, int)):
+        return "trace_id_not_scalar"
+    if isinstance(trace_id, bool):
+        return "trace_id_not_scalar"
+    if kind == "heartbeat":
+        progress = trace.get("progress")
+        next_step = trace.get("next_step")
+        if not isinstance(progress, str) or not progress.strip():
+            return "empty_heartbeat"
+        if not isinstance(next_step, str) or not next_step.strip():
+            # Progress with no next_step is the one-line heartbeat that
+            # must not renew the lease or reset the ping ladder.
+            return "one_line_heartbeat"
+    return None
+
+
+class DeadClaimTakeover:
+    """One assignment: ping <=2, lease-gated fence takeover, fence fence.
+
+    ``ingest(trace)`` and ``tick(now)`` return outcome dicts with an
+    ``action`` in TAKEOVER_ACTIONS plus a machine-readable ``reason``.
+    """
+
+    def __init__(self, event_id: str,
+                 policy: TakeoverPolicy = TakeoverPolicy()) -> None:
+        self.event_id = event_id
+        self.policy = policy
+        self.state = ASSIGNED
+        self.fence = 1
+        self.owner: str | None = None
+        self.assigned_at = 0.0
+        self.last_trace_at = 0.0
+        self.lease_deadline: float | None = None
+        self.ping_count = 0
+        self.last_ping_at: float | None = None
+        self.total_pings = 0
+        self.takeovers = 0
+        self.pr_count = 0
+        self.done_count = 0
+        self.duplicates_suppressed = 0
+        self.rejects: list[str] = []
+        self._seen_trace_ids: set = set()
+        self._terminal_kind: str | None = None
+
+    # -- helpers ---------------------------------------------------------
+    def _outcome(self, action: str, reason: str, at: float) -> dict:
+        return {"at_s": at, "action": action, "reason": reason,
+                "state": self.state, "fence": self.fence,
+                "owner": self.owner, "ping_count": self.ping_count}
+
+    def _reject(self, reason: str, at: float) -> dict:
+        self.rejects.append(reason)
+        return self._outcome(ACT_REJECT, reason, at)
+
+    def _suppress(self, reason: str, at: float) -> dict:
+        self.duplicates_suppressed += 1
+        return self._outcome(ACT_SUPPRESS, reason, at)
+
+    # -- trace ingest ----------------------------------------------------
+    def ingest(self, trace: object) -> dict:
+        at = trace.get("at") if isinstance(trace, dict) else 0.0
+        at = float(at) if _is_finite_number(at) else 0.0
+        malformed = validate_trace(trace)
+        if malformed is not None:
+            return self._reject(f"reject_malformed_trace:{malformed}", at)
+        kind, fence, owner = trace["kind"], trace["fence"], trace["owner"]
+        trace_id = trace.get("trace_id")
+        if trace_id is not None and trace_id in self._seen_trace_ids:
+            return self._suppress("suppress_duplicate_trace_id", at)
+        if fence < self.fence:
+            return self._reject("reject_stale_fence", at)
+        if fence > self.fence:
+            return self._reject("reject_unknown_fence", at)
+        if self.state in TERMINAL_STATES:
+            if kind in TERMINAL_TRACE_KINDS:
+                return self._suppress("suppress_duplicate_terminal", at)
+            return self._reject("reject_trace_after_terminal", at)
+        if kind == "claim":
+            if self.state != ASSIGNED:
+                if owner == self.owner:
+                    return self._suppress("suppress_duplicate_claim", at)
+                return self._reject("reject_owner_mismatch", at)
+            self.owner = owner
+            self.state = CLAIMED
+            self.lease_deadline = at + self.policy.lease_s
+        else:
+            if self.owner is None:
+                return self._reject("reject_trace_before_claim", at)
+            if owner != self.owner:
+                return self._reject("reject_owner_mismatch", at)
+            if kind in ("heartbeat", "checkpoint"):
+                self.state = WORKING
+            elif kind == "pr":
+                if self.pr_count >= 1:
+                    return self._suppress("suppress_duplicate_pr", at)
+                self.pr_count += 1
+                self.state = WORKING
+            elif kind in TERMINAL_TRACE_KINDS:
+                self._terminal_kind = kind
+                if kind == "done":
+                    self.done_count += 1
+                self.state = {"done": DONE, "blocked": BLOCKED,
+                              "handoff": HANDOFF}[kind]
+        if trace_id is not None:
+            self._seen_trace_ids.add(trace_id)
+        self.last_trace_at = at
+        self.ping_count = 0
+        self.last_ping_at = None
+        return self._outcome(ACT_NONE, f"trace_{kind}_accepted", at)
+
+    # -- coordinator tick --------------------------------------------------
+    def tick(self, now: float) -> dict:
+        if self.state in TERMINAL_STATES:
+            return self._outcome(ACT_NONE, "terminal_state", now)
+        stage_s = (self.policy.ack_s if self.state == ASSIGNED
+                   else self.policy.heartbeat_s)
+        if now - self.last_trace_at <= stage_s:
+            return self._outcome(ACT_NONE, "within_deadline", now)
+        if self.ping_count < MAX_PINGS:
+            if (self.last_ping_at is not None
+                    and now - self.last_ping_at
+                    < self.policy.ping_interval_s):
+                return self._outcome(ACT_NONE, "ping_interval_not_elapsed",
+                                     now)
+            self.ping_count += 1
+            self.total_pings += 1
+            self.last_ping_at = now
+            return self._outcome(
+                ACT_PING, f"overdue_ping_{self.ping_count}_of_{MAX_PINGS}",
+                now)
+        # Pings exhausted: takeover only once the lease has expired, so a
+        # slow-but-alive owner is never fenced out early. Before expiry
+        # the action is explicit wait, never silence.
+        lease_deadline = self.lease_deadline
+        if lease_deadline is None:
+            # Never claimed: the ack lease runs from assignment/takeover.
+            lease_deadline = self.assigned_at + self.policy.lease_s
+        if now < lease_deadline:
+            return self._outcome(ACT_WAIT_LEASE,
+                                 "pings_exhausted_wait_lease_expiry", now)
+        old_fence = self.fence
+        self.fence += 1
+        self.takeovers += 1
+        self.state = ASSIGNED
+        self.owner = None
+        self.assigned_at = now
+        self.last_trace_at = now
+        self.lease_deadline = None
+        self.ping_count = 0
+        self.last_ping_at = None
+        outcome = self._outcome(ACT_TAKEOVER,
+                                f"dead_claim_takeover_fence_{old_fence}"
+                                f"_to_{self.fence}", now)
+        outcome["old_fence"] = old_fence
+        return outcome
+
+    def summary(self) -> dict:
+        return {"event_id": self.event_id, "state": self.state,
+                "fence": self.fence, "owner": self.owner,
+                "total_pings": self.total_pings,
+                "takeovers": self.takeovers, "pr_count": self.pr_count,
+                "done_count": self.done_count,
+                "duplicates_suppressed": self.duplicates_suppressed,
+                "rejects": list(self.rejects)}
+
+
+def _trace(kind: str, owner: str, fence: int, at: float,
+           trace_id: str, **extra: object) -> dict:
+    return {"kind": kind, "owner": owner, "fence": fence, "at": at,
+            "trace_id": trace_id, **extra}
+
+
+def _drive_to_takeover(engine: DeadClaimTakeover,
+                       timeline: list[dict]) -> None:
+    """Tick the virtual clock until takeover (bounded, deterministic)."""
+    now = engine.last_trace_at
+    wait_recorded = False
+    for _ in range(200):
+        now += 30
+        outcome = engine.tick(now)
+        # wait_lease repeats every tick by design (explicit, not silent);
+        # the timeline records it once, callers dedupe by fence/ping_count.
+        if outcome["action"] == ACT_WAIT_LEASE and wait_recorded:
+            continue
+        if outcome["action"] != ACT_NONE:
+            timeline.append(outcome)
+            wait_recorded = wait_recorded or (
+                outcome["action"] == ACT_WAIT_LEASE)
+        if outcome["action"] == ACT_TAKEOVER:
+            return
+    raise AssertionError("takeover never fired within bounded ticks")
+
+
+TAKEOVER_SCENARIOS = (
+    "dead_claim_takeover_e2e",
+    "empty_heartbeat",
+    "one_line_heartbeat",
+    "stale_fence_done",
+    "duplicate_terminal",
+    "malformed_trace",
+    "takeover_after_lease",
+    "healthy_no_takeover",
+)
+
+
+def simulate_takeover(scenario: str,
+                      policy: TakeoverPolicy = TakeoverPolicy()) -> dict:
+    """Replay one dead-CLAIM takeover scenario; return timeline+summary."""
+    if scenario not in TAKEOVER_SCENARIOS:
+        raise ValueError(f"unknown takeover scenario: {scenario!r}")
+    engine = DeadClaimTakeover(f"sim-{scenario}", policy)
+    timeline: list[dict] = []
+
+    def ingest(trace: object) -> dict:
+        outcome = engine.ingest(trace)
+        timeline.append(outcome)
+        return outcome
+
+    if scenario == "healthy_no_takeover":
+        ingest(_trace("claim", "worker-a", 1, 30, "c1"))
+        ingest(_trace("heartbeat", "worker-a", 1, 200, "h1",
+                      progress="half done", next_step="finish"))
+        ingest(_trace("pr", "worker-a", 1, 400, "p1"))
+        ingest(_trace("done", "worker-a", 1, 500, "d1"))
+        timeline.append(engine.tick(5000))
+        return {"scenario": scenario, "timeline": timeline,
+                "summary": engine.summary()}
+
+    # Every remaining scenario starts with a CLAIM that then goes dead,
+    # except malformed/heartbeat cases which attack the live claim first.
+    ingest(_trace("claim", "worker-a", 1, 30, "c1"))
+
+    if scenario == "empty_heartbeat":
+        ingest(_trace("heartbeat", "worker-a", 1, 200, "h-empty",
+                      progress="  ", next_step="finish"))
+        ingest(_trace("heartbeat", "worker-a", 1, 210, "h-none"))
+    elif scenario == "one_line_heartbeat":
+        ingest(_trace("heartbeat", "worker-a", 1, 200, "h-one",
+                      progress="still working"))
+    elif scenario == "malformed_trace":
+        for bad in (
+                None, "claim", {"kind": "claim"},
+                _trace("claim", "", 1, 40, "m-owner"),
+                _trace("done", "worker-a", True, 40, "m-fence-bool"),
+                _trace("done", "worker-a", 0, 40, "m-fence-zero"),
+                _trace("done", "worker-a", 1, float("nan"), "m-at-nan"),
+                _trace("done", "worker-a", 1, 10 ** 400, "m-at-huge"),
+                _trace("explode", "worker-a", 1, 40, "m-kind"),
+                {"kind": "done", "owner": "worker-a", "fence": 1,
+                 "at": 40, "trace_id": ["unhashable"]},
+        ):
+            ingest(bad)
+        # A corrected resend of a rejected trace_id still lands later;
+        # here it is a valid heartbeat proving state was untouched.
+        ingest(_trace("heartbeat", "worker-a", 1, 200, "m-at-nan",
+                      progress="recovered", next_step="continue"))
+        ingest(_trace("done", "worker-a", 1, 300, "d1"))
+        return {"scenario": scenario, "timeline": timeline,
+                "summary": engine.summary()}
+
+    if scenario == "takeover_after_lease":
+        # Exhaust both pings, then probe one second before lease expiry:
+        # explicit wait, no takeover; at expiry: takeover fence 1 -> 2.
+        now = engine.last_trace_at
+        while engine.ping_count < MAX_PINGS:
+            now += 30
+            outcome = engine.tick(now)
+            if outcome["action"] != ACT_NONE:
+                timeline.append(outcome)
+        lease_deadline = engine.lease_deadline
+        timeline.append(engine.tick(lease_deadline - 1))
+        timeline.append(engine.tick(lease_deadline))
+        return {"scenario": scenario, "timeline": timeline,
+                "summary": engine.summary(),
+                "lease_deadline_s": lease_deadline}
+
+    # dead_claim_takeover_e2e / stale_fence_done / duplicate_terminal /
+    # empty+one-line heartbeat: owner dies, ladder runs to takeover.
+    _drive_to_takeover(engine, timeline)
+    new_fence = engine.fence
+    ingest(_trace("claim", "worker-b", new_fence,
+                  engine.assigned_at + 30, "c2"))
+    if scenario == "stale_fence_done":
+        # The dead owner wakes up and tries to DONE/PR/heartbeat with
+        # the old fence: all rejected, replacement state untouched.
+        at = engine.assigned_at + 40
+        ingest(_trace("done", "worker-a", 1, at, "d-stale"))
+        ingest(_trace("pr", "worker-a", 1, at + 1, "p-stale"))
+        ingest(_trace("heartbeat", "worker-a", 1, at + 2, "h-stale",
+                      progress="back", next_step="done"))
+    ingest(_trace("heartbeat", "worker-b", new_fence,
+                  engine.assigned_at + 100, "h2",
+                  progress="replacement working", next_step="open PR"))
+    ingest(_trace("pr", "worker-b", new_fence,
+                  engine.assigned_at + 200, "p2"))
+    if scenario == "duplicate_terminal":
+        ingest(_trace("pr", "worker-b", new_fence,
+                      engine.assigned_at + 210, "p2-duplicate"))
+        ingest(_trace("claim", "worker-b", new_fence,
+                      engine.assigned_at + 220, "c2-duplicate"))
+    ingest(_trace("done", "worker-b", new_fence,
+                  engine.assigned_at + 300, "d2"))
+    if scenario == "duplicate_terminal":
+        ingest(_trace("done", "worker-b", new_fence,
+                      engine.assigned_at + 310, "d2-duplicate"))
+        ingest(_trace("blocked", "worker-b", new_fence,
+                      engine.assigned_at + 320, "b-after-done"))
+        ingest(_trace("done", "worker-a", 1,
+                      engine.assigned_at + 330, "d-stale-after-done"))
+    timeline.append(engine.tick(engine.assigned_at + 5000))
+    return {"scenario": scenario, "timeline": timeline,
+            "summary": engine.summary()}
+
+
+def verify_takeover_matrix(
+        policy: TakeoverPolicy = TakeoverPolicy()) -> dict:
+    """Prove the dead-CLAIM takeover chain across every scenario.
+
+    Invariants: at most MAX_PINGS pings before takeover; takeover only
+    at/after lease expiry and exactly once per dead cycle; replacement
+    CLAIM/PR/DONE under fence+1; old-fence traces rejected; exactly one
+    PR and one DONE counted; duplicate terminal/PR suppressed; empty,
+    one-line and malformed traces rejected without state change or
+    ping-ladder reset.
+    """
+    failures: list[str] = []
+    rows = []
+    for scenario in TAKEOVER_SCENARIOS:
+        result = simulate_takeover(scenario, policy)
+        timeline, summary = result["timeline"], result["summary"]
+        actions = [row["action"] for row in timeline]
+        rows.append({"scenario": scenario, "actions": actions,
+                     "summary": summary})
+        pings_before_takeover = 0
+        for row in timeline:
+            if row["action"] == ACT_TAKEOVER:
+                break
+            if row["action"] == ACT_PING:
+                pings_before_takeover += 1
+        if scenario not in ("healthy_no_takeover", "malformed_trace"):
+            if pings_before_takeover != MAX_PINGS:
+                failures.append(
+                    f"{scenario}: {pings_before_takeover} pings before "
+                    f"takeover, want exactly {MAX_PINGS}")
+            if summary["takeovers"] != 1 or summary["fence"] != 2:
+                failures.append(f"{scenario}: takeover/fence wrong "
+                                f"{summary}")
+        if scenario in ("dead_claim_takeover_e2e", "stale_fence_done",
+                        "duplicate_terminal", "empty_heartbeat",
+                        "one_line_heartbeat"):
+            if summary["state"] != DONE or summary["done_count"] != 1:
+                failures.append(f"{scenario}: replacement DONE not "
+                                f"exactly once {summary}")
+            if summary["pr_count"] != 1:
+                failures.append(f"{scenario}: PR count not exactly one "
+                                f"{summary}")
+            if summary["owner"] != "worker-b":
+                failures.append(f"{scenario}: owner not replacement "
+                                f"{summary}")
+        if scenario == "stale_fence_done":
+            if summary["rejects"].count("reject_stale_fence") != 3:
+                failures.append(f"stale fence traces not all rejected "
+                                f"{summary}")
+        if scenario == "duplicate_terminal":
+            if summary["duplicates_suppressed"] < 3:
+                failures.append(f"duplicates not suppressed {summary}")
+            if "reject_stale_fence" not in summary["rejects"]:
+                failures.append(f"stale DONE after DONE not rejected "
+                                f"{summary}")
+        if scenario in ("empty_heartbeat", "one_line_heartbeat"):
+            want = ("reject_malformed_trace:empty_heartbeat"
+                    if scenario == "empty_heartbeat"
+                    else "reject_malformed_trace:one_line_heartbeat")
+            if want not in summary["rejects"]:
+                failures.append(f"{scenario}: heartbeat not rejected "
+                                f"{summary}")
+        if scenario == "malformed_trace":
+            if len(summary["rejects"]) != 10:
+                failures.append(f"malformed matrix rejects wrong "
+                                f"{summary}")
+            if summary["state"] != DONE or summary["done_count"] != 1:
+                failures.append(f"corrected resend did not land "
+                                f"{summary}")
+        if scenario == "takeover_after_lease":
+            waits = [r for r in timeline if r["action"] == ACT_WAIT_LEASE]
+            takeovers = [r for r in timeline
+                         if r["action"] == ACT_TAKEOVER]
+            if len(waits) != 1 or len(takeovers) != 1:
+                failures.append(f"lease gate wrong {timeline}")
+            elif takeovers[0]["at_s"] < result["lease_deadline_s"]:
+                failures.append("takeover before lease expiry")
+        if scenario == "healthy_no_takeover":
+            if summary["takeovers"] != 0 or summary["total_pings"] != 0:
+                failures.append(f"healthy run pinged/taken over "
+                                f"{summary}")
+    return {"combinations": len(rows), "failures": failures, "rows": rows}
+
+
 def measure_overhead(n_assignments: int = 200, rounds: int = 50) -> dict:
     """Median/max wall time of one coordinator tick over n assignments."""
     deadlines = Deadlines()
@@ -380,6 +855,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="print exhaustive matrix summary as JSON")
     parser.add_argument("--simulate", choices=FAULTS,
                         help="replay one fault and print its timeline as JSON")
+    parser.add_argument("--takeover-matrix", action="store_true",
+                        help="print dead-CLAIM takeover matrix summary")
+    parser.add_argument("--simulate-takeover", choices=TAKEOVER_SCENARIOS,
+                        help="replay one takeover scenario as JSON")
     parser.add_argument("--benchmark", action="store_true",
                         help="print coordinator tick overhead as JSON")
     args = parser.parse_args(argv)
@@ -390,6 +869,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if result["failures"] else 0
     if args.simulate:
         print(json.dumps(simulate(args.simulate), indent=2))
+        return 0
+    if args.takeover_matrix:
+        result = verify_takeover_matrix()
+        print(json.dumps({"combinations": result["combinations"],
+                          "failures": result["failures"]}, indent=2))
+        return 1 if result["failures"] else 0
+    if args.simulate_takeover:
+        print(json.dumps(simulate_takeover(args.simulate_takeover),
+                         indent=2))
         return 0
     if args.benchmark:
         print(json.dumps(measure_overhead(), indent=2))

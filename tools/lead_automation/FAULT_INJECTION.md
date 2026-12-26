@@ -287,3 +287,58 @@ Regression: malformed matrix thêm `at=+-10**400`, `owner=None`/`""` và
 vẫn giả định fence là `int` theo type hint — đường production qua
 `watchdog_takeover.ingest` đã validate. Chưa QA PASS + merge + sync
 deployed từng vai thì không tuyên bố production-closed.
+
+## Dead CLAIM -> ping -> fence takeover end-to-end (27/12/2026)
+
+Issue #259, event `gameplay-dead-claim-takeover-fi-20261227-0027`
+(ASSIGN Lead `8098953070`, main `74f4d2c`). Simulator phía trên chứng
+minh không trạng thái nào treo im lặng, nhưng chưa có fence/lease/
+validate trace nên chưa chứng minh được chuỗi takeover production.
+`DeadClaimTakeover` + `simulate_takeover()` + `verify_takeover_matrix()`
+trong `fault_injection.py` đóng khoảng đó ở tầng simulator thuần
+(không I/O, đồng hồ ảo, deterministic):
+
+- CLAIM chết (không heartbeat hợp lệ): coordinator ping tối đa 2 lần
+  (`MAX_PINGS`, cách nhau `ping_interval_s=180`, quá hạn heartbeat
+  `300s`); cạn ping mà lease (`lease_s=900` từ CLAIM) chưa hết thì
+  hành động tường minh `wait_lease_expiry` — không im lặng, caller
+  dedupe theo fence/ping_count — và takeover đúng tại/sau lease expiry:
+  `fence += 1`, assignment reset `assigned`, owner cũ bị fence chặn.
+- Worker thay thế CLAIM/PR/DONE dưới fence mới; mọi trace fence cũ
+  (DONE/PR/heartbeat muộn của owner đã chết) bị `reject_stale_fence`,
+  fence tương lai `reject_unknown_fence`, sai owner
+  `reject_owner_mismatch` — không chạm state của lượt thay thế.
+- Duplicate terminal/PR/CLAIM/trace_id bị suppress và đếm
+  (`suppress_duplicate_terminal`/`_pr`/`_claim`/`_trace_id`): đúng một
+  PR và một DONE được tính, không duplicate PR/DONE. Chu kỳ chết thứ
+  hai takeover tiếp fence+1 (fence tăng đơn điệu, không tái dùng).
+- Heartbeat rỗng (thiếu/trắng `progress`) `empty_heartbeat` và
+  heartbeat một dòng (có `progress`, thiếu `next_step`)
+  `one_line_heartbeat` bị reject fail-closed: không reset thang ping,
+  không gia hạn lease, không đổi `last_trace_at`.
+- Trace malformed (không phải dict, kind lạ, fence bool/0/âm/thiếu,
+  owner thiếu/rỗng, `at` bool/NaN/Inf/`+-10**400`, `trace_id`
+  unhashable) bị `reject_malformed_trace:<reason>` trước khi chạm
+  state/winner slot và không đánh dấu processed, nên bản sửa gửi lại
+  cùng `trace_id` vẫn land được.
+
+Matrix 8 scenario (`dead_claim_takeover_e2e`, `empty_heartbeat`,
+`one_line_heartbeat`, `stale_fence_done`, `duplicate_terminal`,
+`malformed_trace`, `takeover_after_lease`, `healthy_no_takeover`) +
+test chu kỳ chết thứ hai/fence tương lai/sai owner trong
+`DeadClaimTakeoverTest`:
+
+```bash
+python3 tools/lead_automation/fault_injection.py --takeover-matrix
+python3 tools/lead_automation/fault_injection.py --simulate-takeover dead_claim_takeover_e2e
+python3 tools/lead_automation/test_fault_injection.py
+```
+
+Giới hạn/residual còn lại: đây là bằng chứng simulator/spec cho hợp
+đồng takeover, không phải production caller. Đường production vẫn là
+`watchdog_takeover.py`/`coordinator_takeover.py` (Dev-Platform wiring,
+ngoài `target_files` của slice này — không sửa hai file đó, không sửa
+snapshot PR #270). Chưa QA PASS exact-head + Lead merge + sync deployed
++ caller production chạy matrix này trên trace thật thì không tuyên bố
+production-closed; `official_percent` vẫn null, PR #200 không merge
+trước Hào.

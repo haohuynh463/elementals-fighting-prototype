@@ -191,6 +191,149 @@ class TraceAndOverheadTest(unittest.TestCase):
         self.assertEqual(result["assignments"], 200)
         self.assertLess(result["median_ms"], 50.0)
 
+class DeadClaimTakeoverTest(unittest.TestCase):
+    """Issue #259 dead CLAIM -> ping<=2 -> fence takeover -> DONE matrix."""
+
+    def test_takeover_matrix_all_scenarios_pass(self):
+        from fault_injection import TAKEOVER_SCENARIOS, verify_takeover_matrix
+        result = verify_takeover_matrix()
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(result["combinations"], len(TAKEOVER_SCENARIOS))
+
+    def test_dead_claim_ping_twice_takeover_replacement_done(self):
+        from fault_injection import ACT_PING, ACT_TAKEOVER, simulate_takeover
+        result = simulate_takeover("dead_claim_takeover_e2e")
+        actions = [r["action"] for r in result["timeline"]]
+        self.assertEqual(actions.count(ACT_PING), MAX_PINGS)
+        self.assertEqual(actions.count(ACT_TAKEOVER), 1)
+        self.assertLess(actions.index(ACT_PING),
+                        actions.index(ACT_TAKEOVER))
+        summary = result["summary"]
+        self.assertEqual(
+            (summary["state"], summary["fence"], summary["owner"],
+             summary["pr_count"], summary["done_count"]),
+            (DONE, 2, "worker-b", 1, 1))
+
+    def test_empty_and_one_line_heartbeat_do_not_reset_ladder(self):
+        from fault_injection import DeadClaimTakeover
+        for extra, reason in (
+                ({"progress": " ", "next_step": "x"}, "empty_heartbeat"),
+                ({}, "empty_heartbeat"),
+                ({"progress": "working"}, "one_line_heartbeat"),
+                ({"progress": "working", "next_step": " "},
+                 "one_line_heartbeat")):
+            engine = DeadClaimTakeover("e-hb")
+            engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                           "at": 30, "trace_id": "c"})
+            outcome = engine.ingest(
+                {"kind": "heartbeat", "owner": "a", "fence": 1, "at": 200,
+                 "trace_id": "h", **extra})
+            self.assertEqual(outcome["action"], "reject_trace", extra)
+            self.assertIn(reason, outcome["reason"])
+            self.assertEqual(engine.last_trace_at, 30)
+            self.assertEqual(engine.state, CLAIMED)
+
+    def test_stale_fence_done_pr_heartbeat_rejected(self):
+        from fault_injection import simulate_takeover
+        result = simulate_takeover("stale_fence_done")
+        self.assertEqual(
+            result["summary"]["rejects"].count("reject_stale_fence"), 3)
+        self.assertEqual(result["summary"]["done_count"], 1)
+        self.assertEqual(result["summary"]["pr_count"], 1)
+
+    def test_duplicate_terminal_and_pr_suppressed_once(self):
+        from fault_injection import simulate_takeover
+        result = simulate_takeover("duplicate_terminal")
+        summary = result["summary"]
+        self.assertEqual((summary["pr_count"], summary["done_count"]),
+                         (1, 1))
+        self.assertGreaterEqual(summary["duplicates_suppressed"], 3)
+        self.assertEqual(summary["state"], DONE)
+
+    def test_malformed_trace_matrix_fail_closed(self):
+        from fault_injection import DeadClaimTakeover, validate_trace
+        bad = [None, "x", {}, {"kind": "done"},
+               {"kind": "done", "owner": None, "fence": 1, "at": 1},
+               {"kind": "done", "owner": "a", "fence": True, "at": 1},
+               {"kind": "done", "owner": "a", "fence": -1, "at": 1},
+               {"kind": "done", "owner": "a", "fence": 1,
+                "at": float("inf")},
+               {"kind": "done", "owner": "a", "fence": 1,
+                "at": -(10 ** 400)},
+               {"kind": "nope", "owner": "a", "fence": 1, "at": 1}]
+        engine = DeadClaimTakeover("e-malformed")
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 30, "trace_id": "c"})
+        for trace in bad:
+            self.assertIsNotNone(validate_trace(trace), trace)
+            self.assertEqual(engine.ingest(trace)["action"],
+                             "reject_trace", trace)
+        self.assertEqual((engine.state, engine.owner, engine.fence),
+                         (CLAIMED, "a", 1))
+        self.assertEqual(engine.done_count, 0)
+
+    def test_takeover_only_at_or_after_lease_expiry(self):
+        from fault_injection import ACT_TAKEOVER, ACT_WAIT_LEASE, \
+            simulate_takeover
+        result = simulate_takeover("takeover_after_lease")
+        waits = [r for r in result["timeline"]
+                 if r["action"] == ACT_WAIT_LEASE]
+        takeovers = [r for r in result["timeline"]
+                     if r["action"] == ACT_TAKEOVER]
+        self.assertEqual(len(waits), 1)
+        self.assertEqual(waits[0]["at_s"],
+                         result["lease_deadline_s"] - 1)
+        self.assertEqual(takeovers[0]["at_s"],
+                         result["lease_deadline_s"])
+        self.assertEqual(takeovers[0]["old_fence"], 1)
+        self.assertEqual(takeovers[0]["fence"], 2)
+
+    def test_second_dead_cycle_takes_over_again_fence_plus_one(self):
+        from fault_injection import DeadClaimTakeover, TakeoverPolicy
+        policy = TakeoverPolicy()
+        engine = DeadClaimTakeover("e-two-cycles", policy)
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 30, "trace_id": "c1"})
+        now = 30
+        while engine.takeovers < 1:
+            now += 30
+            engine.tick(now)
+        engine.ingest({"kind": "claim", "owner": "b", "fence": 2,
+                       "at": now + 30, "trace_id": "c2"})
+        now += 30
+        while engine.takeovers < 2:
+            now += 30
+            engine.tick(now)
+        self.assertEqual(engine.fence, 3)
+        self.assertEqual(engine.total_pings, 2 * MAX_PINGS)
+        outcome = engine.ingest({"kind": "done", "owner": "b",
+                                 "fence": 2, "at": now + 10,
+                                 "trace_id": "d-stale"})
+        self.assertEqual(outcome["reason"], "reject_stale_fence")
+        engine.ingest({"kind": "claim", "owner": "c", "fence": 3,
+                       "at": now + 20, "trace_id": "c3"})
+        engine.ingest({"kind": "done", "owner": "c", "fence": 3,
+                       "at": now + 30, "trace_id": "d3"})
+        self.assertEqual((engine.state, engine.done_count), (DONE, 1))
+
+    def test_future_fence_and_wrong_owner_rejected(self):
+        from fault_injection import DeadClaimTakeover
+        engine = DeadClaimTakeover("e-fence")
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 30, "trace_id": "c"})
+        future = engine.ingest({"kind": "done", "owner": "a", "fence": 2,
+                                "at": 40, "trace_id": "d-future"})
+        self.assertEqual(future["reason"], "reject_unknown_fence")
+        wrong = engine.ingest({"kind": "done", "owner": "b", "fence": 1,
+                               "at": 40, "trace_id": "d-wrong"})
+        self.assertEqual(wrong["reason"], "reject_owner_mismatch")
+        self.assertEqual(engine.state, CLAIMED)
+
+    def test_unknown_takeover_scenario_rejected(self):
+        from fault_injection import simulate_takeover
+        with self.assertRaises(ValueError):
+            simulate_takeover("meteor_strike")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
