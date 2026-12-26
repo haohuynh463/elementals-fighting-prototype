@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-fix-pr244-path-control-20261226-1739
-at=2026-12-26T18:01:21+07:00
+event_id=presentation-fix-pr255-corrupt-fencing-kwargs-20261226-1823
+at=2026-12-26T18:40:26+07:00
