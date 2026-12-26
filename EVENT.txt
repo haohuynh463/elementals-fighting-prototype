@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-visual-gate-validator-20261226-0900
-at=2026-12-26T09:17:45+07:00
+event_id=content-animation-gate-validator-20261226-0919
+at=2026-12-26T09:35:35+07:00
