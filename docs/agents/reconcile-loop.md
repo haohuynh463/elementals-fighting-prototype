@@ -50,10 +50,20 @@ trình thường quyết, không wake AI.
 ## Fail-closed
 
 - Fetch GitHub lỗi hoặc partial (thiếu trang comment, 403/429…),
-  hoặc bất kỳ assignment/trace record malformed (không phải object,
+  hoặc bất kỳ assignment/trace/PR record malformed (không phải object,
   thiếu trường, timestamp không parse được, kind lạ): chỉ phát
   `fetch_blocked` (bucket theo fingerprint lỗi, lỗi mới báo một lần),
   tuyệt đối không assign/ping/complete/takeover trên dữ liệu thiếu.
+  Validate kiểu chặt (QA FAIL PR #277 exact-head `d8fae16`):
+  `event_id`/`role`/`work_key`/`kind`/`ci` phải là string không rỗng
+  (list/dict unhashable không crash `TypeError`), `fence` là int
+  không phải bool (`fence=True` bị từ chối), `fetch.ok`/`partial`
+  phải là bool thật (string `"false"` không fail-open thành ping),
+  `fetch.errors` là list string, `assignments`/`traces`/`prs` là
+  list, và ledger phải là iterable các string key (ledger string
+  không bị nuốt thành set ký tự, ledger mixed/int/dict -> 
+  `fetch_blocked`). Parser `parse_traces`/`parse_status_lines` với
+  body không phải string thì bỏ qua, không crash.
 - Trace timestamp **trước** `assigned_at` (stale replay, hoặc trace
   đến feed trước ASSIGN): bỏ qua, không complete. Thứ tự feed không
   có ý nghĩa; trace được dedupe theo
@@ -74,7 +84,7 @@ tự, trace trùng, stale replay DONE trước ASSIGN, trace sai fence,
 STATUS cũ hơn assignment, DONE+CI đỏ/xanh, BLOCKED escalate một lần,
 takeover chỉ khi quá deadline **và** heartbeat cũ (heartbeat tươi
 chỉ ping), hai lượt reconcile đồng thời dùng chung ledger, fetch
-lỗi/partial/malformed fail-closed, và quét timeline không kẹt im lặng.
+lỗi/partial/malformed fail-closed (kể cả malformed wrong-type: `event_id` list ở PR/trace, ledger mixed/int/string, body parser non-string, `fetch.ok` string, `fence=True`, replay malformed idempotent không ping/complete trùng), và quét timeline không kẹt im lặng.
 
 ## Đo overhead
 

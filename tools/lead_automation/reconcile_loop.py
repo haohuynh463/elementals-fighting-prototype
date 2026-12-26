@@ -83,28 +83,86 @@ def _require(record, fields, what):
     if not isinstance(record, dict):
         raise ReconcileError("%s record is not an object: %r" % (what, record))
     for field in fields:
-        if record.get(field) in (None, ""):
+        if field not in record or record[field] is None or record[field] == "":
             raise ReconcileError("%s record missing %s: %r" % (what, field, record))
+
+
+def _require_str(record, fields, what):
+    """Identity fields must be real non-empty strings.
+
+    A list/dict event_id is unhashable and used to crash the pass
+    with TypeError instead of failing closed (QA FAIL PR #277);
+    a non-string role/work_key/kind/ci is corrupt state, never
+    coerced.
+    """
+    for field in fields:
+        value = record.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ReconcileError(
+                "%s %s must be a non-empty string: %r" % (what, field, record))
+
+
+def _validate_fence(value, what, record):
+    # bool is a subclass of int: fence=True is malformed, not fence 1.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ReconcileError("%s fence invalid: %r" % (what, record))
+    return value
+
+
+def _validate_ledger(ledger):
+    """Ledger must be an iterable of string action keys.
+
+    A bare string used to be swallowed as a set of characters, a
+    mixed-type set crashed sorted(), and a non-iterable crashed
+    set(): all corrupt caller state -> fetch_blocked, no decision.
+    """
+    if ledger is None:
+        return set()
+    if isinstance(ledger, (str, bytes, dict)):
+        raise ReconcileError("ledger must be an iterable of string keys: %r"
+                             % (ledger,))
+    try:
+        keys = list(ledger)
+    except TypeError:
+        raise ReconcileError("ledger is not iterable: %r" % (ledger,))
+    for key in keys:
+        if not isinstance(key, str):
+            raise ReconcileError("ledger key must be a string: %r" % (key,))
+    return set(keys)
 
 
 def _validate_assignment(record):
     _require(record, ("event_id", "role", "work_key", "assigned_at",
                       "checkpoint", "deadline"), "assignment")
+    _require_str(record, ("event_id", "role", "work_key"), "assignment")
     for field in ("assigned_at", "checkpoint", "deadline"):
         if parse_time(record[field]) is None:
             raise ReconcileError("assignment %s unparseable: %r" % (field, record))
-    fence = record.get("fence", 1)
-    if not isinstance(fence, int) or fence < 1:
-        raise ReconcileError("assignment fence invalid: %r" % (record,))
-    return fence
+    return _validate_fence(record.get("fence", 1), "assignment", record)
 
 
 def _validate_trace(record):
     _require(record, ("event_id", "role", "kind", "at"), "trace")
+    _require_str(record, ("event_id", "role", "kind"), "trace")
     if record["kind"] not in TRACE_KINDS:
         raise ReconcileError("trace kind invalid: %r" % (record,))
     if parse_time(record["at"]) is None:
         raise ReconcileError("trace at unparseable: %r" % (record,))
+    if "fence" in record:
+        _validate_fence(record["fence"], "trace", record)
+    comment_id = record.get("comment_id")
+    if comment_id is not None and (isinstance(comment_id, bool)
+                                   or not isinstance(comment_id, (int, str))):
+        raise ReconcileError("trace comment_id invalid: %r" % (record,))
+
+
+def _validate_pr(record):
+    _require(record, ("event_id", "ci"), "pr")
+    _require_str(record, ("event_id", "ci"), "pr")
+    number = record.get("number")
+    if number is not None and (isinstance(number, bool)
+                               or not isinstance(number, int)):
+        raise ReconcileError("pr number invalid: %r" % (record,))
 
 
 def reconcile(snapshot, ledger=None):
@@ -117,7 +175,14 @@ def reconcile(snapshot, ledger=None):
     ``ledger`` is a set of already-emitted action keys; it is not
     mutated -- the caller persists ``result["ledger"]``.
     """
-    ledger = set(ledger or ())
+    ledger_error = None
+    try:
+        ledger = _validate_ledger(ledger)
+    except ReconcileError as exc:
+        # Corrupt ledger: emit fetch_blocked on a fresh ledger below;
+        # never decide assign/ping/complete/takeover from it.
+        ledger = set()
+        ledger_error = exc
     metrics = {
         "wakes": 1,
         "reconcile_noop": 0,
@@ -166,17 +231,30 @@ def reconcile(snapshot, ledger=None):
 
     # --- fail closed on fetch / malformed input -------------------
     try:
+        if ledger_error is not None:
+            raise ledger_error
         if not isinstance(snapshot, dict):
             raise ReconcileError("snapshot is not an object")
         now = parse_time(snapshot.get("now"))
         if now is None:
             raise ReconcileError("snapshot now unparseable")
-        fetch = snapshot.get("fetch") or {}
+        fetch = snapshot.get("fetch", {})
         if not isinstance(fetch, dict):
             raise ReconcileError("fetch record is not an object")
-        assignments = snapshot.get("assignments") or []
-        traces = snapshot.get("traces") or []
-        prs = snapshot.get("prs") or []
+        # fetch ok/partial must be real bools: the string "false"
+        # is truthy and used to fail open into ping_ack.
+        for field in ("ok", "partial"):
+            if field in fetch and not isinstance(fetch[field], bool):
+                raise ReconcileError("fetch %s must be a bool: %r"
+                                     % (field, fetch))
+        errors = fetch.get("errors", [])
+        if not isinstance(errors, (list, tuple)) or not all(
+                isinstance(e, str) for e in errors):
+            raise ReconcileError("fetch errors must be a list of strings: %r"
+                                 % (fetch,))
+        assignments = snapshot.get("assignments", [])
+        traces = snapshot.get("traces", [])
+        prs = snapshot.get("prs", [])
         if not all(isinstance(x, list) for x in (assignments, traces, prs)):
             raise ReconcileError("assignments/traces/prs must be lists")
         for record in assignments:
@@ -184,7 +262,7 @@ def reconcile(snapshot, ledger=None):
         for record in traces:
             _validate_trace(record)
         for record in prs:
-            _require(record, ("event_id", "ci"), "pr")
+            _validate_pr(record)
     except ReconcileError as exc:
         pseudo = {"work_key": "reconcile:fetch", "event_id": "fetch",
                   "role": "lead", "fence": 1,
@@ -322,12 +400,17 @@ def run_bells(bells, snapshots, ledger=None):
     A lost bell is recovered by the next periodic snapshot; a
     duplicated bell produces a suppressed/no-op pass.
     """
-    ledger = set(ledger or ())
+    try:
+        ledger = _validate_ledger(ledger)
+    except ReconcileError:
+        ledger = set()
+    if not isinstance(snapshots, (list, tuple)):
+        snapshots = []
     all_actions = []
     aggregate = {"wakes": 0, "reconcile_noop": 0, "duplicate_suppressed": 0,
                  "duplicate_traces_suppressed": 0, "stale_traces_ignored": 0,
                  "missed_action": 0, "wake_ai": 0, "actions": 0,
-                 "token_proxy": 0, "bells_delivered": len(bells or [])}
+                 "token_proxy": 0, "bells_delivered": len(bells) if isinstance(bells, (list, tuple)) else 0}
     for snapshot in snapshots:
         result = reconcile(snapshot, ledger)
         ledger = set(result["ledger"])
@@ -349,7 +432,9 @@ _TRACE_HEAD = re.compile(
 def parse_status_lines(body):
     """Extract role lines from a STATUS issue body into dicts."""
     roles = {}
-    for role, rest in _STATUS_LINE.findall(body or ""):
+    if not isinstance(body, str):
+        return roles
+    for role, rest in _STATUS_LINE.findall(body):
         fields = {"role": role}
         for part in rest.split(";"):
             part = part.strip()
@@ -367,10 +452,14 @@ def parse_traces(comments):
     of an event in a Lead ping is not a worker trace.
     """
     traces = []
-    for comment in comments or []:
+    if not isinstance(comments, (list, tuple)):
+        return traces
+    for comment in comments:
         if not isinstance(comment, dict):
             continue
-        body = comment.get("body") or ""
+        body = comment.get("body")
+        if not isinstance(body, str):
+            continue
         head = _TRACE_HEAD.search(body)
         if not head:
             continue

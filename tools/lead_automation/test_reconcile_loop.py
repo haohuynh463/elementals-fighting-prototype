@@ -191,6 +191,84 @@ class TestReconcileLoop(unittest.TestCase):
             for action in r["actions"]:
                 self.assertIn("|fence=1|bucket=", action["key"])
 
+    # --- QA FAIL PR #277 exact-head d8fae16: malformed types ------
+    # Every corrupt/wrong-type record must yield exactly one
+    # fetch_blocked action: no TypeError crash, no fail-open
+    # assign/ping/complete/takeover, no ledger swallowed as chars.
+    def assert_fetch_blocked(self, result):
+        self.assertEqual(kinds(result), ["fetch_blocked"])
+        self.assertFalse(result["actions"][0]["wake_ai"])
+
+    def test_pr_event_id_list_fail_closed_not_crash(self):
+        pr = {"event_id": [], "ci": "success"}
+        r = reconcile(snap("2026-12-27T03:11:00+07:00", [CLAIM, DONE], prs=[pr]))
+        self.assert_fetch_blocked(r)
+
+    def test_trace_event_id_list_fail_closed_not_crash(self):
+        bad = trace("done", "2026-12-27T03:10:00+07:00", 9, event_id=[])
+        r = reconcile(snap("2026-12-27T03:11:00+07:00", [CLAIM, bad]))
+        self.assert_fetch_blocked(r)
+
+    def test_assignment_identity_fields_must_be_strings(self):
+        for field, value in (("event_id", []), ("role", {"x": 1}),
+                             ("work_key", 123), ("event_id", "  ")):
+            bad = dict(ASSIGN, **{field: value})
+            r = reconcile(snap("2026-12-27T02:15:00+07:00", assignments=[bad]))
+            self.assert_fetch_blocked(r)
+
+    def test_assignment_fence_bool_rejected(self):
+        bad = dict(ASSIGN, fence=True)
+        r = reconcile(snap("2026-12-27T02:15:00+07:00", assignments=[bad]))
+        self.assert_fetch_blocked(r)
+
+    def test_trace_fence_bool_and_comment_id_list_rejected(self):
+        for kw in ({"fence": True}, {"comment_id": []}, {"role": []},
+                   {"kind": ["done"]}):
+            bad = dict(trace("done", "2026-12-27T03:10:00+07:00", 9), **kw)
+            r = reconcile(snap("2026-12-27T03:11:00+07:00", [bad]))
+            self.assert_fetch_blocked(r)
+
+    def test_ledger_corrupt_fail_closed(self):
+        s = snap("2026-12-27T02:15:00+07:00")
+        for ledger in ({1, "x"}, 5, "abc", {"k": 1}, [1], [None]):
+            self.assert_fetch_blocked(reconcile(s, ledger=ledger))
+
+    def test_fetch_ok_string_false_not_fail_open(self):
+        r = reconcile(snap("2026-12-27T02:15:00+07:00",
+                           fetch={"ok": "false", "partial": False}))
+        self.assert_fetch_blocked(r)
+        r = reconcile(snap("2026-12-27T02:15:00+07:00",
+                           fetch={"ok": True, "partial": "false"}))
+        self.assert_fetch_blocked(r)
+
+    def test_fetch_errors_wrong_type_fail_closed(self):
+        r = reconcile(snap("2026-12-27T02:15:00+07:00",
+                           fetch={"ok": False, "errors": 403}))
+        self.assert_fetch_blocked(r)
+
+    def test_collections_wrong_type_fail_closed(self):
+        s = snap("2026-12-27T02:15:00+07:00")
+        for field, value in (("assignments", {}), ("traces", "x"),
+                             ("prs", None), ("fetch", [])):
+            bad = dict(s, **{field: value})
+            self.assert_fetch_blocked(reconcile(bad))
+
+    def test_parser_non_string_body_no_crash(self):
+        self.assertEqual(parse_status_lines(123), {})
+        self.assertEqual(parse_status_lines(["Dev-Platform: state:done"]), {})
+        self.assertEqual(parse_traces([{"body": 123}, {"body": []},
+                                       {"body": None}, "oops"]), [])
+        self.assertEqual(parse_traces("not-a-list"), [])
+        self.assertEqual(parse_traces(None), [])
+
+    def test_malformed_replay_idempotent_no_ping_or_complete(self):
+        bad = trace("done", "2026-12-27T03:10:00+07:00", 9, event_id=[])
+        s = snap("2026-12-27T03:11:00+07:00", [CLAIM, bad])
+        actions, metrics, _ = run_bells(["b", "b"], [s, s])
+        self.assertEqual([a["kind"] for a in actions], ["fetch_blocked"])
+        self.assertEqual(metrics["duplicate_suppressed"], 1)
+
+
     def test_parse_status_lines(self):
         body = ("updated: 2026-12-27T02:37:33+07:00\n"
                 "Dev-Platform: state:claimed; assigned:#259; "
