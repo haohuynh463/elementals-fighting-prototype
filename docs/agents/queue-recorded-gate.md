@@ -30,7 +30,16 @@ not modify `watchdog.py`.
   Anything malformed — missing/conflicting fields, naive timestamps,
   empty `blocked_by`/`target_files`, unsafe target paths, a non-parked
   `state` — raises `QueueRecordedError` (fail-closed, no guessed
-  record).
+  record). Alias pairs (`ttl_deadline`/`deadline`,
+  `activation_at`/`activate_at`) may both appear only when they name
+  the same instant; differing values are a conflicting field, never
+  silently dropped. A persisted record dict passed to
+  `evaluate`/`record_ack` is re-validated with the same contract:
+  bare strings where lists belong (`blocked_by: "gate-a"`,
+  `target_files: "../outside.md"`), empty/non-string list items,
+  unsafe target paths, a zero/non-integer `fence`, conflicting alias
+  spellings and a tampered `dedupe_key`/`fingerprint` are malformed
+  and never produce an alert (QA FAIL 8099585665).
 - `evaluate(record, now, state=None, status_seq=None)`:
   - Before activation: `action: "none"`, `reason: "before_activation"`,
     `ping_worker` / `takeover_allowed` / `continuation_incident` all

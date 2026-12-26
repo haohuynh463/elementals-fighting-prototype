@@ -23,6 +23,13 @@ later.  It is deterministic and read-only:
   worker is still never pinged by this gate.  A stale snapshot (STATUS
   seq below the caller's watermark, or an evaluation instant before the
   ACK was recorded) is rejected fail-closed instead of alerting.
+* A persisted record dict is re-validated with the same fail-closed
+  contract before any decision: bare strings where lists belong,
+  empty/non-string list items, unsafe target paths, a zero or
+  non-integer ``fence``, conflicting alias spellings
+  (``ttl_deadline`` vs ``deadline``, ``activation_at`` vs
+  ``activate_at`` -- in the ACK body too) and a tampered
+  ``dedupe_key``/``fingerprint`` are malformed, never an alert.
 * Duplicate ACKs are idempotent: ``record_ack`` keyed by ``work_key``
   returns the existing record for a replay with identical structured
   fields, and ``evaluate`` alerts at most once per dedupe key through
@@ -95,9 +102,9 @@ def _strip_quoted(body: str) -> list[str]:
 
 
 def _parse_timestamp(raw, field: str) -> datetime.datetime:
-    text = str(raw or "").strip()
-    if not text:
+    if not isinstance(raw, str) or not raw.strip():
         raise QueueRecordedError(f"missing_field:{field}")
+    text = raw.strip()
     try:
         parsed = datetime.datetime.fromisoformat(
             text.replace("Z", "+00:00"))
@@ -123,6 +130,55 @@ def _parse_list(raw, field: str) -> list[str]:
     if len(items) != len(set(items)):
         raise QueueRecordedError(f"duplicate_items:{field}")
     return items
+
+
+def _check_target_files(target_files) -> None:
+    for path in target_files:
+        if (path.startswith("/") or "\\" in path
+                or any(ord(char) < 32 for char in path)
+                or ".." in Path(path).parts):
+            raise QueueRecordedError(f"unsafe_target_file:{path}")
+
+
+def _validate_str_list(raw, field: str) -> list[str]:
+    """Strict list-of-non-empty-strings check for persisted records.
+
+    A bare string is malformed here, never a one-item list: iterating
+    ``blocked_by='gate-a'`` would silently split it into characters,
+    and ``target_files='../outside.md'`` would bypass the unsafe-path
+    check.  Empty/non-string items and duplicates are malformed too.
+    """
+    if not isinstance(raw, list):
+        raise QueueRecordedError(f"malformed_field:{field}:not_a_list")
+    items = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            raise QueueRecordedError(f"malformed_field:{field}:item")
+        items.append(item.strip())
+    if not items:
+        raise QueueRecordedError(f"missing_field:{field}")
+    if len(items) != len(set(items)):
+        raise QueueRecordedError(f"duplicate_items:{field}")
+    return items
+
+
+def _resolve_alias_timestamp(values: dict, canonical: str, alias: str):
+    """Resolve a canonical/alias timestamp pair, rejecting conflicts.
+
+    Both spellings may appear only when they name the same instant;
+    differing values are a conflicting field, never silently dropped
+    in favour of one spelling (QA FAIL 8099585665 on PR #272).
+    Returns the parsed datetime or ``None`` when neither is present.
+    """
+    parsed = {}
+    for key in (canonical, alias):
+        raw = values.get(key)
+        if raw is not None and raw != "":
+            parsed[key] = _parse_timestamp(raw, key)
+    if len(parsed) == 2 and parsed[canonical] != parsed[alias]:
+        raise QueueRecordedError(
+            f"conflicting_field:{canonical}_vs_{alias}")
+    return parsed.get(canonical) or parsed.get(alias)
 
 
 def parse_ack(body) -> dict:
@@ -182,9 +238,7 @@ def parse_ack(body) -> dict:
     target_files = _parse_list(fields["target_files"], "target_files")
     if not target_files:
         raise QueueRecordedError("missing_field:target_files")
-    for path in target_files:
-        if path.startswith("/") or ".." in Path(path).parts:
-            raise QueueRecordedError(f"unsafe_target_file:{path}")
+    _check_target_files(target_files)
 
     blocked_by = _parse_list(fields["blocked_by"], "blocked_by")
     if not blocked_by:
@@ -192,11 +246,15 @@ def parse_ack(body) -> dict:
 
     checkpoint = (_parse_timestamp(fields["checkpoint"], "checkpoint")
                   if fields.get("checkpoint") else None)
-    activation_raw = fields.get("activation_at") or fields.get("activate_at")
-    activation_at = (_parse_timestamp(activation_raw, "activation_at")
-                     if activation_raw else checkpoint)
-    deadline = _parse_timestamp(
-        fields.get("ttl_deadline") or fields.get("deadline"), "ttl_deadline")
+    # activation_at/activate_at and ttl_deadline/deadline are alias
+    # pairs: both spellings present with different instants is a
+    # conflicting field, not a silent win for one spelling.  An
+    # explicit activation still overrides checkpoint (documented).
+    activation_at = _resolve_alias_timestamp(
+        fields, "activation_at", "activate_at") or checkpoint
+    deadline = _resolve_alias_timestamp(fields, "ttl_deadline", "deadline")
+    if deadline is None:
+        raise QueueRecordedError("missing_field:ttl_deadline")
     if deadline <= activation_at:
         raise QueueRecordedError("malformed_field:deadline_not_after_activation")
     recorded_at = (_parse_timestamp(fields["recorded_at"], "recorded_at")
@@ -229,26 +287,71 @@ def _fingerprint(record: dict) -> str:
 
 
 def _validate_record(record) -> dict:
-    """Re-validate a record dict (e.g. loaded from persisted state)."""
+    """Re-validate a record dict (e.g. loaded from persisted state).
+
+    Same fail-closed contract as :func:`parse_ack`: a persisted record
+    is untrusted input, so every field is type-checked -- bare strings
+    where lists belong, empty/non-string list items, unsafe target
+    paths, a zero/non-integer ``fence``, conflicting alias spellings
+    (``ttl_deadline`` vs ``deadline``, ``activation_at`` vs
+    ``activate_at``) and a tampered ``dedupe_key``/``fingerprint`` are
+    all malformed and must never reach an alert decision.
+    """
     if not isinstance(record, dict):
         raise QueueRecordedError("malformed_record:not_a_dict")
-    for key in ("event_id", "work_key", "blocked_by", "target_files",
-                "activation_at", "deadline"):
-        if not record.get(key):
+    for key in ("role", "event_id", "work_key"):
+        value = record.get(key)
+        if not isinstance(value, str) or not value.strip():
             raise QueueRecordedError(f"missing_field:{key}")
-    if record.get("state", "blocked") not in PARKED_STATES:
+    state_raw = record.get("state", "blocked")
+    if not isinstance(state_raw, str) \
+            or state_raw.strip().lower() not in PARKED_STATES:
         raise QueueRecordedError("malformed_field:state")
-    activation_at = _parse_timestamp(record["activation_at"], "activation_at")
-    deadline = _parse_timestamp(record["deadline"], "deadline")
+    fence = record.get("fence")
+    if fence is not None and (isinstance(fence, bool)
+                              or not isinstance(fence, int) or fence <= 0):
+        raise QueueRecordedError("malformed_field:fence")
+    blocked_by = _validate_str_list(record.get("blocked_by"), "blocked_by")
+    target_files = _validate_str_list(
+        record.get("target_files"), "target_files")
+    _check_target_files(target_files)
+    checkpoint = (_parse_timestamp(record["checkpoint"], "checkpoint")
+                  if record.get("checkpoint") is not None else None)
+    activation_at = _resolve_alias_timestamp(
+        record, "activation_at", "activate_at") or checkpoint
+    if activation_at is None:
+        raise QueueRecordedError("missing_field:activation_at")
+    deadline = _resolve_alias_timestamp(record, "deadline", "ttl_deadline")
+    if deadline is None:
+        raise QueueRecordedError("missing_field:deadline")
     if deadline <= activation_at:
         raise QueueRecordedError("malformed_field:deadline_not_after_activation")
+    recorded_at = (_parse_timestamp(record["recorded_at"], "recorded_at")
+                   if record.get("recorded_at") is not None else None)
     normalized = dict(record)
+    normalized["role"] = record["role"].strip()
+    normalized["event_id"] = record["event_id"].strip()
+    normalized["work_key"] = record["work_key"].strip()
     normalized["state"] = "blocked"
+    normalized["blocked_by"] = blocked_by
+    normalized["target_files"] = target_files
+    normalized["checkpoint"] = checkpoint.isoformat() if checkpoint else None
     normalized["activation_at"] = activation_at.isoformat()
     normalized["deadline"] = deadline.isoformat()
-    normalized.setdefault("dedupe_key",
-                          f"queue-recorded:{normalized['work_key']}")
-    normalized["fingerprint"] = _fingerprint(normalized)
+    normalized["recorded_at"] = recorded_at.isoformat() if recorded_at else None
+    # Alias spellings are consumed into the canonical fields above.
+    normalized.pop("activate_at", None)
+    normalized.pop("ttl_deadline", None)
+    dedupe_key = f"queue-recorded:{normalized['work_key']}"
+    if record.get("dedupe_key") is not None \
+            and record["dedupe_key"] != dedupe_key:
+        raise QueueRecordedError("malformed_field:dedupe_key")
+    normalized["dedupe_key"] = dedupe_key
+    fingerprint = _fingerprint(normalized)
+    if record.get("fingerprint") is not None \
+            and record["fingerprint"] != fingerprint:
+        raise QueueRecordedError("malformed_field:fingerprint")
+    normalized["fingerprint"] = fingerprint
     return normalized
 
 
@@ -266,7 +369,12 @@ def _coerce_state(state) -> dict:
     watermark = state.get("status_seq_watermark")
     if not isinstance(records, dict) or not isinstance(alerted, list):
         raise QueueRecordedError("malformed_state:shape")
-    if watermark is not None and not isinstance(watermark, int):
+    if any(not isinstance(key, str) or not key.strip()
+           for key in alerted):
+        raise QueueRecordedError("malformed_state:alerted_keys")
+    if watermark is not None and (isinstance(watermark, bool)
+                                  or not isinstance(watermark, int)
+                                  or watermark < 0):
         raise QueueRecordedError("malformed_state:status_seq_watermark")
     return {"records": copy.deepcopy(records),
             "alerted_keys": list(alerted),
@@ -321,7 +429,9 @@ def evaluate(record, now, state=None, *, status_seq=None) -> dict:
         now = _parse_timestamp(now, "now")
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
         raise QueueRecordedError("naive_timestamp:now")
-    if status_seq is not None and not isinstance(status_seq, int):
+    if status_seq is not None and (isinstance(status_seq, bool)
+                                   or not isinstance(status_seq, int)
+                                   or status_seq < 0):
         raise QueueRecordedError("malformed_field:status_seq")
     new_state = _coerce_state(state)
 

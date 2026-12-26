@@ -241,6 +241,94 @@ class StaleMalformedTest(unittest.TestCase):
             evaluate(record, AFTER, {"records": []})
 
 
+class PersistedRecordValidationTest(unittest.TestCase):
+    """QA FAIL 8099585665 probes: malformed persisted records and
+    conflicting alias spellings must fail closed, never alert."""
+
+    def test_malformed_persisted_records_fail_closed(self):
+        record = parse_ack(ACK)
+        cases = {
+            # Bare string must not split into characters / bypass
+            # the unsafe-path check.
+            "blocked_by_str": dict(record, blocked_by="gate-a"),
+            "target_files_str_unsafe": dict(
+                record, target_files="../outside.md"),
+            "target_files_list_unsafe": dict(
+                record, target_files=["../outside.md"]),
+            "target_files_absolute": dict(
+                record, target_files=["/etc/passwd"]),
+            "blocked_by_empty_item": dict(record, blocked_by=[""]),
+            "blocked_by_non_str_item": dict(record, blocked_by=[123]),
+            "target_files_empty_item": dict(record, target_files=[""]),
+            "blocked_by_duplicate": dict(
+                record, blocked_by=["gate-a", "gate-a"]),
+            "fence_zero": dict(record, fence=0),
+            "fence_negative": dict(record, fence=-1),
+            "fence_str": dict(record, fence="1"),
+            "fence_bool": dict(record, fence=True),
+            "event_id_non_str": dict(record, event_id=123),
+            "work_key_empty": dict(record, work_key="  "),
+            "role_missing": {k: v for k, v in record.items()
+                             if k != "role"},
+            "state_non_str": dict(record, state=123),
+            "activation_non_str": dict(record, activation_at=123),
+            "dedupe_key_tampered": dict(record, dedupe_key="other"),
+            "fingerprint_tampered": dict(record, fingerprint="0" * 64),
+            "alias_deadline_conflict": dict(
+                record, ttl_deadline="2026-12-30T17:00:00+07:00"),
+            "alias_activation_conflict": dict(
+                record, activate_at="2026-12-28T12:00:00+07:00"),
+        }
+        for name, broken in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(QueueRecordedError):
+                    evaluate(broken, AFTER, {})
+                with self.assertRaises(QueueRecordedError):
+                    record_ack({}, broken)
+
+    def test_alias_only_record_normalized_and_equal_alias_ok(self):
+        record = parse_ack(ACK)
+        alias_only = dict(record)
+        alias_only["ttl_deadline"] = alias_only.pop("deadline")
+        alias_only["activate_at"] = alias_only.pop("activation_at")
+        decision = evaluate(alias_only, AFTER, {})
+        self.assertEqual(decision["action"], "alert_lead")
+        equal = dict(record, ttl_deadline=record["deadline"],
+                     activate_at=record["activation_at"])
+        self.assertEqual(evaluate(equal, AFTER, {})["action"],
+                         "alert_lead")
+
+    def test_conflicting_alias_fields_in_ack_fail_closed(self):
+        conflicting_deadline = ACK.replace(
+            "blocked_by:",
+            "deadline: 2026-12-30T17:00:00+07:00\nblocked_by:")
+        with self.assertRaises(QueueRecordedError):
+            parse_ack(conflicting_deadline)
+        conflicting_activation = ACK.replace(
+            "blocked_by:",
+            "activation_at: 2026-12-28T12:00:00+07:00\n"
+            "activate_at: 2026-12-28T13:00:00+07:00\nblocked_by:")
+        with self.assertRaises(QueueRecordedError):
+            parse_ack(conflicting_activation)
+        # Same instant in both spellings is not a conflict.
+        equal_alias = ACK.replace(
+            "blocked_by:",
+            "deadline: 2026-12-29T17:00:00+07:00\n"
+            "activation_at: 2026-12-28T09:00:00+07:00\n"
+            "activate_at: 2026-12-28T09:00:00+07:00\nblocked_by:")
+        self.assertEqual(parse_ack(equal_alias)["deadline"],
+                         "2026-12-29T17:00:00+07:00")
+
+    def test_malformed_state_and_status_seq_fail_closed(self):
+        record = parse_ack(ACK)
+        with self.assertRaises(QueueRecordedError):
+            evaluate(record, AFTER, {"alerted_keys": [123]})
+        with self.assertRaises(QueueRecordedError):
+            evaluate(record, AFTER, {}, status_seq=True)
+        with self.assertRaises(QueueRecordedError):
+            evaluate(record, AFTER, {}, status_seq=-1)
+
+
 class CliTest(unittest.TestCase):
     def run_cli(self, ack_text, now, state_path=None):
         with tempfile.TemporaryDirectory() as tmp:
