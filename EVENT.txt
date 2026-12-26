@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-fix-pr244-f1-f4-20261226-0915
-at=2026-12-26T09:21:32+07:00
+at=2026-12-26T09:27:44+07:00
