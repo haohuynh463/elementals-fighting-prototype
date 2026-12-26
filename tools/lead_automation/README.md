@@ -752,3 +752,59 @@ stale-fence/closed suppressions with `ack_rearmed: false`, ping
 budget, coordinator ledger race, malformed ledger fail-safe, and
 the short ACK+CLAIM comment replay with no false alert) and
 `watchdog.py --dry-run` (CG-5 replay case included).
+
+Role-busy lease + ping idempotency + fencing (PR #255 G1-G3/F1-F8):
+`assign` claims the role lease atomically under the same lock and
+persists lease + `last_ping_at` + fencing generation in the registry
+before any GitHub write; a busy role or duplicate ping (180s
+cooldown, no trace progress) returns `role_busy`/`ping_cooldown`
+with zero GitHub writes. `event_id` is a strict ASCII slug
+(surrogate/control/non-ASCII rejects, never `role_free`);
+`claim_role_lease`/`atomic_claim_role_lease` validate role enum
+(type-checked, unhashable included), strict `event_id` and
+None-or-hex `head` before any mutation/persist, so invalid
+arguments return `invalid_input` `writes: 0` with the registry
+unchanged (`atomic_ping_role_lease` validates missing/unknown
+kwargs the same way, never `TypeError`); a corrupt fencing
+record (present null/junk, string/bool/huge generation, corrupt
+event_id/head, unknown field) or present null/wrong-typed
+`fencing`/`assignments` container rejects `corrupt_fencing`
+`writes: 0` registry-unchanged at claim/atomic/assign,
+`fence_check`, merge gate, complete (zero clears) and reconcile
+(no generation-1 recreation) -- absence is the only legacy path,
+never reset/bumped/overwritten; present null lease likewise
+rejects `corrupt_lease`;
+and `ping_gate` range-checks huge ints before float
+conversion (never `OverflowError`). Supersede/takeover bumps
+the generation for the assignment_key before the write; ping/amendment of the same event
+does not churn it; the fence is written to expectations, the Lead
+comment and the STATUS line, and reconcile never resets a bumped
+fence. `complete --fence N` rejects stale/missing-after-takeover/
+future/malformed/wrong-event/wrong-head and duplicate-terminal
+completes with zero clears; `fence-check --assignment-key K
+--event-id E --fence N --head H` is the authoritative merge gate
+(a PR trailer alone is not; an issued record with head
+null/missing rejects `missing_record_head`, never passes on
+fence+event alone). `preflight --file F
+[--allowed-fields a,b]` strict-JSON-checks input (duplicate key,
+surrogate/control, huge int, NaN/Inf, deep nesting, wrong type,
+path traversal/alias segment, C1 control, unknown field; exact
+byte/depth/int64 boundaries pass, one past rejects; wrong-typed
+parameters reject without raising) with exit 2 and one-line ASCII
+JSON on reject. Detail: `docs/agents/lead-automation-role-busy-lease.md`.
+
+## Alert enforcement (Issue #259)
+
+`alert_enforcement.py` is wired into `watchdog.py:evaluate_with_expectations`
+(shared stale classifier, `report_to_hao` alerts, generation-scoped
+dedupe, 900s escalation, `pending_alerts` queue) and
+`lead_automation.upsert_expectation` (ping/decision reuse never resets
+`last_trace`/fence/progress). The two-confirmation candidate is
+generation-scoped (`event_id:kind:f<generation>`; a new generation
+never borrows the previous confirmation, legacy candidates are
+discarded) and corrupt persisted state (`alerted`/`candidates`/other
+containers) fails closed with a `persisted_state_malformed` alert,
+`cmd_check` exit 10 and no state-file overwrite. Full contract:
+`docs/agents/alert-enforcement.md`.
+Tests: `test_alert_enforcement.py`, run by the lead-automation CI workflow
+with `alert_enforcement.py --dry-run`.
