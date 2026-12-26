@@ -849,6 +849,21 @@ watchdog / alarm proposal and pilot rules:
 remain Dev-Platform's slice; this module alone is not machine
 enforcement of live traces.
 
+## Queue-recorded / alert gate (Issue #259)
+
+`queue_recorded_gate.py` is the canonical, standalone contract for
+`ACK QUEUE-RECORDED` work parked behind a blocker: `parse_ack` strictly
+parses the ACK into a `blocked` record (`blocked_by`, `activation_at`
+from the checkpoint, `deadline` from `ttl_deadline`); `evaluate` is
+silent before activation (no alert, worker ping, takeover or
+continuation incident) and emits exactly one
+`lead_activate_queue_recorded_work` alert to Lead at/after activation
+(still no worker ping); duplicate ACKs are idempotent by `work_key`
+and stale/malformed input fails closed. Full contract and the wiring
+still missing (watchdog poll loop, state persistence, alert routing):
+`docs/agents/queue-recorded-gate.md`. Verify:
+`python3 -m unittest tools.lead_automation.test_queue_recorded_gate`.
+
 ## Production wiring live path (Issue #259, 2026-12-27)
 
 The 60s Lead hook (`elementals-status-hook-pilot.sh`) now drives the
