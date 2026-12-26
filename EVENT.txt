@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
 event_id=presentation-disable-cron-sentinel-hook-20261227-0150
-at=2026-12-27T01:49:11+07:00
+at=2026-12-27T01:50:19+07:00
