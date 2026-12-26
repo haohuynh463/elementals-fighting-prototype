@@ -30,18 +30,43 @@ def atom_head(body):
     titles = re.findall(r"<title>([^<]*)</title>", body or "")
     return (ids[1] if len(ids) > 1 else ""), (titles[1].strip() if len(titles) > 1 else "")
 
+class InvalidState(ValueError):
+    pass
+
+def _validate_state(data):
+    """Fail closed on wrong-type persisted state instead of busy-spinning."""
+    if not isinstance(data, dict):
+        raise InvalidState("state is not an object")
+    seen = data.get("seen", [])
+    if not isinstance(seen, list) or not all(isinstance(k, str) for k in seen):
+        raise InvalidState("seen must be list[str]")
+    etags = data.get("etags", {})
+    if not isinstance(etags, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in etags.items()):
+        raise InvalidState("etags must be dict[str, str]")
+    baseline = data.get("baseline")
+    if baseline is not None and not isinstance(baseline, str):
+        raise InvalidState("baseline must be str or null")
+    if not isinstance(data.get("metrics", {}), dict):
+        raise InvalidState("metrics must be an object")
+    heads = data.get("heads", {})
+    if not isinstance(heads, dict) or not all(
+            isinstance(k, str) and isinstance(v, list) and len(v) == 2
+            and all(isinstance(x, str) for x in v)
+            for k, v in heads.items()):
+        raise InvalidState("heads must be dict[str, [str, str]]")
+    if not isinstance(data.get("status_title", ""), str):
+        raise InvalidState("status_title must be str")
+
 class State:
     def __init__(self, path):
         self.path = path
         self.data = {"seen": [], "etags": {}, "baseline": None, "metrics": {}}
         if os.path.exists(path):
-            try:
-                with open(path) as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    self.data.update(loaded)
-            except Exception:
-                pass
+            with open(path) as f:
+                loaded = json.load(f)
+            _validate_state(loaded)
+            self.data.update(loaded)
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
@@ -52,6 +77,12 @@ class State:
         return key in self.data["seen"]
     def mark(self, key):
         self.data["seen"] = (self.data["seen"] + [key])[-200:]
+    def prune_role(self, role, keep=None):
+        # A token leaving its value ends that generation: drop the role's
+        # seen entries so a later re-issue of the same token wakes again.
+        prefix = role + "|"
+        self.data["seen"] = [k for k in self.data["seen"]
+                             if not k.startswith(prefix) or k == keep]
 
 def fetch(url, etag):
     req = urllib.request.Request(url, headers={
@@ -101,26 +132,36 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
         fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 4, {"result": "duplicate_sentinel", "role": role, "at": now_iso()}
-    state = State(os.path.join(state_dir, f"sentinel-{role}.json"))
+    try:
+        state = State(os.path.join(state_dir, f"sentinel-{role}.json"))
+    except Exception as e:  # wrong-type/corrupt state: fail closed, no spin
+        return 5, {"result": "error_budget", "role": role, "errors": 8,
+                   "error": f"invalid state: {e!r}"[:200], "polls": 0,
+                   "at": now_iso()}
     started, polls, errors, backoff = clock(), 0, 0, poll_s
     baseline = state.data.get("baseline")
     while True:
         try:
             key, detail = snapshot(role, state, fetcher)
             polls += 1
-            errors = 0
-            backoff = poll_s
             if baseline is None:
                 baseline = key
                 state.data["baseline"] = key
                 state.mark(key)
                 state.save()
             elif key != baseline and key.rsplit("|", 1)[-1] == "0":
-                # Another role's signal zeroes our token; not our event.
+                # Token left its value (zeroed); not our event, and the
+                # seen entry goes too so a re-issued token wakes again.
+                state.prune_role(role)
                 baseline = key
                 state.data["baseline"] = key
                 state.save()
-            elif key != baseline and not state.seen(key):
+            elif key != baseline:
+                # Transition to a different value is a new generation,
+                # even if this token was seen before an intermediate
+                # zero/other value (or in a legacy state file). Replay
+                # suppression is key == baseline, handled below.
+                state.prune_role(role)
                 state.mark(key)
                 state.data["baseline"] = key
                 state.data["metrics"] = {"polls": polls, "last_event_at": now_iso()}
@@ -128,12 +169,12 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                 return 0, {"result": "event", "role": role, "key": key,
                            "detail": detail, "polls": polls,
                            "waited_s": round(clock() - started, 1), "at": now_iso()}
-            elif key != baseline and state.seen(key):
-                baseline = key
-                state.data["baseline"] = key
-                state.save()
             else:
                 state.save()
+            # Only a fully processed poll resets the error budget; a
+            # failure after snapshot must keep counting toward exit 5.
+            errors = 0
+            backoff = poll_s
         except Exception as e:  # network/429: backoff, never spin, never fake event
             errors += 1
             if errors >= 8:

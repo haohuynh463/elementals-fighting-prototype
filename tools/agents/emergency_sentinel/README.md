@@ -20,7 +20,10 @@ python3 sentinel.py --role <lead|gameplay|presentation|platform|qa|content> \
   Exit 4 = đã có sentinel khác của vai này: dừng bản trùng, không xử lý event.
   Exit 5 = lỗi mạng 8 lần/backoff: báo BLOCKED_SYSTEM kèm output, cron/hook
   fallback vẫn đỡ.
-- Singleton flock + state bền + seen-set: restart/replay không xử lý trùng.
+- Singleton flock + state bền + seen-set: restart/replay cùng token
+  không xử lý trùng; token được cấp lại sau khi về 0 hoặc sau token khác
+  là assignment mới và phải wake lại. State sai kiểu/hỏng: exit 5
+  fail-closed (không busy-spin, không fake event), báo BLOCKED_SYSTEM.
 - Không chạy sentinel song song lúc đang code/review tích cực (không cần,
   tránh chiếm lượt); chỉ chạy ở điểm chờ. Không bỏ heartbeat/DONE schema.
 
