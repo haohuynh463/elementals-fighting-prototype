@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-fix-pr242-ancestor-preflight-unhashable-20261226-1343
-at=2026-12-26T13:47:03+07:00
+at=2026-12-26T13:53:33+07:00
