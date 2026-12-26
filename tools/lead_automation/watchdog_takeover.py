@@ -62,6 +62,17 @@ when the PR comment source was not read for a tick
 runs no ping/escalate/takeover ladder -- unread PR traces must never
 be reported as worker silence.
 
+Stale-hook gate (Issue #259, PR #261): when the tick is given a
+hook/watchdog snapshot (``stale_hook_snapshot`` / CLI
+``--stale-hook-snapshot``), ``tools/agents/stale_hook_audit`` classifies
+it before any ingest or ladder step. Anything but ``fresh`` (stale
+payload age/seq lag/main mismatch, or an invalid snapshot) blocks the
+whole tick fail-closed with a single ``stale_hook_gate_blocked``
+action and zero writes: no ingest, no state save, no ping/escalate/
+takeover, and the emitted-action dedupe set is untouched, so a later
+fresh tick can still ping exactly once. A snapshot that cannot even
+be parsed/loaded is invalid, never silently skipped.
+
 This module posts no comments and wakes no worker by itself; it emits
 the action records the hook/Lead acts on (ping/escalate/takeover).
 """
@@ -87,6 +98,7 @@ COMMENT_SOURCES = ("issue", "pr")
 ACT_DUPLICATE_NON_OFFICIAL = "duplicate_non_official"
 ACT_VERDICT_OFFICIAL = "verdict_official"
 ACT_UNKNOWN_DEGRADED = "unknown_degraded"
+ACT_STALE_HOOK_BLOCKED = "stale_hook_gate_blocked"
 
 
 def sha256_hex(data: bytes) -> str:
@@ -171,6 +183,44 @@ def parse_comment_trace(comment: dict, source: str) -> dict | None:
         # keep the empty-heartbeat guard for structured records only.
         record["progress"] = first
     return record
+
+
+def _stale_hook_classify(snapshot) -> dict:
+    """Classify a stale-hook snapshot; any failure is invalid.
+
+    The validator lives in ``tools/agents/stale_hook_audit`` relative
+    to the repo root. Import is lazy so a deployed copy without the
+    snapshot argument keeps working; with a snapshot, a missing or
+    broken validator fails closed instead of skipping the gate.
+    """
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        audit_dir = os.path.normpath(os.path.join(
+            here, "..", "agents", "stale_hook_audit"))
+        if audit_dir not in sys.path:
+            sys.path.insert(0, audit_dir)
+        from validate_stale_hook_audit import classify
+        result = classify(snapshot)
+    except Exception as exc:  # gate unavailable == invalid, zero-write
+        return {"classification": "invalid",
+                "errors": ["gate_unavailable", type(exc).__name__],
+                "writes": 0}
+    if (not isinstance(result, dict)
+            or result.get("classification") not in ("fresh", "stale",
+                                                    "invalid")):
+        return {"classification": "invalid",
+                "errors": ["gate_result"], "writes": 0}
+    return result
+
+
+def _stale_hook_blocked_action(now, result) -> dict:
+    return {"action": ACT_STALE_HOOK_BLOCKED, "event_id": None,
+            "owner": None, "fence": None, "new_fence": None,
+            "at": float(now), "ping_count": 0,
+            "classification": result["classification"],
+            "errors": list(result.get("errors", [])),
+            "reason": "stale_hook_gate_not_fresh_zero_write",
+            "writes": 0}
 
 
 class WatchdogTakeover:
@@ -470,7 +520,8 @@ class WatchdogTakeover:
     # -- tick -----------------------------------------------------------
     def tick(self, now: float, *, status_updated_at: float | None = None,
              trace_lag_s: float = 0.0,
-             pr_source_read: bool = True) -> list:
+             pr_source_read: bool = True,
+             stale_hook_snapshot=None) -> list:
         """One watchdog tick; returns newly emitted action dicts only.
 
         Stale STATUS (older than ``status_stale_s``) reconciles and
@@ -480,7 +531,17 @@ class WatchdogTakeover:
         CLAIM/PASS may exist only on the PR (the PR #214 false-ping
         class), so the tick reports ``unknown_degraded`` per live
         event instead of asserting worker silence.
+
+        Stale-hook gate: with ``stale_hook_snapshot`` given, a
+        stale/invalid snapshot blocks the tick before any ladder
+        step and mutates nothing (zero-write); only ``fresh``
+        proceeds. Duplicate/superseded/fence handling below is
+        unchanged once the gate passes.
         """
+        if stale_hook_snapshot is not None:
+            gate = _stale_hook_classify(stale_hook_snapshot)
+            if gate["classification"] != "fresh":
+                return [_stale_hook_blocked_action(now, gate)]
         if not pr_source_read:
             degraded = []
             for tracked in self.coordinator.tracked.values():
@@ -534,13 +595,26 @@ class WatchdogTakeover:
 
     def run_tick(self, records, now: float, *,
                  status_updated_at: float | None = None,
-                 sources_read=None) -> dict:
+                 sources_read=None, stale_hook_snapshot=None) -> dict:
+        # Gate first: a stale/invalid hook snapshot must not ingest
+        # records or advance any ladder (zero-write tick).
+        gate = None
+        if stale_hook_snapshot is not None:
+            gate = _stale_hook_classify(stale_hook_snapshot)
+            if gate["classification"] != "fresh":
+                return {"ingest": [],
+                        "actions": [_stale_hook_blocked_action(now, gate)],
+                        "counters": dict(self.counters),
+                        "stale_hook_gate": gate, "writes": 0}
         results = [self.ingest(record) for record in records]
         pr_read = sources_read is None or "pr" in sources_read
         actions = self.tick(now, status_updated_at=status_updated_at,
                             pr_source_read=pr_read)
-        return {"ingest": results, "actions": actions,
-                "counters": dict(self.counters)}
+        report = {"ingest": results, "actions": actions,
+                  "counters": dict(self.counters)}
+        if gate is not None:
+            report["stale_hook_gate"] = gate
+        return report
 
 
 # -- deployed sync ------------------------------------------------------
@@ -795,6 +869,39 @@ def simulate_production(scenario: str,
                source="pr", comment_id=214031, owner="QA",
                result="pass", head="abc1234")
         tick(10 ** 6)
+    elif scenario == "stale_hook_gate":
+        # Stale hook snapshot blocks the ping ladder zero-write; the
+        # same tick with a fresh snapshot pings exactly once, and a
+        # duplicate tick does not re-ping.
+        sha = "a" * 40
+        stale_snapshot = {
+            "hook": {"polled_at": "2026-12-26T13:00:00+07:00",
+                     "status_seq": 100, "main_sha": sha,
+                     "reason": "watchdog"},
+            "observed": {"checked_at": "2026-12-26T13:24:00+07:00",
+                         "status_seq": 1268, "main_sha": sha,
+                         "open_prs": 20},
+            "thresholds": {"max_payload_age_s": 600,
+                           "max_seq_lag": 10}}
+        fresh_snapshot = {
+            "hook": {"polled_at": "2026-12-26T13:24:00+07:00",
+                     "status_seq": 1268, "main_sha": sha,
+                     "reason": "watchdog"},
+            "observed": {"checked_at": "2026-12-26T13:24:00+07:00",
+                         "status_seq": 1268, "main_sha": sha,
+                         "open_prs": 20},
+            "thresholds": {"max_payload_age_s": 600,
+                           "max_seq_lag": 10}}
+        for snapshot in (stale_snapshot, fresh_snapshot,
+                         fresh_snapshot):
+            actions = adapter.tick(
+                d.ack_s + 1, stale_hook_snapshot=snapshot)
+            for action in actions:
+                timeline.append({"at": d.ack_s + 1,
+                                 "action": action["action"],
+                                 "fence": action["fence"],
+                                 "new_fence": action["new_fence"],
+                                 "ping_count": action["ping_count"]})
     else:
         raise ValueError(f"unknown scenario {scenario!r}")
 
@@ -817,7 +924,8 @@ SCENARIOS = ("dead_claim", "ping_no_wake", "duplicate_claim_pr",
              "stale_fence_returns", "pr_only_claim_pass",
              "duplicate_verdict_after_winner",
              "pr_source_unread_no_false_ping",
-             "out_of_order_pr_before_issue_done", "wrong_head_verdict")
+             "out_of_order_pr_before_issue_done", "wrong_head_verdict",
+             "stale_hook_gate")
 
 
 def measure_overhead(n_assignments: int = 200, rounds: int = 20) -> dict:
@@ -861,6 +969,10 @@ def main(argv=None) -> int:
     tick_parser.add_argument("--events", help="JSON list of records")
     tick_parser.add_argument("--now", type=float, default=None)
     tick_parser.add_argument("--status-updated-at", type=float, default=None)
+    tick_parser.add_argument(
+        "--stale-hook-snapshot",
+        help="JSON hook/watchdog snapshot; stale/invalid blocks the "
+             "tick fail-closed with zero writes (no state save)")
 
     sync_parser = sub.add_parser("sync")
     sync_parser.add_argument("--manifest", required=True)
@@ -875,14 +987,49 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "tick":
+        now = args.now if args.now is not None else time.time()
+        snapshot = None
+        if args.stale_hook_snapshot:
+            # Parse + classify before touching state: an unreadable,
+            # unparseable, stale or invalid snapshot is a zero-write
+            # blocked tick (exit 2, state file untouched).
+            try:
+                here = os.path.dirname(os.path.abspath(__file__))
+                audit_dir = os.path.normpath(os.path.join(
+                    here, "..", "agents", "stale_hook_audit"))
+                if audit_dir not in sys.path:
+                    sys.path.insert(0, audit_dir)
+                from validate_stale_hook_audit import (
+                    parse_snapshot_text)
+                with open(args.stale_hook_snapshot,
+                          encoding="utf-8") as handle:
+                    snapshot = parse_snapshot_text(handle.read())
+            except Exception as exc:
+                gate = {"classification": "invalid",
+                        "errors": ["snapshot_unreadable",
+                                   type(exc).__name__], "writes": 0}
+                print(json.dumps(
+                    {"ingest": [],
+                     "actions": [_stale_hook_blocked_action(now, gate)],
+                     "stale_hook_gate": gate, "writes": 0},
+                    sort_keys=True))
+                return 2
+            gate = _stale_hook_classify(snapshot)
+            if gate["classification"] != "fresh":
+                print(json.dumps(
+                    {"ingest": [],
+                     "actions": [_stale_hook_blocked_action(now, gate)],
+                     "stale_hook_gate": gate, "writes": 0},
+                    sort_keys=True))
+                return 2
         adapter = WatchdogTakeover.load(args.state)
         records = []
         if args.events:
             with open(args.events, encoding="utf-8") as handle:
                 records = json.load(handle)
-        now = args.now if args.now is not None else time.time()
         report = adapter.run_tick(
-            records, now, status_updated_at=args.status_updated_at)
+            records, now, status_updated_at=args.status_updated_at,
+            stale_hook_snapshot=snapshot)
         adapter.save(args.state)
         print(json.dumps(report, sort_keys=True))
         return 0
