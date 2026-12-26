@@ -234,14 +234,21 @@ def ping_gate(last_ping_at, now, cooldown_s=180):
 
 
 def _fencing_assignments(data: dict):
-    """(assignments dict, corrupt?) from a registry dict."""
-    raw = data.get("fencing")
-    if raw is None:
+    """(assignments dict, corrupt?) from a registry dict.
+
+    Absence is the only legacy path: a present ``fencing`` that is
+    null/wrong-typed, carries unknown fields, or whose
+    ``assignments`` is missing/null/wrong-typed is corrupt, never
+    treated as absent (residual PR #255: present-null fencing must
+    reject ``corrupt_fencing`` writes: 0, not reset generation 1).
+    """
+    if "fencing" not in data:
         return {}, False
-    if not isinstance(raw, dict) \
-            or not isinstance(raw.get("assignments", {}), dict):
+    raw = data["fencing"]
+    if not isinstance(raw, dict) or set(raw) - {"assignments"} \
+            or not isinstance(raw.get("assignments"), dict):
         return {}, True
-    return raw.get("assignments", {}), False
+    return raw["assignments"], False
 
 
 _FENCING_RECORD_FIELDS = {"generation", "event_id", "head",
@@ -275,9 +282,9 @@ def _fencing_record_corrupt(rec) -> bool:
 
 
 def _role_lease_map(data: dict):
-    raw = data.get("role_leases")
-    if raw is None:
+    if "role_leases" not in data:
         return {}, False
+    raw = data["role_leases"]
     if not isinstance(raw, dict):
         return {}, True
     return raw, False
@@ -304,14 +311,14 @@ def fence_check(data: dict, *, assignment_key, event_id, fence=None,
     assignments, corrupt = _fencing_assignments(data)
     if corrupt:
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
-    rec = assignments.get(assignment_key)
-    if rec is None:
+    if assignment_key not in assignments:
         if require_record:
             return {"ok": False, "reason": "unissued_fence", "writes": 0}
         if fence is not None and fence != 1:
             return {"ok": False, "reason": "future_fence", "writes": 0}
         return {"ok": True, "reason": "fence_ok", "generation": 1,
                 "writes": 0}
+    rec = assignments[assignment_key]
     if _fencing_record_corrupt(rec):
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
     generation = rec["generation"]
@@ -409,14 +416,16 @@ def claim_role_lease(data: dict, *, role, event_id, assignment_key,
     _assignments, _fence_corrupt = _fencing_assignments(data)
     if _fence_corrupt:
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
-    _fence_rec = _assignments.get(assignment_key)
-    if _fence_rec is not None and _fencing_record_corrupt(_fence_rec):
+    if assignment_key in _assignments \
+            and _fencing_record_corrupt(_assignments[assignment_key]):
         # Record-level corrupt fencing rejects before any mutation:
-        # never reset generation to 1, never bump/overwrite the
-        # corrupt record (QA FAIL PR #255 exact-head 60c7b8e, F1).
+        # a present null/wrong-typed record is corrupt, never
+        # absent; never reset generation to 1, never bump/overwrite
+        # the corrupt record (QA FAIL PR #255 exact-head 60c7b8e F1
+        # + present-null residual).
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
     lease = leases.get(role)
-    if lease is not None and (not isinstance(lease, dict)
+    if role in leases and (not isinstance(lease, dict)
                               or not _strict_event_id(lease.get("event_id"))
                               or ("fence" in lease
                                   and not _strict_fence(lease.get("fence")))):
@@ -520,7 +529,7 @@ def _strict_text(value) -> bool:
         return False
     return not any((0xD800 <= ord(ch) <= 0xDFFF)
                    or (ord(ch) < 0x20 and ch not in "\n\t")
-                   or ord(ch) == 0x7F for ch in value)
+                   or 0x7F <= ord(ch) <= 0x9F for ch in value)
 
 
 def preflight_json_bytes(raw, *, allowed_fields=None,
@@ -534,6 +543,15 @@ def preflight_json_bytes(raw, *, allowed_fields=None,
     """
     def reject(reason):
         return {"ok": False, "reason": reason, "writes": 0}
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) \
+            or not isinstance(max_depth, int) \
+            or isinstance(max_depth, bool) \
+            or max_bytes < 0 or max_depth < 0 \
+            or (allowed_fields is not None
+                and (not isinstance(allowed_fields, (list, tuple, set))
+                     or not all(isinstance(f, str)
+                                for f in allowed_fields))):
+        return reject("invalid_input")
     if not isinstance(raw, (bytes, bytearray)) or len(raw) > max_bytes:
         return reject("invalid_input")
     try:
@@ -597,9 +615,8 @@ def preflight_json_bytes(raw, *, allowed_fields=None,
         elif isinstance(node, str):
             if not _strict_text(node):
                 return "control_or_surrogate"
-            if node in (".", "..") or "/../" in node \
-                    or node.startswith("../") or node.endswith("/..") \
-                    or "\\" in node:
+            if "\\" in node or any(
+                    seg in (".", "..") for seg in node.split("/")):
                 return "path_traversal"
         elif isinstance(node, float):
             if math.isnan(node) or math.isinf(node):
@@ -962,9 +979,19 @@ def reconcile(body: str, *, now: int | None = None,
                         pass
                 # F5: a bumped fence (lease/fencing record/STATUS)
                 # is never reset to 1 by reconcile upsert.
-                _leases, _ = _role_lease_map(data)
-                _assigns, _ = _fencing_assignments(data)
+                _leases, _lease_corrupt = _role_lease_map(data)
+                _assigns, _fence_corrupt = _fencing_assignments(data)
                 _key = info.get("semantic_key") or info.get("work_key")
+                if _fence_corrupt or _lease_corrupt or (
+                        _key is not None and _key in _assigns
+                        and _fencing_record_corrupt(_assigns[_key])):
+                    # Present null/corrupt fencing (or lease) is
+                    # never absent: do not recreate an expectation
+                    # at generation 1 over it (residual PR #255).
+                    audit("reconcile_corrupt_fencing_skipped",
+                          event_id=event_id, role=role,
+                          assignment_key=_key)
+                    continue
                 _known_fence = max(
                     [f for f in (info.get("fence"),
                                  (_leases.get(role) or {}).get("fence")
@@ -1972,7 +1999,14 @@ def complete_event(event_id: str, kind: str | None = None,
             None) if not lease_corrupt else None
         if key is None and lease_role is not None:
             key = leases[lease_role].get("assignment_key")
-        assignments, _ = _fencing_assignments(data)
+        assignments, fencing_corrupt = _fencing_assignments(data)
+        if fencing_corrupt:
+            audit("complete_rejected_fence", event_id=event_id,
+                  kind=kind, fence=fence, assignment_key=key,
+                  reason="corrupt_fencing")
+            raise ValueError(
+                "complete rejected: corrupt_fencing "
+                f"(assignment_key={key})")
         if key is not None and key in assignments:
             check = fence_check(data, assignment_key=key,
                                 event_id=event_id, fence=fence,

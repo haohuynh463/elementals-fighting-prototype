@@ -41,6 +41,20 @@ sync deployed/checksum/canary only after QA PASS exact-head + merge.
   bumped or overwritten. Container-level corruption keeps
   rejecting the same way, and valid records (same-event no churn,
   new-event bump, `completed` re-claim bump) are unchanged.
+  Absence is the only legacy path (residual exact-head `58d35ab`):
+  a present null/wrong-typed `fencing` container, missing/null/
+  wrong-typed `assignments`, unknown container field, or a
+  present null/wrong-typed record rejects `corrupt_fencing`
+  `writes: 0` at every entrypoint (`claim_role_lease`,
+  `atomic_claim_role_lease`, `assign`, `fence_check`,
+  `merge_fence_gate`/CLI `fence-check`, `complete_event` clears
+  nothing, reconcile recreates no expectation at generation 1);
+  present null/wrong-typed `role_leases`/lease likewise rejects
+  `corrupt_lease`. Preflight boundary: C1 controls
+  (`U+0080`-`U+009F`) and `.`/`..` path segments anywhere reject,
+  exact `max_bytes`/depth/int64 boundaries pass and one past
+  rejects, wrong-typed preflight parameters reject
+  `invalid_input` without raising.
 - G2: `ping_gate` range-checks `last_ping_at`/`now`/`cooldown_s`
   before any float conversion. Bool/NaN/inf/negative/future and
   huge-int (e.g. `10**400`) values reject zero-write, never raise

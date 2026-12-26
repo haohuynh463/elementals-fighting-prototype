@@ -766,9 +766,14 @@ None-or-hex `head` before any mutation/persist, so invalid
 arguments return `invalid_input` `writes: 0` with the registry
 unchanged (`atomic_ping_role_lease` validates missing/unknown
 kwargs the same way, never `TypeError`); a corrupt fencing
-record (junk, string/bool/huge generation, corrupt
-event_id/head, unknown field) rejects `corrupt_fencing`
-`writes: 0` registry-unchanged, never reset/bumped/overwritten;
+record (present null/junk, string/bool/huge generation, corrupt
+event_id/head, unknown field) or present null/wrong-typed
+`fencing`/`assignments` container rejects `corrupt_fencing`
+`writes: 0` registry-unchanged at claim/atomic/assign,
+`fence_check`, merge gate, complete (zero clears) and reconcile
+(no generation-1 recreation) -- absence is the only legacy path,
+never reset/bumped/overwritten; present null lease likewise
+rejects `corrupt_lease`;
 and `ping_gate` range-checks huge ints before float
 conversion (never `OverflowError`). Supersede/takeover bumps
 the generation for the assignment_key before the write; ping/amendment of the same event
@@ -783,5 +788,7 @@ null/missing rejects `missing_record_head`, never passes on
 fence+event alone). `preflight --file F
 [--allowed-fields a,b]` strict-JSON-checks input (duplicate key,
 surrogate/control, huge int, NaN/Inf, deep nesting, wrong type,
-path traversal, unknown field) with exit 2 and one-line ASCII JSON
-on reject. Detail: `docs/agents/lead-automation-role-busy-lease.md`.
+path traversal/alias segment, C1 control, unknown field; exact
+byte/depth/int64 boundaries pass, one past rejects; wrong-typed
+parameters reject without raising) with exit 2 and one-line ASCII
+JSON on reject. Detail: `docs/agents/lead-automation-role-busy-lease.md`.
