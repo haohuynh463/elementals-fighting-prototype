@@ -24,6 +24,10 @@ Each sample:
     Unknown fields are schema-invalid; assign/claim/checkpoint
     timestamps must be non-null (only pointer/first_progress/done may
     be null); wake_source is whitelist-checked against the group.
+    Duplicate JSON keys at any nesting level and deeply nested input
+    are malformed (exit 3), never last-key-wins or a traceback;
+    string fields carrying lone surrogates or control/format
+    characters are schema-invalid (exit 2), never clean.
 
 Exit codes: 0 = report produced (including an "insufficient" verdict),
 2 = at least one schema-invalid sample, 3 = malformed input.
@@ -33,6 +37,7 @@ import argparse
 import json
 import statistics
 import sys
+import unicodedata
 from collections import Counter
 from datetime import datetime
 
@@ -76,6 +81,40 @@ GROUP_A_FORBIDDEN_MARKERS = CRON_MARKERS + (
 GROUP_B_WAKE_MARKERS = CRON_MARKERS + (
     "hook", "scheduled", "fallback", "poll", "signal", "github",
     "watch", "15m", "5m")
+# String hygiene (fail-closed): schema string fields must not carry
+# lone surrogates (Cs), control characters (Cc, incl. newline/tab),
+# format characters (Cf, e.g. zero-width/bidi controls) or line/
+# paragraph separators (Zl/Zp). Such a value can smuggle a second
+# identity past dedupe/reporting or crash report printing with
+# UnicodeEncodeError, so it is schema-invalid, never clean.
+BAD_STRING_CATEGORIES = frozenset(("Cc", "Cf", "Cs", "Zl", "Zp"))
+STRING_FIELDS = ("event_id", "role", "size_class", "wake_source")
+
+
+def has_bad_string_chars(value):
+    return any(unicodedata.category(ch) in BAD_STRING_CATEGORIES
+               for ch in value)
+
+
+def _object_no_duplicate_keys(pairs):
+    """json object_pairs_hook: reject duplicate keys at any level.
+
+    Default json.loads is last-key-wins, so a sample carrying
+    ``"duplicate_attempts": 5, "duplicate_attempts": 0`` would hide
+    the confounder and classify clean. Fail closed instead.
+    """
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            label = key if not has_bad_string_chars(key) else "<key>"
+            raise ValueError(f"duplicate_key:{label}")
+        obj[key] = value
+    return obj
+
+
+def parse_payload(raw):
+    """Parse input JSON; duplicate keys are malformed input."""
+    return json.loads(raw, object_pairs_hook=_object_no_duplicate_keys)
 
 
 def _is_bool(value):
@@ -109,13 +148,17 @@ def validate_schema(sample):
         if field not in sample:
             errors.append(f"missing_field:{field}")
     for field in sorted(sample):
-        if field not in ALLOWED_FIELDS:
+        if has_bad_string_chars(field):
+            errors.append("invalid_field_name")
+        elif field not in ALLOWED_FIELDS:
             errors.append(f"unknown_field:{field}")
-    for field in ("event_id", "role", "size_class", "wake_source"):
+    for field in STRING_FIELDS:
         value = sample.get(field)
         if field in sample and (not isinstance(value, str)
                                 or not value.strip()):
             errors.append(f"invalid_field:{field}")
+        elif isinstance(value, str) and has_bad_string_chars(value):
+            errors.append(f"invalid_string:{field}")
     if "group" in sample and sample.get("group") not in GROUPS:
         errors.append("invalid_field:group")
     if "idle_at_assign" in sample and not _is_bool(sample["idle_at_assign"]):
@@ -128,6 +171,8 @@ def validate_schema(sample):
     if expected is not None and (not isinstance(expected, str)
                                  or not expected.strip()):
         errors.append("invalid_field:expected_size_class")
+    elif isinstance(expected, str) and has_bad_string_chars(expected):
+        errors.append("invalid_string:expected_size_class")
     for field in TIMESTAMP_FIELDS:
         if field not in sample:
             if field != "pointer_ts":
@@ -138,6 +183,10 @@ def validate_schema(sample):
         if value is None:
             if field not in NULLABLE_TIMESTAMP_FIELDS:
                 errors.append(f"invalid_timestamp:{field}")
+            timestamps[field] = None
+            continue
+        if isinstance(value, str) and has_bad_string_chars(value):
+            errors.append(f"invalid_timestamp:{field}")
             timestamps[field] = None
             continue
         try:
@@ -335,14 +384,16 @@ def main(argv=None):
     try:
         raw = sys.stdin.read() if args.input == "-" else \
             open(args.input, encoding="utf-8").read()
-        payload = json.loads(raw)
+        payload = parse_payload(raw)
         samples = payload.get("samples") if isinstance(payload, dict) \
             else payload
         report = evaluate(samples, min_clean=args.min_clean)
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
         print(json.dumps({"ok": False, "error": f"malformed input: {exc}"}))
         return 3
-    print(json.dumps(report, ensure_ascii=False, indent=1, sort_keys=True))
+    # ensure_ascii (default) so an echoed invalid string (e.g. a lone
+    # surrogate in event_id/role) can never crash report printing.
+    print(json.dumps(report, indent=1, sort_keys=True))
     return 2 if report["verdict"]["status"] == "invalid_samples" else 0
 
 

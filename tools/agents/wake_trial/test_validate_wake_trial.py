@@ -304,5 +304,91 @@ class QaFailRegressionTests(unittest.TestCase):
             self.assertEqual(entry["event_id"], "evt-1")
 
 
+class QaFailG1G3RegressionTests(unittest.TestCase):
+    """G1-G3: QA FAIL PR #245 exact-head 8501ee6 regressions."""
+
+    def run_cli(self, raw):
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "validate_wake_trial.py"), "-"],
+            input=raw, capture_output=True, text=True)
+        self.assertNotIn("Traceback", proc.stderr)
+        return proc
+
+    def test_g1_duplicate_key_smuggling_rejected(self):
+        good = json.dumps(sample())
+        for field, smuggled in (("duplicate_attempts", 5),
+                                ("card_count", 3)):
+            with self.subTest(field=field):
+                raw = good.replace(
+                    f'"{field}": 0',
+                    f'"{field}": {smuggled}, "{field}": 0')
+                self.assertNotEqual(raw, good)
+                proc = self.run_cli(f"[{raw}]")
+                self.assertEqual(proc.returncode, 3)
+                report = json.loads(proc.stdout)
+                self.assertFalse(report["ok"])
+                self.assertIn(f"duplicate_key:{field}",
+                              report["error"])
+
+    def test_g1_duplicate_key_nested_and_top_level_rejected(self):
+        for raw in ('{"samples": [], "samples": []}',
+                    '[{"event_id": "a", "event_id": "b"}]'):
+            with self.subTest(raw=raw):
+                proc = self.run_cli(raw)
+                self.assertEqual(proc.returncode, 3)
+                self.assertIn("duplicate_key", proc.stdout)
+
+    def test_g2_deep_nesting_malformed_no_traceback(self):
+        proc = self.run_cli("[" * 10000 + "]" * 10000)
+        self.assertEqual(proc.returncode, 3)
+        report = json.loads(proc.stdout)
+        self.assertFalse(report["ok"])
+        self.assertIn("malformed input", report["error"])
+
+    def test_g3_surrogate_and_control_strings_invalid(self):
+        bad_values = ["evt-\ud800", "evt\n-1", "evt\r-1", "evt\t-1",
+                      "evt\u200b-1", "evt\u202e-1", "evt\x00-1"]
+        for field in ("event_id", "role", "size_class", "wake_source",
+                      "expected_size_class"):
+            for bad in bad_values:
+                with self.subTest(field=field, bad=repr(bad)):
+                    report = vwt.evaluate([sample(**{field: bad})])
+                    entry = report["samples"][0]
+                    self.assertEqual(entry["status"], "invalid")
+                    self.assertIn(f"invalid_string:{field}",
+                                  entry["errors"])
+                    self.assertEqual(
+                        report["groups"]["A"]["n_clean"], 0)
+
+    def test_g3_surrogate_cli_exit_2_json_no_traceback(self):
+        raw = json.dumps([sample()]).replace(
+            '"evt-a1"', '"evt-\\ud800"')
+        proc = self.run_cli(raw)
+        self.assertEqual(proc.returncode, 2)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["samples"][0]["status"], "invalid")
+        self.assertIn("invalid_string:event_id",
+                      report["samples"][0]["errors"])
+        self.assertEqual(report["verdict"]["status"],
+                         "invalid_samples")
+
+    def test_g3_control_in_timestamp_and_field_name_invalid(self):
+        report = vwt.evaluate(
+            [sample(claim_ts="2026-12-26T08:16:40+07:00\n")])
+        self.assertEqual(report["samples"][0]["status"], "invalid")
+        self.assertIn("invalid_timestamp:claim_ts",
+                      report["samples"][0]["errors"])
+        bad = sample()
+        bad["evil\ud800"] = 1
+        report = vwt.evaluate([bad])
+        self.assertEqual(report["samples"][0]["status"], "invalid")
+        self.assertIn("invalid_field_name",
+                      report["samples"][0]["errors"])
+        # Report must stay JSON-serializable/printable.
+        json.dumps(report).encode("utf-8")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

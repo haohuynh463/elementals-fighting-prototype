@@ -41,7 +41,16 @@ phép `null` (mẫu chưa hoàn chỉnh → confounded); `assign_ts`/`claim_ts`/
 `checkpoint_ts` bằng `null` là invalid, không bao giờ tính clean.
 Schema là strict: trường ngoài danh sách trên (vd `confounders`,
 `hook_wake`) bị reject máy đọc được `unknown_field:<field>` → invalid,
-không được giấu confounder trong trường lạ.
+không được giấu confounder trong trường lạ. Khóa JSON trùng ở bất kỳ
+cấp lồng nhau nào (vd `"duplicate_attempts": 5` rồi `0`) bị reject
+`duplicate_key:<field>` → malformed exit 3, không last-key-wins giấu
+confounder; đầu vào lồng quá sâu cũng là malformed exit 3 kèm JSON
+report, không traceback. Trường string của schema (`event_id`,
+`role`, `size_class`, `expected_size_class`, `wake_source`, timestamp)
+chứa lone surrogate hoặc ký tự control/format/separator (newline,
+tab, zero-width, bidi control) bị reject `invalid_string:<field>`
+(timestamp: `invalid_timestamp:<field>`) → invalid exit 2, không bao
+giờ clean và không crash khi in report.
 
 `wake_source` whitelist fail-closed theo nhóm: nhóm A chỉ clean khi
 wake là pointer/Muse Connection và không chứa dấu hiệu
