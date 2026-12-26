@@ -351,6 +351,10 @@ def produce_queue(status_body, expectations_raw, approved_raw,
                     "issue": entry.get("issue"),
                     "priority": entry.get("priority", 100),
                     "target_files": entry.get("target_files") or [],
+                    "blocked_by": item.get("blocked_by") or [],
+                    "awaiting_human": bool(
+                        item.get("awaiting_human")
+                        or item.get("awaiting_hao")),
                     "source": item.get("source"),
                 })
             elif bucket == "gated":
@@ -398,6 +402,29 @@ def produce_queue(status_body, expectations_raw, approved_raw,
     surface_summary = dict(buckets)
     surface_summary["idle_roles_without_ready"] = \
         surface["idle_roles_without_ready"]
+    # Idle-with-backlog gate input (Issue #141, 2026-12-26): an empty
+    # ready queue beside idle roles must carry why -- ready count per
+    # idle role plus the non-ready reasons -- so the coordinator gate
+    # can tell legitimate silence (all backlog blocked/awaiting-human)
+    # from the 03:40-06:26 incident (idle team, backlog present,
+    # nothing surfaced).  Additive; queue shape above only gains
+    # blocked_by/awaiting_human passthrough fields.
+    idle_roles = sorted(role for role, state in role_states.items()
+                        if state in ("idle", "done"))
+    surface_summary["idle_backlog"] = {
+        "idle_roles": idle_roles,
+        "ready_by_role": {
+            role: sum(1 for q in queue if q["role"] == role)
+            for role in idle_roles},
+        "non_ready_reasons": {
+            role: sorted({
+                str(entry.get("reason"))
+                for bucket in ("gated", "stale", "held",
+                               "unclassified")
+                for entry in buckets[bucket]
+                if entry.get("role") == role})
+            for role in idle_roles},
+    }
     surface_summary["counts"] = {
         "items": len(candidates),
         **{name: len(entries) for name, entries in buckets.items()}}
