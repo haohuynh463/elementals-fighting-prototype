@@ -1,0 +1,285 @@
+{
+  "schema": "deployed-sync-manifest/v1",
+  "event_id": "presentation-deployed-sync-checksum-20261226-0725",
+  "work_key": "presentation:p1:deployed-sync-checksum-dry-run:v1",
+  "issue": 141,
+  "main_sha": "752928cd6e239acf6878cff06bc1e93666429ebd",
+  "base_note": "Exact bytes at main 752928cd plus this PR's bootstrap_sync dry-run + test changes; entries for tools/agent_bell/bootstrap_sync.py and test_bootstrap_sync.py hash the PR head bytes, all other entries hash main 752928cd bytes unchanged by this PR.",
+  "version": "1.4.5",
+  "generated_at": "2026-12-26T07:45:00+07:00",
+  "generated_by": "Dev-Presentation",
+  "roles": [
+    "gameplay",
+    "presentation",
+    "platform",
+    "qa",
+    "content",
+    "lead"
+  ],
+  "deployed_dirs": {
+    "presentation": "~/workspace/tools/agent_bell (measured this event)",
+    "gameplay": "unknown_from_presentation_account",
+    "platform": "unknown_from_presentation_account",
+    "qa": "unknown_from_presentation_account",
+    "content": "unknown_from_presentation_account",
+    "lead": "unknown_from_presentation_account; lead_automation.py deployed sha256 af413cbb4f7abfaa997428b96810e6d2de9de163559fb6f806871f9b3442e5c2 match per Lead comment 8080356109"
+  },
+  "rules": [
+    "Dry-run reads only: no fetch, no write, no card, no signal/bell test, breaker gate untouched.",
+    "Manifest checksum != canonical bytes fails closed before any per-role verdict; no partial sync.",
+    "A role is synced only by its own verified/synced report with sha256; nobody claims another role.",
+    "Real sync is one announced batch after QA PASS exact-head + Lead merge; max 1 card per role batch, BLOCKED instead of a second card."
+  ],
+  "entries": [
+    {
+      "group": "helper",
+      "repo_path": "tools/agent_bell/agent_bell.py",
+      "local_name": "agent_bell.py",
+      "bytes": 62090,
+      "sha256": "ba37f5bd7b79d7138945b593843b6f39d33551aad1eaeea62094c4f2822fe368",
+      "roles": [
+        "gameplay",
+        "presentation",
+        "platform",
+        "qa",
+        "content",
+        "lead"
+      ],
+      "sync_method": "bootstrap_sync",
+      "deployed_path": "<role deployed helper dir>/agent_bell.py"
+    },
+    {
+      "group": "helper",
+      "repo_path": "tools/agent_bell/test_agent_bell.py",
+      "local_name": "test_agent_bell.py",
+      "bytes": 46347,
+      "sha256": "061fba1aacdc8a518f7e15807ef0602710d9a99f7db02e720256f0845ab1ad6d",
+      "roles": [
+        "gameplay",
+        "presentation",
+        "platform",
+        "qa",
+        "content",
+        "lead"
+      ],
+      "sync_method": "bootstrap_sync",
+      "deployed_path": "<role deployed helper dir>/test_agent_bell.py"
+    },
+    {
+      "group": "helper",
+      "repo_path": "tools/agent_bell/README.md",
+      "local_name": "README.md",
+      "bytes": 17052,
+      "sha256": "255f6d4a833e6023a0d78aefff65610484214b5f8452669a0f92364488e64293",
+      "roles": [
+        "gameplay",
+        "presentation",
+        "platform",
+        "qa",
+        "content",
+        "lead"
+      ],
+      "sync_method": "bootstrap_sync",
+      "deployed_path": "<role deployed helper dir>/README.md"
+    },
+    {
+      "group": "helper",
+      "repo_path": "tools/agent_bell/bootstrap_sync.py",
+      "local_name": "bootstrap_sync.py",
+      "bytes": 24515,
+      "sha256": "7f19826c595aed9cabe17d0bd7d86327f2a0e128aa9e8df4596f3367245c4562",
+      "roles": [
+        "gameplay",
+        "presentation",
+        "platform",
+        "qa",
+        "content",
+        "lead"
+      ],
+      "sync_method": "bootstrap_sync",
+      "deployed_path": "<role deployed helper dir>/bootstrap_sync.py"
+    },
+    {
+      "group": "helper",
+      "repo_path": "tools/agent_bell/test_bootstrap_sync.py",
+      "local_name": "test_bootstrap_sync.py",
+      "bytes": 16298,
+      "sha256": "cffa4f0695c5f20ca93363d642347099bede30f1d900fb0aacd29a0a4dcdf1cf",
+      "roles": [
+        "gameplay",
+        "presentation",
+        "platform",
+        "qa",
+        "content",
+        "lead"
+      ],
+      "sync_method": "bootstrap_sync",
+      "deployed_path": "<role deployed helper dir>/test_bootstrap_sync.py"
+    },
+    {
+      "group": "helper",
+      "repo_path": "tools/lead_automation/agent_helper.py",
+      "local_name": "agent_helper.py",
+      "bytes": 21765,
+      "sha256": "5ae439fa1d0937d8d3ecf9ca314576cf2b82afc6cce68f1ed8ee7b3d69a62acd",
+      "roles": [
+        "gameplay",
+        "presentation",
+        "platform",
+        "qa",
+        "content",
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/agent_helper.py"
+    },
+    {
+      "group": "watchdog",
+      "repo_path": "tools/lead_automation/watchdog.py",
+      "local_name": "watchdog.py",
+      "bytes": 107300,
+      "sha256": "ef21c1c7a9055086dca18cf6619bfb2ac8057e65f4268ffa7d64fa863406642e",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "bootstrap_sync_lead_only",
+      "deployed_path": "<role deployed helper dir>/watchdog.py"
+    },
+    {
+      "group": "watchdog",
+      "repo_path": "tools/agent_watchdog/watchdog.py",
+      "local_name": "agent_watchdog/watchdog.py",
+      "bytes": 38225,
+      "sha256": "931326e6977cc0145fb12a682492fd43bf4d8c3bb00aab27c06525a4aba33cc3",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/agent_watchdog/watchdog.py"
+    },
+    {
+      "group": "watchdog",
+      "repo_path": "tools/agent_watchdog/__init__.py",
+      "local_name": "agent_watchdog/__init__.py",
+      "bytes": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/agent_watchdog/__init__.py"
+    },
+    {
+      "group": "coordinator",
+      "repo_path": "tools/coordinator_shadow/coordinator.mjs",
+      "local_name": "coordinator_shadow/coordinator.mjs",
+      "bytes": 29555,
+      "sha256": "3358072c653a38c9caeb1f852cdba61b838c15a492b7e3f0eafe7375be1e1a70",
+      "roles": [
+        "lead",
+        "platform"
+      ],
+      "sync_method": "shadow_only_no_deploy",
+      "deployed_path": "<role deployed helper dir>/coordinator_shadow/coordinator.mjs"
+    },
+    {
+      "group": "coordinator",
+      "repo_path": "tools/coordinator_shadow/test_coordinator.mjs",
+      "local_name": "coordinator_shadow/test_coordinator.mjs",
+      "bytes": 19777,
+      "sha256": "6be4313d90f90930819d3a57ef7be3465d9aab5b30358fa3970f65a279b1bfcc",
+      "roles": [
+        "lead",
+        "platform"
+      ],
+      "sync_method": "shadow_only_no_deploy",
+      "deployed_path": "<role deployed helper dir>/coordinator_shadow/test_coordinator.mjs"
+    },
+    {
+      "group": "coordinator",
+      "repo_path": "tools/lead_automation/coordinator_takeover.py",
+      "local_name": "coordinator_takeover.py",
+      "bytes": 24062,
+      "sha256": "ae41e03058f7588ea156b5f97bd88a9e301ee249010a6c41385aa75d2314deb2",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/coordinator_takeover.py"
+    },
+    {
+      "group": "lead_automation",
+      "repo_path": "tools/lead_automation/lead_automation.py",
+      "local_name": "lead_automation.py",
+      "bytes": 68010,
+      "sha256": "af413cbb4f7abfaa997428b96810e6d2de9de163559fb6f806871f9b3442e5c2",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/lead_automation.py"
+    },
+    {
+      "group": "lead_automation",
+      "repo_path": "tools/lead_automation/execution_lease.py",
+      "local_name": "execution_lease.py",
+      "bytes": 25294,
+      "sha256": "d24c556d01cd82c52048fa2b3a0b2ed01e89f465e942b6d86cb25149a2c60bfb",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/execution_lease.py"
+    },
+    {
+      "group": "lead_automation",
+      "repo_path": "tools/lead_automation/wiring.py",
+      "local_name": "wiring.py",
+      "bytes": 36209,
+      "sha256": "a7923932fe5f3b617a6443973ccca0adef8c72082acd0f62bb2944f66798889b",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/wiring.py"
+    },
+    {
+      "group": "lead_automation",
+      "repo_path": "tools/lead_automation/report_validator.py",
+      "local_name": "report_validator.py",
+      "bytes": 15412,
+      "sha256": "ad54536af780cbbb207ba41dbc1f207ad8c7df2024224a440516d159eea4eab9",
+      "roles": [
+        "lead"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/report_validator.py"
+    },
+    {
+      "group": "observability",
+      "repo_path": "tools/agent_observability/trace_gate.py",
+      "local_name": "agent_observability/trace_gate.py",
+      "bytes": 11456,
+      "sha256": "f5eebebcaf112ccdc68d165320fbd2d55193d0031a1c48872d618d08af801d56",
+      "roles": [
+        "lead",
+        "platform"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/agent_observability/trace_gate.py"
+    },
+    {
+      "group": "observability",
+      "repo_path": "tools/agent_observability/lifecycle.py",
+      "local_name": "agent_observability/lifecycle.py",
+      "bytes": 11129,
+      "sha256": "045f66d01fa715bc466953586b94e4140fa08f2a5569761167caaef9146b7420",
+      "roles": [
+        "lead",
+        "platform"
+      ],
+      "sync_method": "manual_checksum_copy",
+      "deployed_path": "<role deployed helper dir>/agent_observability/lifecycle.py"
+    }
+  ]
+}

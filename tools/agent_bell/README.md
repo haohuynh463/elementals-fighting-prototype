@@ -262,3 +262,15 @@ không half-sync). Một vai chỉ được coi là đã sync khi chính vai đ�
 báo report `verified`/`synced` kèm sha256; không ai tuyên bố hộ vai
 khác. Comment tay một dòng bypass helper vẫn bị watchdog từ chối
 không gia hạn lease và ghi deadline ping bổ sung 120 giây.
+
+## Deployed-sync manifest + dry-run (Issue #141, 26/12/2026)
+
+`bootstrap_sync.py --dry-run --manifest-file
+docs/agents/deployed-sync-manifest.json --canonical-root <checkout>
+--deployed-dir <role>=<path>` đối chiếu exact-bytes/checksum SHA-256
+watchdog/helper/coordinator/lead_automation canonical với bản
+deployed từng vai mà không fetch/ghi/sinh thẻ; manifest cũ lệch
+canonical bị từ chối fail-closed. Manifest canonical của thư mục này
+đã refresh version 1.4.5 (sha256 `bootstrap_sync.py`/
+`test_bootstrap_sync.py` sau PR #234 + dry-run). Chi tiết, bảng
+checksum và checklist sync một đợt: `docs/agents/deployed-sync-checksum.md`.
