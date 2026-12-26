@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "characters": [
+    {
+      "name": "Rion",
+      "identity_lock_ref": "docs/animation/design-sheet-prep-5chars.md#rion",
+      "canvas": {
+        "width": 256,
+        "height": 256
+      },
+      "pivot": {
+        "x": 128,
+        "y": 240
+      },
+      "baseline_y": 240,
+      "views": [
+        "front",
+        "three_quarter_left",
+        "left",
+        "three_quarter_right",
+        "right",
+        "back"
+      ],
+      "hands": {
+        "fist": true,
+        "open": true,
+        "weapon_grip": true
+      },
+      "feet_grounded": true,
+      "palette_hex": [
+        "#7A1E22",
+        "#A83232",
+        "#D9A441",
+        "#F2C96B",
+        "#35D0E6",
+        "#1FA8C9",
+        "#C9973F",
+        "#3A1216"
+      ],
+      "measurements": {
+        "height_px": 208,
+        "shoulder_width_px": 52,
+        "hip_width_px": 36,
+        "leg_length_px": 104
+      },
+      "checklist": {
+        "arms_count": 2,
+        "legs_count": 2,
+        "fingers_per_hand": 5,
+        "joints_checked": true,
+        "thumb_side_correct": true,
+        "no_third_limb": true
+      }
+    },
+    {
+      "name": "Kael",
+      "identity_lock_ref": "docs/animation/design-sheet-prep-5chars.md#kael",
+      "canvas": {
+        "width": 256,
+        "height": 256
+      },
+      "pivot": {
+        "x": 128,
+        "y": 240
+      },
+      "baseline_y": 240,
+      "views": [
+        "front",
+        "three_quarter_left",
+        "left",
+        "three_quarter_right",
+        "right",
+        "back"
+      ],
+      "hands": {
+        "fist": true,
+        "open": true,
+        "weapon_grip": true
+      },
+      "feet_grounded": true,
+      "palette_hex": [
+        "#2E2A33",
+        "#8C5A2B",
+        "#FFD23F",
+        "#F07F13",
+        "#C33D12"
+      ],
+      "measurements": {
+        "height_px": 200,
+        "shoulder_width_px": 56,
+        "hip_width_px": 38,
+        "leg_length_px": 98
+      },
+      "checklist": {
+        "arms_count": 2,
+        "legs_count": 2,
+        "fingers_per_hand": 5,
+        "joints_checked": true,
+        "thumb_side_correct": true,
+        "no_third_limb": true
+      }
+    },
+    {
+      "name": "Selene",
+      "identity_lock_ref": "docs/animation/design-sheet-prep-5chars.md#selene",
+      "canvas": {
+        "width": 256,
+        "height": 256
+      },
+      "pivot": {
+        "x": 128,
+        "y": 240
+      },
+      "baseline_y": 240,
+      "views": [
+        "front",
+        "three_quarter_left",
+        "left",
+        "three_quarter_right",
+        "right",
+        "back"
+      ],
+      "hands": {
+        "fist": true,
+        "open": true,
+        "weapon_grip": true
+      },
+      "feet_grounded": true,
+      "palette_hex": [
+        "#3B2440",
+        "#E8DCC0",
+        "#7E6BD8",
+        "#26324A",
+        "#B9C2CC"
+      ],
+      "measurements": {
+        "height_px": 196,
+        "shoulder_width_px": 48,
+        "hip_width_px": 40,
+        "leg_length_px": 94
+      },
+      "checklist": {
+        "arms_count": 2,
+        "legs_count": 2,
+        "fingers_per_hand": 5,
+        "joints_checked": true,
+        "thumb_side_correct": true,
+        "no_third_limb": true
+      }
+    },
+    {
+      "name": "Raka",
+      "identity_lock_ref": "docs/animation/design-sheet-prep-5chars.md#raka",
+      "canvas": {
+        "width": 256,
+        "height": 256
+      },
+      "pivot": {
+        "x": 128,
+        "y": 240
+      },
+      "baseline_y": 240,
+      "views": [
+        "front",
+        "three_quarter_left",
+        "left",
+        "three_quarter_right",
+        "right",
+        "back"
+      ],
+      "hands": {
+        "fist": true,
+        "open": true,
+        "weapon_grip": true
+      },
+      "feet_grounded": true,
+      "palette_hex": [
+        "#5E7484",
+        "#D8D5C8",
+        "#6B4A2F",
+        "#9FD8D2",
+        "#2A343C"
+      ],
+      "measurements": {
+        "height_px": 148,
+        "shoulder_width_px": 54,
+        "hip_width_px": 42,
+        "leg_length_px": 62
+      },
+      "checklist": {
+        "arms_count": 2,
+        "legs_count": 2,
+        "fingers_per_hand": 5,
+        "joints_checked": true,
+        "thumb_side_correct": true,
+        "no_third_limb": true
+      }
+    },
+    {
+      "name": "Doro",
+      "identity_lock_ref": "docs/animation/design-sheet-prep-5chars.md#doro",
+      "canvas": {
+        "width": 256,
+        "height": 256
+      },
+      "pivot": {
+        "x": 128,
+        "y": 240
+      },
+      "baseline_y": 240,
+      "views": [
+        "front",
+        "three_quarter_left",
+        "left",
+        "three_quarter_right",
+        "right",
+        "back"
+      ],
+      "hands": {
+        "fist": true,
+        "open": true,
+        "weapon_grip": true
+      },
+      "feet_grounded": true,
+      "palette_hex": [
+        "#6E6A63",
+        "#9A948A",
+        "#45413C",
+        "#7A5A3A",
+        "#5F7A45"
+      ],
+      "measurements": {
+        "height_px": 204,
+        "shoulder_width_px": 78,
+        "hip_width_px": 58,
+        "leg_length_px": 88
+      },
+      "checklist": {
+        "arms_count": 2,
+        "legs_count": 2,
+        "fingers_per_hand": 5,
+        "joints_checked": true,
+        "thumb_side_correct": true,
+        "no_third_limb": true
+      }
+    }
+  ]
+}
