@@ -228,6 +228,21 @@ class DoneGateTest(unittest.TestCase):
                                  "stale_helper", "pr_comment",
                                  "auxiliary_script_or_bell_only"})
 
+    def test_cli_rejects_one_line_done_exit_2(self):
+        import json
+        import subprocess
+        payload = {"report": {"body": "[Dev-Gameplay] DONE — Issue #141"},
+                   "assignment": ASSIGNMENT, "now": NOW}
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "heartbeat_validator.py")],
+            input=json.dumps(payload), capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        decision = json.loads(proc.stdout)
+        self.assertFalse(decision["accepted"])
+        self.assertTrue(decision["audit"]["incident"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
