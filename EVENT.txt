@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-wake-trial-a2-pr236-incident-gate-fix-20261226-0725
-at=2026-12-26T07:25:26+07:00
+at=2026-12-26T07:28:56+07:00
