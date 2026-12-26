@@ -15,7 +15,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from visual_gate_validator import validate_profile  # noqa: E402
+from visual_gate_validator import (  # noqa: E402
+    IDENTITY_LOCK_REFS,
+    parse_profile_text,
+    validate_profile,
+)
 
 FIXTURE = HERE / "fixtures" / "valid_5chars.json"
 VALIDATOR = HERE / "visual_gate_validator.py"
@@ -63,6 +67,45 @@ class VisualGateValidatorTest(unittest.TestCase):
         profile = load_valid()
         profile["characters"][1]["identity_lock_ref"] = "  "
         self.assert_rejected(profile, "identity_lock_ref")
+
+    def test_wrong_character_identity_ref_rejected(self):
+        # QA FAIL PR #250 F2: Rion pointing at Doro's identity-lock.
+        profile = load_valid()
+        profile["characters"][0]["identity_lock_ref"] = (
+            "docs/animation/design-sheet-prep-5chars.md#doro"
+        )
+        self.assert_rejected(profile, "identity_lock_ref")
+
+    def test_every_wrong_character_identity_ref_rejected(self):
+        names = list(IDENTITY_LOCK_REFS)
+        for i, name in enumerate(names):
+            with self.subTest(character=name):
+                profile = load_valid()
+                other = names[(i + 1) % len(names)]
+                profile["characters"][i]["identity_lock_ref"] = (
+                    IDENTITY_LOCK_REFS[other]
+                )
+                self.assert_rejected(profile, "identity_lock_ref")
+
+    def test_all_five_correct_identity_refs_pass(self):
+        profile = load_valid()
+        for char in profile["characters"]:
+            self.assertEqual(
+                char["identity_lock_ref"], IDENTITY_LOCK_REFS[char["name"]]
+            )
+        self.assertEqual(validate_profile(profile), [])
+
+    def test_non_canonical_identity_ref_rejected(self):
+        for bad_ref in (
+            "docs/animation/design-sheet-prep-5chars.md#Rion",
+            "docs/animation/design-sheet-prep-5chars.md",
+            "docs/animation/design-sheet-prep-5chars.md#rion-extra",
+            "identity-lock rion",
+        ):
+            with self.subTest(ref=bad_ref):
+                profile = load_valid()
+                profile["characters"][0]["identity_lock_ref"] = bad_ref
+                self.assert_rejected(profile, "identity_lock_ref")
 
     def test_canvas_drift_rejected(self):
         profile = load_valid()
@@ -198,6 +241,52 @@ class VisualGateValidatorTest(unittest.TestCase):
             result = self.run_cli(bad)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(json.loads(result.stdout)["ok"])
+
+    def run_cli_text(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profile.json"
+            path.write_text(text, encoding="utf-8")
+            return self.run_cli(path)
+
+    def assert_cli_duplicate_key_rejected(self, text, key):
+        result = self.run_cli_text(text)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertTrue(
+            any("duplicate JSON key" in e and key in e for e in payload["errors"]),
+            payload,
+        )
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_cli_duplicate_top_level_key_rejected(self):
+        # QA FAIL PR #250 F1: last-wins schema_version must not pass.
+        text = FIXTURE.read_text(encoding="utf-8").replace(
+            '"schema_version": 1,',
+            '"schema_version": 999, "schema_version": 1,',
+            1,
+        )
+        self.assert_cli_duplicate_key_rejected(text, "schema_version")
+
+    def test_cli_duplicate_nested_canvas_key_rejected(self):
+        text = FIXTURE.read_text(encoding="utf-8").replace(
+            '"width": 256,',
+            '"width": 999, "width": 256,',
+            1,
+        )
+        self.assert_cli_duplicate_key_rejected(text, "width")
+
+    def test_cli_duplicate_character_key_rejected(self):
+        text = FIXTURE.read_text(encoding="utf-8").replace(
+            '"name": "Rion",',
+            '"name": "Doro", "name": "Rion",',
+            1,
+        )
+        self.assert_cli_duplicate_key_rejected(text, "name")
+
+    def test_parse_profile_text_rejects_duplicate_key_any_level(self):
+        with self.assertRaises(ValueError):
+            parse_profile_text('{"a": {"b": 1, "b": 2}}')
 
     def test_cli_missing_file_exit_nonzero(self):
         result = self.run_cli(HERE / "fixtures" / "does-not-exist.json")

@@ -37,7 +37,7 @@ có các trường sau, trường lạ/thiếu đều fail-closed:
 | Trường | Quy tắc |
 |---|---|
 | `name` | Một trong 5 tên identity-lock |
-| `identity_lock_ref` | Chuỗi không rỗng trỏ tới identity-lock của nhân vật |
+| `identity_lock_ref` | Đúng canonical ref của chính nhân vật: `docs/animation/design-sheet-prep-5chars.md#<tên viết thường>` (vd Rion → `#rion`); trỏ sang nhân vật khác, sai hoa/thường anchor, thiếu anchor hay chuỗi tự do đều fail |
 | `canvas` | Đúng `{"width": 256, "height": 256}` |
 | `pivot` | Đúng `{"x": 128, "y": 240}` |
 | `baseline_y` | Đúng `240` |
@@ -48,8 +48,12 @@ có các trường sau, trường lạ/thiếu đều fail-closed:
 | `measurements` | `height_px`, `shoulder_width_px`, `hip_width_px`, `leg_length_px` là int dương (bool bị từ chối), lệch tối đa 2px so với số đo identity-lock trong prep PR #248 |
 | `checklist` | `arms_count: 2`, `legs_count: 2`, `fingers_per_hand: 5`, `joints_checked: true`, `thumb_side_correct: true`, `no_third_limb: true` |
 
-File không đọc được, JSON hỏng, hoặc profile không phải object đều
-exit 2 kèm JSON lý do (fail-closed, không đoán).
+File không đọc được, JSON hỏng, profile không phải object, hoặc JSON
+có **khóa trùng ở bất kỳ cấp nào** (top-level lẫn nested, vd
+`"schema_version": 999, "schema_version": 1` hay canvas
+`"width": 999, "width": 256`) đều exit 2 kèm JSON lý do
+(fail-closed, không đoán; parser dùng `object_pairs_hook` reject
+duplicate key thay vì lấy giá trị cuối).
 
 ## Owner / expiry
 

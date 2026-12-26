@@ -7,10 +7,12 @@ Owner: Character/Content. QA runs this on the submitted JSON profile
 without a visual review, a profile that passes still needs the human
 QA visual gate (this tool does not judge art quality).
 
-Fail-closed: unreadable file, corrupt JSON, unknown/missing fields,
-wrong types (bool is not an int), duplicate/missing/extra characters
-or views, bad palette hex, pivot/baseline/canvas drift, measurements
-outside the identity-lock tolerance, or an incomplete hand/foot/joint
+Fail-closed: unreadable file, corrupt JSON, duplicate JSON keys at
+any level, unknown/missing fields, wrong types (bool is not an int),
+duplicate/missing/extra characters or views, an identity_lock_ref
+that does not point at the profile character's own identity-lock,
+bad palette hex, pivot/baseline/canvas drift, measurements outside
+the identity-lock tolerance, or an incomplete hand/foot/joint
 checklist all exit 2 with a JSON list of reasons. Exit 0 only when
 every check passes.
 """
@@ -24,6 +26,13 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 CHARACTERS = ("Rion", "Kael", "Selene", "Raka", "Doro")
+# Canonical identity-lock reference per character (QA FAIL PR #250 F2):
+# a profile must point at its own character's anchor, not another
+# character's, and not at a free-form string.
+IDENTITY_LOCK_REFS = {
+    name: f"docs/animation/design-sheet-prep-5chars.md#{name.lower()}"
+    for name in CHARACTERS
+}
 VIEWS = (
     "front",
     "three_quarter_left",
@@ -126,6 +135,11 @@ def _validate_character(char: object, index: int, errors: list) -> str | None:
     ref = char.get("identity_lock_ref")
     if not isinstance(ref, str) or not ref.strip():
         errors.append(f"{path}.identity_lock_ref: must be a non-empty string")
+    elif name in IDENTITY_LOCK_REFS and ref != IDENTITY_LOCK_REFS[name]:
+        errors.append(
+            f"{path}.identity_lock_ref: must be "
+            f"{IDENTITY_LOCK_REFS[name]!r} for {name}, got {ref!r}"
+        )
 
     canvas = char.get("canvas")
     if not isinstance(canvas, dict):
@@ -278,6 +292,26 @@ def validate_profile(profile: object) -> list:
     return errors
 
 
+def _reject_duplicate_keys(pairs: list) -> dict:
+    """object_pairs_hook: duplicate JSON keys are ambiguous, reject them.
+
+    Plain json.loads keeps the last value, so a profile could carry
+    e.g. "schema_version": 999, "schema_version": 1 and pass. QA FAIL
+    PR #250 F1 requires rejecting duplicates at every nesting level.
+    """
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def parse_profile_text(text: str) -> object:
+    """Parse profile JSON strictly (duplicate keys rejected)."""
+    return json.loads(text, object_pairs_hook=_reject_duplicate_keys)
+
+
 def main(argv: list) -> int:
     if len(argv) != 2:
         print(
@@ -291,8 +325,8 @@ def main(argv: list) -> int:
         return 2
     path = Path(argv[1])
     try:
-        profile = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        profile = parse_profile_text(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         print(
             json.dumps(
                 {"ok": False, "errors": [f"profile: cannot read/parse {path}: {exc}"]}
