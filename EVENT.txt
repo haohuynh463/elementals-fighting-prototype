@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-sentinel-canonical-sync-canary-20261226-1953
-at=2026-12-26T19:53:42+07:00
+at=2026-12-26T19:55:58+07:00
