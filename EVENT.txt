@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=259
-event_id=platform-stale-hook-audit-20261226-1327
-at=2026-12-26T13:36:45+07:00
+event_id=platform-fix-pr242-ancestor-preflight-unhashable-20261226-1343
+at=2026-12-26T13:47:03+07:00
