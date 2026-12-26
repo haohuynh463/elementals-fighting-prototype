@@ -370,16 +370,42 @@ class CliTest(unittest.TestCase):
         self.assertEqual(stderr, "")
 
     def test_cli_f2_tuning_nan_inf_negative_exit_2(self):
+        # Every spelling: separated and "=" forms, signs, case,
+        # overflow literals. Separated "-inf"/"-nan" must not fall
+        # into argparse usage text (QA F2 re-verdict, PR #249).
+        bad_values = ("nan", "NaN", "-nan", "+nan", "inf", "+inf",
+                      "-inf", "infinity", "-infinity", "Infinity",
+                      "-1", "-0.5", "1e999", "-1e999")
         for flag in ("--max-age-seconds", "--future-skew-seconds"):
-            for bad in ("nan", "inf", "-inf", "-1"):
-                code, report, stderr = self.run_cli_full(
-                    observer(), worker(), extra=(flag, bad))
-                self.assertEqual(code, 2, (flag, bad))
-                self.assertEqual(report["decision"], "fail_closed")
-                self.assertEqual(report["reason"], "invalid_tuning")
-                self.assertFalse(report["signal_sent"])
-                self.assertFalse(report["breaker_overridden"])
-                self.assertEqual(stderr, "")
+            for bad in bad_values:
+                for extra in ((flag, bad), ("%s=%s" % (flag, bad),)):
+                    code, report, stderr = self.run_cli_full(
+                        observer(), worker(), extra=extra)
+                    self.assertEqual(code, 2, extra)
+                    self.assertEqual(report["decision"], "fail_closed")
+                    self.assertEqual(report["reason"], "invalid_tuning")
+                    self.assertFalse(report["signal_sent"])
+                    self.assertFalse(report["breaker_overridden"])
+                    self.assertEqual(stderr, "")
+
+    def test_cli_f2_tuning_finite_values_still_pass(self):
+        for extra in (("--max-age-seconds", "300"),
+                      ("--max-age-seconds=300",),
+                      ("--future-skew-seconds", "0"),
+                      ("--future-skew-seconds=30.5",)):
+            code, report, stderr = self.run_cli_full(
+                observer(), worker(), extra=extra)
+            self.assertEqual(code, 0, extra)
+            self.assertEqual(report["decision"], "allow")
+            self.assertEqual(stderr, "")
+
+    def test_cli_f2_inf_string_in_non_numeric_field(self):
+        wrk = worker()
+        wrk["worker_id"] = "inf"
+        code, report, stderr = self.run_cli_full(observer(), wrk)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["decision"], "allow")
+        self.assertEqual(stderr, "")
 
     def test_cli_f2_nan_age_exit_2(self):
         obs = observer()
