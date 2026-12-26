@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=259
-event_id=platform-fix-pr243-alias-lifecycle-continuity-20261226-1402
-at=2026-12-26T14:28:33+07:00
+event_id=platform-fix-pr244-takeover-monotonic-lifecycle-fence-20261226-1435
+at=2026-12-26T14:47:21+07:00
