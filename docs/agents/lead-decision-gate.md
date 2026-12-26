@@ -85,7 +85,7 @@ Boundary values themselves do not trigger.
 | `deny` (exit 1) | `remaining < 20` or `github_attempts > 80` | `remaining_below_threshold`, `github_attempts_above_threshold` |
 | `escalate` (exit 3) | oldest queue age `> 60s`, or worker idle `> 900s` while backlog ready | `queue_age_above_threshold`, `worker_idle_with_ready_backlog` |
 | `allow` (exit 0) | none of the above | — |
-| `fail_closed` (exit 2) | corrupt/unreadable JSON, invalid UTF-8, duplicate JSON keys, excessively nested JSON, missing or mistyped field (incl. bool-as-int), non-strict/unknown `schema_version`, non-finite (NaN/Inf), negative or bool age/CLI tuning (`--max-age-seconds`/`--future-skew-seconds`), inconsistent observer/worker state, naive/future/stale timestamp | machine-readable `reason` + `detail` |
+| `fail_closed` (exit 2) | corrupt/unreadable JSON, invalid UTF-8, duplicate JSON keys, excessively nested JSON, missing or mistyped field (incl. bool-as-int), non-strict/unknown `schema_version`, non-finite (NaN/Inf), negative or bool age/CLI tuning (`--max-age-seconds`/`--future-skew-seconds`, in every spelling: separated `-inf`/`-nan`, `+inf`, `--flag=-inf`, overflow `1e999`; always one-line JSON `invalid_tuning`, empty stderr, never argparse usage text), inconsistent observer/worker state, naive/future/stale timestamp | machine-readable `reason` + `detail` |
 
 - **No override:** an `override` field in either input is ignored
   (reported as `override_ignored: true`) and never changes a `deny`.
