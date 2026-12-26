@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=pr
 issue=259
-event_id=presentation-queue-snapshot-builder-20261226-1215
-at=2026-12-26T12:52:55+07:00
+event_id=presentation-status-assignment-consistency-20261226-1305
+at=2026-12-26T13:16:49+07:00
