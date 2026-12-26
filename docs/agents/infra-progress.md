@@ -1,7 +1,7 @@
 # Infrastructure progress — exact checklist v1 (Issue #259)
 
 - event_id: `lead-takeover-refresh-snapshot-main-74f4d2c-20261226-2344`
-- verified_at: `2026-12-26T23:45:28+07:00`; main: `74f4d2c75e357208aea4e28b695984ef3959540f` (STATUS #15 seq=1594, open_prs 11; if main moves before DONE, refresh main_sha/verified_at again)
+- verified_at: `2026-12-26T23:48:29+07:00`; main: `74f4d2c75e357208aea4e28b695984ef3959540f` (STATUS #15 seq=1594, open_prs 11; if main moves before DONE, refresh main_sha/verified_at again)
 - status: `draft-awaiting-qa-verdict-lead-refresh-main-74f4d2c`; official_percent: `null` (NOT_PUBLISHABLE) until independent QA verdict PASS on the exact head plus Lead merge/record; qa_verdict: `null` in this draft snapshot
 - scope: AI-team infrastructure only; Red Metal, game, animation and content work are excluded
 
@@ -20,7 +20,7 @@ pass requires production-grade evidence for the gate as written: merged code alo
 
 The previous 73% figure was a subjective estimate and is withdrawn; it is not used anywhere in this checklist. Space must only be updated with a QA-confirmed number after QA PASS and merge to main with SHA.
 
-Lead takeover refresh (2026-12-26T23:45:28+07:00): PR #269 QA PASS 8097498674 exact-head `67b5af8d395b881bbb02980ea7179f95fafdadb3` merged main `edcc646caa8058d2f4eb48feda5d2cf849c908b9` with sync exact-bytes 2/2, validator 14/100, official_percent null and unittest 18/18; PR #268 QA PASS 8097375816 exact-head `7f5cb03728b53aadad68c0f282f61126e5b0f686` merged main `74f4d2c75e357208aea4e28b695984ef3959540f` with sync exact-bytes 4/4, unittest 46/46 and watchdog_takeover simulate all exit 0. Snapshot ownership then failed twice: Dev-Presentation produced no trace after ASSIGN 8097691318/PING 8097819107 before takeover 8097891867, and Dev-Gameplay produced no trace after takeover ASSIGN 8097909421/PING 8097962803 before Lead fence-out/absorb 8098110519. Dev-Platform production wiring CLAIM 8097772008 also had no heartbeat/BLOCKED/DONE after PING 8097898484 and PING2 8098097761 as verified 23:44+07. Numerator/denominator recomputed unchanged at 14/100 = 14.00% draft (INFRA-02/INFRA-08/INFRA-14 only pass); no score was raised, production wiring/per-role deployed sync/pilot remain unproven, official_percent stays null, Space is not updated, PR #200 is not merged.
+Lead takeover refresh (2026-12-26T23:48:29+07:00): PR #269 QA PASS 8097498674 exact-head `67b5af8d395b881bbb02980ea7179f95fafdadb3` merged main `edcc646caa8058d2f4eb48feda5d2cf849c908b9` with sync exact-bytes 2/2, validator 14/100, official_percent null and unittest 18/18; PR #268 QA PASS 8097375816 exact-head `7f5cb03728b53aadad68c0f282f61126e5b0f686` merged main `74f4d2c75e357208aea4e28b695984ef3959540f` with sync exact-bytes 4/4, unittest 46/46 and watchdog_takeover simulate all exit 0. Snapshot ownership then failed twice: Dev-Presentation produced no trace after ASSIGN 8097691318/PING 8097819107 before takeover 8097891867, and Dev-Gameplay produced no trace after takeover ASSIGN 8097909421/PING 8097962803 before Lead fence-out/absorb 8098110519. Dev-Platform production wiring CLAIM 8097772008 also had no heartbeat/BLOCKED/DONE after PING 8097898484 and PING2 8098097761 as verified 23:44+07. Numerator/denominator recomputed unchanged at 14/100 = 14.00% draft (INFRA-02/INFRA-08/INFRA-14 only pass); no score was raised, production wiring/per-role deployed sync/pilot remain unproven, official_percent stays null, Space is not updated, PR #200 is not merged.
 
 ## Checklist
 
