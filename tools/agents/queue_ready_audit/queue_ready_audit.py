@@ -36,7 +36,9 @@ Rules (acceptance A1-A4 of
   ``blocked_by`` must be a list of distinct non-empty strings when
   present. Duplicate ``work_key`` values across queue and backlog fail
   closed. Duplicate JSON keys, corrupt JSON, non-UTF8 bytes, NaN/Inf,
-  and huge integers all fail closed with one JSON line, no traceback.
+  huge integers, lone surrogates, and C0/DEL/C1 control characters in
+  any key or string all fail closed with one ASCII-safe JSON line, no
+  traceback and no false pass (QA FAIL G1/G2 on PR #257).
 - Classification per role is deterministic: active states
   (``assigned``/``claimed``/``working``/``blocked``/``needs-help``/
   ``pickup-late``/``long-running``, plus terminal ``done`` and Lead
@@ -132,9 +134,37 @@ def _parse_float(text):
     return value
 
 
+def _is_invalid_string(value):
+    """True for lone surrogates or C0/DEL/C1 control characters."""
+    return any(
+        0xD800 <= ord(char) <= 0xDFFF or ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F
+        for char in value
+    )
+
+
+def _contains_invalid_string(document):
+    """Iteratively scan every key/string so deep input cannot recurse."""
+    stack = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            if _is_invalid_string(node):
+                return True
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str) or _is_invalid_string(key):
+                    return True
+                stack.append(value)
+        elif isinstance(node, (list, tuple)):
+            stack.extend(node)
+    return False
+
+
 def _object_no_duplicates(pairs):
     obj = {}
     for key, value in pairs:
+        if _is_invalid_string(key):
+            raise FailClosed(["invalid_string"])
         if key in obj:
             raise FailClosed(["duplicate_key:%s" % key])
         obj[key] = value
@@ -152,13 +182,16 @@ def parse_input(raw):
     if not text.strip():
         raise FailClosed(["empty_input"])
     try:
-        return json.loads(
+        document = json.loads(
             text,
             object_pairs_hook=_object_no_duplicates,
             parse_constant=_reject_constant,
             parse_int=_parse_int,
             parse_float=_parse_float,
         )
+        if _contains_invalid_string(document):
+            raise FailClosed(["invalid_string"])
+        return document
     except FailClosed:
         raise
     except (ValueError, RecursionError):
@@ -267,6 +300,8 @@ def _validate_items(value, field, errors, seen_work_keys):
 def audit(document):
     """Audit a parsed document; return (exit_code, output_dict)."""
     errors = []
+    if _contains_invalid_string(document):
+        return 2, _fail_output(["invalid_string"])
     if not isinstance(document, dict):
         return 2, _fail_output(["input_not_object"])
     unknown_keys = set(document) - TOP_LEVEL_KEYS
@@ -357,7 +392,7 @@ def _fail_output(errors):
 
 
 def render(output):
-    return json.dumps(output, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(output, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 def main(argv=None):

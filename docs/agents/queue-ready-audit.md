@@ -73,8 +73,13 @@ Strict, fail-closed rules:
   `priority` are accepted and ignored; readiness is never inferred
   from them. Duplicate `work_key` across queue and backlog fails
   closed.
-- Duplicate JSON keys, corrupt JSON, non-UTF8 bytes, `NaN`/`Inf`, and
-  huge integers fail closed with one JSON line and no traceback.
+- Duplicate JSON keys, corrupt JSON, non-UTF8 bytes, `NaN`/`Inf`,
+  huge integers, lone surrogates, and C0/DEL/C1 control characters in
+  any key or string (`work_key`/`status`/`blocked_by`/`title`/`role`/
+  `state`/top-level or duplicate keys) fail closed with error
+  `invalid_string`, one ASCII-safe JSON line, and no traceback or
+  false pass (QA FAIL G1/G2, PR #257). Valid Unicode still passes;
+  output rendering is ASCII-safe and byte-stable.
 
 ## Classification
 

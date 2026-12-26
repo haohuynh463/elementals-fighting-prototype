@@ -7,7 +7,8 @@ schema, deterministic per-role classification, ready items that must
 not count (wrong role, unresolved blocked_by, unknown status,
 duplicate work_key, title/priority inference), stable one-line output,
 and the real incident shape (Dev-Presentation idle, next-queue empty,
-backlog only not_ready/blocked_by).
+backlog only not_ready/blocked_by). Also covers QA FAIL G1/G2 on
+PR #257: lone surrogates and control strings fail closed everywhere.
 """
 
 import copy
@@ -413,6 +414,78 @@ class ParseAndCliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertNotIn(b"Traceback", proc.stderr)
             self.assertEqual(json.loads(proc.stdout)["status"], "fail_closed")
+
+    def test_lone_surrogate_and_control_strings_fail_closed(self):
+        # QA FAIL G1/G2 (PR #257 exact-head 39638f4): every schema
+        # string/key position must exit 2, one ASCII-safe JSON line,
+        # stderr empty of traceback, never a false pass/alert.
+        bad_values = ["\ud800", "\udfff", "a\u0000\u001fb", "a\u007fb", "a\u0085b"]
+        for bad in bad_values:
+            mutations = []
+            doc = set_state(base_document(), "Dev-Presentation", "idle")
+            doc["queue"] = [{"work_key": bad, "role": "Dev-Presentation",
+                             "status": "ready", "blocked_by": []}]
+            mutations.append(doc)
+            doc = set_state(base_document(), "Dev-Presentation", "idle")
+            doc["backlog"] = [{"work_key": bad, "role": "Dev-Presentation",
+                               "status": "not_ready", "blocked_by": []}]
+            mutations.append(doc)
+            doc = base_document()
+            doc["queue"] = [{"work_key": "presentation:x", "role": "QA",
+                             "status": "ready", "blocked_by": [bad]}]
+            mutations.append(doc)
+            doc = base_document()
+            doc["queue"] = [{"work_key": "presentation:x", "role": "QA",
+                             "status": bad, "blocked_by": []}]
+            mutations.append(doc)
+            doc = base_document()
+            doc["queue"] = [{"work_key": "presentation:x", "role": "QA",
+                             "status": "ready", "title": bad}]
+            mutations.append(doc)
+            doc = base_document()
+            doc["roles"][0] = {"role": bad, "state": "idle"}
+            mutations.append(doc)
+            doc = base_document()
+            doc["roles"][0] = {"role": "Dev-Gameplay", "state": bad}
+            mutations.append(doc)
+            doc = base_document()
+            doc[bad] = {}
+            mutations.append(doc)
+            doc = base_document()
+            doc["queue"] = [{"work_key": "presentation:x", "role": "QA",
+                             "status": "ready", bad: 1}]
+            mutations.append(doc)
+            for mutated in mutations:
+                code, out = audit.audit(copy.deepcopy(mutated))
+                self.assertEqual((code, out["status"]), (2, "fail_closed"), bad)
+                self.assertIn("invalid_string", out["errors"])
+                audit.render(out).encode("ascii")
+
+    def test_lone_surrogate_and_control_cli_raw_json(self):
+        # Raw escapes exactly as QA sent them, incl. duplicate key.
+        template = json.dumps(set_state(base_document(), "Dev-Presentation", "idle"))
+        cases = [
+            template.replace('"queue": []',
+                             '"queue": [{"work_key": "\\ud800", "role": "Dev-Presentation", "status": "ready"}]'),
+            template.replace('"queue": []',
+                             '"queue": [{"work_key": "a\\u0000\\u001fb", "role": "Dev-Presentation", "status": "ready"}]'),
+            template.replace('"queue": []',
+                             '"queue": [{"work_key": "x", "role": "QA", "status": "ready", "title": "\\ud800"}]'),
+            '{"schema_version": 1, "\\ud800": 1, "\\ud800": 2, "roles": [], "queue": []}',
+            '{"schema_version": 1, "\\ud800": 1, "roles": [], "queue": []}',
+        ]
+        for raw in cases:
+            out = self.assert_cli_fail_closed(raw.encode("ascii"))
+            self.assertIn("invalid_string", out["errors"])
+
+    def test_valid_unicode_still_passes_ascii_safe(self):
+        doc = set_state(base_document(), "Dev-Presentation", "idle")
+        doc["queue"] = [{"work_key": "presentation:tiếng-việt:v1",
+                         "role": "Dev-Presentation", "status": "ready",
+                         "title": "Việc sẵn sàng ✓"}]
+        code, out = audit.audit(doc)
+        self.assertEqual((code, out["status"]), (0, "pass"))
+        audit.render(out).encode("ascii")
 
 
 if __name__ == "__main__":

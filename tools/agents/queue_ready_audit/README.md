@@ -20,7 +20,10 @@ Input (`schema_version: 1`): `roles` lists each worker role
 STATUS `state`; `queue` (and optional `backlog`) items carry
 `work_key`, canonical `role`, `status`, and optional `blocked_by`
 (list of distinct non-empty strings). `title`/`priority` are accepted
-and ignored — readiness is never inferred from them.
+and ignored — readiness is never inferred from them. Lone surrogates
+and C0/DEL/C1 control characters in any key or string fail closed
+(`invalid_string`, exit `2`, one ASCII-safe JSON line, no traceback;
+QA FAIL G1/G2 on PR #257); valid Unicode still passes.
 
 Classification per role: active states never alert; idle with a ready
 item for exactly that role and empty `blocked_by` is
