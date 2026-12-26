@@ -827,6 +827,28 @@ evidence: `FAULT_INJECTION.md` (takeover/duplicate fence poison
 section); regression: `TakeoverDuplicateFencePoisonTest` in
 `test_coordinator_takeover.py`.
 
+## Sentinel trace schema/fixtures (Issue #259)
+
+`sentinel_trace_schema.py` is the fail-closed conditional START/EXIT
+record contract for machine-generated Sentinel traces (gap_seconds on
+the next START, chain_start_reason on chain start, no secret fields,
+token only distinguishing/hash), with chain validation, the strict
+fallback-reduction gate (min 4 consecutive accounted runs, mandatory
+`now` freshness, 100% START/EXIT accounted, p95 gap <= 60s, no
+unexplained gap > 180s; CLI exit 0 only when the gate passes) and
+per-wake_source pickup-latency stats (ack before Sentinel exit and
+malformed duplicate samples are faults, never stats). EXIT shared
+fields must match START exactly and `poll_count` is bounded on both
+sides (QA FAIL 8101963643 fix); an out-of-range
+`poll_interval_seconds` (0/negative/huge/wrong type) is a fault,
+never a `ZeroDivisionError`/`OverflowError` in validate/gate/CLI
+(QA FAIL 8102469551 fix).
+Acceptance fixtures: `test_sentinel_trace_schema.py`. Shared-sink /
+watchdog / alarm proposal and pilot rules:
+`docs/agents/sentinel-trace-schema.md`. Canonical emitter + watchdog
+remain Dev-Platform's slice; this module alone is not machine
+enforcement of live traces.
+
 ## Queue-recorded / alert gate (Issue #259)
 
 `queue_recorded_gate.py` is the canonical, standalone contract for

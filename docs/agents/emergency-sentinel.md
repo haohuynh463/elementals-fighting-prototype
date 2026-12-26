@@ -11,3 +11,18 @@ durable wake; pilot samples require sentinel off.
 Token re-issue after zero or another token is a new assignment and wakes
 again; replay of the same token without an intermediate change does not.
 Wrong-type or corrupt persisted state fails closed with exit 5.
+
+Anti-flap: stale Atom replay (seq regression) is suppressed by persisted
+(role, token, seq) identity; the same token re-issued with an advancing
+seq wakes immediately, a legitimate seq reset (new token persisting two
+polls at a regressed seq) re-bases and wakes, and an explicit
+`--rearm-key` marker forces one wake and is consumed on any wake of
+that key; a title missing the role token or with an empty token is a true
+no-op (no wake, no rearm-marker consume, no pending-reset confirm,
+no max_seq advance — a later valid token at a lower seq is not stale
+and wakes on first sighting), never an empty-token event; a seq reset
+needs two truly consecutive polls.
+Corrupt state (including bad metrics/pending/max_seq/recent values)
+exits 5 with a
+`sentinel-<role>.error.json` trace and must surface BLOCKED, not
+restart-loop silently.
