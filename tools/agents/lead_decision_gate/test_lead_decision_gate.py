@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Fault-injection tests for lead_decision_gate.py (Issue #141).
+
+Run: python3 tools/agents/lead_decision_gate/test_lead_decision_gate.py
+"""
+
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lead_decision_gate as gate  # noqa: E402
+
+NOW = datetime(2026, 12, 26, 9, 0, 0,
+               tzinfo=timezone(timedelta(hours=7)))
+
+
+def observer(remaining=42, github_attempts=12, queue_age=30.0, depth=1):
+    alerts = []
+    if remaining < 20:
+        alerts.append("remaining_below_threshold")
+    if github_attempts > 80:
+        alerts.append("github_attempts_above_threshold")
+    if queue_age > 60:
+        alerts.append("queue_age_above_threshold")
+    return {
+        "status": "alert" if alerts else "ok",
+        "alerts": alerts,
+        "thresholds": {
+            "remaining_alert_below": 20,
+            "github_attempts_alert_above": 80,
+            "queue_age_alert_above_seconds": 60,
+        },
+        "breaker": {
+            "remaining": remaining,
+            "limit": 200,
+            "github_attempts": github_attempts,
+            "github_limit": 100,
+            "observed_age_seconds": 3.0,
+        },
+        "queue": {
+            "depth": depth,
+            "oldest_age_seconds": queue_age,
+            "observed_age_seconds": 3.0,
+        },
+        "read_only": True,
+        "signal_sent": False,
+        "breaker_overridden": False,
+    }
+
+
+def worker(idle_seconds=120, backlog_ready=True, observed_at=None):
+    return {
+        "schema_version": 1,
+        "observed_at": observed_at or NOW.isoformat(),
+        "worker_id": "Dev-Gameplay",
+        "idle_seconds": idle_seconds,
+        "backlog_ready": backlog_ready,
+        "backlog_ready_count": 2 if backlog_ready else 0,
+    }
+
+
+class DecideTest(unittest.TestCase):
+    def decide(self, obs=None, wrk=None):
+        return gate.decide(obs if obs is not None else observer(),
+                           wrk if wrk is not None else worker(), NOW)
+
+    def assert_fail_closed(self, obs=None, wrk=None, reason=None):
+        with self.assertRaises(gate.FailClosed) as ctx:
+            self.decide(obs, wrk)
+        if reason is not None:
+            self.assertEqual(ctx.exception.reason, reason)
+
+    # --- allow / boundaries -------------------------------------------
+    def test_allow_baseline(self):
+        decision, code, report = self.decide()
+        self.assertEqual((decision, code), ("allow", 0))
+        self.assertEqual(report["reasons"], [])
+        self.assertFalse(report["signal_sent"])
+        self.assertFalse(report["breaker_overridden"])
+
+    def test_boundary_remaining_20_allow_19_deny(self):
+        self.assertEqual(self.decide(observer(remaining=20))[0], "allow")
+        decision, code, report = self.decide(observer(remaining=19))
+        self.assertEqual((decision, code), ("deny", 1))
+        self.assertEqual(report["deny_reasons"],
+                         ["remaining_below_threshold"])
+
+    def test_boundary_github_80_allow_81_deny(self):
+        self.assertEqual(
+            self.decide(observer(github_attempts=80))[0], "allow")
+        decision, code, report = self.decide(observer(github_attempts=81))
+        self.assertEqual((decision, code), ("deny", 1))
+        self.assertEqual(report["deny_reasons"],
+                         ["github_attempts_above_threshold"])
+
+    def test_boundary_queue_age_60_allow_61_escalate(self):
+        self.assertEqual(self.decide(observer(queue_age=60))[0], "allow")
+        decision, code, report = self.decide(observer(queue_age=61))
+        self.assertEqual((decision, code), ("escalate", 3))
+        self.assertEqual(report["escalate_reasons"],
+                         ["queue_age_above_threshold"])
+
+    def test_boundary_idle_900_allow_901_escalate_with_backlog(self):
+        self.assertEqual(self.decide(wrk=worker(idle_seconds=900))[0],
+                         "allow")
+        decision, code, report = self.decide(wrk=worker(idle_seconds=901))
+        self.assertEqual((decision, code), ("escalate", 3))
+        self.assertEqual(report["escalate_reasons"],
+                         ["worker_idle_with_ready_backlog"])
+
+    def test_idle_over_900_without_backlog_allow(self):
+        decision, code, _ = self.decide(
+            wrk=worker(idle_seconds=5000, backlog_ready=False))
+        self.assertEqual((decision, code), ("allow", 0))
+
+    def test_empty_queue_allow(self):
+        self.assertEqual(
+            self.decide(observer(queue_age=0.0, depth=0))[0], "allow")
+
+    # --- precedence / no override --------------------------------------
+    def test_deny_takes_precedence_over_escalate(self):
+        decision, code, report = self.decide(
+            observer(remaining=5, queue_age=600),
+            worker(idle_seconds=5000))
+        self.assertEqual((decision, code), ("deny", 1))
+        self.assertIn("remaining_below_threshold", report["reasons"])
+        self.assertIn("queue_age_above_threshold", report["reasons"])
+        self.assertIn("worker_idle_with_ready_backlog", report["reasons"])
+
+    def test_override_never_changes_deny(self):
+        obs = observer(remaining=0)
+        obs["override"] = True
+        wrk = worker()
+        wrk["override"] = True
+        decision, code, report = self.decide(obs, wrk)
+        self.assertEqual((decision, code), ("deny", 1))
+        self.assertTrue(report["override_ignored"])
+        self.assertFalse(report["breaker_overridden"])
+
+    def test_both_deny_reasons_listed(self):
+        _, _, report = self.decide(
+            observer(remaining=1, github_attempts=99))
+        self.assertEqual(
+            report["deny_reasons"],
+            ["remaining_below_threshold",
+             "github_attempts_above_threshold"])
+
+    # --- fail-closed: observer -----------------------------------------
+    def test_observer_fail_closed_status(self):
+        obs = observer()
+        obs["status"] = "fail_closed"
+        obs["reason"] = "stale_state"
+        self.assert_fail_closed(obs, reason="observer_fail_closed")
+
+    def test_observer_alerts_inconsistent_with_metrics(self):
+        obs = observer(remaining=5)
+        obs["alerts"] = []
+        obs["status"] = "ok"
+        self.assert_fail_closed(obs, reason="inconsistent_observer_report")
+
+    def test_observer_unknown_alert(self):
+        obs = observer()
+        obs["alerts"] = ["something_else"]
+        obs["status"] = "alert"
+        self.assert_fail_closed(obs, reason="missing_or_invalid_field")
+
+    def test_observer_missing_field(self):
+        obs = observer()
+        del obs["breaker"]["remaining"]
+        self.assert_fail_closed(obs, reason="missing_or_invalid_field")
+
+    def test_observer_bool_as_int(self):
+        obs = observer()
+        obs["breaker"]["remaining"] = True
+        self.assert_fail_closed(obs, reason="missing_or_invalid_field")
+
+    def test_observer_remaining_out_of_range(self):
+        obs = observer()
+        obs["breaker"]["remaining"] = 201
+        self.assert_fail_closed(obs, reason="value_out_of_range")
+
+    def test_observer_stale_observed_age(self):
+        obs = observer()
+        obs["queue"]["observed_age_seconds"] = 301.0
+        self.assert_fail_closed(obs, reason="stale_state")
+
+    def test_observer_observed_at_naive(self):
+        obs = observer()
+        obs["observed_at"] = "2026-12-26T09:00:00"
+        self.assert_fail_closed(obs, reason="timestamp_without_timezone")
+
+    def test_observer_observed_at_future(self):
+        obs = observer()
+        obs["observed_at"] = (NOW + timedelta(seconds=3600)).isoformat()
+        self.assert_fail_closed(obs, reason="timestamp_in_future")
+
+    def test_observer_observed_at_stale(self):
+        obs = observer()
+        obs["observed_at"] = (NOW - timedelta(seconds=3600)).isoformat()
+        self.assert_fail_closed(obs, reason="stale_state")
+
+    def test_observer_signal_sent_true_rejected(self):
+        obs = observer()
+        obs["signal_sent"] = True
+        self.assert_fail_closed(obs, reason="missing_or_invalid_field")
+
+    # --- fail-closed: worker -------------------------------------------
+    def test_worker_missing_idle(self):
+        wrk = worker()
+        del wrk["idle_seconds"]
+        self.assert_fail_closed(wrk=wrk, reason="missing_or_invalid_field")
+
+    def test_worker_bool_as_int_idle(self):
+        wrk = worker()
+        wrk["idle_seconds"] = True
+        self.assert_fail_closed(wrk=wrk, reason="missing_or_invalid_field")
+
+    def test_worker_negative_idle(self):
+        self.assert_fail_closed(wrk=worker(idle_seconds=-1),
+                                reason="value_out_of_range")
+
+    def test_worker_backlog_ready_not_bool(self):
+        wrk = worker()
+        wrk["backlog_ready"] = "yes"
+        self.assert_fail_closed(wrk=wrk, reason="missing_or_invalid_field")
+
+    def test_worker_backlog_count_inconsistent(self):
+        wrk = worker(backlog_ready=True)
+        wrk["backlog_ready_count"] = 0
+        self.assert_fail_closed(wrk=wrk, reason="inconsistent_worker_state")
+
+    def test_worker_unknown_schema_version(self):
+        wrk = worker()
+        wrk["schema_version"] = 2
+        self.assert_fail_closed(wrk=wrk, reason="unsupported_schema_version")
+
+    def test_worker_naive_timestamp(self):
+        self.assert_fail_closed(
+            wrk=worker(observed_at="2026-12-26T09:00:00"),
+            reason="timestamp_without_timezone")
+
+    def test_worker_future_timestamp(self):
+        self.assert_fail_closed(
+            wrk=worker(observed_at=(NOW + timedelta(hours=1)).isoformat()),
+            reason="timestamp_in_future")
+
+    def test_worker_stale_timestamp(self):
+        self.assert_fail_closed(
+            wrk=worker(observed_at=(NOW - timedelta(hours=1)).isoformat()),
+            reason="stale_state")
+
+    def test_worker_invalid_timestamp(self):
+        self.assert_fail_closed(wrk=worker(observed_at="not-a-time"),
+                                reason="invalid_timestamp")
+
+
+class CliTest(unittest.TestCase):
+    def run_cli(self, obs, wrk):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "lead_decision_gate.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            obs_path = os.path.join(tmp, "observer.json")
+            wrk_path = os.path.join(tmp, "worker.json")
+            with open(obs_path, "w", encoding="utf-8") as handle:
+                handle.write(obs if isinstance(obs, str) else json.dumps(obs))
+            with open(wrk_path, "w", encoding="utf-8") as handle:
+                handle.write(wrk if isinstance(wrk, str) else json.dumps(wrk))
+            proc = subprocess.run(
+                [sys.executable, script, "--observer", obs_path,
+                 "--worker", wrk_path, "--now", NOW.isoformat()],
+                capture_output=True, text=True)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def test_cli_allow_exit_0(self):
+        code, report = self.run_cli(observer(), worker())
+        self.assertEqual(code, 0)
+        self.assertEqual(report["decision"], "allow")
+
+    def test_cli_deny_exit_1(self):
+        code, report = self.run_cli(observer(remaining=19), worker())
+        self.assertEqual(code, 1)
+        self.assertEqual(report["decision"], "deny")
+
+    def test_cli_escalate_exit_3(self):
+        code, report = self.run_cli(observer(queue_age=61), worker())
+        self.assertEqual(code, 3)
+        self.assertEqual(report["decision"], "escalate")
+
+    def test_cli_corrupt_json_exit_2(self):
+        code, report = self.run_cli("{not json", worker())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(report["reason"], "corrupt_json")
+
+    def test_cli_corrupt_worker_exit_2(self):
+        code, report = self.run_cli(observer(), "[1,2")
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+
+    def test_cli_missing_file_exit_2(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "lead_decision_gate.py")
+        proc = subprocess.run(
+            [sys.executable, script, "--observer", "/nonexistent/o.json",
+             "--worker", "/nonexistent/w.json", "--now", NOW.isoformat()],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(json.loads(proc.stdout)["reason"],
+                         "unreadable_input")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
