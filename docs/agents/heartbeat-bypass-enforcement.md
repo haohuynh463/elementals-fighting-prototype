@@ -1,2 +1,2 @@
 # Heartbeat bypass enforcement
-Invalid heartbeat does not reset watchdog; ping within 120s. Blocker evidence PR204 merged 1b6b6a4, PR200 open awaiting Hao (capture only, gate independent). Residual deployed wiring.
+Enforcement point: validate_heartbeat ingest gate. Deployed wiring: not yet, residual after QA PASS merge sync. Invalid ping_within_s 120. Owner Dev-Platform expiry review 2026-12-27.
