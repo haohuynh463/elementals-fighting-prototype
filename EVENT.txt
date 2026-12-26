@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=141
 event_id=content-manifest-unlock-design-sheet-prep-20261226-0835
-at=2026-12-26T08:49:28+07:00
+at=2026-12-26T08:57:25+07:00
