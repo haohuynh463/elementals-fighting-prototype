@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=259
-event_id=qa-audit-merge-readiness-pr272-273-274-20261227-0522
-at=2026-12-27T05:26:40+07:00
+event_id=qa-reverdict-pr272-3149cf7-20261227-0612
+at=2026-12-27T06:16:04+07:00
