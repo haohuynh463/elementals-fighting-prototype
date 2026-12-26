@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-wake-trial-a4-canonical-manifest-bootstrap-sync-20261226-0755
-at=2026-12-26T07:53:24+07:00
+at=2026-12-26T07:58:17+07:00
