@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=141
 event_id=platform-official-percent-f1-20261226-0705
-at=2026-12-26T07:06:40+07:00
+at=2026-12-26T07:22:01+07:00
