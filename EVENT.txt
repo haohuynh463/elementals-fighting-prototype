@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-fix-pr272-validate-record-20261227-0100
-at=2026-12-27T01:04:32+07:00
+at=2026-12-27T01:13:41+07:00
