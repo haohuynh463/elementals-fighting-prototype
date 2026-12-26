@@ -11,15 +11,41 @@ per file):
 - mismatch/missing -> download the canonical bytes from ``main``, verify
   sha256 against the manifest, back up the old file, atomically replace;
 - fetch/hash failure, or ``--check-only`` with a mismatch -> exit 2
-  (BLOCKED) and write nothing. All downloads are fetched and verified
+  (BLOCKED); helper files are not written (only the guard state/audit
+  record the consumed card, see below). All downloads are fetched and verified
   before any file is written, so a partial failure never leaves a
   half-synced helper.
 
+Approval-card machine guard (Issue #141,
+``presentation-approval-card-bootstrap-guard-20261226-0626``): running
+this script can itself cost an approval card in the worker runtime, and
+parallel runs repeating ``--check-only`` generated three cards for one
+already-synced helper. The guard therefore enforces, at the source:
+
+- parallel dedupe lock: one run per deployed directory; a concurrent
+  run exits 2 ``duplicate_run_in_progress`` before any fetch/write, so
+  it cannot generate a second card. A lock older than
+  ``LOCK_TTL_SECONDS`` is stale and reclaimed once.
+- already-verified refusal: after a verified/synced run the deployed
+  version + per-file sha256 are recorded in ``.bootstrap-sync-state.json``
+  next to the helper. A later check-only/apply whose local files still
+  match that recorded canonical checksum is refused at the source --
+  no fetch, no privileged re-run -- and returns ``already_verified``
+  with the local version/checksum evidence. ``--force`` (Lead-assigned
+  re-sync only) bypasses this refusal.
+- card budget: a run that actually has to fetch/write consumes one
+  card from the batch budget (default 1) recorded in the state file
+  and appended to ``.bootstrap-sync-audit.jsonl``. Needing a second
+  card in the same batch exits 2 ``card_budget_exceeded`` (BLOCKED)
+  instead of generating another card. Only an explicitly announced
+  new batch (``--force --new-batch``, Lead-assigned sync event) resets
+  the budget.
+
 No secret is read or embedded: the repo is public and canonical bytes are
 fetched over HTTPS from raw.githubusercontent.com. A role is only
-"synced" when this script reports ``verified``/``synced`` for its own
-deployed directory; nobody may claim another role synced without that
-role's own report.
+"synced" when this script reports ``verified``/``synced``/
+``already_verified`` for its own deployed directory; nobody may claim
+another role synced without that role's own report.
 """
 
 import argparse
@@ -28,13 +54,21 @@ import json
 import os
 import sys
 import tempfile
+import time
 import urllib.request
+import uuid
 from datetime import datetime, timezone, timedelta
 
 RAW_BASE = ("https://raw.githubusercontent.com/haohuynh463/"
             "elementals-fighting-prototype/main/")
 MANIFEST_REPO_PATH = "tools/agent_bell/CANONICAL_MANIFEST.json"
 ROLES = ("gameplay", "presentation", "platform", "qa", "content", "lead")
+
+LOCK_NAME = ".bootstrap-sync.lock"
+STATE_NAME = ".bootstrap-sync-state.json"
+AUDIT_NAME = ".bootstrap-sync-audit.jsonl"
+LOCK_TTL_SECONDS = 120
+DEFAULT_CARD_BUDGET = 1
 
 
 class BootstrapBlocked(Exception):
@@ -43,6 +77,10 @@ class BootstrapBlocked(Exception):
 
 def sha256_hex(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def _now_iso():
+    return datetime.now(timezone(timedelta(hours=7))).isoformat()
 
 
 def default_fetch(repo_path):
@@ -69,13 +107,211 @@ def load_manifest(fetch):
     return manifest
 
 
+def _audit(local_dir, role, event, card_count, **extra):
+    record = {"ts": _now_iso(), "role": role, "event": event,
+              "card_count": card_count}
+    record.update(extra)
+    try:
+        with open(os.path.join(local_dir, AUDIT_NAME), "a",
+                  encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # audit must never turn a refusal into a privileged retry
+    return record
+
+
+def _read_state(local_dir):
+    path = os.path.join(local_dir, STATE_NAME)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        assert isinstance(state, dict)
+        return state
+    except Exception:
+        return None
+
+
+def _write_state(local_dir, state):
+    path = os.path.join(local_dir, STATE_NAME)
+    fd, tmp = tempfile.mkstemp(dir=local_dir, prefix=".bootstrap-state-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _acquire_lock(local_dir, role):
+    """Exclusive per-directory run lock; returns the lock token.
+
+    A fresh lock means a parallel run already owns this sync: refuse
+    deterministically before any fetch/write (no second card). A stale
+    lock (owner died) is reclaimed once.
+    """
+    os.makedirs(local_dir, exist_ok=True)
+    lock_path = os.path.join(local_dir, LOCK_NAME)
+    token = uuid.uuid4().hex
+    for attempt in (0, 1):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - os.path.getmtime(lock_path)
+            except OSError:
+                age = 0
+            if attempt == 0 and age > LOCK_TTL_SECONDS:
+                try:
+                    os.unlink(lock_path)
+                except OSError:
+                    pass
+                continue
+            state = _read_state(local_dir) or {}
+            _audit(local_dir, role, "duplicate_run_refused",
+                   int(state.get("card_count") or 0),
+                   lock_age_seconds=round(age, 3))
+            raise BootstrapBlocked(
+                "duplicate_run_in_progress:another bootstrap_sync run "
+                f"holds {LOCK_NAME} (age {age:.0f}s); dedupe exit, "
+                "no fetch, no card")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"token": token, "pid": os.getpid(), "role": role,
+                       "started_at": _now_iso()}, fh)
+        return token
+    raise BootstrapBlocked("duplicate_run_in_progress:lock reclaim failed")
+
+
+def _release_lock(local_dir, token):
+    lock_path = os.path.join(local_dir, LOCK_NAME)
+    try:
+        with open(lock_path, encoding="utf-8") as fh:
+            owner = json.load(fh)
+        if owner.get("token") == token:
+            os.unlink(lock_path)
+    except Exception:
+        pass
+
+
+def _local_sha(local_dir, local_name):
+    path = os.path.join(local_dir, local_name)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as fh:
+        return sha256_hex(fh.read())
+
+
+def _already_verified_report(local_dir, role, include_watchdog, state):
+    """Local-evidence refusal, or None if a real sync run is needed."""
+    if not state or state.get("role") != role:
+        return None
+    if bool(state.get("include_watchdog")) != bool(include_watchdog):
+        return None
+    files = state.get("files")
+    if not isinstance(files, dict) or not files or not state.get("version"):
+        return None
+    items = []
+    for local_name in sorted(files):
+        local_sha = _local_sha(local_dir, local_name)
+        if local_sha != files[local_name]:
+            return None  # deployed bytes drifted: a real run is needed
+        items.append({"local_name": local_name,
+                      "expected_sha256": files[local_name],
+                      "local_sha256_before": local_sha,
+                      "status": "verified"})
+    return {"role": role, "version": state["version"],
+            "local_dir": os.path.abspath(local_dir), "files": items,
+            "result": "already_verified",
+            "card_count": int(state.get("card_count") or 0),
+            "evidence": ("deployed version+checksum already match the "
+                         "recorded canonical state; repeated "
+                         "check-only/apply refused at source, no fetch, "
+                         "no privileged re-run, no card")}
+
+
 def sync(local_dir, role, fetch=default_fetch, check_only=False,
-         include_watchdog=None):
+         include_watchdog=None, force=False, new_batch=False,
+         card_budget=DEFAULT_CARD_BUDGET):
     """Verify (and unless check_only, repair) local copies. Returns report."""
     if role not in ROLES:
         raise BootstrapBlocked(f"unknown_role:{role}")
     if include_watchdog is None:
         include_watchdog = role == "lead"
+    token = _acquire_lock(local_dir, role)
+    try:
+        return _sync_locked(local_dir, role, fetch, check_only,
+                            include_watchdog, force, new_batch, card_budget)
+    finally:
+        _release_lock(local_dir, token)
+
+
+def _sync_locked(local_dir, role, fetch, check_only, include_watchdog,
+                 force, new_batch, card_budget):
+    state = _read_state(local_dir)
+    prior_cards = int((state or {}).get("card_count") or 0)
+    if not force:
+        refused = _already_verified_report(local_dir, role,
+                                           include_watchdog, state)
+        if refused is not None:
+            _audit(local_dir, role, "already_verified_refused_rerun",
+                   refused["card_count"], version=refused["version"],
+                   check_only=bool(check_only))
+            return refused
+    # This run really has to fetch/write: it consumes one card.
+    if new_batch:
+        card_count = 1
+        batch_id = uuid.uuid4().hex[:12]
+    elif prior_cards >= card_budget:
+        _audit(local_dir, role, "card_budget_exceeded", prior_cards,
+               card_budget=card_budget, check_only=bool(check_only),
+               force=bool(force))
+        raise BootstrapBlocked(
+            f"card_budget_exceeded:card_count={prior_cards} "
+            f"budget={card_budget}; second card in this sync batch "
+            "refused, report BLOCKED instead of re-running; a new "
+            "batch needs a Lead-assigned sync event (--force "
+            "--new-batch, announced first)")
+    else:
+        card_count = prior_cards + 1
+        batch_id = (state or {}).get("batch_id") or uuid.uuid4().hex[:12]
+    # Persist the consumed card before fetching, so a failed/blocked
+    # attempt cannot be retried into a second card in the same batch.
+    _write_state(local_dir, {
+        "role": role, "include_watchdog": bool(include_watchdog),
+        "version": (state or {}).get("version"),
+        "files": (state or {}).get("files") or {},
+        "card_count": card_count, "card_budget": card_budget,
+        "batch_id": batch_id, "last_attempt_at": _now_iso(),
+        "last_result": "attempt_started"})
+    _audit(local_dir, role, "card_consumed", card_count,
+           card_budget=card_budget, batch_id=batch_id,
+           check_only=bool(check_only), force=bool(force),
+           new_batch=bool(new_batch))
+    try:
+        report = _fetch_and_sync(local_dir, role, fetch, check_only,
+                                 include_watchdog)
+    except BootstrapBlocked as exc:
+        _audit(local_dir, role, "blocked", card_count,
+               reason=str(exc)[:300])
+        raise
+    report["card_count"] = card_count
+    report["card_budget"] = card_budget
+    report["batch_id"] = batch_id
+    _write_state(local_dir, {
+        "role": role, "include_watchdog": bool(include_watchdog),
+        "version": report["version"],
+        "files": {item["local_name"]: item["expected_sha256"]
+                  for item in report["files"]},
+        "card_count": card_count, "card_budget": card_budget,
+        "batch_id": batch_id, "verified_at": _now_iso(),
+        "last_result": report["result"]})
+    _audit(local_dir, role, report["result"], card_count,
+           version=report["version"], batch_id=batch_id)
+    return report
+
+
+def _fetch_and_sync(local_dir, role, fetch, check_only, include_watchdog):
     manifest = load_manifest(fetch)
     entries = [e for e in manifest["files"]
                if include_watchdog or not e.get("lead_only")]
@@ -83,11 +319,7 @@ def sync(local_dir, role, fetch=default_fetch, check_only=False,
               "local_dir": os.path.abspath(local_dir), "files": []}
     pending = []  # (entry, canonical_bytes) fetched+verified before any write
     for entry in entries:
-        local_path = os.path.join(local_dir, entry["local_name"])
-        local_sha = None
-        if os.path.isfile(local_path):
-            with open(local_path, "rb") as fh:
-                local_sha = sha256_hex(fh.read())
+        local_sha = _local_sha(local_dir, entry["local_name"])
         item = {"repo_path": entry["repo_path"],
                 "local_name": entry["local_name"],
                 "expected_sha256": entry["sha256"],
@@ -131,10 +363,11 @@ def sync(local_dir, role, fetch=default_fetch, check_only=False,
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-        with open(local_path, "rb") as fh:
-            item["local_sha256_after"] = sha256_hex(fh.read())
+        item["local_sha256_after"] = _local_sha(local_dir,
+                                                entry["local_name"])
         if item["local_sha256_after"] != entry["sha256"]:
-            raise BootstrapBlocked(f"post_write_verify_failed:{entry['local_name']}")
+            raise BootstrapBlocked(
+                f"post_write_verify_failed:{entry['local_name']}")
     report["result"] = ("synced" if pending else "verified")
     return report
 
@@ -148,10 +381,21 @@ def main(argv=None):
                         help="verify only; mismatch exits 2, writes nothing")
     parser.add_argument("--include-watchdog", action="store_true",
                         help="also sync lead_only files (default for lead)")
+    parser.add_argument("--force", action="store_true",
+                        help="Lead-assigned re-sync only: bypass the "
+                             "already-verified refusal")
+    parser.add_argument("--new-batch", action="store_true",
+                        help="with --force, start a new card-budget batch "
+                             "(announce on the Issue first)")
+    parser.add_argument("--card-budget", type=int,
+                        default=DEFAULT_CARD_BUDGET,
+                        help="max approval cards per sync batch (default 1)")
     args = parser.parse_args(argv)
     try:
         report = sync(args.local_dir, args.role, check_only=args.check_only,
-                      include_watchdog=True if args.include_watchdog else None)
+                      include_watchdog=True if args.include_watchdog else None,
+                      force=args.force, new_batch=args.new_batch,
+                      card_budget=args.card_budget)
     except BootstrapBlocked as exc:
         print(json.dumps({"result": "blocked", "role": args.role,
                           "reason": str(exc)}, ensure_ascii=False))

@@ -101,3 +101,47 @@ Comment hợp lệ cho cả 4 kind render đúng chữ ký vai
   gate đòi hỏi nằm ngoài target_files, dùng `not_required` kèm lý do
   nêu rõ docs đã cập nhật ở đâu (pattern PR #190; PR #191 head
   `533b08d` với `updated` vẫn fail mapping).
+
+## Máy ép thẻ phê duyệt/bootstrap (Issue #141)
+
+Event: `presentation-approval-card-bootstrap-guard-20261226-0626`.
+Điểm ép: `tools/agent_bell/bootstrap_sync.py` (test
+`tools/agent_bell/test_bootstrap_sync.py`, lớp
+`ApprovalCardGuardTest`). Owner slice: Dev-Presentation; owner helper
+canonical: Dev-Platform. Hạn/review: incident thẻ chỉ đóng sau QA
+verdict PASS exact-head + sync deployed checksum của bản guard này
+(event sync riêng do Lead giao, tối đa một thẻ, báo trước trên Issue);
+rà lại ở mỗi lần bump version helper/manifest.
+
+Ba thẻ phê duyệt gần nhất sinh từ `bootstrap_sync.py --check-only`
+chạy lặp ở lượt song song, trong khi quy tắc tối đa một thẻ mới chỉ
+advisory. Guard biến quy tắc thành máy ép tại nguồn:
+
+- **Khoá dedupe lượt song song:** `.bootstrap-sync.lock` trong thư mục
+  deployed; lượt thứ hai exit 2 `duplicate_run_in_progress` trước mọi
+  fetch/write nên không sinh thẻ thứ hai. Lock quá 120 giây là stale
+  và được reclaim một lần.
+- **Từ chối chạy lại khi đã khớp:** sau lượt `verified`/`synced`,
+  version + sha256 từng file ghi vào `.bootstrap-sync-state.json`.
+  Lượt check-only/apply sau đó mà file local còn khớp checksum đã ghi
+  bị từ chối tại nguồn, trả `already_verified` kèm bằng chứng
+  version/checksum local — không fetch, không chạy lại lệnh đặc quyền
+  chỉ để re-verify, không thẻ. File local lệch checksum thì không
+  được hưởng từ chối này.
+- **Ngân sách thẻ tối đa 1/đợt:** lượt thật sự phải fetch/write tiêu
+  một thẻ, ghi `card_count` vào state + audit append-only
+  `.bootstrap-sync-audit.jsonl` trước khi fetch (lượt fail cũng đã
+  tiêu thẻ, không retry thành thẻ thứ hai). Cần thẻ thứ hai trong
+  cùng đợt thì exit 2 `card_budget_exceeded` (BLOCKED) thay vì sinh
+  thẻ mới. Đợt mới chỉ khi Lead giao event sync mới và báo trước:
+  `--force --new-batch`.
+
+Fault-injection đã phủ (A1–A3): lock tươi của lượt song song (fetch
+0 lần), lock stale reclaim, repeat check-only + apply khi deployed
+đã khớp v1.4.4 (fetch 0 lần, `card_count` giữ 1), `--force` cần thẻ
+thứ hai bị chặn, file deployed bị sửa lệch checksum bị chặn tới khi
+mở đợt mới, lượt đầu fail vẫn tiêu thẻ duy nhất. Chưa tuyên bố
+incident đóng trước QA PASS exact-head + bằng chứng sync deployed;
+`CANONICAL_MANIFEST.json` refresh theo checksum mới của
+`bootstrap_sync.py`/`test_bootstrap_sync.py` thuộc event sync
+deployed sau merge (ngoài target_files của slice này).
