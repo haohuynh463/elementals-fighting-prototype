@@ -169,6 +169,12 @@ Alert-enforcement production wiring (Issue #259, Lead ASSIGN
   a snapshot checked >180s ago, from the future, or with a
   superseded seq is ``stale_replay_rejected`` -- no ingest, no
   ping, no report from the old payload; a fresh snapshot alerts.
+  ``seq`` (observed) and ``current_seq`` (independent persisted
+  seq-max state) must never be the same parse passed twice.
+  Missing-seq policy: both absent judges freshness by
+  ``checked_at_epoch`` alone (``fresh_no_seq``), so a fresh alert
+  is never suppressed indefinitely for lack of seq; exactly one
+  of the pair present is malformed and fails closed.
 * Every emitted alert is actionable with ``report_to_hao: true``,
   ``ack_rearmed: false``, its ``generation`` (fence) in the dedupe
   key, and a ``next_escalation_at``; silence re-escalates every
@@ -941,8 +947,12 @@ def evaluate_with_expectations(expectations, state, bells, now,
                 and trace_key not in late_alerts:
             # ACK expectation satisfied by CLAIM/checkpoint/DONE progress;
             # silence after that is a heartbeat expectation, not pickup-late.
+            # Generation-scoped clear: an old generation's ack must
+            # never clear the current generation's pending alert.
+            ack_fence = _parse_epoch(
+                exp.get("fence", exp.get("generation", 1))) or 1
             pending_alerts = clear_pending_alerts(
-                pending_alerts, event_id, kind)
+                pending_alerts, event_id, kind, generation=ack_fence)
             observations.append({"event_id": event_id, "role": role,
                                  "kind": kind, "state": exp.get("state"),
                                  "result": "ack_satisfied_no_alert"})
@@ -1035,9 +1045,14 @@ def evaluate_with_expectations(expectations, state, bells, now,
             continue
 
         first_seen = candidates.get(trace_key)
+        # Exact generation match with a trailing delimiter: fence 1
+        # must not match keys for f10/f11 (nor fence 2 match f20),
+        # or another generation's alert would skip this
+        # generation's two-confirmation rule.
+        fence_prefix = f"{event_id}:{kind}:{overdue_deadline}:f{fence}"
         confirmed_before = any(
-            key.startswith(
-                f"{event_id}:{kind}:{overdue_deadline}:f{fence}")
+            key == fence_prefix
+            or key.startswith(fence_prefix + ":")
             or key == legacy_key for key in alerted)
         if not confirmed_before and (
                 first_seen is None

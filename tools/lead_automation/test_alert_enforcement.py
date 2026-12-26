@@ -8,7 +8,9 @@ generation, and ping/decision event reuse not resetting last_trace.
 """
 import json
 import math
+import subprocess
 import unittest
+from pathlib import Path
 
 from tools.lead_automation.alert_enforcement import (
     ESCALATE_EVERY_S, alert_key, classify_stale, clear_pending_alerts,
@@ -131,6 +133,62 @@ class DecideAlertTest(unittest.TestCase):
             self.assertEqual(code, 2, payload)
             self.assertFalse(json.loads(line)["alert"])
 
+    def test_missing_seq_policy_never_suppresses_fresh(self):
+        # Both absent: freshness by checked_at alone.
+        self.assertEqual(classify_stale(1000, 1000, None, None),
+                         {"stale": False, "reason": "fresh_no_seq"})
+        self.assertEqual(
+            classify_stale(1000, 819, None, None)["reason"],
+            "stale_checked_at")
+        self.assertEqual(
+            classify_stale(1000, 2000, None, None)["reason"],
+            "future_checked_at")
+        # Exactly one of the pair: malformed, fail closed.
+        for seq, current in ((5, None), (None, 5), ("5", 5),
+                             (5, 5.0), (-1, 5), (5, True)):
+            self.assertEqual(
+                classify_stale(1000, 1000, seq, current)["reason"],
+                "invalid", (seq, current))
+        # decide_alert with no seq source still alerts when fresh.
+        result = decide_alert(1000, 900, 0, 1000, None, None, "e",
+                              set())
+        self.assertTrue(result["alert"])
+
+    def test_cli_seen_nested_and_wrong_types_exit_2(self):
+        base = {"now": 1000, "deadline": 900, "last_trace": 0,
+                "checked_at": 1000, "seq": 5, "current_seq": 5,
+                "event_id": "e"}
+        bad_seen = [
+            [[["x"], "heartbeat", 900, 1, 0]],      # nested list
+            [[{"x": 1}, "heartbeat", 900, 1, 0]],   # dict element
+            [["e", ["heartbeat"], 900, 1, 0]],
+            [["e", "heartbeat", [900], 1, 0]],
+            [["e", "heartbeat", 900, {"g": 1}, 0]],
+            [["e", "heartbeat", 900, 1, [0]]],
+            [["e", "unknown-kind", 900, 1, 0]],
+            [["bad id", "heartbeat", 900, 1, 0]],
+            [["e", "heartbeat", True, 1, 0]],
+            [["e", "heartbeat", 900.0, 1, 0]],
+            [["e", "heartbeat", -1, 1, 0]],
+            [["e", "heartbeat", 900, 0, 0]],
+            [["e", "heartbeat", 900, 1, -1]],
+            [["e", "heartbeat", 900, 1]],           # short item
+            ["not-a-list"],
+            "not-a-list",
+            42,
+        ]
+        for seen in bad_seen:
+            code, line = run_cli(json.dumps(dict(base, seen=seen)))
+            self.assertEqual(code, 2, seen)
+            self.assertFalse(json.loads(line)["alert"], seen)
+            self.assertNotIn("\n", line)
+            line.encode("ascii")
+        # A well-formed seen key still dedupes (duplicate, exit 0).
+        code, line = run_cli(json.dumps(
+            dict(base, seen=[["e", "heartbeat", 900, 1, 0]])))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(line)["reason"], "duplicate")
+
     def test_dry_run(self):
         self.assertTrue(dry_run()["ok"])
 
@@ -200,6 +258,95 @@ class WatchdogWiringTest(unittest.TestCase):
         self.assertEqual(exps[0]["state"], "working")
         self.assertIn("trace_stale_fence_no_extend",
                       [o.get("result") for o in obs])
+
+    def test_ack_clear_never_clears_other_generation_pending(self):
+        pending = [
+            {"alert_key": alert_key("e1", "ack", NOW - 300, 1),
+             "event_id": "e1", "kind": "ack", "generation": 1},
+            {"alert_key": alert_key("e1", "ack", NOW - 300, 2),
+             "event_id": "e1", "kind": "ack", "generation": 2},
+        ]
+        # Old generation (fence 1) ack satisfied: only its own
+        # pending entry clears; current generation stays pending.
+        alerts, obs, state, _ = evaluate_with_expectations(
+            [exp(kind="ack", fence=1, state="claimed",
+                 progress_rank=2)],
+            {"pending_alerts": list(pending)}, {}, NOW,
+            checked_at_epoch=NOW, seq=9, current_seq=9)
+        self.assertEqual(alerts, [])
+        self.assertEqual(obs[-1]["result"], "ack_satisfied_no_alert")
+        self.assertEqual(
+            [p["generation"] for p in state["pending_alerts"]], [2])
+        # Current generation ack satisfied clears its own entry.
+        _, _, state, _ = evaluate_with_expectations(
+            [exp(kind="ack", fence=2, state="claimed",
+                 progress_rank=2)],
+            {"pending_alerts": list(pending)}, {}, NOW,
+            checked_at_epoch=NOW, seq=9, current_seq=9)
+        self.assertEqual(
+            [p["generation"] for p in state["pending_alerts"]], [1])
+
+    def test_f1_does_not_match_f10_confirmed_before(self):
+        deadline = NOW - 300
+        # f10 alerted before; fence=1 must still need its own
+        # two-confirmation (candidate), not alert immediately.
+        state = {"alerted": [alert_key("e1", "heartbeat", deadline,
+                                        10)]}
+        alerts, obs, state, _ = evaluate_with_expectations(
+            [exp(fence=1)], state, {}, NOW,
+            checked_at_epoch=NOW, seq=9, current_seq=9)
+        self.assertEqual(alerts, [])
+        self.assertEqual(obs[-1]["result"],
+                         "candidate_first_confirmation")
+        # Exact f1 key confirmed before: escalation bucket alerts
+        # without a fresh candidate.
+        state = {"alerted": [alert_key("e1", "heartbeat", deadline,
+                                        1)]}
+        at = deadline + ESCALATE_EVERY_S + 60
+        alerts, _, _, _ = evaluate_with_expectations(
+            [exp(fence=1)], state, {}, at,
+            checked_at_epoch=at, seq=9, current_seq=9)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["result"], "alert_escalation")
+        self.assertTrue(alerts[0]["alert_key"].endswith(":f1:esc1"))
+
+    def test_hook_observation_fault_injection(self):
+        # Hook fixture invariants: checked_at is the fetch-completion
+        # time, current_seq comes from persisted seq-max state, and
+        # the observed seq is never passed as its own current_seq.
+        hook = (Path(__file__).with_name(
+            "elementals-status-hook-pilot.sh")).read_text()
+        self.assertIn('status_checked_at="$FETCH_CHECKED_AT"', hook)
+        self.assertIn('--checked-at-epoch "$status_checked_at"', hook)
+        self.assertIn('seq_max_file="$state_dir/status.seq-max"', hook)
+        self.assertIn('--current-seq "$current_seq"', hook)
+        self.assertNotIn('--current-seq "$status_seq"', hook)
+        self.assertNotIn('--checked-at-epoch "$now"', hook)
+        subprocess.run(
+            ["bash", "-n",
+             str(Path(__file__).with_name(
+                 "elementals-status-hook-pilot.sh"))],
+            check=True)
+        # Simulated hook args, replayed Atom: observed seq 9 against
+        # persisted current_seq 10 is stale, no alert/ingest.
+        alerts, obs, _, _ = evaluate_with_expectations(
+            [exp()], {}, {}, NOW, checked_at_epoch=NOW, seq=9,
+            current_seq=10)
+        self.assertEqual(alerts, [])
+        self.assertEqual(obs[0]["result"], "stale_replay_rejected")
+        self.assertEqual(obs[0]["reason"], "superseded_seq")
+        # Simulated hook args, missing seq: checked_at only, fresh
+        # alert still fires by deadline + 2 polls (not suppressed).
+        alerts, obs, state, _ = evaluate_with_expectations(
+            [exp()], {}, {}, NOW, checked_at_epoch=NOW)
+        self.assertEqual(alerts, [])
+        self.assertEqual(obs[-1]["result"],
+                         "candidate_first_confirmation")
+        alerts, _, state, _ = evaluate_with_expectations(
+            [exp()], state, {}, NOW + 60,
+            checked_at_epoch=NOW + 60)
+        self.assertEqual(len(alerts), 1)
+        self.assertTrue(alerts[0]["report_to_hao"])
 
     def test_generation_parse_from_comment(self):
         trace = trace_from_comment(

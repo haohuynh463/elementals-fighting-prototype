@@ -29,6 +29,15 @@ until then this is advisory and the incident stays open.
   >180s ago, from the future beyond 60s skew, or with a superseded
   seq is `stale_replay_rejected` — no trace ingest, no ping, no
   report from the old payload. A fresh snapshot still alerts.
+  `seq` and `current_seq` must be independent: the hook passes the
+  observed agent-status seq against the persisted seq-max state
+  from earlier polls (never the same parse twice, which would
+  self-certify a replayed payload fresh), and `checked_at` is the
+  moment the status fetch completed (200 or 304 revalidation), not
+  script start. Missing-seq policy: both `seq` and `current_seq`
+  absent judges freshness by `checked_at` alone (`fresh_no_seq`),
+  so a fresh alert is never suppressed indefinitely for lack of
+  seq; exactly one of the pair present is malformed (`invalid`).
 - A4: traces are ingested before the alert decision
   (`watchdog.ingest_traces`). Valid CLAIM/heartbeat/DONE traces
   satisfy/suppress exactly their event; empty, schema-invalid,
@@ -38,11 +47,16 @@ until then this is advisory and the incident stays open.
   dedupe/pending key. Stale generation is `stale_replay`, missing
   fence after takeover and future/unissued/malformed generation
   never extend, suppress or complete the current generation.
+  Pending-alert clears (including the ack-satisfied path) are
+  generation-scoped, and confirmed-before matching is exact with a
+  trailing delimiter, so fence 1 never matches an `f10`/`f11` key.
   Fault-injection coverage: `test_alert_enforcement.py` (boundary
   NaN/Inf/huge-int/bool/wrong-type, lone-surrogate/control/non-ASCII
-  event ids, duplicate JSON keys/unknown fields/deep nesting in the
-  CLI with exit 2 and one ASCII JSON line, stale/superseded/future
-  snapshots, duplicate Lead runs, 900s escalation, wrong-fence DONE).
+  event ids, duplicate JSON keys/unknown fields/deep nesting and
+  nested/wrong-type `seen` elements in the CLI with exit 2 and one
+  ASCII JSON line, stale/superseded/future/missing-seq snapshots,
+  hook wiring fixture, duplicate Lead runs, 900s escalation,
+  wrong-fence DONE, ack old-generation clear, f1-vs-f10).
 - CI: `.github/workflows/lead-automation.yml` runs
   `test_alert_enforcement` and `alert_enforcement.py --dry-run`
   alongside the watchdog suite on the exact head.

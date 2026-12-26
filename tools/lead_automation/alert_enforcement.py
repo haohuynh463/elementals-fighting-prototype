@@ -17,7 +17,14 @@ Production contract (Lead ASSIGN 8088674936 A1-A5 + fencing AMENDMENT
 * A3: ``classify_stale`` is the shared stale classifier: a snapshot
   checked more than ``STALE_AFTER_S`` (180s) ago, from the future
   beyond skew, or with a superseded ``seq`` is a stale replay and
-  must not ping/report; a fresh snapshot still alerts.
+  must not ping/report; a fresh snapshot still alerts.  ``seq`` and
+  ``current_seq`` must come from independent sources (observed seq
+  vs persisted seq-max state -- never the same parse twice).
+  Missing-seq policy: both ``seq`` and ``current_seq`` absent means
+  the caller has no seq source, so freshness is judged by
+  ``checked_at`` alone (``fresh_no_seq``) and a fresh alert is never
+  suppressed indefinitely for lack of seq; exactly one of the pair
+  present is malformed and fails closed (``invalid``).
 * A4: traces are ingested by ``watchdog.ingest_traces`` *before*
   this decision; a valid trace at/after the deadline suppresses the
   alert for exactly that event/generation.  Empty, schema-invalid,
@@ -89,19 +96,32 @@ def classify_stale(now, checked_at, seq, current_seq):
 
     Returns ``{"stale": bool, "reason": str}``.  Malformed input is
     stale (fail closed): a caller that cannot prove freshness must
-    not ping/report from that snapshot.
+    not ping/report from that snapshot.  The one exception is the
+    missing-seq policy: ``seq`` and ``current_seq`` both ``None``
+    (caller has no seq source at all) judges freshness by
+    ``checked_at`` alone, so a fresh alert is not suppressed
+    indefinitely; exactly one of the pair present is malformed.
+    ``seq``/``current_seq`` must be independent observations --
+    passing the same parsed value for both self-certifies and is a
+    caller bug (see the hook wiring), not freshness proof.
     """
     now_n = _num(now)
     checked_n = _num(checked_at)
-    seq_i = _int(seq)
-    current_i = _int(current_seq)
-    if now_n is None or checked_n is None \
-            or seq_i is None or current_i is None:
+    if now_n is None or checked_n is None:
+        return {"stale": True, "reason": "invalid"}
+    if (seq is None) != (current_seq is None):
+        return {"stale": True, "reason": "invalid"}
+    seq_i = _int(seq) if seq is not None else None
+    current_i = _int(current_seq) if current_seq is not None else None
+    if seq is not None and (seq_i is None or current_i is None
+                            or seq_i < 0 or current_i < 0):
         return {"stale": True, "reason": "invalid"}
     if checked_n > now_n + MAX_FUTURE_SKEW_S:
         return {"stale": True, "reason": "future_checked_at"}
     if now_n - checked_n > STALE_AFTER_S:
         return {"stale": True, "reason": "stale_checked_at"}
+    if seq_i is None:
+        return {"stale": False, "reason": "fresh_no_seq"}
     if seq_i < current_i:
         return {"stale": True, "reason": "superseded_seq"}
     return {"stale": False, "reason": "fresh"}
@@ -254,10 +274,21 @@ def run_cli(stdin_text):
             or set(payload) - _CLI_FIELDS:
         return 2, json.dumps({"alert": False, "reason": "invalid_schema"},
                              ensure_ascii=True, separators=(",", ":"))
-    seen_raw = payload.get("seen") or []
+    seen_raw = payload.get("seen", [])
+    # Validate every seen element's type before hashing: a nested
+    # list/dict element (valid JSON, wrong schema) must be exit 2
+    # with one ASCII JSON line, never an unhashable-type traceback.
+    def _valid_seen_item(item):
+        if not isinstance(item, list) or len(item) != 5:
+            return False
+        event_id, kind, deadline, generation, bucket = item
+        return (valid_event_id(event_id)
+                and kind in ALERT_KINDS
+                and _int(deadline) is not None and deadline >= 0
+                and _int(generation) is not None and generation >= 1
+                and _int(bucket) is not None and bucket >= 0)
     if not isinstance(seen_raw, list) or any(
-            not isinstance(item, list) or len(item) != 5
-            for item in seen_raw):
+            not _valid_seen_item(item) for item in seen_raw):
         return 2, json.dumps({"alert": False, "reason": "invalid_schema"},
                              ensure_ascii=True, separators=(",", ":"))
     seen = {tuple(item) for item in seen_raw}
@@ -291,9 +322,20 @@ def dry_run() -> dict:
     assert not dup["alert"] and dup["reason"] == "duplicate", dup
     assert esc["alert"] and esc["escalation"], esc
     assert not stale["alert"] and stale["reason"] == "stale_checked_at"
+    no_seq = classify_stale(1000, 1000, None, None)
+    assert not no_seq["stale"] and no_seq["reason"] == "fresh_no_seq"
+    assert classify_stale(1000, 1000, 5, None)["reason"] == "invalid"
+    code, _line = run_cli(json.dumps(
+        {"now": 1000, "deadline": 900, "last_trace": 0,
+         "checked_at": 1000, "seq": 5, "current_seq": 5,
+         "event_id": "e1",
+         "seen": [[["x"], "heartbeat", 900, 1, 0]]}))
+    assert code == 2, code
     return {"source": "alert_enforcement_dry_run", "ok": True,
             "cases": ["overdue_report_to_hao", "duplicate_dedupe",
-                      "escalation_900s", "stale_checked_at_rejected"],
+                      "escalation_900s", "stale_checked_at_rejected",
+                      "fresh_no_seq_not_suppressed",
+                      "cli_seen_nested_rejected"],
             "network_requests": 0}
 
 
