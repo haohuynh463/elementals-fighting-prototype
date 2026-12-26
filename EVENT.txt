@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-progress-snapshot-validator-20261226-0835
-at=2026-12-26T08:47:58+07:00
+event_id=presentation-status-snapshot-validator-20261226-0852
+at=2026-12-26T09:07:46+07:00
