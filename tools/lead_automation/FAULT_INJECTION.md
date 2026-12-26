@@ -342,3 +342,9 @@ snapshot PR #270). Chưa QA PASS exact-head + Lead merge + sync deployed
 + caller production chạy matrix này trên trace thật thì không tuyên bố
 production-closed; `official_percent` vẫn null, PR #200 không merge
 trước Hào.
+
+Docs-sync gate: PR sửa `tools/*` phải mang trường máy đọc
+`docs_sync:` trong PR body. Slice này khai `docs_sync: not_required`
+kèm lý do cụ thể vì tài liệu module này (`FAULT_INJECTION.md`) đã cập
+nhật cùng PR, còn các file README nằm ngoài `target_files` Lead giao
+cho event này.
