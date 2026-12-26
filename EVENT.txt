@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-fix-pr252-f1f2-20261226-2054
-at=2026-12-26T21:04:47+07:00
+at=2026-12-26T21:13:47+07:00
