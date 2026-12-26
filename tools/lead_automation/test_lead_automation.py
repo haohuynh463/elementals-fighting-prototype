@@ -1277,5 +1277,586 @@ class LeadAutomationTest(unittest.TestCase):
             la.load_registry()["reconcile_checkpoint"]["completed_events"])
 
 
+class RoleBusyLeasePingFenceTests(unittest.TestCase):
+    """PR #255 G1-G3 + fencing F1-F8 (Issue #259)."""
+
+    setUp = LeadAutomationTest.setUp
+    tearDown = LeadAutomationTest.tearDown
+    do_assign = LeadAutomationTest.do_assign
+    armed = LeadAutomationTest.armed
+
+    def test_role_busy_zero_write_and_supersede(self):
+        act = [{"role": "platform", "event_id": "e1", "state": "working"}]
+        r = la.role_busy_gate(act, "platform", "e2")
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+        self.assertTrue(
+            la.role_busy_gate(act, "platform", "e2", supersede=True)["ok"])
+        self.assertTrue(la.role_busy_gate(act, "qa", "e2")["ok"])
+
+    def test_ping_cooldown(self):
+        self.assertFalse(la.ping_gate(1000, 1017)["ok"])
+        self.assertEqual(la.ping_gate(1000, 1017)["writes"], 0)
+        self.assertTrue(la.ping_gate(1000, 1180)["ok"])
+        self.assertFalse(la.ping_gate(None, 100, cooldown_s=60)["ok"])
+
+    def test_g1_surrogate_control_event_id_never_role_free(self):
+        for bad in ("e\ud800x", "e\udfff", "e\x01x", "e\x7fx",
+                    "e\u00e9x", "e x", "", " e1", "-e1", "e" * 129):
+            r = la.role_busy_gate([], "platform", bad)
+            self.assertFalse(r["ok"], repr(bad))
+            self.assertEqual(r["writes"], 0)
+            act = [{"role": "platform", "event_id": bad,
+                    "state": "working"}]
+            r = la.role_busy_gate(act, "platform", "e2")
+            self.assertFalse(r["ok"], repr(bad))
+            self.assertEqual(r["reason"], "corrupt_expectation")
+
+    def test_g2_huge_int_ping_gate_never_raises(self):
+        import math
+        for args in ((10 ** 400, 1000), (0, 10 ** 400),
+                     (0, 1000, 10 ** 400), (-(10 ** 400), 1000),
+                     (True, 1000), (math.nan, 1000), (math.inf, 1000),
+                     (2000, 1000), (-1, 1000)):
+            r = la.ping_gate(*args)
+            self.assertFalse(r["ok"], args)
+            self.assertEqual(r["writes"], 0)
+        r = la.ping_gate(1000, 1179)
+        self.assertEqual(r["retry_after_s"], 1)
+
+    def test_corrupt_expectation_variants_fail_closed(self):
+        for bad in ([{}],
+                    [{"role": "platform", "event_id": "e1"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "Working"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "bogus"}],
+                    [{"role": 123, "event_id": "e1", "state": "working"}],
+                    [{"role": ["platform"], "event_id": "e1",
+                      "state": "working"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "working", "fence": True}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "working", "fence": 10 ** 400}]):
+            r = la.role_busy_gate(bad, "platform", "e2")
+            self.assertFalse(r["ok"], bad); self.assertEqual(r["writes"], 0)
+        done = [{"role": "platform", "event_id": "e1", "state": "done"}]
+        self.assertTrue(la.role_busy_gate(done, "platform", "e2")["ok"])
+        for bad_sup in ("false", "true", 1, 0, None, []):
+            act = [{"role": "platform", "event_id": "e1",
+                    "state": "working"}]
+            r = la.role_busy_gate(act, "platform", "e2",
+                                  supersede=bad_sup)
+            self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+
+    def test_assign_role_busy_and_duplicate_ping_zero_github_write(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        first = self.do_assign(coord, event_id="evt-a", work_key="wk-a")
+        self.assertEqual(first["fence"], 1)
+        calls = list(coord.calls)
+        busy = self.do_assign(coord, event_id="evt-b", work_key="wk-b")
+        self.assertTrue(busy["role_busy"])
+        self.assertEqual(busy["existing_event_id"], "evt-a")
+        self.assertEqual(busy["writes"], 0)
+        self.assertEqual(coord.calls, calls)
+        ping = self.do_assign(coord, event_id="evt-a", work_key="wk-a")
+        self.assertTrue(ping["ping_cooldown"])
+        self.assertEqual(ping["writes"], 0)
+        self.assertEqual(coord.calls, calls)
+        # Explicit supersede bumps fence before the GitHub write.
+        sup = self.do_assign(coord, event_id="evt-b", work_key="wk-b",
+                             supersede=True)
+        self.assertEqual(sup["fence"], 2)
+        self.assertTrue(all(e["fence"] == 2 for e in self.armed("evt-b")))
+
+    def test_fence_takeover_stale_complete_and_merge_gate(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-x",
+                       head="abc1234")
+        sup = self.do_assign(coord, event_id="evt-b", work_key="wk-x",
+                             head="def5678", supersede=True)
+        self.assertEqual(sup["fence"], 2)
+        key = sup["assignment_key"]
+        data = la.load_registry()
+        # Stale / missing / future / malformed / wrong head reject.
+        for fence, head, reason in (
+                (1, "def5678", "stale_fence"),
+                (None, "def5678", "missing_fence"),
+                (3, "def5678", "future_fence"),
+                (True, "def5678", "malformed_fence"),
+                (10 ** 400, "def5678", "malformed_fence"),
+                (2, "abc1234", "wrong_head")):
+            r = la.fence_check(data, assignment_key=key,
+                               event_id="evt-b", fence=fence, head=head)
+            self.assertFalse(r["ok"], (fence, head))
+            self.assertEqual(r["reason"], reason)
+        self.assertTrue(la.merge_fence_gate(
+            data, assignment_key=key, event_id="evt-b", fence=2,
+            head="def5678")["ok"])
+        self.assertFalse(la.merge_fence_gate(
+            data, assignment_key=key, event_id="evt-b", fence=None,
+            head="def5678")["ok"])
+        # Old-generation worker wakes up: stale DONE clears nothing.
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-a", fence=1, assignment_key=key)
+        self.assertTrue(self.armed("evt-b"))
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-b", assignment_key=key)
+        self.assertTrue(self.armed("evt-b"))
+        # Current generation completes; duplicate terminal rejects;
+        # fencing record persists across reload (restart).
+        self.assertEqual(la.complete_event(
+            "evt-b", fence=2, assignment_key=key, head="def5678"), 3)
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-b", fence=2, assignment_key=key)
+        rec = la.load_registry()["fencing"]["assignments"][key]
+        self.assertEqual(rec["generation"], 2)
+        self.assertEqual(rec["state"], "completed")
+
+    def test_reconcile_never_resets_bumped_fence(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-y")
+        self.do_assign(coord, event_id="evt-b", work_key="wk-y",
+                       supersede=True)
+        data = la.load_registry()
+        la.clear_expectations(data, "evt-b")
+        la.save_registry(data)
+        body = status_body(
+            999, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:evt-b; work_key:wk-y; fence:2; next:claim")
+        result = la.reconcile(body, now=T0)
+        self.assertEqual(result["created"], ["evt-b"])
+        self.assertEqual(self.armed("evt-b")[0]["fence"], 2)
+
+    def test_two_process_atomic_lease_and_ping(self):
+        script = (
+            "import json,sys;"
+            "sys.path.insert(0,sys.argv[1]);"
+            "import lead_automation as la;"
+            "from pathlib import Path;"
+            "base=Path(sys.argv[2]);"
+            "la.BASE=base;la.EXPECTATIONS=base/'expectations.json';"
+            "la.AUDIT=base/'audit.jsonl';la.LOCK=base/'lead.lock';"
+            "fn=getattr(la,sys.argv[3]);"
+            "kw=json.loads(sys.argv[4]);"
+            "print(json.dumps(fn(**kw)))")
+        here = str(Path(__file__).resolve().parent)
+
+        def spawn(fn, kw):
+            return subprocess.Popen(
+                [sys.executable, "-c", script, here, str(self.base),
+                 fn, json.dumps(kw)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True)
+
+        procs = [spawn("atomic_claim_role_lease",
+                       {"role": "platform", "event_id": f"evt-{i}",
+                        "assignment_key": "wk-race", "now": T0})
+                 for i in (1, 2)]
+        results = [json.loads(p.communicate(timeout=30)[0])
+                   for p in procs]
+        self.assertEqual(sorted(r["ok"] for r in results), [False, True])
+        loser = [r for r in results if not r["ok"]][0]
+        self.assertEqual(loser["reason"], "role_busy")
+        self.assertEqual(loser["writes"], 0)
+        winner = la.load_registry()["role_leases"]["platform"]["event_id"]
+        procs = [spawn("atomic_ping_role_lease",
+                       {"role": "platform", "event_id": winner,
+                        "now": T0 + 1000}) for _ in range(2)]
+        results = [json.loads(p.communicate(timeout=30)[0])
+                   for p in procs]
+        self.assertEqual(sorted(r["ok"] for r in results), [False, True])
+        self.assertEqual(
+            [r for r in results if not r["ok"]][0]["reason"],
+            "ping_cooldown")
+
+    def test_atomic_claim_invalid_arguments_zero_write(self):
+        # QA FAIL PR #255 exact-head 13f952a (G1 residual): the
+        # atomic lease path must validate role/event_id/head before
+        # any mutation/persist, with and without an existing lease.
+        import copy
+        bad_roles = ("bogus", "", ["platform"], {"r": 1}, True,
+                     None, 123, b"platform")
+        bad_events = ("", " ", " e1", "e 1", "e\x01x", "e\x7fx",
+                      "e\ud800x", "e\u00e9x", "-e1", "e" * 129,
+                      ["e1"], {"e": 1}, True, None, 123)
+        bad_heads = ("", "abc12", "zzzzzzz", "abc123g", "abc 123",
+                     "a" * 41, ["abc1234"], {"h": 1}, True, 123,
+                     10 ** 400)
+        variants = (
+            [{"role": r} for r in bad_roles]
+            + [{"event_id": e} for e in bad_events]
+            + [{"head": h} for h in bad_heads]
+            + [{"supersede": "true"}, {"assignment_key": "wk x"},
+               {"assignment_key": ["wk"]}])
+        for existing in (False, True):
+            for override in variants:
+                data = {}
+                if existing:
+                    ok = la.claim_role_lease(
+                        data, role="platform", event_id="evt-live",
+                        assignment_key="wk-live", head="abc1234",
+                        now=T0)
+                    self.assertTrue(ok["ok"], ok)
+                before = copy.deepcopy(data)
+                before_bytes = json.dumps(data, sort_keys=True)
+                kw = {"role": "platform", "event_id": "evt-new",
+                      "assignment_key": "wk-new", "head": "def5678",
+                      "now": T0}
+                kw.update(override)
+                r = la.claim_role_lease(data, **kw)
+                self.assertFalse(r["ok"], (existing, override, r))
+                self.assertEqual(r["reason"], "invalid_input",
+                                 (existing, override, r))
+                self.assertEqual(r["writes"], 0)
+                self.assertEqual(data, before, (existing, override))
+                self.assertEqual(json.dumps(data, sort_keys=True),
+                                 before_bytes, (existing, override))
+        # Valid exact/prefix/None heads still claim; role_free only
+        # for fully valid arguments.
+        for head in (None, "abc1234", "ABC1234",
+                     "a" * 40):
+            data = {}
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-ok",
+                assignment_key="wk-ok", head=head, now=T0)
+            self.assertTrue(r["ok"], (head, r))
+            self.assertEqual(r["writes"], 1)
+        # Atomic wrapper: invalid values and missing/unknown kwargs
+        # reject invalid_input zero-write, registry file untouched.
+        seed = {"expectations": []}
+        la.save_registry(seed)
+        before_bytes = la.EXPECTATIONS.read_bytes()
+        for kw in ({"role": ["platform"], "event_id": "evt-x",
+                    "assignment_key": "wk-x", "now": T0},
+                   {"role": "platform", "event_id": "e\x01x",
+                    "assignment_key": "wk-x", "now": T0},
+                   {"role": "platform", "event_id": "evt-x",
+                    "assignment_key": "wk-x", "head": "nope!",
+                    "now": T0},
+                   {"role": "platform", "event_id": "evt-x"},
+                   {"role": "platform", "event_id": "evt-x",
+                    "assignment_key": "wk-x", "bogus": 1}):
+            r = la.atomic_claim_role_lease(**kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, kw)
+
+    def test_merge_gate_record_head_null_rejects(self):
+        # QA FAIL PR #255 exact-head 13f952a (F7 residual): an
+        # issued record with head null/missing must not pass the
+        # merge gate on fence+event alone.
+        for rec in ({"generation": 1, "event_id": "evt-a",
+                     "head": None},
+                    {"generation": 1, "event_id": "evt-a"},
+                    {"generation": 2, "event_id": "evt-a",
+                     "head": None}):
+            data = {"fencing": {"assignments": {"wk-h": rec}}}
+            r = la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=rec["generation"], head="abc1234")
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "missing_record_head", rec)
+            self.assertEqual(r["writes"], 0)
+            r = la.fence_check(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=rec["generation"], head="abc1234")
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "missing_record_head", rec)
+        # Issued record with head: exact and prefix match pass,
+        # wrong head / stale / future / wrong event still reject.
+        data = {"fencing": {"assignments": {"wk-h": {
+            "generation": 2, "event_id": "evt-a",
+            "head": "abc1234def5678"}}}}
+        for head in ("abc1234def5678", "abc1234",
+                     "abc1234def5678" + "0" * 24):
+            self.assertTrue(la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=2, head=head)["ok"], head)
+        for fence, event_id, head, reason in (
+                (2, "evt-a", "def5678", "wrong_head"),
+                (1, "evt-a", "abc1234", "stale_fence"),
+                (3, "evt-a", "abc1234", "future_fence"),
+                (2, "evt-b", "abc1234", "wrong_event")):
+            r = la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id=event_id,
+                fence=fence, head=head)
+            self.assertFalse(r["ok"], (fence, event_id, head))
+            self.assertEqual(r["reason"], reason)
+            self.assertEqual(r["writes"], 0)
+
+
+    def test_corrupt_fencing_record_fail_closed(self):
+        # QA FAIL PR #255 exact-head 60c7b8e (F1): a corrupt
+        # fencing record must reject corrupt_fencing writes: 0 with
+        # the registry unchanged -- never reset generation to 1,
+        # never bump/overwrite the corrupt record.
+        import copy
+        good = {"generation": 5, "event_id": "evt-old",
+                "head": "abc1234"}
+        variants = [
+            None, "junk", 123, ["generation"], True,
+            {**good, "generation": "7"},
+            {**good, "generation": True},
+            {**good, "generation": 10 ** 400},
+            {**good, "generation": 0},
+            {**good, "generation": 5.0},
+            {k: v for k, v in good.items() if k != "generation"},
+            {**good, "event_id": "e\x01x"},
+            {**good, "event_id": "e\ud800x"},
+            {**good, "event_id": ""},
+            {**good, "event_id": 123},
+            {**good, "head": "nope!"},
+            {**good, "head": 123},
+            {**good, "head": ["abc1234"]},
+            {**good, "bogus": 1},
+            {**good, "updated_at_epoch": "soon"},
+            {**good, "updated_at_epoch": 10 ** 400},
+            {**good, "state": "working"},
+        ]
+        for rec in variants:
+            data = {"expectations": [],
+                    "fencing": {"assignments": {"wk-x": rec}}}
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "corrupt_fencing", rec)
+            self.assertEqual(r["writes"], 0, rec)
+            self.assertEqual(data, before, rec)
+            # Atomic wrapper: registry file byte-for-byte unchanged.
+            # (A lone-surrogate event_id cannot be persisted by
+            # save_registry's ensure_ascii=False dump at all; the
+            # direct-path assertion above covers that variant.)
+            try:
+                la.save_registry(copy.deepcopy(data))
+            except UnicodeEncodeError:
+                continue
+            before_bytes = la.EXPECTATIONS.read_bytes()
+            r = la.atomic_claim_role_lease(
+                role="qa", event_id="evt-x", assignment_key="wk-x",
+                head="abc1234", now=T0)
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "corrupt_fencing", rec)
+            self.assertEqual(r["writes"], 0, rec)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, rec)
+        # Valid records still work: same event does not churn,
+        # new event bumps, completed record re-claims with a bump.
+        data = {"fencing": {"assignments": {"wk-x": {
+            "generation": 5, "event_id": "evt-x",
+            "head": "abc1234", "updated_at_epoch": T0}}}}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 5)
+        data = {"fencing": {"assignments": {"wk-x": {
+            "generation": 5, "event_id": "evt-old",
+            "head": "abc1234", "state": "completed",
+            "updated_at_epoch": T0}}}}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 6)
+
+    def test_present_null_fencing_corrupt_every_entrypoint(self):
+        # Residual PR #255 (head 58d35ab): a present null fencing
+        # record/container is corrupt_fencing writes: 0 at every
+        # entrypoint -- never absent, never generation reset to 1.
+        # Absence remains the only legacy path.
+        import copy
+        containers = [
+            {"fencing": None}, {"fencing": "junk"}, {"fencing": 123},
+            {"fencing": []}, {"fencing": True}, {"fencing": {}},
+            {"fencing": {"assignments": None}},
+            {"fencing": {"assignments": "junk"}},
+            {"fencing": {"assignments": [], }},
+            {"fencing": {"assignments": {}, "bogus": 1}},
+            {"fencing": {"bogus": {}}},
+        ]
+        records = [None, "junk", 123, [], True, 5.0]
+        variants = containers + [
+            {"fencing": {"assignments": {"wk-x": rec}}}
+            for rec in records]
+        for variant in variants:
+            data = {"expectations": [], **copy.deepcopy(variant)}
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], variant)
+            self.assertEqual(r["reason"], "corrupt_fencing", variant)
+            self.assertEqual(r["writes"], 0, variant)
+            self.assertEqual(data, before, variant)
+            for gate in (la.fence_check, la.merge_fence_gate):
+                r = gate(data, assignment_key="wk-x",
+                         event_id="evt-x", fence=1, head="abc1234")
+                self.assertFalse(r["ok"], (gate, variant))
+                self.assertEqual(r["reason"], "corrupt_fencing",
+                                 (gate, variant))
+                self.assertEqual(r["writes"], 0, (gate, variant))
+            # Atomic wrapper + complete: registry file unchanged,
+            # complete clears nothing.
+            seeded = {"expectations": [{
+                "event_id": "evt-x", "kind": "done",
+                "assignment_key": "wk-x"}], **copy.deepcopy(variant)}
+            la.save_registry(copy.deepcopy(seeded))
+            before_bytes = la.EXPECTATIONS.read_bytes()
+            r = la.atomic_claim_role_lease(
+                role="qa", event_id="evt-x", assignment_key="wk-x",
+                head="abc1234", now=T0)
+            self.assertFalse(r["ok"], variant)
+            self.assertEqual(r["reason"], "corrupt_fencing", variant)
+            self.assertEqual(r["writes"], 0, variant)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, variant)
+            with self.assertRaises(ValueError):
+                la.complete_event("evt-x", fence=1,
+                                  assignment_key="wk-x",
+                                  head="abc1234")
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, variant)
+            self.assertTrue(self.armed("evt-x"), variant)
+        # Present-null lease container/record: corrupt_lease.
+        for variant in ({"role_leases": None},
+                        {"role_leases": "junk"},
+                        {"role_leases": {"qa": None}},
+                        {"role_leases": {"qa": "junk"}}):
+            data = copy.deepcopy(variant)
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], variant)
+            self.assertEqual(r["reason"], "corrupt_lease", variant)
+            self.assertEqual(r["writes"], 0, variant)
+            self.assertEqual(data, before, variant)
+        # Absent fencing/lease stays the legacy generation-1 path;
+        # merge gate still requires an issued record.
+        data = {}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 1)
+        self.assertTrue(la.fence_check(
+            {}, assignment_key="wk-x", event_id="evt-x")["ok"])
+        r = la.merge_fence_gate(
+            {}, assignment_key="wk-x", event_id="evt-x", fence=1,
+            head="abc1234")
+        self.assertEqual(r["reason"], "unissued_fence")
+        # Reconcile never recreates an expectation at generation 1
+        # over a present-null fencing record.
+        la.save_registry({
+            "expectations": [],
+            "fencing": {"assignments": {"wk-y": None}}})
+        body = status_body(
+            999, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:evt-b; work_key:wk-y; next:claim")
+        result = la.reconcile(body, now=T0)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(self.armed("evt-b"), [])
+
+    def test_atomic_ping_kwargs_invalid_input(self):
+        # QA FAIL PR #255 exact-head 60c7b8e (F2): missing/unknown
+        # kwargs reject invalid_input writes: 0, never TypeError,
+        # registry file untouched.
+        la.save_registry({"expectations": []})
+        before_bytes = la.EXPECTATIONS.read_bytes()
+        for kw in ({}, {"role": "qa"}, {"event_id": "evt-x"},
+                   {"role": "qa", "event_id": "evt-x", "bogus": 1},
+                   {"role": "qa", "event_id": "evt-x",
+                    "assignment_key": "wk-x"}):
+            r = la.atomic_ping_role_lease(**kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0, kw)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, kw)
+        # Well-formed kwargs still reach the ping gate.
+        r = la.atomic_ping_role_lease(
+            role="qa", event_id="evt-x", now=T0)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["reason"], "no_lease", r)
+        self.assertEqual(r["writes"], 0, r)
+
+    def test_preflight_common_input_boundary(self):
+        cases = [
+            (b'{"a":1,"a":2}', "duplicate_key"),
+            (b'{"a":"\\ud800"}', "control_or_surrogate"),
+            (b'{"a":"x\\u0001y"}', "control_or_surrogate"),
+            (b'{"a":' + b'9' * 400 + b'}', "huge_int"),
+            (b'{"a":NaN}', "non_finite"),
+            (b'{"a":Infinity}', "non_finite"),
+            (b'[' * 40 + b']' * 40, "deep_nesting"),
+            (b'{"a":"../secret"}', "path_traversal"),
+            (b'{"a":"x/../../y"}', "path_traversal"),
+            (b'not json', "invalid_json"),
+            (b'\xff\xfe{}', "invalid_utf8"),
+            (b'', "invalid_json"),
+            (b'{"a":{"b":1,"b":2}}', "duplicate_key"),
+            (b'{"a":"x\\u007fy"}', "control_or_surrogate"),
+            (b'{"a":"x\\u0085y"}', "control_or_surrogate"),
+            (b'{"a":"x\\u009fy"}', "control_or_surrogate"),
+            (b'{"\\u0085":1}', "control_or_surrogate"),
+            (b'{"a":1e999}', "non_finite"),
+            (b'{"a":-Infinity}', "non_finite"),
+            (b'{"a":9223372036854775808}', "huge_int"),
+            (b'{"a":-9223372036854775808}', "huge_int"),
+            (b'{"a":"./secret"}', "path_traversal"),
+            (b'{"a":"x/./y"}', "path_traversal"),
+            (b'{"a":"x/."}', "path_traversal"),
+            (b'{"a":"."}', "path_traversal"),
+            (b'{"a":"..\\\\secret"}', "path_traversal"),
+        ]
+        for raw, reason in cases:
+            r = la.preflight_json_bytes(raw)
+            self.assertFalse(r["ok"], raw)
+            self.assertEqual(r["reason"], reason, raw)
+            self.assertEqual(r["writes"], 0)
+        r = la.preflight_json_bytes(b'{"a":1,"b":2}',
+                                    allowed_fields=["a"])
+        self.assertEqual(r["reason"], "unknown_field")
+        r = la.preflight_json_bytes(b'[1,2]', allowed_fields=["a"])
+        self.assertEqual(r["reason"], "wrong_type")
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":[1,2.5,"x",true,null]}',
+            allowed_fields=["a"])["ok"])
+        # Boundary values pass; one past the boundary rejects.
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":9223372036854775807}')["ok"])
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":"docs/agents/x.md"}')["ok"])
+        exact = b'{"a":"' + b'x' * 65528 + b'"}'
+        self.assertEqual(len(exact), 65536)
+        self.assertTrue(la.preflight_json_bytes(exact)["ok"])
+        r = la.preflight_json_bytes(exact + b' ')
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+        self.assertTrue(la.preflight_json_bytes(
+            b'[' * 33 + b']' * 33)["ok"])
+        r = la.preflight_json_bytes(b'[' * 34 + b']' * 34)
+        self.assertEqual(r["reason"], "deep_nesting")
+        # Wrong-typed parameters reject, never raise.
+        for kw in ({"allowed_fields": "a"},
+                   {"allowed_fields": 123},
+                   {"allowed_fields": [["a"]]},
+                   {"allowed_fields": [123]},
+                   {"max_bytes": "65536"}, {"max_bytes": True},
+                   {"max_bytes": -1}, {"max_depth": 1.5},
+                   {"max_depth": None}, {"max_depth": -1}):
+            r = la.preflight_json_bytes(b'{"a":1}', **kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0, kw)
+        for raw in ("{\"a\":1}", None, 123, ["x"]):
+            r = la.preflight_json_bytes(raw)
+            self.assertFalse(r["ok"], raw)
+            self.assertEqual(r["writes"], 0, raw)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
