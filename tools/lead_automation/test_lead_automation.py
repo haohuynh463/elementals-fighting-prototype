@@ -1277,5 +1277,18 @@ class LeadAutomationTest(unittest.TestCase):
             la.load_registry()["reconcile_checkpoint"]["completed_events"])
 
 
+class RoleBusyLeasePingTests(unittest.TestCase):
+    def test_role_busy_zero_write_and_supersede(self):
+        act=[{"role":"platform","event_id":"e1","state":"working"}]
+        r=la.role_busy_gate(act,"platform","e2"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
+        self.assertTrue(la.role_busy_gate(act,"platform","e2",supersede=True)["ok"])
+        self.assertTrue(la.role_busy_gate(act,"qa","e2")["ok"])
+    def test_ping_cooldown(self):
+        self.assertFalse(la.ping_gate(1000,1017)["ok"]); self.assertEqual(la.ping_gate(1000,1017)["writes"],0)
+        self.assertTrue(la.ping_gate(1000,1180)["ok"]); self.assertFalse(la.ping_gate(None,100,cooldown_s=60)["ok"])
+    def test_corrupt_fail_closed(self):
+        self.assertFalse(la.role_busy_gate(["x"],"platform","e2")["ok"])
+        self.assertFalse(la.ping_gate("x",1000)["ok"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

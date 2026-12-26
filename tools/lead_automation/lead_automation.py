@@ -1429,3 +1429,38 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# --- role-busy lease + ping idempotency gate (Issue #141) ---
+def role_busy_gate(active_expectations, role, event_id, supersede=False):
+    """Pure: reject assignment when role has other active expectation."""
+    if not isinstance(active_expectations, list) or not role or not event_id:
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
+    for e in active_expectations:
+        if not isinstance(e, dict):
+            return {"ok": False, "reason": "corrupt_expectation", "writes": 0}
+        if e.get("role") == role and e.get("event_id") != event_id \
+                and e.get("state") in ("assigned", "claimed", "working", "blocked"):
+            if supersede:
+                return {"ok": True, "reason": "supersede_audit_logged",
+                        "superseded": e.get("event_id"), "writes": 1}
+            return {"ok": False, "reason": "role_busy",
+                    "existing_event": e.get("event_id"), "writes": 0}
+    return {"ok": True, "reason": "role_free", "writes": 1}
+
+def ping_gate(last_ping_at, now, cooldown_s=180):
+    """Pure ping idempotency: duplicate within cooldown = zero write."""
+    import math as _m
+    for v in (now, cooldown_s):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or _m.isnan(v) or _m.isinf(v) or v < 0:
+            return {"ok": False, "reason": "invalid_time", "writes": 0}
+    if cooldown_s < 180:
+        return {"ok": False, "reason": "cooldown_too_small", "writes": 0}
+    if last_ping_at is not None:
+        if isinstance(last_ping_at, bool) or not isinstance(last_ping_at, (int, float)):
+            return {"ok": False, "reason": "corrupt_last_ping", "writes": 0}
+        if now - last_ping_at < cooldown_s:
+            return {"ok": False, "reason": "ping_cooldown", "writes": 0,
+                    "retry_after_s": cooldown_s - (now - last_ping_at)}
+    return {"ok": True, "reason": "ping_allowed", "writes": 1,
+            "last_ping_at": now}

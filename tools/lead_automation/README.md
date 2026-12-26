@@ -752,3 +752,5 @@ stale-fence/closed suppressions with `ack_rearmed: false`, ping
 budget, coordinator ledger race, malformed ledger fail-safe, and
 the short ACK+CLAIM comment replay with no false alert) and
 `watchdog.py --dry-run` (CG-5 replay case included).
+
+Role-busy lease + ping idempotency gate: role_busy_gate/ping_gate fail-closed, cooldown >=180s.
