@@ -1,5 +1,5 @@
 role=gameplay
 event=claim
 issue=259
-event_id=gameplay-fix-pr268-at-owner-poison-20261226-2242
-at=2026-12-26T22:49:35+07:00
+event_id=gameplay-dead-claim-takeover-fi-20261227-0027
+at=2026-12-27T00:40:28+07:00
