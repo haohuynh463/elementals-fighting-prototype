@@ -31,16 +31,21 @@ Alert thresholds (boundary values themselves are OK):
   * github_attempts > 80      -> alert ``github_attempts_above_threshold``
   * oldest queue age > 60s    -> alert ``queue_age_above_threshold``
 
-Fail-closed (exit 2, status ``fail_closed``): unreadable/corrupt JSON,
-missing or mistyped fields, unknown schema_version, duplicate queue
-ids, timestamps without timezone, timestamps in the future beyond the
-allowed clock skew, and state older than ``--max-age-seconds``.
+Fail-closed (exit 2, status ``fail_closed``): unreadable/corrupt JSON
+(including non-UTF-8 bytes and pathologically nested JSON), missing or
+mistyped fields, a ``schema_version`` that is not the strict int ``1``
+(JSON ``true``/``1.0`` are rejected, not silently equal to 1), duplicate
+queue ids, timestamps without timezone, timestamps in the future beyond
+the allowed clock skew, state older than ``--max-age-seconds``, and
+non-finite or negative ``--max-age-seconds``/``--future-skew-seconds``
+tuning (NaN/Inf must never disable the freshness checks).
 
 Exit codes: 0 = ok, 1 = alert, 2 = fail_closed.
 """
 
 import argparse
 import json
+import math
 import sys
 from datetime import datetime, timezone
 
@@ -86,20 +91,35 @@ def load_json_file(path, label):
     try:
         with open(path, "r", encoding="utf-8") as handle:
             raw = handle.read()
+    except UnicodeDecodeError as exc:
+        raise FailClosed("corrupt_json", "%s: not valid UTF-8: %s" % (label, exc))
     except OSError as exc:
         raise FailClosed("unreadable_input", "%s: %s" % (label, exc))
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise FailClosed("corrupt_json", "%s: %s" % (label, exc))
     if not isinstance(data, dict):
         raise FailClosed("invalid_schema", "%s: top level must be an object" % label)
-    if data.get("schema_version") != SCHEMA_VERSION:
+    # Strict int: JSON true and 1.0 both == 1 in Python but are not
+    # schema_version 1; reject them instead of silently accepting.
+    if not _is_int(data.get("schema_version")) or \
+            data.get("schema_version") != SCHEMA_VERSION:
         raise FailClosed(
             "unsupported_schema_version",
             "%s: schema_version=%r" % (label, data.get("schema_version")),
         )
     return data
+
+
+def validate_tuning(max_age_seconds, skew_seconds):
+    for name, value in (("--max-age-seconds", max_age_seconds),
+                        ("--future-skew-seconds", skew_seconds)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(value) or value < 0:
+            raise FailClosed(
+                "invalid_tuning",
+                "%s must be a finite number >= 0, got %r" % (name, value))
 
 
 def check_freshness(observed_at, now, max_age_seconds, skew_seconds, label):
@@ -174,6 +194,7 @@ def observe(breaker_data, queue_data, now,
             max_age_seconds=DEFAULT_MAX_AGE_SECONDS,
             skew_seconds=DEFAULT_FUTURE_SKEW_SECONDS):
     """Return (status, exit_code, report_dict). Pure; no I/O, no signals."""
+    validate_tuning(max_age_seconds, skew_seconds)
     breaker = observe_breaker(breaker_data, now, max_age_seconds, skew_seconds)
     queue = observe_queue(queue_data, now, max_age_seconds, skew_seconds)
     alerts = []
