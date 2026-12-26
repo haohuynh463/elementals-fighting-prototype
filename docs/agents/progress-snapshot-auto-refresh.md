@@ -53,9 +53,11 @@ và khóa JSON trùng đều fail-closed.
 2. `updated_at` phải parse được kèm múi giờ; tuổi lớn hơn
    `--max-age-minutes` (mặc định 60) => `stale_updated_at`,
    `stale: true`. Timestamp ở tương lai quá 5 phút cũng fail.
-   Tham số caller `--max-age-minutes` phải là số hữu hạn dương;
-   `nan`/`inf`/`<= 0`/không parse được => exit 2
-   `max_age_minutes_invalid` (không tắt được kiểm tra stale).
+   Tham số caller `--max-age-minutes` phải là số hữu hạn dương và
+   không vượt chặn trên 43200 phút (30 ngày);
+   `nan`/`inf`/`<= 0`/`> 43200` (kể cả `1e308`)/không parse được =>
+   exit 2 `max_age_minutes_invalid` (không tắt được kiểm tra stale,
+   không tràn `max_age * 60`).
 3. `percent` phải bằng đúng `100 * passed / total` tính lại làm tròn
    2 số thập phân (chỉ dung sai epsilon `1e-9` cho biểu diễn float;
    lệch `0.009` hay `0.01` đều fail); sai => `percent_mismatch`.
@@ -69,7 +71,11 @@ và khóa JSON trùng đều fail-closed.
    trùng, số nguyên dương; chuỗi rỗng nghĩa là không có PR mở).
 7. JSON corrupt (kể cả UTF-8 hỏng `snapshot_corrupt_utf8`, token
    `NaN`/`Infinity` `non_finite_constant:...`, khóa trùng
-   `duplicate_key:...`), file thiếu/không đọc được, trường
+   `duplicate_key:...`, lồng sâu >= 10000 cấp
+   `snapshot_corrupt` exit 2 không traceback, và lone surrogate
+   `\\ud800` ở bất kỳ tên trường/chuỗi nào cấp
+   snapshot/`qa_verdict`/worker `lone_surrogate_string` không
+   false-pass), file thiếu/không đọc được, trường
    thiếu/lạ => exit khác 0 với mã lỗi máy đọc được
    (`snapshot_corrupt_json:...`, `missing_field:...`,
    `unknown_field:...`). Caller không cấp expected main/open PRs,
@@ -92,7 +98,8 @@ python3 tools/agents/progress_snapshot/progress_snapshot_validator.py \
 `--now <ISO kèm múi giờ>` chỉ dùng cho test/replay. Test
 fault-injection (stale main, cũ >60 phút, percent sai/biên dung sai
 `14.009`/`0.01`, `NaN`/`Infinity` percent/official, caller
-`--max-age-minutes` nan/inf/âm, `schema_version=1.0`, trường lạ,
+`--max-age-minutes` nan/inf/âm/`1e308` vượt chặn trên, deep-nesting
+10000 cấp, lone surrogate, `schema_version=1.0`, trường lạ,
 official không verdict, thừa Lead/thiếu worker, corrupt
 JSON/UTF-8/khóa trùng, ...) ở
 `tools/agents/progress_snapshot/test_progress_snapshot_validator.py`:

@@ -277,6 +277,39 @@ class ValidateTest(unittest.TestCase):
         self.assert_error(valid_snapshot(), "expected_main_sha_invalid",
                           expected_main_sha=123)
 
+    # --- QA FAIL PR #246 G2/G3 (validate level) ---
+    def test_lone_surrogate_rejected_everywhere(self):
+        bad = "\ud800"
+        data = valid_snapshot(); data[bad] = 1
+        self.assertEqual(check(data)[0], ["lone_surrogate_string"])
+        data = valid_snapshot()
+        data["qa_verdict"] = {"verdict": "PASS", "exact_head": MAIN_SHA,
+                              "comment_id": 1, bad: 1}
+        self.assertEqual(check(data)[0], ["lone_surrogate_string"])
+        data = valid_snapshot()
+        data["workers"] = [{"role": role, "state": bad}
+                           for role in validator.WORKER_ROLES]
+        self.assertEqual(check(data)[0], ["lone_surrogate_string"])
+        data = valid_snapshot()
+        data["workers"] = [{"role": role, bad: "idle"}
+                           for role in validator.WORKER_ROLES]
+        self.assertEqual(check(data)[0], ["lone_surrogate_string"])
+        data = valid_snapshot(); data["updated_at"] = bad
+        self.assertEqual(check(data)[0], ["lone_surrogate_string"])
+
+    def test_max_age_minutes_upper_bound(self):
+        data = valid_snapshot()
+        data["updated_at"] = "2020-01-01T00:00:00+07:00"
+        for bad in (1e308, validator.MAX_MAX_AGE_MINUTES + 1, 10**400):
+            self.assert_error(data, "max_age_minutes_invalid",
+                              max_age_minutes=bad)
+        # Boundary itself is valid input (snapshot then simply stale).
+        errors, stale = check(data, max_age_minutes=
+                              validator.MAX_MAX_AGE_MINUTES)
+        self.assertTrue(any(e.startswith("stale_updated_at")
+                            for e in errors))
+        self.assertTrue(stale)
+
     def test_parse_open_prs_strict(self):
         self.assertEqual(validator.parse_open_prs("200,239"), [200, 239])
         self.assertEqual(validator.parse_open_prs(""), [])
@@ -372,6 +405,45 @@ class CliTest(unittest.TestCase):
             self.assertEqual(rc, 2, bad)
             self.assertEqual(out["errors"],
                              ["max_age_minutes_invalid"], bad)
+
+    # --- QA FAIL PR #246 G1-G3 (CLI level) ---
+    def test_cli_deep_nesting_exit_two_no_traceback(self):
+        for raw in ("[" * 10000 + "]" * 10000,
+                    json.dumps(valid_snapshot()).replace(
+                        '"workers": ["Dev-Gameplay"',
+                        '"workers": [' + "[" * 10000 + "]" * 10000
+                        + ', "Dev-Gameplay"')):
+            rc, out = self.run_cli(raw)
+            self.assertEqual(rc, 2)
+            self.assertEqual(out["errors"], ["snapshot_corrupt"])
+            self.assertFalse(out["ok"])
+
+    def test_cli_lone_surrogate_exit_two_or_one_no_traceback(self):
+        raw = json.dumps(valid_snapshot())[:-1] + ', "\\ud800": 1}'
+        rc, out = self.run_cli(raw)
+        self.assertIn(rc, (1, 2))
+        self.assertEqual(out["errors"], ["lone_surrogate_string"])
+        data = valid_snapshot()
+        data["workers"] = [{"role": role, "state": "\ud800"}
+                           for role in validator.WORKER_ROLES]
+        rc, out = self.run_cli(json.dumps(data))
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["errors"], ["lone_surrogate_string"])
+        self.assertFalse(out["ok"])
+
+    def test_cli_max_age_huge_exit_two_stale_not_disabled(self):
+        data = valid_snapshot()
+        data["updated_at"] = "2020-01-01T00:00:00+07:00"
+        for bad in ("1e308", "43201", "1e999"):
+            rc, out = self.run_cli(json.dumps(data),
+                                   extra=(f"--max-age-minutes={bad}",))
+            self.assertEqual(rc, 2, bad)
+            self.assertEqual(out["errors"],
+                             ["max_age_minutes_invalid"], bad)
+        rc, out = self.run_cli(json.dumps(data),
+                               extra=("--max-age-minutes=43200",))
+        self.assertEqual(rc, 1)
+        self.assertTrue(out["stale"])
 
     def test_cli_schema_version_float_exit_one(self):
         data = valid_snapshot()

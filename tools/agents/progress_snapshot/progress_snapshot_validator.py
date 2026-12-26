@@ -18,7 +18,8 @@ only be published when every check passes:
 - ``workers`` is exactly the five worker roles, never Lead;
 - ``open_prs`` equals the open-PR list supplied by the caller.
 
-Corrupt JSON, a missing file, or a missing/invalid field exits non-zero
+Corrupt JSON (including deep nesting and lone-surrogate strings), a
+missing file, or a missing/invalid field exits non-zero
 with a machine-readable JSON reason on stdout. Exit codes: 0 = valid,
 1 = validation failed (including stale), 2 = unreadable/corrupt input
 or bad caller arguments. The validator never edits the snapshot and
@@ -57,6 +58,9 @@ REQUIRED_FIELDS = (
 )
 EXACT_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_MAX_AGE_MINUTES = 60
+# Upper bound so a huge finite --max-age-minutes cannot disable the
+# stale check (QA FAIL PR #246 G3); 43200 minutes = 30 days.
+MAX_MAX_AGE_MINUTES = 43200
 FUTURE_SKEW_SECONDS = 300
 VERDICT_FIELDS = ("verdict", "exact_head", "comment_id")
 WORKER_OBJECT_FIELDS = ("role", "state")
@@ -74,6 +78,40 @@ def _is_number(value) -> bool:
         return math.isfinite(value)
     except OverflowError:
         return False
+
+
+def _has_lone_surrogate(text) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _contains_lone_surrogate(data) -> bool:
+    """Iterative scan of every key/string (no recursion: deep input
+    must not crash here). Lone surrogates cannot be encoded as UTF-8
+    downstream and must fail closed (QA FAIL PR #246 G2)."""
+    stack = [data]
+    seen = set()
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _has_lone_surrogate(item):
+                return True
+        elif isinstance(item, dict):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            for key, value in item.items():
+                stack.append(key)
+                stack.append(value)
+        elif isinstance(item, (list, tuple)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            stack.extend(item)
+    return False
+
+
+def _max_age_ok(value) -> bool:
+    return (_is_number(value) and 0 < value <= MAX_MAX_AGE_MINUTES)
 
 
 def _percent_matches(value, recomputed) -> bool:
@@ -114,6 +152,8 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
     """Return (errors, stale). Errors are machine-readable codes."""
     errors = []
     stale = False
+    if _contains_lone_surrogate(data):
+        return ["lone_surrogate_string"], False
     if not isinstance(data, dict):
         return ["snapshot_not_object"], False
     for field in REQUIRED_FIELDS:
@@ -124,7 +164,7 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
     if errors:
         return errors, stale
 
-    max_age_ok = _is_number(max_age_minutes) and max_age_minutes > 0
+    max_age_ok = _max_age_ok(max_age_minutes)
     if not max_age_ok:
         errors.append("max_age_minutes_invalid")
     if now is not None and (not isinstance(now, datetime)
@@ -308,8 +348,7 @@ def main(argv=None) -> int:
         max_age_minutes = float(args.max_age_minutes)
     except (TypeError, ValueError):
         max_age_minutes = None
-    if max_age_minutes is None or not _is_number(max_age_minutes) \
-            or max_age_minutes <= 0:
+    if max_age_minutes is None or not _max_age_ok(max_age_minutes):
         print(json.dumps({"ok": False, "stale": False,
                           "errors": ["max_age_minutes_invalid"]}))
         return 2
@@ -358,6 +397,12 @@ def main(argv=None) -> int:
         print(json.dumps({"ok": False, "stale": False,
                           "errors": [code]}))
         return 2
+    except RecursionError:
+        # Deep nesting (>= ~10000 levels) exhausts the JSON parser
+        # recursion; report corrupt input, never a traceback (G1).
+        print(json.dumps({"ok": False, "stale": False,
+                          "errors": ["snapshot_corrupt"]}))
+        return 2
     except json.JSONDecodeError as exc:
         print(json.dumps({"ok": False, "stale": False,
                           "errors": [f"snapshot_corrupt_json:{exc.msg}"]}))
@@ -367,8 +412,10 @@ def main(argv=None) -> int:
         data, expected_main_sha=args.expected_main_sha,
         expected_open_prs=expected_open_prs, now=now,
         max_age_minutes=max_age_minutes)
+    # ensure_ascii (default) keeps stdout encodable even if an error
+    # code ever embeds an unusual field name.
     print(json.dumps({"ok": not errors, "stale": stale,
-                      "errors": errors}, ensure_ascii=False))
+                      "errors": errors}))
     return 0 if not errors else 1
 
 
