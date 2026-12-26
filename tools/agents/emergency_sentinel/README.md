@@ -57,3 +57,35 @@ Verify `manifest.json` sha256/bytes before installing to
 `~/.elementals-sentinel/sentinel.py`. If the repo file or manifest cannot be
 read, or checksum differs, report BLOCKED_SYSTEM and do not run a substitute.
 Do not copy the script from an Issue comment.
+
+## Anti-flap (Issue #259)
+
+Atom feed có thể replay title cũ (seq lùi, ví dụ `s1637 p=X -> s1635 p=0
+-> s1637 p=X`) làm wake trùng một assignment. Sentinel chống flap bằng
+identity `(role, token, seq)` lưu bền trong state:
+
+- Snapshot seq nhỏ hơn `max_seq` đã xử lý là stale replay: bỏ qua, không
+  prune seen/reset baseline/emit; đếm `metrics.suppressed_stale`.
+- Seq reset hợp lệ: token nonzero chưa từng emit, giữ nguyên 2 poll liên
+  tiếp ở seq đã lùi, được chấp nhận là reset (re-base `max_seq`, đếm
+  `metrics.seq_resets`) và wake — không bị `max_seq` cũ chặn vĩnh viễn.
+  Blip 1 poll không wake.
+- Cùng token cấp lại với seq tiến (sau 0 hoặc token khác) là assignment
+  mới và wake ngay, kể cả trong 600 giây; không suppress mù theo token.
+  Replay cùng token ở seq không tiến hơn seq lúc emit bị suppress.
+  Equal seq nhưng token khác vẫn wake.
+- Rearm tường minh: `python3 sentinel.py --role <role> --rearm-key
+  '<role>|<token>'` ghi marker `sentinel-<role>.rearm`; lần thấy key kế
+  tiếp wake bất kể replay seq, marker bị consume một lần.
+- Lead không có seq nên giữ cửa sổ suppress 600 giây; clock skew lùi
+  không kéo dài suppress.
+- State corrupt: exit 5 fail-closed + ghi `sentinel-<role>.error.json`
+  trace. Supervisor phải surface BLOCKED_SYSTEM, không restart-loop im
+  lặng; hook fallback cứu trong lúc sửa/xoá state.
+- Mất state khi token đang chờ: lần chạy đầu lấy token hiện tại làm
+  baseline (không wake); hook 60s + STATUS #15 là đường phục hồi.
+
+Fault-injection: `python3 test_sentinel.py` (mock feed, không mạng thật)
+gồm flap quan sát thật, A-B-A, equal-seq, seq reset, token reuse/rearm,
+restart, mất state, corrupt state, Sentinel chết/hook cứu, timeout
+restart, clock skew. Chưa nhân rộng trước QA verdict exact-head.

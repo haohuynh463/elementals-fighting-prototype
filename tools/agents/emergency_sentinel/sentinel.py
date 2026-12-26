@@ -6,6 +6,28 @@ stays empty until exit, and exit prints exactly one small JSON line.
 Worker roles watch their own token in the agent-status Atom title
 (l/g/p/t/q/c); lead watches every agent-events-<role> Atom head.
 Exit codes: 0 event, 3 max-runtime no event, 4 duplicate sentinel, 5 errors.
+
+Anti-flap: the Atom feed can replay an older title (seq regression, e.g.
+s1637 p=X -> s1635 p=0 -> s1637 p=X), which used to re-wake the model for
+one assignment. Guards, persisted in the state file so they survive
+restart/rearm:
+1. Stale replay: a snapshot whose seq is below the highest seq already
+   processed is ignored (never prunes seen, resets baseline, or emits),
+   unless it is a legitimate seq reset: a never-emitted nonzero token
+   persisting for two consecutive polls at the regressed seq is accepted
+   as a reset (max_seq re-based) and wakes, so a reset is never blocked
+   forever by the old max_seq.
+2. Same-event replay: a transition back to a key already emitted at a
+   seq >= the current seq is replay and is suppressed silently. The same
+   token re-issued with an advancing seq (after zero or another token)
+   is a new assignment and wakes immediately, even inside SUPPRESS_S;
+   token identity is (role, token, seq), not token alone. An explicit
+   rearm marker (sentinel-<role>.rearm containing the key, or
+   --rearm-key) also forces the next sighting of that key to wake.
+   Lead keys carry no seq, so lead keeps the SUPPRESS_S window; a
+   wall-clock jump backwards never extends suppression.
+3. Corrupt state fails closed exit 5 and writes sentinel-<role>.error.json
+   trace; the supervisor must surface BLOCKED, not restart-loop silently.
 """
 import argparse, fcntl, hashlib, json, os, re, sys, time
 import urllib.error, urllib.request
@@ -16,6 +38,7 @@ BASE = "https://github.com/haohuynh463/elementals-fighting-prototype/commits"
 ROLE_TOKEN = {"lead": "l", "gameplay": "g", "presentation": "p",
               "platform": "t", "qa": "q", "content": "c"}
 WORKERS = ["gameplay", "presentation", "platform", "qa", "content"]
+SUPPRESS_S = 600  # same-event flap suppress window (seconds)
 
 def now_iso():
     return datetime.now(VN).isoformat(timespec="seconds")
@@ -57,6 +80,30 @@ def _validate_state(data):
         raise InvalidState("heads must be dict[str, [str, str]]")
     if not isinstance(data.get("status_title", ""), str):
         raise InvalidState("status_title must be str")
+    max_seq = data.get("max_seq")
+    if max_seq is not None and (not isinstance(max_seq, int)
+                                or isinstance(max_seq, bool)):
+        raise InvalidState("max_seq must be int or null")
+    recent = data.get("recent_events", {})
+    def _recent_ok(v):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return True  # legacy {key: epoch}
+        return (isinstance(v, dict)
+                and isinstance(v.get("at"), (int, float))
+                and not isinstance(v.get("at"), bool)
+                and (v.get("seq") is None
+                     or (isinstance(v.get("seq"), int)
+                         and not isinstance(v.get("seq"), bool))))
+    if not isinstance(recent, dict) or not all(
+            isinstance(k, str) and _recent_ok(v) for k, v in recent.items()):
+        raise InvalidState("recent_events must be dict[str, {at, seq}]")
+    pending = data.get("pending_reset")
+    if pending is not None and not (
+            isinstance(pending, dict) and isinstance(pending.get("key"), str)
+            and isinstance(pending.get("seq"), int)
+            and not isinstance(pending.get("seq"), bool)
+            and isinstance(pending.get("count"), int)):
+        raise InvalidState("pending_reset must be {key, seq, count} or null")
 
 class State:
     def __init__(self, path):
@@ -118,14 +165,67 @@ def snapshot(role, state, fetcher=fetch):
         state.data["etags"][url] = etag
     if code == 200:
         _, title = atom_head(body)
+        # Store the fetched title as-is; run() decides stale replay vs
+        # legitimate seq reset from max_seq. Blocking regressed titles
+        # here would make a real reset undetectable.
         state.data["status_title"] = title
     title = state.data.get("status_title", "")
     seq, tokens = parse_status_title(title)
     token = tokens.get(ROLE_TOKEN[role], "")
     return f"{role}|{token}", {"seq": seq, "token": token, "title": title}
 
+def _is_replay(state, key, seq, wall):
+    """True if key was already emitted and this sighting is not newer."""
+    v = state.data.get("recent_events", {}).get(key)
+    if v is None:
+        return False
+    if seq is not None:
+        emit_seq = v.get("seq") if isinstance(v, dict) else None
+        # Advancing seq = token re-issued = new assignment, never suppress.
+        return emit_seq is not None and seq <= emit_seq
+    at = v.get("at") if isinstance(v, dict) else v
+    age = wall() - at
+    # Lead (no seq): suppress inside window; clock skew backwards
+    # (age < 0) must not extend suppression, so it wakes instead.
+    return 0 <= age < SUPPRESS_S
+
+def _reset_confirmed(state, key, seq):
+    """Two consecutive polls of a new token at regressed seq = seq reset."""
+    pending = state.data.get("pending_reset")
+    if pending and pending.get("key") == key and pending.get("seq") == seq:
+        state.data["pending_reset"] = None
+        state.data["max_seq"] = seq  # re-base; event branch emits the wake
+        m = state.data.setdefault("metrics", {})
+        m["seq_resets"] = m.get("seq_resets", 0) + 1
+        return True
+    state.data["pending_reset"] = {"key": key, "seq": seq, "count": 1}
+    return False
+
+def _rearm_armed(state_dir, role, key):
+    try:
+        with open(os.path.join(state_dir, f"sentinel-{role}.rearm")) as f:
+            return f.read().strip() == key
+    except Exception:
+        return False
+
+def _consume_rearm(state_dir, role, key):
+    """Explicit rearm marker forces one wake for key; consumed on use."""
+    path = os.path.join(state_dir, f"sentinel-{role}.rearm")
+    try:
+        with open(path) as f:
+            armed = f.read().strip()
+    except Exception:
+        return False
+    if armed != key:
+        return False
+    try:
+        os.remove(path)
+    except Exception:
+        pass
+    return True
+
 def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
-        sleep=time.sleep, clock=time.monotonic):
+        sleep=time.sleep, clock=time.monotonic, wall=time.time):
     os.makedirs(state_dir, exist_ok=True)
     lock_f = open(os.path.join(state_dir, f"sentinel-{role}.lock"), "a+")
     try:
@@ -135,28 +235,81 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
     try:
         state = State(os.path.join(state_dir, f"sentinel-{role}.json"))
     except Exception as e:  # wrong-type/corrupt state: fail closed, no spin
-        return 5, {"result": "error_budget", "role": role, "errors": 8,
-                   "error": f"invalid state: {e!r}"[:200], "polls": 0,
-                   "at": now_iso()}
+        trace = {"result": "invalid_state", "role": role,
+                 "error": f"invalid state: {e!r}"[:200], "at": now_iso(),
+                 "action": "surface BLOCKED_SYSTEM; do not restart-loop; "
+                           "hook fallback rescues; fix or remove state file"}
+        try:
+            with open(os.path.join(state_dir,
+                                   f"sentinel-{role}.error.json"), "w") as f:
+                json.dump(trace, f)
+        except Exception:
+            pass
+        return 5, {"result": "error_budget", "error_kind": "invalid_state",
+                   "role": role, "errors": 8, "error": trace["error"],
+                   "trace_file": f"sentinel-{role}.error.json",
+                   "polls": 0, "at": trace["at"]}
     started, polls, errors, backoff = clock(), 0, 0, poll_s
     baseline = state.data.get("baseline")
     while True:
         try:
             key, detail = snapshot(role, state, fetcher)
             polls += 1
-            if baseline is None:
+            seq = detail.get("seq") if isinstance(detail, dict) else None
+            max_seq = state.data.get("max_seq")
+            if seq is not None and max_seq is not None and seq >= max_seq:
+                state.data["pending_reset"] = None
+            if seq is not None and max_seq is not None and seq < max_seq \
+                    and not _rearm_armed(state_dir, role, key) and not (
+                    key != baseline and key.rsplit("|", 1)[-1] not in ("", "0")
+                    and key not in state.data.get("recent_events", {})
+                    and not state.seen(key)
+                    and _reset_confirmed(state, key, seq)):
+                # Stale Atom replay (seq regressed): ignore entirely so it
+                # cannot prune seen / reset baseline / re-emit an event.
+                # A never-emitted nonzero token persisting two polls at a
+                # regressed seq is a legitimate reset instead (handled by
+                # _reset_confirmed re-basing max_seq, then falling through
+                # to the event branch below on the confirming poll).
+                if key.rsplit("|", 1)[-1] in ("", "0") or key == baseline:
+                    state.data["pending_reset"] = None
+                m = state.data.setdefault("metrics", {})
+                m["suppressed_stale"] = m.get("suppressed_stale", 0) + 1
+                state.save()
+            elif baseline is None:
+                if seq is not None:
+                    state.data["max_seq"] = seq
                 baseline = key
                 state.data["baseline"] = key
                 state.mark(key)
                 state.save()
             elif key != baseline and key.rsplit("|", 1)[-1] == "0":
+                if seq is not None:
+                    state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
                 # Token left its value (zeroed); not our event, and the
                 # seen entry goes too so a re-issued token wakes again.
                 state.prune_role(role)
                 baseline = key
                 state.data["baseline"] = key
                 state.save()
+            elif key != baseline and _is_replay(state, key, seq, wall) \
+                    and not _consume_rearm(state_dir, role, key):
+                # Same event replayed (seq not advancing past its emit
+                # seq; lead: inside SUPPRESS_S): follow silently, never
+                # exit. Same token with advancing seq is a re-assign and
+                # wakes below; an explicit rearm marker also wakes.
+                if seq is not None:
+                    state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
+                state.prune_role(role)
+                state.mark(key)
+                baseline = key
+                state.data["baseline"] = key
+                m = state.data.setdefault("metrics", {})
+                m["suppressed_duplicates"] = m.get("suppressed_duplicates", 0) + 1
+                state.save()
             elif key != baseline:
+                if seq is not None:
+                    state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
                 # Transition to a different value is a new generation,
                 # even if this token was seen before an intermediate
                 # zero/other value (or in a legacy state file). Replay
@@ -164,12 +317,24 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                 state.prune_role(role)
                 state.mark(key)
                 state.data["baseline"] = key
-                state.data["metrics"] = {"polls": polls, "last_event_at": now_iso()}
+                recent = {}
+                for k, v in state.data.get("recent_events", {}).items():
+                    at = v.get("at") if isinstance(v, dict) else v
+                    if 0 <= wall() - at < SUPPRESS_S:
+                        recent[k] = v if isinstance(v, dict) else {"at": at, "seq": None}
+                recent[key] = {"at": wall(), "seq": seq}
+                state.data["recent_events"] = recent
+                state.data["pending_reset"] = None
+                m = state.data.get("metrics", {})
+                m.update({"polls": polls, "last_event_at": now_iso()})
+                state.data["metrics"] = m
                 state.save()
                 return 0, {"result": "event", "role": role, "key": key,
                            "detail": detail, "polls": polls,
                            "waited_s": round(clock() - started, 1), "at": now_iso()}
             else:
+                if seq is not None:
+                    state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
                 state.save()
             # Only a fully processed poll resets the error budget; a
             # failure after snapshot must keep counting toward exit 5.
@@ -195,7 +360,17 @@ def main():
         os.path.expanduser("~"), ".elementals-sentinel"))
     ap.add_argument("--poll-seconds", type=int, default=20)
     ap.add_argument("--max-runtime-seconds", type=int, default=1500)
+    ap.add_argument("--rearm-key", default=None,
+                    help="write explicit rearm marker for key and exit")
     a = ap.parse_args()
+    if a.rearm_key:
+        os.makedirs(a.state_dir, exist_ok=True)
+        with open(os.path.join(a.state_dir,
+                               f"sentinel-{a.role}.rearm"), "w") as f:
+            f.write(a.rearm_key)
+        print(json.dumps({"result": "rearmed", "role": a.role,
+                          "key": a.rearm_key, "at": now_iso()}))
+        return 0
     if not (15 <= a.poll_seconds <= 30):
         ap.error("--poll-seconds must be 15..30")
     code, payload = run(a.role, a.state_dir, a.poll_seconds, a.max_runtime_seconds)

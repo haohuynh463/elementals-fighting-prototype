@@ -110,5 +110,186 @@ with tempfile.TemporaryDirectory() as d:
     check("post-snapshot error budget exit 5",
           code == 5 and out["errors"] == 8 and out["polls"] == 8)
 
-print("FAILURES", fails)
+
+# --- Anti-flap fault injection (Issue #259) ---
+# Mock feed, rearm after every exit like the real supervisor loop.
+class _Clock:
+    def __init__(self):
+        self.t = 0.0
+        self.wall = 1_700_000_000.0
+    def mono(self):
+        return self.t
+    def sleep(self, s):
+        self.t += s
+        self.wall += s
+    def wall_fn(self):
+        return self.wall
+
+def _title(seq, p):
+    return f"agent-status s{seq} g=0 p={p} t=0 q=0 c=0 l=0"
+
+def _drive(titles, d, clock, max_rearms=8, runtime=200):
+    feed = fake_seq(list(titles) + [titles[-1]] * 50)
+    wakes = []
+    for _ in range(max_rearms):
+        code, out = sentinel.run("presentation", d, poll_s=20,
+                                 max_runtime_s=runtime, fetcher=feed,
+                                 sleep=clock.sleep, clock=clock.mono,
+                                 wall=clock.wall_fn)
+        wakes.append((code, out.get("key")))
+        if code == 3:
+            break
+    return wakes
+
+def _events(wakes):
+    return [k for code, k in wakes if code == 0]
+
+# Observed flap s1637 X -> s1635 0 (replay) -> s1637 X -> s1638 Y:
+# duplicate_wake=0, missed_event=0.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(1633, 0), _title(1637, 27537), _title(1635, 0),
+                _title(1637, 27537), _title(1637, 27537),
+                _title(1638, 27538), _title(1638, 27538)], d, c)
+    check("flap replay duplicate=0 missed=0",
+          _events(w) == ["presentation|27537", "presentation|27538"])
+    st = json.load(open(os.path.join(d, "sentinel-presentation.json")))
+    check("flap suppressed_stale counted",
+          st["metrics"].get("suppressed_stale", 0) >= 1)
+
+# A-B-A advancing seq is a re-assign (token identity includes seq): wakes.
+# A-B-A replaying the emit seq is suppressed.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(12, 222),
+                _title(13, 111), _title(14, 333)], d, c)
+    check("aba advancing seq reassign wakes",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|111", "presentation|333"])
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(12, 222),
+                _title(11, 111), _title(13, 333)], d, c)
+    check("aba replay seq suppressed new wakes",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|333"])
+
+# Equal seq, different token must wake the new event.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(11, 222),
+                _title(11, 222)], d, c)
+    check("equal seq different token wakes",
+          _events(w) == ["presentation|111", "presentation|222"])
+
+# Legitimate seq reset: new token persisting at regressed seq wakes and
+# re-bases max_seq; a one-poll regressed blip does not.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(1643, 0), _title(1644, 27544), _title(10, 777),
+                _title(10, 777), _title(11, 888), _title(11, 888)], d, c)
+    check("seq reset new token wakes not blocked forever",
+          _events(w) == ["presentation|27544", "presentation|777",
+                         "presentation|888"])
+    st = json.load(open(os.path.join(d, "sentinel-presentation.json")))
+    check("seq reset counted", st["metrics"].get("seq_resets", 0) == 1)
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(1643, 0), _title(1644, 27544), _title(10, 777),
+                _title(1645, 27544), _title(1646, 27545)], d, c)
+    check("one-poll regressed blip no wake",
+          _events(w) == ["presentation|27544", "presentation|27545"])
+
+# Token reuse inside 600s with advancing seq wakes (no blind suppress);
+# explicit rearm marker forces wake even at replay seq.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(12, 0),
+                _title(13, 111)], d, c)
+    check("token reuse within 600s advancing seq wakes",
+          _events(w) == ["presentation|111", "presentation|111"])
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(12, 222)], d, c,
+               max_rearms=2)
+    with open(os.path.join(d, "sentinel-presentation.rearm"), "w") as f:
+        f.write("presentation|111")
+    w += _drive([_title(11, 111), _title(11, 111)], d, c)
+    check("explicit rearm marker wakes replay seq",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|111"])
+
+# Restart: persisted state suppresses flap replay, new token still wakes.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w1 = _drive([_title(1633, 0), _title(1637, 27537)], d, c, max_rearms=1)
+    w2 = _drive([_title(1635, 0), _title(1637, 27537),
+                 _title(1638, 27538)], d, c)
+    check("restart state persists flap suppressed",
+          _events(w1) == ["presentation|27537"]
+          and _events(w2) == ["presentation|27538"])
+
+# State loss: pre-existing token becomes baseline (documented), next new
+# token wakes; hook/STATUS rescue covers the waiting token.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(1637, 27537), _title(1638, 27538)], d, c)
+    check("state loss baseline then new wakes",
+          _events(w) == ["presentation|27538"])
+
+# Corrupt state: exit 5 fail-closed, trace file written, no fake event,
+# repeated rearm keeps surfacing exit 5 (supervisor must BLOCK, not loop).
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    with open(os.path.join(d, "sentinel-presentation.json"), "w") as f:
+        f.write('{"seen": "bad"}')
+    codes = []
+    for _ in range(2):
+        code, out = sentinel.run("presentation", d, poll_s=20,
+                                 max_runtime_s=200,
+                                 fetcher=fake_seq([_title(1, 999)]),
+                                 sleep=c.sleep, clock=c.mono,
+                                 wall=c.wall_fn)
+        codes.append(code)
+    trace = json.load(open(os.path.join(
+        d, "sentinel-presentation.error.json")))
+    check("corrupt state exit5 trace no fake event",
+          codes == [5, 5] and trace["result"] == "invalid_state"
+          and "do not restart-loop" in trace["action"])
+
+# Sentinel death (network down): exit 5 after error budget; independent
+# hook-style snapshot rescues by seeing the token.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    def _boom(url, etag):
+        raise OSError("mock network down")
+    code, out = sentinel.run("presentation", d, poll_s=20,
+                             max_runtime_s=100000, fetcher=_boom,
+                             sleep=c.sleep, clock=c.mono, wall=c.wall_fn)
+    st = sentinel.State(os.path.join(d, "hook-state.json"))
+    key, _detail = sentinel.snapshot(
+        "presentation", st, fake_seq([_title(1637, 27537)]))
+    check("sentinel death exit5 hook rescue",
+          code == 5 and out["errors"] == 8 and key == "presentation|27537")
+
+# Timeout restart is silent (exit 3, no event) and rearm then wakes on
+# the next new token; pickup latency: event on first poll seeing token.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    code, out = sentinel.run("presentation", d, poll_s=20, max_runtime_s=40,
+                             fetcher=fake_seq([_title(10, 0)] * 10),
+                             sleep=c.sleep, clock=c.mono, wall=c.wall_fn)
+    w = _drive([_title(11, 999)], d, c, max_rearms=1)
+    check("timeout exit3 silent rearm wakes new token",
+          code == 3 and _events(w) == ["presentation|999"])
+
+# Clock skew backwards must not extend lead suppress window.
+with tempfile.TemporaryDirectory() as d:
+    st = sentinel.State(os.path.join(d, "sentinel-lead.json"))
+    st.data["recent_events"] = {"lead|x": {"at": 2000.0, "seq": None}}
+    check("clock skew backwards wakes not suppress",
+          sentinel._is_replay(st, "lead|x", None, lambda: 1000.0) is False
+          and sentinel._is_replay(st, "lead|x", None, lambda: 2100.0) is True)
+
+print("ANTI-FLAP FAILURES", fails)
 sys.exit(1 if fails else 0)
