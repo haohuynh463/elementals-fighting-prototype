@@ -126,8 +126,11 @@ def validate(data: dict, expected_main_sha: str | None = None,
             comment_id = qa_verdict.get("comment_id")
             if type(comment_id) is not int or comment_id <= 0:
                 errors.append("qa_verdict_comment_id_invalid")
-            if not EXACT_HEAD_RE.match(str(qa_verdict.get("exact_head", ""))):
+            exact_head = str(qa_verdict.get("exact_head", ""))
+            if not EXACT_HEAD_RE.match(exact_head):
                 errors.append("qa_verdict_exact_head_invalid")
+            elif exact_head != main_sha:
+                errors.append(f"qa_verdict_exact_head_mismatch:{exact_head}!={main_sha}")
 
     items = data["items"]
     if not isinstance(items, list) or not items:
