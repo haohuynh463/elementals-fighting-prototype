@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=pr
 issue=259
 event_id=presentation-lead-comment-duplicate-audit-20261226-1326
-at=2026-12-26T13:38:07+07:00
+at=2026-12-26T13:45:13+07:00
