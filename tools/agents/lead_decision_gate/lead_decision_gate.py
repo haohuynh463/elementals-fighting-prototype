@@ -56,14 +56,18 @@ Fail-closed (exit 2, decision ``fail_closed``): unreadable/corrupt
 JSON, missing or mistyped fields (including bool-as-int), unknown
 schema_version, observer status ``fail_closed`` or alerts inconsistent
 with the metrics, timestamps without timezone, timestamps in the
-future beyond the allowed clock skew, and stale state older than
-``--max-age-seconds``.
+future beyond the allowed clock skew, stale state older than
+``--max-age-seconds``, non-finite/negative age or CLI tuning values,
+invalid UTF-8, duplicate JSON keys and excessively nested JSON.
+``schema_version`` must be the strict int ``1`` (``1.0``/``true``/
+``"1"`` are rejected).
 
 Exit codes: 0 = allow, 1 = deny, 2 = fail_closed, 3 = escalate.
 """
 
 import argparse
 import json
+import math
 import sys
 from datetime import datetime, timezone
 
@@ -97,7 +101,16 @@ def _is_int(value):
 
 def _is_number(value):
     return (isinstance(value, (int, float))
-            and not isinstance(value, bool))
+            and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _validate_tuning(max_age_seconds, skew_seconds):
+    for name, value in (("--max-age-seconds", max_age_seconds),
+                        ("--future-skew-seconds", skew_seconds)):
+        if not _is_number(value) or value < 0:
+            raise FailClosed("invalid_tuning",
+                             "%s=%r" % (name, value))
 
 
 def parse_timestamp(value, field):
@@ -115,15 +128,29 @@ def parse_timestamp(value, field):
     return parsed
 
 
+def _object_no_duplicates(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise FailClosed("corrupt_json",
+                             "duplicate key %r" % (key,))
+        obj[key] = value
+    return obj
+
+
 def load_json_file(path, label):
     try:
         with open(path, "r", encoding="utf-8") as handle:
             raw = handle.read()
+    except UnicodeDecodeError as exc:
+        raise FailClosed("corrupt_json", "%s: %s" % (label, exc))
     except OSError as exc:
         raise FailClosed("unreadable_input", "%s: %s" % (label, exc))
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        data = json.loads(raw, object_pairs_hook=_object_no_duplicates)
+    except FailClosed as exc:
+        raise FailClosed(exc.reason, "%s: %s" % (label, exc.detail))
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise FailClosed("corrupt_json", "%s: %s" % (label, exc))
     if not isinstance(data, dict):
         raise FailClosed("invalid_schema",
@@ -243,8 +270,8 @@ def validate_observer(data, now, max_age_seconds, skew_seconds):
 
 
 def validate_worker(data, now, max_age_seconds, skew_seconds):
-    if data.get("schema_version") != SCHEMA_VERSION or isinstance(
-            data.get("schema_version"), bool):
+    if not _is_int(data.get("schema_version")) or \
+            data.get("schema_version") != SCHEMA_VERSION:
         raise FailClosed("unsupported_schema_version",
                          "worker: schema_version=%r"
                          % (data.get("schema_version"),))
@@ -282,6 +309,7 @@ def decide(observer_data, worker_data, now,
            max_age_seconds=DEFAULT_MAX_AGE_SECONDS,
            skew_seconds=DEFAULT_FUTURE_SKEW_SECONDS):
     """Return (decision, exit_code, report_dict). Pure; no I/O."""
+    _validate_tuning(max_age_seconds, skew_seconds)
     observer = validate_observer(observer_data, now, max_age_seconds,
                                  skew_seconds)
     worker = validate_worker(worker_data, now, max_age_seconds,
