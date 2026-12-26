@@ -43,7 +43,9 @@ numbers are never accepted where a boolean declaration is required.
 
 CLI: prints one JSON object {"ok": bool, "errors": [{code, path,
 message}, ...]} and exits 0 when valid, 2 otherwise (including a
-missing file, corrupt JSON, duplicate JSON keys, or NaN/Infinity).
+missing file, invalid UTF-8, corrupt JSON, duplicate JSON keys, or
+NaN/Infinity). Mistyped fields (e.g. a non-string spec_profile) also
+fail closed with exit 2, never a traceback.
 """
 
 import json
@@ -175,7 +177,10 @@ def _check_animation(anim, path, errors):
              f"must be one of {list(STATES)}")
 
     profile = anim.get("spec_profile")
-    if "spec_profile" in anim and profile not in SPEC_PROFILES:
+    # isinstance first: an unhashable list/dict profile must fail closed
+    # with a JSON error, not crash on dict membership (QA F1, PR #252).
+    profile_valid = isinstance(profile, str) and profile in SPEC_PROFILES
+    if "spec_profile" in anim and not profile_valid:
         _err(errors, "wrong_value", f"{path}.spec_profile",
              f"must be one of {sorted(SPEC_PROFILES)} when declared")
     if "fps" in anim:
@@ -185,7 +190,7 @@ def _check_animation(anim, path, errors):
                  "fps must be a finite number (bool/str rejected)")
         elif fps <= 0:
             _err(errors, "wrong_value", f"{path}.fps", "fps must be positive")
-        elif profile in SPEC_PROFILES and fps != SPEC_PROFILES[profile]:
+        elif profile_valid and fps != SPEC_PROFILES[profile]:
             _err(errors, "wrong_value", f"{path}.fps",
                  f"spec_profile '{profile}' requires fps "
                  f"{SPEC_PROFILES[profile]}, got {fps}")
@@ -298,6 +303,13 @@ def main(argv):
     try:
         with open(argv[1], "r", encoding="utf-8") as handle:
             text = handle.read()
+    except UnicodeDecodeError as exc:
+        # Invalid UTF-8 fails closed as invalid_json exit 2, never a
+        # traceback (QA F2, PR #252).
+        print(json.dumps({"ok": False, "errors": [{
+            "code": "invalid_json", "path": "$",
+            "message": f"manifest is not valid UTF-8: {exc}"}]}))
+        return 2
     except OSError as exc:
         print(json.dumps({"ok": False, "errors": [{
             "code": "unreadable_file", "path": "$",
@@ -305,7 +317,7 @@ def main(argv):
         return 2
     try:
         manifest = load_manifest(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         print(json.dumps({"ok": False, "errors": [{
             "code": "invalid_json", "path": "$", "message": str(exc)}]}))
         return 2

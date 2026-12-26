@@ -129,6 +129,24 @@ class FpsFaultTest(unittest.TestCase):
         self.assertIn("wrong_value",
                       codes(self.with_fps(12, profile="blue_metal")))
 
+    def test_spec_profile_list_rejected_not_crash(self):
+        # QA F1 (PR #252): unhashable profile must fail closed.
+        self.assertIn("wrong_value",
+                      codes(self.with_fps(12, profile=["red_metal"])))
+
+    def test_spec_profile_dict_rejected_not_crash(self):
+        self.assertIn("wrong_value",
+                      codes(self.with_fps(12, profile={"p": "red_metal"})))
+
+    def test_spec_profile_null_rejected(self):
+        manifest = valid_manifest()
+        manifest["animations"][0]["spec_profile"] = None
+        self.assertIn("wrong_value", codes(manifest))
+
+    def test_spec_profile_number_rejected(self):
+        self.assertIn("wrong_value",
+                      codes(self.with_fps(12, profile=12)))
+
 
 class GeometryFaultTest(unittest.TestCase):
     def mutate_anim(self, fn):
@@ -286,6 +304,34 @@ class CliFaultTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(json.loads(proc.stdout)["errors"][0]["code"],
                          "unreadable_file")
+
+    def test_invalid_utf8_exit_two_with_json_reason(self):
+        # QA F2 (PR #252): invalid UTF-8 must exit 2 with JSON, no traceback.
+        with tempfile.NamedTemporaryFile(
+                "wb", suffix=".json", delete=False) as handle:
+            handle.write(b'{"schema_version": 1, "animations": "\xff\xfe"}')
+            path = handle.name
+        try:
+            proc = subprocess.run([sys.executable, VALIDATOR, path],
+                                  capture_output=True, text=True)
+        finally:
+            os.unlink(path)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stderr, "")
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["errors"][0]["code"], "invalid_json")
+
+    def test_spec_profile_list_cli_exit_two_with_json_reason(self):
+        manifest = valid_manifest()
+        manifest["animations"][0]["spec_profile"] = ["red_metal"]
+        proc = self.run_cli(json.dumps(manifest))
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stderr, "")
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertIn("wrong_value",
+                      [e["code"] for e in payload["errors"]])
 
     def test_invalid_manifest_exit_nonzero(self):
         proc = self.run_cli('{"schema_version": 1, "animations": []}')

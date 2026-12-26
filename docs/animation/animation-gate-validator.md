@@ -23,8 +23,10 @@ python3 -m unittest tools/agents/animation_gate/test_animation_gate_validator.py
 ```
 
 Kết quả in ra một JSON `{"ok": bool, "errors": [{code, path, message}]}`;
-exit 0 khi hợp lệ, exit 2 khi sai (kể cả file thiếu, JSON corrupt, trùng
-key JSON, hằng NaN/Infinity). Fixture tối thiểu hợp lệ:
+exit 0 khi hợp lệ, exit 2 khi sai (kể cả file thiếu, UTF-8 hỏng, JSON
+corrupt, trùng key JSON, hằng NaN/Infinity, trường sai kiểu như
+`spec_profile` không phải chuỗi — không bao giờ traceback). Fixture tối
+thiểu hợp lệ:
 `tools/agents/animation_gate/fixtures/valid_animation_manifest.json`.
 
 ## Schema (schema_version 1, strict)
@@ -39,7 +41,7 @@ là số, số không được tính là khai báo bool.
 | `character` | một trong `Rion`, `Kael`, `Selene`, `Raka`, `Doro` |
 | `state` | một trong `idle`, `walk`, `attack`, `skill`, `ultimate`, `hit`, `death` |
 | `fps` | số hữu hạn dương; nếu khai `spec_profile: "red_metal"` thì đúng `12` |
-| `spec_profile` | tùy chọn; giá trị duy nhất hiện tại `red_metal`, giá trị lạ bị từ chối |
+| `spec_profile` | tùy chọn; chuỗi duy nhất hiện tại `red_metal`, giá trị lạ/sai kiểu (list/dict/null/số) bị từ chối fail-closed |
 | `canvas` | đúng `{"width": 256, "height": 256}` |
 | `pivot` | đúng `{"x": 128, "y": 240}` |
 | `baseline_y` | đúng `240` |
