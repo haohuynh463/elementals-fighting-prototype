@@ -34,3 +34,33 @@ class T(unittest.TestCase):
             c,d,m=make(t); (d/"x.py").mkdir()
             r=bs.sync(m,c,d,"platform"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
 if __name__=="__main__": unittest.main()
+class Preflight(unittest.TestCase):
+    def test_common_preflight_zero_write(self):
+        import copy
+        with tempfile.TemporaryDirectory() as t:
+            c,d,m=make(t)
+            bads=[]
+            x=copy.deepcopy(m); x["extra"]=1; bads.append(x)
+            x=copy.deepcopy(m); x["entries"][0]["extra"]=1; bads.append(x)
+            x=copy.deepcopy(m); x["entries"][0]["name"]="\ud800"; bads.append(x)
+            x=copy.deepcopy(m); x["entries"][0]["source"]="tools/\x01x.py"; bads.append(x)
+            x=copy.deepcopy(m); x["entries"][0]["source"]="./tools/x.py"; bads.append(x)
+            x=copy.deepcopy(m); x["entries"][0]["deployed_target"]="./x.py"; bads.append(x)
+            x=copy.deepcopy(m); x["version"]=10**400; bads.append(x)
+            x=copy.deepcopy(m); x["version"]=float("nan"); bads.append(x)
+            deep=1
+            for _ in range(15): deep=[deep]
+            x=copy.deepcopy(m); x["not_covered"]=deep; bads.append(x)
+            for bad in bads:
+                r=bs.sync(bad,c,d,"platform"); self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
+            self.assertFalse((d/"x.py").exists())
+    def test_cli_strict_json_exit2(self):
+        with tempfile.TemporaryDirectory() as t:
+            c,d,m=make(t); mp=Path(t)/"m.json"
+            for raw in (b'{"version":"1","version":"2","entries":[]}',
+                        b'{"version":NaN,"entries":[]}',
+                        b'{"version":100000000000000000000,"entries":[]}',
+                        b'{"version":"\\ud800","entries":[]}',
+                        b'['*30+b']'*30, b'\xff\xfe'):
+                mp.write_bytes(raw)
+                self.assertEqual(bs.main(["--manifest",str(mp),"--canonical-root",str(c),"--deployed-root",str(d),"--role","platform"]),2,raw)
