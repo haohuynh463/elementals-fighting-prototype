@@ -363,8 +363,72 @@ def decide(observer_data, worker_data, now,
     return decision, exit_code, report
 
 
+_TUNING_FLAGS = ("--max-age-seconds", "--future-skew-seconds")
+
+
+class _FailClosedArgumentParser(argparse.ArgumentParser):
+    """Render CLI parse errors as one-line JSON, never usage text.
+
+    Argparse would otherwise treat a separated ``-inf``/``-nan`` tuning
+    value as an option and print usage to stderr with empty stdout,
+    breaking the fail-closed JSON contract (QA F2, PR #249).
+    """
+
+    def error(self, message):
+        reason = ("invalid_tuning"
+                  if any(flag in message for flag in _TUNING_FLAGS)
+                  else "invalid_arguments")
+        print(json.dumps({
+            "decision": "fail_closed",
+            "reason": reason,
+            "detail": message,
+            "read_only": True,
+            "signal_sent": False,
+            "breaker_overridden": False,
+        }, ensure_ascii=False, sort_keys=True))
+        raise SystemExit(2)
+
+
+def _normalize_tuning_argv(argv):
+    """Rewrite ``--flag -inf``/``--flag -nan`` to ``--flag=-inf`` form.
+
+    Only a following token that looks like a negative number or a
+    negative non-finite literal is joined, so a genuinely missing
+    value (next token is another option) still errors via the parser.
+    The joined value is then rejected by ``_validate_tuning``.
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if (token in _TUNING_FLAGS and index + 1 < len(argv)
+                and _looks_like_negative_number(argv[index + 1])):
+            normalized.append("%s=%s" % (token, argv[index + 1]))
+            index += 2
+        else:
+            normalized.append(token)
+            index += 1
+    return normalized
+
+
+def _looks_like_negative_number(token):
+    if not isinstance(token, str) or len(token) < 2 or token[0] != "-":
+        return False
+    rest = token[1:].strip().lower()
+    if rest in ("inf", "infinity", "nan"):
+        return True
+    try:
+        float(token)
+    except ValueError:
+        return False
+    return True
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = _FailClosedArgumentParser(
+        description=__doc__.splitlines()[0])
     parser.add_argument("--observer", required=True,
                         help="breaker/queue observer report JSON file")
     parser.add_argument("--worker", required=True,
@@ -378,8 +442,10 @@ def main(argv=None):
     parser.add_argument("--future-skew-seconds", type=float,
                         default=DEFAULT_FUTURE_SKEW_SECONDS,
                         help="allowed clock skew for future timestamps")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_normalize_tuning_argv(argv))
     try:
+        _validate_tuning(args.max_age_seconds,
+                         args.future_skew_seconds)
         now = (parse_timestamp(args.now, "--now") if args.now
                else datetime.now(timezone.utc))
         observer_data = load_json_file(args.observer, "observer")
