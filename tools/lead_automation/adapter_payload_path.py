@@ -18,6 +18,7 @@ never raises on malformed input.
 """
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 
@@ -29,6 +30,47 @@ DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+ALLOWED_FIELDS = {"event_id", "role", "kind", "comment_id", "timestamp",
+                  "head", "exact_head", "target_files", "ttl_deadline",
+                  "progress", "acceptance_map", "duplicate_attempts",
+                  "card_count_routine"}
+MAX_INT = 2**63 - 1
+
+
+def _clean_str(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    if any(ord(c) < 0x20 or ord(c) == 0x7F or 0xD800 <= ord(c) <= 0xDFFF
+           for c in value):
+        return False
+    try:
+        value.encode("utf-8", "strict")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _preflight(value, depth=0) -> bool:
+    """Common boundary preflight: bounded depth, finite numbers,
+    bounded ints, clean strings/keys, plain JSON types only."""
+    if depth > 10:
+        return False
+    if isinstance(value, dict):
+        return all(_clean_str(k) and _preflight(v, depth + 1)
+                   for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return all(_preflight(v, depth + 1) for v in value)
+    if isinstance(value, str):
+        return _clean_str(value)
+    if isinstance(value, bool) or value is None:
+        return True
+    if isinstance(value, int):
+        return abs(value) <= MAX_INT
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
 
 
 def _parse_ts(value):
@@ -55,7 +97,7 @@ def _valid_target_files(value) -> bool:
         if not isinstance(item, str) or not item.strip():
             return False
         path = item.strip()
-        if path != item or "\\" in path or "\x00" in path:
+        if path != item or "\\" in path or not _clean_str(path):
             return False
         if path.startswith(("/", "~")) or DRIVE_RE.match(path):
             return False
@@ -90,9 +132,13 @@ class Gate:
             return self._reject(["payload_not_dict"], trace)
 
         e = []
+        if not _preflight(p):
+            e.append("preflight_invalid")
+        if set(p) - ALLOWED_FIELDS:
+            e.append("unknown_field")
 
         event_id = p.get("event_id")
-        if not isinstance(event_id, str) or not event_id.strip():
+        if not _clean_str(event_id) or not event_id.strip():
             e.append("event_id_invalid")
             event_id = None
         role = p.get("role")
@@ -103,7 +149,7 @@ class Gate:
             e.append("kind_invalid")
             kind = None
         comment_id = p.get("comment_id")
-        if not _is_int(comment_id) or comment_id <= 0:
+        if not _is_int(comment_id) or not 0 < comment_id <= MAX_INT:
             e.append("comment_id_invalid")
         timestamp = _parse_ts(p.get("timestamp"))
         if timestamp is None:
@@ -131,20 +177,20 @@ class Gate:
             elif timestamp is not None and ttl < timestamp:
                 e.append("ttl_deadline_before_timestamp")
             progress = p.get("progress")
-            if not isinstance(progress, str) or len(progress.split()) < 3:
+            if not _clean_str(progress) or len(progress.split()) < 3:
                 e.append("progress_invalid")
 
         if kind == "done":
             # F4: DONE fields correctly typed/ranged.
             acceptance = p.get("acceptance_map")
             if (not isinstance(acceptance, dict) or not acceptance
-                    or any(not isinstance(k, str) or not k.strip()
-                           or not isinstance(v, str) or not v.strip()
+                    or any(not _clean_str(k) or not k.strip()
+                           or not _clean_str(v) or not v.strip()
                            for k, v in acceptance.items())):
                 e.append("acceptance_map_invalid")
             for field in ("duplicate_attempts", "card_count_routine"):
                 value = p.get(field)
-                if not _is_int(value) or value < 0:
+                if not _is_int(value) or not 0 <= value <= MAX_INT:
                     e.append(f"{field}_invalid")
 
         # F4: lifecycle transitions.
@@ -175,7 +221,7 @@ class Gate:
             e.append("duplicate_existing")
 
         trace = {"role": role if isinstance(role, str) else None,
-                 "event_id": event_id, "head": head,
+                 "event_id": event_id if _clean_str(event_id) else None, "head": head,
                  "comment_id": comment_id if _is_int(comment_id) else None,
                  "timestamp": p.get("timestamp")
                  if isinstance(p.get("timestamp"), str) else None,
