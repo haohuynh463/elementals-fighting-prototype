@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Emergency sentinel: block in a plain program, wake the model only on event.
+
+One long agent turn runs this via exec. Polling costs 0 model tokens: stdout
+stays empty until exit, and exit prints exactly one small JSON line.
+Worker roles watch their own token in the agent-status Atom title
+(l/g/p/t/q/c); lead watches every agent-events-<role> Atom head.
+Exit codes: 0 event, 3 max-runtime no event, 4 duplicate sentinel, 5 errors.
+"""
+import argparse, fcntl, hashlib, json, os, re, sys, time
+import urllib.error, urllib.request
+from datetime import datetime, timezone, timedelta
+
+VN = timezone(timedelta(hours=7))
+BASE = "https://github.com/haohuynh463/elementals-fighting-prototype/commits"
+ROLE_TOKEN = {"lead": "l", "gameplay": "g", "presentation": "p",
+              "platform": "t", "qa": "q", "content": "c"}
+WORKERS = ["gameplay", "presentation", "platform", "qa", "content"]
+
+def now_iso():
+    return datetime.now(VN).isoformat(timespec="seconds")
+
+def parse_status_title(title):
+    seq = re.search(r"\bs(\d+)\b", title or "")
+    tokens = dict(re.findall(r"\b([lgptqc])=([^\s]+)", title or ""))
+    return (int(seq.group(1)) if seq else None), tokens
+
+def atom_head(body):
+    ids = re.findall(r"<id>([^<]+)</id>", body or "")
+    titles = re.findall(r"<title>([^<]*)</title>", body or "")
+    return (ids[1] if len(ids) > 1 else ""), (titles[1].strip() if len(titles) > 1 else "")
+
+class State:
+    def __init__(self, path):
+        self.path = path
+        self.data = {"seen": [], "etags": {}, "baseline": None, "metrics": {}}
+        if os.path.exists(path):
+            try:
+                with open(path) as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    self.data.update(loaded)
+            except Exception:
+                pass
+    def save(self):
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.data, f)
+        os.replace(tmp, self.path)
+    def seen(self, key):
+        return key in self.data["seen"]
+    def mark(self, key):
+        self.data["seen"] = (self.data["seen"] + [key])[-200:]
+
+def fetch(url, etag):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "elementals-emergency-sentinel/1.0",
+        **({"If-None-Match": etag} if etag else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read().decode("utf-8", "replace"), r.headers.get("ETag")
+    except urllib.error.HTTPError as e:
+        if e.code == 304:
+            return 304, "", etag
+        raise
+
+def snapshot(role, state, fetcher=fetch):
+    """Return (relevant_key, detail) or (None, detail) for current heads."""
+    if role == "lead":
+        parts, detail = [], {}
+        for w in WORKERS:
+            url = f"{BASE}/agent-events-{w}.atom"
+            code, body, etag = fetcher(url, state.data["etags"].get(url))
+            if etag:
+                state.data["etags"][url] = etag
+            if code == 200:
+                head, title = atom_head(body)
+                state.data.setdefault("heads", {})[w] = [head, title]
+            head, title = state.data.get("heads", {}).get(w, ["", ""])
+            parts.append(f"{w}:{head}")
+            detail[w] = title
+        return "lead|" + "|".join(parts), detail
+    url = f"{BASE}/agent-status.atom"
+    code, body, etag = fetcher(url, state.data["etags"].get(url))
+    if etag:
+        state.data["etags"][url] = etag
+    if code == 200:
+        _, title = atom_head(body)
+        state.data["status_title"] = title
+    title = state.data.get("status_title", "")
+    seq, tokens = parse_status_title(title)
+    token = tokens.get(ROLE_TOKEN[role], "")
+    return f"{role}|{token}", {"seq": seq, "token": token, "title": title}
+
+def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
+        sleep=time.sleep, clock=time.monotonic):
+    os.makedirs(state_dir, exist_ok=True)
+    lock_f = open(os.path.join(state_dir, f"sentinel-{role}.lock"), "a+")
+    try:
+        fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 4, {"result": "duplicate_sentinel", "role": role, "at": now_iso()}
+    state = State(os.path.join(state_dir, f"sentinel-{role}.json"))
+    started, polls, errors, backoff = clock(), 0, 0, poll_s
+    baseline = state.data.get("baseline")
+    while True:
+        try:
+            key, detail = snapshot(role, state, fetcher)
+            polls += 1
+            errors = 0
+            backoff = poll_s
+            if baseline is None:
+                baseline = key
+                state.data["baseline"] = key
+                state.mark(key)
+                state.save()
+            elif key != baseline and key.rsplit("|", 1)[-1] == "0":
+                # Another role's signal zeroes our token; not our event.
+                baseline = key
+                state.data["baseline"] = key
+                state.save()
+            elif key != baseline and not state.seen(key):
+                state.mark(key)
+                state.data["baseline"] = key
+                state.data["metrics"] = {"polls": polls, "last_event_at": now_iso()}
+                state.save()
+                return 0, {"result": "event", "role": role, "key": key,
+                           "detail": detail, "polls": polls,
+                           "waited_s": round(clock() - started, 1), "at": now_iso()}
+            elif key != baseline and state.seen(key):
+                baseline = key
+                state.data["baseline"] = key
+                state.save()
+            else:
+                state.save()
+        except Exception as e:  # network/429: backoff, never spin, never fake event
+            errors += 1
+            if errors >= 8:
+                return 5, {"result": "error_budget", "role": role, "errors": errors,
+                           "error": repr(e)[:200], "polls": polls, "at": now_iso()}
+            sleep(min(backoff, 300))
+            backoff = min(backoff * 2, 300)
+            continue
+        if clock() - started >= max_runtime_s:
+            return 3, {"result": "no_event_timeout", "role": role, "polls": polls,
+                       "waited_s": round(clock() - started, 1), "at": now_iso()}
+        sleep(poll_s)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--role", required=True, choices=sorted(ROLE_TOKEN))
+    ap.add_argument("--state-dir", default=os.path.join(
+        os.path.expanduser("~"), ".elementals-sentinel"))
+    ap.add_argument("--poll-seconds", type=int, default=20)
+    ap.add_argument("--max-runtime-seconds", type=int, default=1500)
+    a = ap.parse_args()
+    if not (15 <= a.poll_seconds <= 30):
+        ap.error("--poll-seconds must be 15..30")
+    code, payload = run(a.role, a.state_dir, a.poll_seconds, a.max_runtime_seconds)
+    print(json.dumps(payload, ensure_ascii=False))
+    return code
+
+if __name__ == "__main__":
+    sys.exit(main())
