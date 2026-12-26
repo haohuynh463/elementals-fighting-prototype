@@ -7,6 +7,7 @@ target_files. Malformed input returns the invalid/False result; it never
 raises and never false-passes.
 """
 import math
+import unicodedata
 
 _MAX_NOW = 10 ** 15
 _MAX_COUNT = 10 ** 6
@@ -25,9 +26,9 @@ def _clean_str(value, max_len=_MAX_STR):
         code = ord(ch)
         if 0xD800 <= code <= 0xDFFF:  # lone surrogate
             return False
-        if code < 0x20 and ch not in "\n\t":  # control character
+        if code < 0x20 and ch not in "\n\t":  # C0 control character
             return False
-        if code == 0x7F:
+        if 0x7F <= code <= 0x9F:  # DEL + C1 control characters
             return False
     return True
 
@@ -43,7 +44,21 @@ def _finite_number(value):
 def _clean_path(value):
     if not _clean_str(value, 1000):
         return False
-    if value.startswith(("/", "\\")) or "\\" in value or "//" in value:
+    # Paths get no whitespace/control exemption (unlike free-text fields):
+    # newline/tab, other Unicode whitespace, C0/C1/DEL and format controls
+    # (category Cf, e.g. zero-width/bidi marks) are all invalid in a path.
+    if any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf")
+           for ch in value):
+        return False
+    # Absolute/alias forms: POSIX root, backslash/UNC, drive-letter
+    # (C:/, C:\\, drive-relative C:foo), NTFS ADS / URI scheme colon,
+    # home/env aliases and percent-encoded separators/traversal.
+    if value.startswith(("/", "\\", "~", "$")) or "\\" in value:
+        return False
+    if ":" in value or "//" in value:
+        return False
+    lowered = value.lower()
+    if any(token in lowered for token in ("%2e", "%2f", "%5c")):
         return False
     parts = value.split("/")
     return all(part not in ("", ".", "..") for part in parts)

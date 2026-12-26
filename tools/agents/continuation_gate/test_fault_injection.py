@@ -40,4 +40,20 @@ class T(unittest.TestCase):
         self.assertFalse(Sim().heartbeat({"progress":"alpha beta gamma","target_files":["/abs/path.py"]}))
         self.assertTrue(Sim().heartbeat({"progress":"alpha beta gamma","target_files":["tools/x.py"],"blocker":"none"}))
         self.assertTrue(Sim().done({"acceptance_map":{"A":"x"},"duplicate_attempts":0,"card_count_routine":0}))
+    def test_preflight_drive_letter_alias(self):
+        for path in ("C:/etc/passwd","c:/etc/passwd","C:foo.py","D:/x.py",
+                     "tools/x.py:stream","file:///etc/passwd","~/x.py",
+                     "$HOME/x.py","%2e%2e/x.py","tools/%2fetc/passwd"):
+            self.assertFalse(Sim().heartbeat({"progress":"alpha beta gamma","target_files":[path]}),path)
+    def test_preflight_path_whitespace_control(self):
+        for path in ("tools/x.py\n../y","tools/x\t.py","tools/x y.py",
+                     "tools/x\r.py","tools/x\x0b.py","tools/x\x85.py",
+                     "tools/x\u00a0.py","tools/x\u200b.py"):
+            self.assertFalse(Sim().heartbeat({"progress":"alpha beta gamma","target_files":[path]}),repr(path))
+    def test_preflight_c1_control_and_valid_boundary(self):
+        for code in (0x80,0x85,0x9f):
+            self.assertFalse(Sim().heartbeat({"progress":"alpha beta"+chr(code)+" gamma"}),hex(code))
+        self.assertFalse(Sim().done({"acceptance_map":{"A":"x\x85"},"duplicate_attempts":0,"card_count_routine":0}))
+        # Valid boundaries stay valid: newline/tab in free text, plain repo path.
+        self.assertTrue(Sim().heartbeat({"progress":"alpha beta\ngamma\tdelta","target_files":["tools/agents/x-1_y.py"],"blocker":"none"}))
 if __name__=="__main__": unittest.main()
