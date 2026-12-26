@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-breaker-gate-production-20261227-0027
-at=2026-12-27T00:48:48+07:00
+event_id=presentation-disable-cron-sentinel-hook-20261227-0150
+at=2026-12-27T01:49:11+07:00
