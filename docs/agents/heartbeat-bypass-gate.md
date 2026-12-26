@@ -78,7 +78,7 @@ CLI cho integration: đọc JSON
 
 ## Fault-injection replay (A3)
 
-`test_heartbeat_validator.py` (18 test) replay: (i) heartbeat rỗng
+`test_heartbeat_validator.py` (19 test) replay: (i) heartbeat rỗng
 kiểu ca ~02:27 → từ chối, expectation không được gia hạn, incident
 được ghi; (ii) DONE một dòng → từ chối; (iii) heartbeat hợp lệ đủ
 progress/target_files/TTL (cả dạng structured lẫn body helper
