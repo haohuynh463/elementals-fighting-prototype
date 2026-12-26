@@ -400,6 +400,7 @@ class TakeoverPolicy:
     heartbeat_s: int = 300     # CLAIM/last valid heartbeat -> overdue
     ping_interval_s: int = 180  # spacing between the <=2 pings
     lease_s: int = 900         # CLAIM -> lease expiry (takeover gate)
+    future_skew_s: int = 120   # allowed clock skew for future traces
 
 
 def _is_finite_number(value: object) -> bool:
@@ -410,6 +411,14 @@ def _is_finite_number(value: object) -> bool:
         # Exact compare, never float(value): +-10**400 must not crash.
         return abs(value) <= sys.float_info.max
     return math.isfinite(value)
+
+
+def _unsafe_string(value: object) -> bool:
+    """True for lone surrogates/control chars in a string field."""
+    if not isinstance(value, str):
+        return False
+    return any(0xD800 <= ord(ch) <= 0xDFFF or ord(ch) < 0x20
+               or 0x7F <= ord(ch) < 0xA0 for ch in value)
 
 
 def validate_trace(trace: object) -> str | None:
@@ -430,6 +439,8 @@ def validate_trace(trace: object) -> str | None:
     owner = trace.get("owner")
     if not isinstance(owner, str) or not owner.strip():
         return "owner_missing"
+    if _unsafe_string(owner):
+        return "unsafe_string:owner"
     if not _is_finite_number(trace.get("at")):
         return "at_not_finite_number"
     trace_id = trace.get("trace_id")
@@ -437,15 +448,24 @@ def validate_trace(trace: object) -> str | None:
         return "trace_id_not_scalar"
     if isinstance(trace_id, bool):
         return "trace_id_not_scalar"
-    if kind == "heartbeat":
+    if _unsafe_string(trace_id):
+        return "unsafe_string:trace_id"
+    for field in ("progress", "next_step"):
+        if field in trace and trace[field] is not None:
+            if not isinstance(trace[field], str):
+                return f"{field}_not_string"
+            if _unsafe_string(trace[field]):
+                return f"unsafe_string:{field}"
+    if kind in ("heartbeat", "checkpoint"):
         progress = trace.get("progress")
         next_step = trace.get("next_step")
         if not isinstance(progress, str) or not progress.strip():
-            return "empty_heartbeat"
+            return f"empty_{kind}"
         if not isinstance(next_step, str) or not next_step.strip():
-            # Progress with no next_step is the one-line heartbeat that
-            # must not renew the lease or reset the ping ladder.
-            return "one_line_heartbeat"
+            # Progress with no next_step is the one-line heartbeat/
+            # checkpoint that must not renew the lease or reset the
+            # ping ladder.
+            return f"one_line_{kind}"
     return None
 
 
@@ -476,6 +496,7 @@ class DeadClaimTakeover:
         self.rejects: list[str] = []
         self._seen_trace_ids: set = set()
         self._terminal_kind: str | None = None
+        self._observed_now = 0.0
 
     # -- helpers ---------------------------------------------------------
     def _outcome(self, action: str, reason: str, at: float) -> dict:
@@ -492,13 +513,33 @@ class DeadClaimTakeover:
         return self._outcome(ACT_SUPPRESS, reason, at)
 
     # -- trace ingest ----------------------------------------------------
-    def ingest(self, trace: object) -> dict:
+    def ingest(self, trace: object, now: object = None) -> dict:
         at = trace.get("at") if isinstance(trace, dict) else 0.0
         at = float(at) if _is_finite_number(at) else 0.0
         malformed = validate_trace(trace)
         if malformed is not None:
             return self._reject(f"reject_malformed_trace:{malformed}", at)
+        if now is not None and not _is_finite_number(now):
+            return self._reject("reject_malformed_trace:now_not_finite_number",
+                                at)
         kind, fence, owner = trace["kind"], trace["fence"], trace["owner"]
+        # Time guard before duplicate/fence/state handling: a trace far
+        # in the future must not move last_trace_at ahead and silence
+        # the watchdog, and a regressed trace must not reset the ladder.
+        # Reference is the latest observed coordinator time when known;
+        # otherwise the lease horizon from the last accepted trace (or
+        # assignment for CLAIM) plus the explicit future-skew tolerance.
+        reference = self._observed_now
+        if now is not None:
+            reference = max(reference, float(now))
+        horizon = max(reference, self.last_trace_at) + self.policy.future_skew_s
+        if now is None and reference <= self.last_trace_at:
+            horizon = (self.last_trace_at + self.policy.lease_s
+                       + self.policy.future_skew_s)
+        if at > horizon:
+            return self._reject("reject_future_trace", at)
+        if at < self.last_trace_at - self.policy.future_skew_s:
+            return self._reject("reject_time_regression", at)
         trace_id = trace.get("trace_id")
         if trace_id is not None and trace_id in self._seen_trace_ids:
             return self._suppress("suppress_duplicate_trace_id", at)
@@ -538,13 +579,24 @@ class DeadClaimTakeover:
                               "handoff": HANDOFF}[kind]
         if trace_id is not None:
             self._seen_trace_ids.add(trace_id)
-        self.last_trace_at = at
+        self.last_trace_at = max(self.last_trace_at, at)
+        self._observed_now = max(self._observed_now, at)
         self.ping_count = 0
         self.last_ping_at = None
         return self._outcome(ACT_NONE, f"trace_{kind}_accepted", at)
 
     # -- coordinator tick --------------------------------------------------
-    def tick(self, now: float) -> dict:
+    def tick(self, now: object) -> dict:
+        if not _is_finite_number(now):
+            # Fail-closed: malformed clock must not ping, take over,
+            # crash, or touch the ladder/state.
+            return self._reject("reject_malformed_tick:not_finite_number",
+                                self.last_trace_at)
+        now = float(now)
+        if now < self._observed_now - self.policy.future_skew_s:
+            return self._reject("reject_malformed_tick:time_regression",
+                                self.last_trace_at)
+        self._observed_now = max(self._observed_now, now)
         if self.state in TERMINAL_STATES:
             return self._outcome(ACT_NONE, "terminal_state", now)
         stage_s = (self.policy.ack_s if self.state == ASSIGNED
@@ -580,6 +632,7 @@ class DeadClaimTakeover:
         self.owner = None
         self.assigned_at = now
         self.last_trace_at = now
+        self._observed_now = max(self._observed_now, now)
         self.lease_deadline = None
         self.ping_count = 0
         self.last_ping_at = None

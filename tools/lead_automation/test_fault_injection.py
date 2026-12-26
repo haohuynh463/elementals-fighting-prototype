@@ -329,6 +329,115 @@ class DeadClaimTakeoverTest(unittest.TestCase):
         self.assertEqual(wrong["reason"], "reject_owner_mismatch")
         self.assertEqual(engine.state, CLAIMED)
 
+    def test_future_and_regressed_trace_do_not_touch_ladder(self):
+        from fault_injection import DeadClaimTakeover
+        engine = DeadClaimTakeover("e-future")
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 0, "trace_id": "c"})
+        self.assertEqual(engine.tick(400)["action"], "ping")
+        future = engine.ingest(
+            {"kind": "heartbeat", "owner": "a", "fence": 1, "at": 10 ** 9,
+             "trace_id": "h-future", "progress": "x", "next_step": "y"})
+        self.assertEqual(future["reason"], "reject_future_trace")
+        self.assertEqual((engine.last_trace_at, engine.ping_count), (0, 1))
+        # Watchdog still fires; future trace did not silence it.
+        self.assertEqual(engine.tick(580)["action"], "ping")
+        self.assertEqual(engine.ping_count, 2)
+        # Corrected resend of the rejected trace_id still lands.
+        ok = engine.ingest(
+            {"kind": "heartbeat", "owner": "a", "fence": 1, "at": 600,
+             "trace_id": "h-future", "progress": "x", "next_step": "y"})
+        self.assertEqual(ok["reason"], "trace_heartbeat_accepted")
+        regressed = DeadClaimTakeover("e-regression")
+        regressed.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                          "at": 1000, "trace_id": "c"})
+        out = regressed.ingest(
+            {"kind": "heartbeat", "owner": "a", "fence": 1, "at": 0,
+             "trace_id": "h-old", "progress": "x", "next_step": "y"})
+        self.assertEqual(out["reason"], "reject_time_regression")
+        self.assertEqual(regressed.last_trace_at, 1000)
+
+    def test_malformed_tick_fail_closed_no_ping_takeover(self):
+        from fault_injection import DeadClaimTakeover
+        engine = DeadClaimTakeover("e-tick")
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 0, "trace_id": "c"})
+        self.assertEqual(engine.tick(400)["action"], "ping")
+        for bad in (float("nan"), float("inf"), float("-inf"), 10 ** 400,
+                    "580", None, True, [580]):
+            out = engine.tick(bad)
+            self.assertEqual(out["action"], "reject_trace", bad)
+            self.assertEqual(
+                out["reason"], "reject_malformed_tick:not_finite_number")
+            self.assertEqual((engine.ping_count, engine.fence,
+                              engine.owner, engine.last_trace_at),
+                             (1, 1, "a", 0), bad)
+        # Repeated malformed ticks cannot exhaust pings or take over;
+        # the next valid tick still pings normally.
+        self.assertEqual(engine.tick(580)["action"], "ping")
+        self.assertEqual(engine.ping_count, 2)
+
+    def test_empty_checkpoint_does_not_reset_ladder(self):
+        from fault_injection import DeadClaimTakeover
+        for extra, reason in (
+                ({"progress": " ", "next_step": "x"}, "empty_checkpoint"),
+                ({}, "empty_checkpoint"),
+                ({"progress": "working"}, "one_line_checkpoint"),
+                ({"progress": "working", "next_step": " "},
+                 "one_line_checkpoint")):
+            engine = DeadClaimTakeover("e-checkpoint")
+            engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                           "at": 0, "trace_id": "c"})
+            self.assertEqual(engine.tick(400)["action"], "ping")
+            out = engine.ingest(
+                {"kind": "checkpoint", "owner": "a", "fence": 1, "at": 410,
+                 "trace_id": "cp", **extra})
+            self.assertEqual(out["action"], "reject_trace", extra)
+            self.assertIn(reason, out["reason"])
+            self.assertEqual((engine.last_trace_at, engine.ping_count),
+                             (0, 1), extra)
+        engine = DeadClaimTakeover("e-checkpoint-ok")
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 0, "trace_id": "c"})
+        engine.tick(400)
+        ok = engine.ingest(
+            {"kind": "checkpoint", "owner": "a", "fence": 1, "at": 410,
+             "trace_id": "cp", "progress": "half", "next_step": "finish"})
+        self.assertEqual(ok["reason"], "trace_checkpoint_accepted")
+        self.assertEqual(engine.ping_count, 0)
+
+    def test_unsafe_strings_rejected_before_winner_slot(self):
+        from fault_injection import DeadClaimTakeover, validate_trace
+        surrogate = "worker-\ud800"
+        cases = [
+            {"kind": "claim", "owner": surrogate, "fence": 1, "at": 0,
+             "trace_id": "c"},
+            {"kind": "claim", "owner": "worker-\x01", "fence": 1, "at": 0,
+             "trace_id": "c"},
+            {"kind": "claim", "owner": "a", "fence": 1, "at": 0,
+             "trace_id": "c-\udfff"},
+            {"kind": "heartbeat", "owner": "a", "fence": 1, "at": 10,
+             "trace_id": "h", "progress": "x\x7f", "next_step": "y"},
+            {"kind": "checkpoint", "owner": "a", "fence": 1, "at": 10,
+             "trace_id": "cp", "progress": "x",
+             "next_step": "y\ud800"},
+        ]
+        for trace in cases:
+            self.assertIn("unsafe_string", validate_trace(trace), trace)
+        engine = DeadClaimTakeover("e-unsafe")
+        out = engine.ingest(cases[0])
+        self.assertEqual(out["action"], "reject_trace")
+        self.assertEqual((engine.state, engine.owner), (ASSIGNED, None))
+        # Corrected resend with same trace_id lands; unsafe heartbeat
+        # after CLAIM does not touch last_trace/ladder.
+        engine.ingest({"kind": "claim", "owner": "a", "fence": 1,
+                       "at": 0, "trace_id": "c"})
+        engine.tick(400)
+        out = engine.ingest(cases[3])
+        self.assertIn("unsafe_string:progress", out["reason"])
+        self.assertEqual((engine.last_trace_at, engine.ping_count), (0, 1))
+
+
     def test_unknown_takeover_scenario_rejected(self):
         from fault_injection import simulate_takeover
         with self.assertRaises(ValueError):

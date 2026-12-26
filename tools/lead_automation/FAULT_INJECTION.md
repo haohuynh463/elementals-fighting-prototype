@@ -312,21 +312,40 @@ trong `fault_injection.py` đóng khoảng đó ở tầng simulator thuần
   (`suppress_duplicate_terminal`/`_pr`/`_claim`/`_trace_id`): đúng một
   PR và một DONE được tính, không duplicate PR/DONE. Chu kỳ chết thứ
   hai takeover tiếp fence+1 (fence tăng đơn điệu, không tái dùng).
-- Heartbeat rỗng (thiếu/trắng `progress`) `empty_heartbeat` và
-  heartbeat một dòng (có `progress`, thiếu `next_step`)
-  `one_line_heartbeat` bị reject fail-closed: không reset thang ping,
-  không gia hạn lease, không đổi `last_trace_at`.
+- Heartbeat/checkpoint rỗng (thiếu/trắng `progress`)
+  `empty_heartbeat`/`empty_checkpoint` và một dòng (có `progress`,
+  thiếu `next_step`) `one_line_heartbeat`/`one_line_checkpoint` bị
+  reject fail-closed theo cùng chuẩn: không reset thang ping, không
+  gia hạn lease, không đổi `last_trace_at`. Checkpoint không còn là
+  đường vòng qua cổng heartbeat.
+- Trace tương lai/thời gian lùi: `future_skew_s=120` là dung sai rõ
+  ràng. Trace có `at` vượt thời gian coordinator đã quan sát + 120s
+  (hoặc, khi chưa có tick, vượt `last_trace_at + lease_s + 120s`) bị
+  `reject_future_trace`; `at` lùi hơn `last_trace_at - 120s` bị
+  `reject_time_regression`. Cả hai không chạm state/thang ping/
+  `last_trace_at` và không đánh dấu processed, nên heartbeat
+  `at=10**9` không còn tắt watchdog và bản sửa cùng `trace_id` vẫn
+  land được.
+- `tick(now)` validate finite-number không bool trước mọi quyết
+  định: NaN/Inf/`10**400`/str/None/bool/list bị
+  `reject_malformed_tick:not_finite_number`, không ping, không
+  takeover, không crash, không chạm thang ping/state; tick lùi quá
+  dung sai bị `reject_malformed_tick:time_regression`.
 - Trace malformed (không phải dict, kind lạ, fence bool/0/âm/thiếu,
   owner thiếu/rỗng, `at` bool/NaN/Inf/`+-10**400`, `trace_id`
-  unhashable) bị `reject_malformed_trace:<reason>` trước khi chạm
-  state/winner slot và không đánh dấu processed, nên bản sửa gửi lại
-  cùng `trace_id` vẫn land được.
+  unhashable, hoặc lone-surrogate/control character trong
+  `owner`/`trace_id`/`progress`/`next_step` —
+  `unsafe_string:<field>`) bị `reject_malformed_trace:<reason>` trước
+  khi chạm state/winner slot và không đánh dấu processed, nên bản
+  sửa gửi lại cùng `trace_id` vẫn land được.
 
 Matrix 8 scenario (`dead_claim_takeover_e2e`, `empty_heartbeat`,
 `one_line_heartbeat`, `stale_fence_done`, `duplicate_terminal`,
 `malformed_trace`, `takeover_after_lease`, `healthy_no_takeover`) +
-test chu kỳ chết thứ hai/fence tương lai/sai owner trong
-`DeadClaimTakeoverTest`:
+test chu kỳ chết thứ hai/fence tương lai/sai owner và regression
+G1–G4 của QA FAIL `8100656450` (future/regressed trace, malformed
+tick, empty checkpoint, unsafe string) trong `DeadClaimTakeoverTest`
+(36 test):
 
 ```bash
 python3 tools/lead_automation/fault_injection.py --takeover-matrix
