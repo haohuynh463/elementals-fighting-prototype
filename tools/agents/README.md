@@ -51,3 +51,31 @@ QA PASS exact-head + merge `main` có SHA + sync/checksum bản
 deploy (nếu có).
 
 Validator: qa_verdict.exact_head must equal main_sha (qa_verdict_exact_head_mismatch).
+
+## Trial freeze (`trial_freeze/`)
+
+Fail-closed validator for the frozen trial-unknown + pilot-20 protocol
+(Issue #259): manifest `docs/agents/trial-freeze-manifest-pilot20.json`,
+protocol `docs/agents/trial-freeze-manifest-pilot20.md`. Pickup and Lead
+response each `<= 60` seconds, heartbeat gaps `<= 300` seconds, 20
+consecutive clean pilot samples, sentinel off, dirty samples excluded
+with reasons and reset the streak, FAIL does not move the
+2026-12-30T18:00+07:00 deadline, `official_percent` stays null.
+
+```bash
+python3 tools/agents/trial_freeze/trial_freeze_validator.py \
+  docs/agents/trial-freeze-manifest-pilot20.json
+python3 -m unittest discover -s tools/agents/trial_freeze -p 'test_*.py' -v
+```
+
+Fail-closed F1-F4 (QA FAIL PR #266): no clean sample or pilot pass
+before activation (valid freeze, sample 40-hex `exact_head`/`main_sha`
+matching the freeze, `assign_at` after `frozen_at`); exact key
+allowlists for every nested manifest object; duplicate JSON keys and
+NaN/Infinity rejected on ingestion; wrong types fail closed without
+raising, strict-int thresholds, allowlisted sample timestamps,
+strictly increasing `heartbeat_at`, no control/surrogate ids.
+Residual (QA FAIL 8093168517): escaped field names + ASCII-escaped
+CLI JSON, so unknown surrogate keys (top/nested) exit 2 with
+readable errors; timestamps are ISO-8601 `T`-separator + timezone
+allowlisted (`X`/`_`/space separators rejected).
