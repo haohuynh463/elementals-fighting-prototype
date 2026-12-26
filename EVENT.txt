@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-approval-card-bootstrap-guard-20261226-0626
-at=2026-12-26T06:44:51+07:00
+event_id=presentation-official-percent-f2-refresh-20261226-0655
+at=2026-12-26T07:06:44+07:00
