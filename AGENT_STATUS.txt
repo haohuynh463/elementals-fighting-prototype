@@ -1,8 +1,8 @@
-seq=1439
-gameplay=27339
+seq=1440
+gameplay=0
 presentation=0
 platform=0
-qa=0
+qa=27340
 content=0
 lead=0
-updated=2026-12-26T19:25:25+07:00
+updated=2026-12-26T19:25:47+07:00
