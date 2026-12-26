@@ -11,7 +11,7 @@
     "percent": 14.0
   },
   "denominator_rule": "Weights in this version sum to the fixed denominator 100. Changing any weight, adding or removing an item, or changing a gate requires a new checklist_version, a recorded reason, and an independent QA verdict; the percent must never be nudged inside a version.",
-  "event_id": "lead-takeover-refresh-snapshot-main-74f4d2c-20261226-2344",
+  "event_id": "presentation-fix-pr270-qa-fail-b7e8001-20261226-2359",
   "formula": "percent = 100 * sum(weight_i * pass_i) / sum(weight_i); pass_i is 1 only when status is pass, otherwise 0",
   "issue": 259,
   "items": [
@@ -75,7 +75,7 @@
         "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427): lifecycle-wiring-live-path fail, adapter payload-path cutover not live on every deployed worker path",
         "PR #236 stale-claim/end-of-run gate QA PASS verdict 8080378243 exact-head ddf951f61d82bca89a9ae7db37f807974ba795d0 and merged main 7d2710d28fcf22a4d5efa09626b641ff683f2c56 (Lead 8080573116), but PR #238 heartbeat-bypass validator DONE 8080375484 head 4e3b1225bd2c0f083fa3a4bc241709e3cdd91deb still awaits QA verdict (ASSIGN 8080748087) and ingest wiring, so the complete trace gate is not met",
         "PR #243 merged main 232f51e73af379eea9eb8b22b8f90145dee26558, PR #242 merged main 74b3d039bbaa26e80eb84d6d0ab2a1bc41f3494f and PR #252 merged main 1f1ad24673728d24784b8b0e44320b4937ac7734, but no complete lifecycle trace table for the current STATUS #15 seq=1575 events is supplied in this snapshot; gate still fail",
-        "PR #269 merged main edcc646caa8058d2f4eb48feda5d2cf849c908b9 and PR #268 merged main 74f4d2c75e357208aea4e28b695984ef3959540f, but Dev-Platform production-wiring event platform-production-wiring-watchdog-takeover-20261226-2325 has CLAIM 8097772008 only and no heartbeat/BLOCKED/DONE after pings 8097898484/8098097761; complete current lifecycle trace is not supplied, gate still fail"
+        "PR #269 merged main edcc646caa8058d2f4eb48feda5d2cf849c908b9 and PR #268 merged main 74f4d2c75e357208aea4e28b695984ef3959540f, but Dev-Platform production-wiring event platform-production-wiring-watchdog-takeover-20261226-2325 CLAIM 8097772008 at 2026-12-26T23:27:35+07:00, silent interval 985 seconds, then HEARTBEAT 8098106000 at 23:44:00+07:00, 8098164200 at 23:46:57+07:00, 8098252078 at 23:51:17+07:00 and 8098374248 at 23:57:29+07:00; production wiring/DONE still pending; complete current lifecycle trace is not supplied, gate still fail"
       ],
       "gate": "Platform evidence table shows a complete trace for the current events, including bell commits and comment ids",
       "group": "lifecycle-trace-observability",
@@ -187,7 +187,7 @@
         "PR #236 stale-gate QA PASS verdict 8080378243 exact-head ddf951f61d82bca89a9ae7db37f807974ba795d0, merged main 7d2710d28fcf22a4d5efa09626b641ff683f2c56: SG-1..SG-13 fault-injection covered",
         "Issue #141 comment 8080375484: Dev-Gameplay DONE PR #238 heartbeat-bypass validator 19/19 fault-injection tests, head 4e3b1225bd2c0f083fa3a4bc241709e3cdd91deb awaiting QA verdict (ASSIGN 8080748087) plus watchdog ingest wiring and deployed sync, so production-path fault injection is not yet QA-verdicted",
         "Issue #259 Dev-Gameplay DONE 8096284629 for PR #268, QA FAIL 8096746406 exact-head 895b01a091f7a92111025768cf3ef484c98ceee9 (at huge-int OverflowError, owner=None winner poison), fix CLAIM 8097015151 for event gameplay-fix-pr268-at-owner-poison-20261226-2242; no QA PASS re-verdict yet, so production-path fault injection is not pass evidence; status unknown (counts 0)",
-        "PR #268 QA PASS 8097375816 exact-head 7f5cb03728b53aadad68c0f282f61126e5b0f686 merged main 74f4d2c75e357208aea4e28b695984ef3959540f with sync 4/4, unittest 46/46 and simulate all exit 0, but live production wiring fault-injection remains pending in Dev-Platform event platform-production-wiring-watchdog-takeover-20261226-2325 with no heartbeat/DONE after CLAIM 8097772008; status unknown (counts 0)"
+        "PR #268 QA PASS 8097375816 exact-head 7f5cb03728b53aadad68c0f282f61126e5b0f686 merged main 74f4d2c75e357208aea4e28b695984ef3959540f with sync 4/4, unittest 46/46 and simulate all exit 0, but live production wiring fault-injection remains pending: Dev-Platform production-wiring event platform-production-wiring-watchdog-takeover-20261226-2325 CLAIM 8097772008 at 2026-12-26T23:27:35+07:00, silent interval 985 seconds, then HEARTBEAT 8098106000 at 23:44:00+07:00, 8098164200 at 23:46:57+07:00, 8098252078 at 23:51:17+07:00 and 8098374248 at 23:57:29+07:00; production wiring/DONE still pending; status unknown (counts 0)"
       ],
       "gate": "Fault-injection results on the production path, not only unit tests, are supplied with pointers",
       "group": "fault-injection-production-path",
@@ -204,7 +204,7 @@
         "STATUS #15 seq=1149 updated 2026-12-26T08:00:35+07:00: exception process-fail-pilot-fail-breaker-gate remains open",
         "Issue #141 comment 8080814234: CLAIM pickup 156 seconds for event presentation-refresh-pr239-f1merged-20261226-0800, beyond the 60-second target",
         "STATUS #15 seq=1575 exception emergency-infra-100-until-20261230-1800 remains open and Issue #259 CLAIM 8097046431 pickup_seconds 595 is beyond the 60-second target; gate still fail",
-        "STATUS #15 seq=1594 emergency exception remains open; Presentation/Gameplay snapshot assignments produced no ACK within 60 seconds and Platform heartbeat remained silent after CLAIM 8097772008; gate still fail"
+        "STATUS #15 seq=1594 emergency exception remains open; Presentation/Gameplay snapshot assignments produced no ACK within 60 seconds and Dev-Platform production-wiring event platform-production-wiring-watchdog-takeover-20261226-2325 CLAIM 8097772008 at 2026-12-26T23:27:35+07:00, silent interval 985 seconds, then HEARTBEAT 8098106000 at 23:44:00+07:00, 8098164200 at 23:46:57+07:00, 8098252078 at 23:51:17+07:00 and 8098374248 at 23:57:29+07:00; production wiring/DONE still pending; gate still fail"
       ],
       "gate": "No breaker-gate exception open and pickup within target in the verification window",
       "group": "breaker-wake",
@@ -268,13 +268,15 @@
       "weight": 4
     },
     {
-      "blocked_by": "qa-pass-exact-head-for-lead-refresh-main-74f4d2c",
+      "blocked_by": [
+        "qa-pass-exact-head-for-lead-refresh-main-74f4d2c"
+      ],
       "description": "Independent QA verdict on the exact head is required and obtained before merge or official percent claims",
       "evidence": [
         "Issue #141 comment 8080644779: QA DONE PR #237 PASS closes F1 only; publishing official_percent needs this refreshed PR #239 snapshot plus QA re-verdict plus Lead merge, official_percent stays null",
         "QA PASS verdict 8080635846 (PR #237 F1) proves the independent exact-head mechanism, but this refreshed checklist snapshot itself has no QA PASS exact-head yet, so status is unknown (counts 0)",
         "Issue #259 QA PASS 8096681975 (PR #252), QA FAIL 8096746406 (PR #268), QA FAIL 8096772674 (PR #269 exact-head ae0ef01184498ce321733ed1057305bb81a01bc5, stale snapshot) and QA DONE 8096785343 prove the independent exact-head mechanism, but this refreshed snapshot (event presentation-refresh-pr269-main-1f1ad24-20261226-2244) has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)",
-        "QA PASS 8097498674 (PR #269) and QA PASS 8097375816 (PR #268) prove independent exact-head verdicts, but this Lead refresh snapshot event lead-takeover-refresh-snapshot-main-74f4d2c-20261226-2344 has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)"
+        "QA PASS 8097498674 (PR #269) and QA PASS 8097375816 (PR #268) prove independent exact-head verdicts, but PR #270 head b7e800128d6704b5c4673a512ca6851e99ee74d5 got QA FAIL 8098386477 and this fix snapshot event presentation-fix-pr270-qa-fail-b7e8001-20261226-2359 has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)"
       ],
       "gate": "QA verdicts are independent, exact-head, and no official percent is claimed before QA PASS for this checklist",
       "group": "qa-independent-verdict",
@@ -292,6 +294,6 @@
   "rounding": "percent reported to 2 decimal places; numerator and denominator are integers and are the source of truth",
   "schema_version": 1,
   "scope": "AI-team infrastructure only; Red Metal, game, animation and content work are excluded",
-  "status": "draft-awaiting-qa-verdict-lead-refresh-main-74f4d2c",
-  "verified_at": "2026-12-26T23:48:29+07:00"
+  "status": "draft-awaiting-qa-verdict-presentation-fix-pr270-main-74f4d2c",
+  "verified_at": "2026-12-27T00:09:53+07:00"
 }
