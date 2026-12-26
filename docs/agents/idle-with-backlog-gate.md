@@ -81,6 +81,11 @@ with ready backlog) the gate fires at 03:55+07, not 06:26+07; backlog
 that is entirely blocked/awaiting-human and duplicate-active work
 produce no action.
 
+Docs-sync note: the mapped `tools/lead_automation/README.md` is held by
+PR #235 and outside this event's target_files, so this PR declares
+`docs_sync: not_required` with that specific reason while the gate
+documentation itself lives in this file.
+
 ## Overhead
 
 Each evaluation reports `overhead_ms` (local CPU only; no network or
