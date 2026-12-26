@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
-event_id=presentation-emergency-preflight-critical-20261226-1539
-at=2026-12-26T15:53:07+07:00
+event_id=presentation-fix-pr255-g1g3-20261226-1552
+at=2026-12-26T16:38:28+07:00
