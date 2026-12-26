@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-fix-pr277-qa-fail-20261227-0423
-at=2026-12-27T05:08:21+07:00
+event_id=platform-fix-pr271-field-validation-20261227-0515
+at=2026-12-27T05:48:42+07:00
