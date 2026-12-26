@@ -40,9 +40,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -70,9 +72,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -100,9 +104,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -130,9 +136,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -160,9 +168,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -190,9 +200,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -220,9 +232,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -250,9 +264,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -280,9 +296,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -310,9 +328,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -340,9 +360,11 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   },
   {
@@ -370,200 +392,95 @@
     "self_check": "pass"
    },
    "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
    }
   }
  ],
  "qa_overall": {
-  "comment_id": null,
-  "exact_head": null,
-  "result": "pending"
+  "comment_id": 8079501280,
+  "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+  "result": "pass",
+  "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+  "pr": 233
  },
- "relearning_incidents": [],
+ "relearning_incidents": [
+  {
+   "incident_id": "relearn-red-metal-20261225-anatomy-pose-identity",
+   "detected_at": "2026-12-25T22:02:51+07:00",
+   "event_id": "content-red-metal-anatomy-pixel-idle-20261225-2200",
+   "pr": 200,
+   "frame_or_action": "Attack01 guard/three-arm/identity/root-foot errors before head 9478569; trigger chapters anatomy/pose/pixel/onion-skin",
+   "chapter_id": "anatomy-proportions-joints",
+   "evidence_paths": [
+    "docs/characters/red-metal-mixamo-ab.md",
+    "assets/red_metal/pilot_mixamo_ab/"
+   ],
+   "owner": "Character/Content",
+   "qa_owner": "QA",
+   "deadline": "2026-12-26T04:00:00+07:00",
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
+   },
+   "retest_path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+   "retest_sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+   "qa_verdict": {
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
+   },
+   "gate_state": "unlocked",
+   "unlock_event_id": "content-manifest-unlock-design-sheet-prep-20261226-0835",
+   "unlock_note": "QA PASS 12/12 chuong + overall PR #233 exact-head e4e80124 comment 8079501280; exam md la retest anatomy/pose/pixel/onion-skin + design-sheet/splash ke hoach; validator exit 0 kiem chung trong PR unlock nay. Art chinh thuc/merge PR #200 van cho QA visual gate + Hao duyet preview."
+  }
+ ],
  "validator_evidence": {
-  "submission": {
-   "exit": 2,
-   "gate": "locked",
-   "errors": [
-    "qa_overall: qa_verdict result is not pass ('pending')",
-    "qa_overall: qa_verdict comment_id missing/invalid",
-    "qa_overall: qa_verdict exact_head missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict result is not pass ('pending')",
-    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict exact_head missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict result is not pass ('pending')",
-    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict exact_head missing/invalid",
-    "chapter weight-center-inertia: qa_verdict result is not pass ('pending')",
-    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
-    "chapter weight-center-inertia: qa_verdict exact_head missing/invalid",
-    "chapter timing-spacing: qa_verdict result is not pass ('pending')",
-    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
-    "chapter timing-spacing: qa_verdict exact_head missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict result is not pass ('pending')",
-    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict exact_head missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict result is not pass ('pending')",
-    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict exact_head missing/invalid",
-    "chapter secondary-motion: qa_verdict result is not pass ('pending')",
-    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
-    "chapter secondary-motion: qa_verdict exact_head missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict result is not pass ('pending')",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict exact_head missing/invalid",
-    "chapter reference-reading: qa_verdict result is not pass ('pending')",
-    "chapter reference-reading: qa_verdict comment_id missing/invalid",
-    "chapter reference-reading: qa_verdict exact_head missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict result is not pass ('pending')",
-    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict exact_head missing/invalid",
-    "chapter character-design-sheet: qa_verdict result is not pass ('pending')",
-    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
-    "chapter character-design-sheet: qa_verdict exact_head missing/invalid",
-    "chapter splash-art-16x9: qa_verdict result is not pass ('pending')",
-    "chapter splash-art-16x9: qa_verdict comment_id missing/invalid",
-    "chapter splash-art-16x9: qa_verdict exact_head missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
-   ]
+  "unlock": {
+   "command": "python3 tools/animation/animation_curriculum_gate.py --registry docs/animation/animation-curriculum-gate.json --manifest docs/animation/learning-receipts/content-curriculum-exam-20261226.json --doc docs/animation/animation-curriculum.md --exact-head e4e80124e0341eab650262f1bae7d540b9bb7514",
+   "exit": 0,
+   "gate": "open",
+   "errors": []
   },
-  "fault_missing_chapter": {
+  "fault_wrong_head": {
+   "change": "qa_overall.exact_head=deadbeef...",
    "exit": 2,
    "gate": "locked",
-   "errors": [
-    "qa_overall: qa_verdict result is not pass ('pending')",
-    "qa_overall: qa_verdict comment_id missing/invalid",
-    "qa_overall: qa_verdict exact_head missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict result is not pass ('pending')",
-    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict exact_head missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict result is not pass ('pending')",
-    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict exact_head missing/invalid",
-    "chapter weight-center-inertia: qa_verdict result is not pass ('pending')",
-    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
-    "chapter weight-center-inertia: qa_verdict exact_head missing/invalid",
-    "chapter timing-spacing: qa_verdict result is not pass ('pending')",
-    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
-    "chapter timing-spacing: qa_verdict exact_head missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict result is not pass ('pending')",
-    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict exact_head missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict result is not pass ('pending')",
-    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict exact_head missing/invalid",
-    "chapter secondary-motion: qa_verdict result is not pass ('pending')",
-    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
-    "chapter secondary-motion: qa_verdict exact_head missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict result is not pass ('pending')",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict exact_head missing/invalid",
-    "chapter reference-reading: qa_verdict result is not pass ('pending')",
-    "chapter reference-reading: qa_verdict comment_id missing/invalid",
-    "chapter reference-reading: qa_verdict exact_head missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict result is not pass ('pending')",
-    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict exact_head missing/invalid",
-    "chapter character-design-sheet: qa_verdict result is not pass ('pending')",
-    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
-    "chapter character-design-sheet: qa_verdict exact_head missing/invalid",
-    "chapter splash-art-16x9: missing from manifest",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
-   ]
+   "first_error": "qa_overall: qa_verdict exact_head deadbeefdeadbeefdeadbeefdeadbeefdeadbeef != expected e4e80124e0341eab650262f1bae7d540b9bb7514",
+   "error_count": 14
   },
-  "fault_checksum_mismatch": {
+  "fault_missing_comment_id": {
+   "change": "qa_overall+12 chapters comment_id=null",
    "exit": 2,
    "gate": "locked",
-   "errors": [
-    "doc_sha256 mismatch between manifest and registry",
-    "qa_overall: qa_verdict result is not pass ('pending')",
-    "qa_overall: qa_verdict comment_id missing/invalid",
-    "qa_overall: qa_verdict exact_head missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict result is not pass ('pending')",
-    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict exact_head missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict result is not pass ('pending')",
-    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict exact_head missing/invalid",
-    "chapter weight-center-inertia: qa_verdict result is not pass ('pending')",
-    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
-    "chapter weight-center-inertia: qa_verdict exact_head missing/invalid",
-    "chapter timing-spacing: qa_verdict result is not pass ('pending')",
-    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
-    "chapter timing-spacing: qa_verdict exact_head missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict result is not pass ('pending')",
-    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict exact_head missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict result is not pass ('pending')",
-    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict exact_head missing/invalid",
-    "chapter secondary-motion: qa_verdict result is not pass ('pending')",
-    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
-    "chapter secondary-motion: qa_verdict exact_head missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict result is not pass ('pending')",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict exact_head missing/invalid",
-    "chapter reference-reading: qa_verdict result is not pass ('pending')",
-    "chapter reference-reading: qa_verdict comment_id missing/invalid",
-    "chapter reference-reading: qa_verdict exact_head missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict result is not pass ('pending')",
-    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict exact_head missing/invalid",
-    "chapter character-design-sheet: qa_verdict result is not pass ('pending')",
-    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
-    "chapter character-design-sheet: qa_verdict exact_head missing/invalid",
-    "chapter splash-art-16x9: qa_verdict result is not pass ('pending')",
-    "chapter splash-art-16x9: qa_verdict comment_id missing/invalid",
-    "chapter splash-art-16x9: qa_verdict exact_head missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
-   ]
+   "first_error": "qa_overall: qa_verdict comment_id missing/invalid",
+   "error_count": 13
   },
-  "fault_comment_id_bool": {
-   "exit": 2,
-   "gate": "locked",
-   "errors": [
-    "qa_overall: qa_verdict comment_id missing/invalid",
-    "chapter anatomy-proportions-joints: qa_verdict comment_id missing/invalid",
-    "chapter pose-silhouette-line-of-action: qa_verdict comment_id missing/invalid",
-    "chapter weight-center-inertia: qa_verdict comment_id missing/invalid",
-    "chapter timing-spacing: qa_verdict comment_id missing/invalid",
-    "chapter anticipation-impact-recovery: qa_verdict comment_id missing/invalid",
-    "chapter perspective-volume-rotation: qa_verdict comment_id missing/invalid",
-    "chapter secondary-motion: qa_verdict comment_id missing/invalid",
-    "chapter pixel-clusters-palette-light-outline: qa_verdict comment_id missing/invalid",
-    "chapter reference-reading: qa_verdict comment_id missing/invalid",
-    "chapter onion-skin-self-review: qa_verdict comment_id missing/invalid",
-    "chapter character-design-sheet: qa_verdict comment_id missing/invalid",
-    "chapter splash-art-16x9: qa_verdict comment_id missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: gate_state is 'locked', pilot locked",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: read_receipt missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_path missing",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: retest_sha256 missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict result is not pass ('pending')",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict comment_id missing/invalid",
-    "relearning incident relearn-red-metal-20261225-anatomy-pose-identity: qa_verdict exact_head missing/invalid"
-   ]
+  "design_sheet_prep": {
+   "path": "docs/animation/design-sheet-prep-5chars.md",
+   "sha256": "9915bcccd9f4c5e2203268cbaaeb7599ff75f6f02f8f3f644668adfd451f4d72"
   }
  },
- "validator_note": "exit 2 before QA is by design: qa_verdict/qa_overall pending + registry relearning incident locked; exit 0 only after QA PASS exact-head per chapter + overall + incident unlocked. Fault injections rejected fail-closed."
+ "validator_note": "Unlock 2026-12-26 event content-manifest-unlock-design-sheet-prep-20261226-0835: QA PASS PR #233 exact-head e4e80124 comment 8079501280 ghi vao qa_overall+12 chuong+incident unlocked; validator exit 0 gate open; fault sai head/thieu comment_id exit 2 fail-closed. Chua ve art chinh thuc/splash/idle, chua gui Hao preview, khong merge PR #200.",
+ "unlock": {
+  "event_id": "content-manifest-unlock-design-sheet-prep-20261226-0835",
+  "work_key": "content:art:manifest-unlock-design-sheet-prep:v1",
+  "issue": 141,
+  "assign_comment": 8081434633,
+  "claim_comment": 8081730939,
+  "qa_verdict_comment": 8079501280,
+  "qa_exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+  "qa_pr": 233,
+  "merged_main_at_assign": "d3a4f7c287b7344023b28ba2ead0fbf6b3c368d7",
+  "note": "Cap nhat qa_verdict 12 chuong + qa_overall + incident unlocked theo QA PASS that; khong tu verdict. Design-sheet prep o docs/animation/design-sheet-prep-5chars.md; chua ve art chinh thuc, chua gui Hao preview, khong merge PR #200."
+ }
 }
