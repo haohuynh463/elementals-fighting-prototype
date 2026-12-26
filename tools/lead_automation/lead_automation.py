@@ -780,6 +780,10 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
                        fence=1, assignment_key=None) -> dict:
     now = now_epoch()
     last_trace = int(last_trace_epoch or now)
+    existing = next(
+        (e for e in data["expectations"]
+         if e.get("event_id") == event_id and e.get("kind") == kind),
+        None)
     exps = [e for e in data["expectations"]
             if not (e.get("event_id") == event_id and e.get("kind") == kind)]
     exp = {
@@ -815,6 +819,46 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         "action": action,
         "target": target,
     }
+    if existing is not None:
+        # A2 (Issue #259): ping/decision/amendment reuse of an event
+        # must never reset the silence clock, the fence/generation,
+        # or recorded progress.  A reconcile may only move
+        # last_trace forward to a real trace it observed; it never
+        # moves it backward or to "now" on its own.
+        try:
+            old_trace = int(existing.get("last_trace_epoch") or 0)
+        except (TypeError, ValueError):
+            old_trace = 0
+        if source in ("ping", "decision", "amendment"):
+            kept_trace = old_trace or last_trace
+        else:
+            kept_trace = max(old_trace, last_trace)
+        exp["last_trace_epoch"] = kept_trace
+        exp["last_trace_at"] = iso(kept_trace)
+        try:
+            exp["assigned_at_epoch"] = min(
+                int(existing.get("assigned_at_epoch") or kept_trace),
+                kept_trace)
+        except (TypeError, ValueError):
+            exp["assigned_at_epoch"] = kept_trace
+        try:
+            exp["fence"] = max(1, int(existing.get("fence") or 1))
+        except (TypeError, ValueError):
+            exp["fence"] = 1
+        exp["generation"] = exp["fence"]
+        try:
+            exp["progress_rank"] = max(
+                0, int(existing.get("progress_rank") or 0))
+        except (TypeError, ValueError):
+            exp["progress_rank"] = 0
+        old_state = str(existing.get("state") or "")
+        if old_state in ("claimed", "blocked", "needs-help", "done",
+                         "completed", "closed", "handoff"):
+            exp["state"] = old_state
+        if existing.get("last_progress_fingerprint"):
+            exp["last_progress_fingerprint"] = \
+                existing["last_progress_fingerprint"]
+        exp["ack_rearmed"] = False
     exps.append(exp)
     data["expectations"] = exps
     return exp

@@ -792,3 +792,19 @@ path traversal/alias segment, C1 control, unknown field; exact
 byte/depth/int64 boundaries pass, one past rejects; wrong-typed
 parameters reject without raising) with exit 2 and one-line ASCII
 JSON on reject. Detail: `docs/agents/lead-automation-role-busy-lease.md`.
+
+## Alert enforcement (Issue #259)
+
+`alert_enforcement.py` is wired into `watchdog.py:evaluate_with_expectations`
+(shared stale classifier, `report_to_hao` alerts, generation-scoped
+dedupe, 900s escalation, `pending_alerts` queue) and
+`lead_automation.upsert_expectation` (ping/decision reuse never resets
+`last_trace`/fence/progress). The two-confirmation candidate is
+generation-scoped (`event_id:kind:f<generation>`; a new generation
+never borrows the previous confirmation, legacy candidates are
+discarded) and corrupt persisted state (`alerted`/`candidates`/other
+containers) fails closed with a `persisted_state_malformed` alert,
+`cmd_check` exit 10 and no state-file overwrite. Full contract:
+`docs/agents/alert-enforcement.md`.
+Tests: `test_alert_enforcement.py`, run by the lead-automation CI workflow
+with `alert_enforcement.py --dry-run`.

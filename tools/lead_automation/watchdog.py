@@ -159,6 +159,32 @@ Lead-ping idempotency contract (Issue #141
   trace for ``ingest_traces`` before the alert/ping decision.  Lead
   comments are never worker traces.  A short heartbeat parsed this
   way still fails the CG-1 schema and extends nothing.
+
+Alert-enforcement production wiring (Issue #259, Lead ASSIGN
+8088674936 A1-A5 + fencing AMENDMENT 8089359128):
+
+* ``evaluate_with_expectations(..., checked_at_epoch=, seq=,
+  current_seq=)`` runs the shared stale classifier
+  (``alert_enforcement.classify_stale``) before trace ingest/alert:
+  a snapshot checked >180s ago, from the future, or with a
+  superseded seq is ``stale_replay_rejected`` -- no ingest, no
+  ping, no report from the old payload; a fresh snapshot alerts.
+  ``seq`` (observed) and ``current_seq`` (independent persisted
+  seq-max state) must never be the same parse passed twice.
+  Missing-seq policy: both absent judges freshness by
+  ``checked_at_epoch`` alone (``fresh_no_seq``), so a fresh alert
+  is never suppressed indefinitely for lack of seq; exactly one
+  of the pair present is malformed and fails closed.
+* Every emitted alert is actionable with ``report_to_hao: true``,
+  ``ack_rearmed: false``, its ``generation`` (fence) in the dedupe
+  key, and a ``next_escalation_at``; silence re-escalates every
+  900s (new bucket key) until a real trace resolves the event.
+  Duplicate Lead runs sharing persisted state emit exactly one
+  alert per event+kind+deadline+generation+bucket.
+* Emitted alerts enter ``state["pending_alerts"]`` (deduplicated
+  by alert_key); a resolved/within-threshold expectation clears
+  its pending entries generation-scoped, so an old generation
+  never clears or suppresses the current generation's alert.
 """
 
 from __future__ import annotations
@@ -168,12 +194,22 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+try:  # package import (tools.lead_automation.watchdog)
+    from .alert_enforcement import (
+        ESCALATE_EVERY_S, alert_key as _alert_key, classify_stale,
+        clear_pending_alerts, enqueue_pending_alert)
+except ImportError:  # script import (watchdog.py --dry-run / check)
+    from alert_enforcement import (  # noqa: E402
+        ESCALATE_EVERY_S, alert_key as _alert_key, classify_stale,
+        clear_pending_alerts, enqueue_pending_alert)
 
 BASE = Path(__file__).resolve().parent
 EXPECTATIONS = BASE / "expectations.json"
@@ -209,6 +245,240 @@ def load_json(path: Path, default):
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default
+
+
+_MAX_STATE_DEPTH = 20
+_MAX_STATE_INT = 10 ** 15
+_CANDIDATE_FIELDS = {"deadline", "first_seen_epoch", "generation",
+                     "fence", "event_id", "kind"}
+
+
+def _strict_int(value, minimum=None):
+    """Strict bounded int (never bool/float/str), else None."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if abs(value) > _MAX_STATE_INT:
+        return None
+    if minimum is not None and value < minimum:
+        return None
+    return value
+
+
+def _valid_key_string(value, max_len=500):
+    """Printable ASCII without whitespace/control/surrogate."""
+    return isinstance(value, str) and 1 <= len(value) <= max_len \
+        and all(33 <= ord(ch) <= 126 for ch in value)
+
+
+def _scan_state_value(value, depth=0):
+    """Persisted-state boundary scan: JSON-shaped, finite, bounded.
+
+    Rejects NaN/Inf, huge ints, lone surrogates, control characters,
+    non-string dict keys, non-JSON types (set/tuple/...) and nesting
+    deeper than _MAX_STATE_DEPTH, so corrupt state can never reach
+    hashing/startswith/get calls that traceback or false-pass.
+    """
+    if depth > _MAX_STATE_DEPTH:
+        return False
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return abs(value) <= _MAX_STATE_INT
+    if isinstance(value, float):
+        return math.isfinite(value) and abs(value) <= _MAX_STATE_INT
+    if isinstance(value, str):
+        if len(value) > 10000:
+            return False
+        try:
+            value.encode("utf-8")
+        except (UnicodeEncodeError, ValueError):
+            return False
+        return all(ord(ch) >= 32 and ord(ch) != 127
+                   or ch in "\n\t" for ch in value)
+    if isinstance(value, list):
+        return len(value) <= 10000 and all(
+            _scan_state_value(item, depth + 1) for item in value)
+    if isinstance(value, dict):
+        return len(value) <= 10000 and all(
+            isinstance(key, str) and _valid_key_string(key, 500)
+            and _scan_state_value(item, depth + 1)
+            for key, item in value.items())
+    return False
+
+
+def _candidate_key(event_id, kind, generation):
+    """Two-confirmation candidate key, generation-scoped (G1)."""
+    return f"{event_id}:{kind}:f{int(generation)}"
+
+
+def _pop_candidates(candidates, event_id, kind, generation=None):
+    """Drop candidates for one event/kind (one generation if given).
+
+    Matches on the record's event_id/kind/generation fields as well
+    as the key, so a legacy ``event:kind`` key or another
+    generation's candidate is never borrowed or left to confirm a
+    later generation.
+    """
+    if not isinstance(candidates, dict):
+        return
+    for key in list(candidates):
+        record = candidates.get(key)
+        if not isinstance(record, dict):
+            continue
+        rec_gen = record.get("generation", record.get("fence"))
+        same_event_kind = (
+            record.get("event_id") == event_id
+            and record.get("kind") == kind) or key in (
+                f"{event_id}:{kind}",
+                _candidate_key(event_id, kind, rec_gen)
+                if _strict_int(rec_gen, 1) is not None else None)
+        if same_event_kind and (generation is None
+                                or rec_gen == generation):
+            candidates.pop(key, None)
+
+
+def _validate_persisted_state(state):
+    """(errors, legacy_candidate_keys) for persisted watchdog state.
+
+    Fail-closed (G2): ``alerted`` must be ``list[str]`` and
+    ``candidates`` ``dict[str, dict]`` with generation-scoped
+    records; the other containers evaluate/ingest dereference
+    (``pending_alerts``, ``traces``, ``late_trace_alerts``,
+    ``ingested_traces``, ``heartbeat_incidents``) are shape-checked
+    too, on top of the whole-state boundary scan.  A legacy
+    candidate without generation (pre-G1 key/record) is not an
+    error: it is reported separately so the caller discards it and
+    restarts two-confirmation for the current generation instead
+    of borrowing the old confirmation.
+    """
+    errors = []
+    legacy = []
+    if state is None:
+        return errors, legacy
+    if not isinstance(state, dict):
+        return ["state:not_object"], legacy
+    if not _scan_state_value(state):
+        errors.append("state:boundary_value")
+    alerted = state.get("alerted", [])
+    if not isinstance(alerted, list) or any(
+            not _valid_key_string(item) for item in alerted):
+        errors.append("alerted:not_list_of_strings")
+    elif len(set(alerted)) != len(alerted):
+        errors.append("alerted:duplicate_keys")
+    candidates = state.get("candidates", {})
+    if not isinstance(candidates, dict):
+        errors.append("candidates:not_object")
+    else:
+        for key, record in candidates.items():
+            if not _valid_key_string(key) \
+                    or not isinstance(record, dict):
+                errors.append("candidates:record_not_object")
+                continue
+            if set(record) - _CANDIDATE_FIELDS:
+                errors.append("candidates:unknown_field")
+            if _strict_int(record.get("deadline"), 0) is None \
+                    or _strict_int(
+                        record.get("first_seen_epoch"), 0) is None:
+                errors.append("candidates:deadline_or_first_seen")
+            gen = record.get("generation", record.get("fence"))
+            if gen is None:
+                legacy.append(key)
+                continue
+            if _strict_int(gen, 1) is None:
+                errors.append("candidates:generation_malformed")
+                continue
+            if not key.endswith(f":f{gen}"):
+                errors.append("candidates:key_generation_mismatch")
+            event_id = record.get("event_id")
+            kind = record.get("kind")
+            if (event_id is None) != (kind is None) or (
+                    event_id is not None and (
+                        not _valid_key_string(event_id)
+                        or not _valid_key_string(kind)
+                        or key != _candidate_key(event_id, kind, gen))):
+                errors.append("candidates:event_kind_mismatch")
+    pending = state.get("pending_alerts", [])
+    if not isinstance(pending, list) or any(
+            not isinstance(entry, dict)
+            or not _valid_key_string(entry.get("alert_key"))
+            or (entry.get("generation") is not None
+                and _strict_int(entry.get("generation"), 1)
+                is None)
+            for entry in pending):
+        errors.append("pending_alerts:malformed")
+    traces = state.get("traces", {})
+    if not isinstance(traces, dict) or any(
+            not _valid_key_string(key)
+            or not _valid_key_string(value)
+            for key, value in traces.items()):
+        errors.append("traces:malformed")
+    late = state.get("late_trace_alerts", {})
+    if not isinstance(late, dict) or any(
+            not _valid_key_string(key)
+            or not isinstance(record, dict)
+            or set(record) - {"deadline", "trace_id", "trace_epoch"}
+            or _strict_int(record.get("deadline"), 0) is None
+            for key, record in late.items()):
+        errors.append("late_trace_alerts:malformed")
+    ingested = state.get("ingested_traces", [])
+    if not isinstance(ingested, list) or any(
+            not _valid_key_string(item) for item in ingested):
+        errors.append("ingested_traces:malformed")
+    incidents = state.get("heartbeat_incidents", [])
+    if not isinstance(incidents, list) or any(
+            not isinstance(item, dict) for item in incidents):
+        errors.append("heartbeat_incidents:malformed")
+    return sorted(set(errors)), legacy
+
+
+def _persisted_state_malformed(errors):
+    """Machine-readable fail-closed alert for corrupt state (G2)."""
+    return {
+        "result": "persisted_state_malformed",
+        "errors": list(errors),
+        "report_to_hao": True,
+        "actionable": True,
+        "ack_rearmed": False,
+        "reason": "persisted watchdog state failed validation; "
+                  "no candidate/alert decision was made from it "
+                  "and the state file was not overwritten",
+        "next_action": "lead_repair_or_quarantine_watchdog_state",
+    }
+
+
+def _no_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key: {key}")
+        obj[key] = value
+    return obj
+
+
+def load_json_strict(path: Path, default):
+    """(data, error) strict JSON load for cmd_check state files.
+
+    Missing file -> (default, None).  Duplicate keys, NaN/Inf
+    constants, deep nesting and any parse error -> (default, name)
+    so cmd_check reports malformed instead of silently resetting
+    state to the default and swallowing the alert (G2).
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return default, None
+    except Exception as exc:
+        return default, type(exc).__name__
+    try:
+        data = json.loads(
+            text, object_pairs_hook=_no_duplicate_keys,
+            parse_constant=lambda name: (_ for _ in ()).throw(
+                ValueError(f"invalid constant: {name}")))
+    except Exception as exc:
+        return default, type(exc).__name__
+    if not _scan_state_value(data):
+        return default, "boundary_value"
+    return data, None
 
 
 def save_json(path: Path, data) -> None:
@@ -608,8 +878,14 @@ def ingest_traces(expectations, state, traces, now,
     caller supplies traces from the pointer/last comment page it already
     fetched.
     """
+    errors, legacy = _validate_persisted_state(state)
+    if errors:
+        return (expectations if isinstance(expectations, list)
+                else []), [_persisted_state_malformed(errors)], state
     expectations = json.loads(json.dumps(expectations or []))
     state = json.loads(json.dumps(state or {}))
+    for legacy_key in legacy:
+        state.get("candidates", {}).pop(legacy_key, None)
     ingested = list(state.setdefault("ingested_traces", []))
     ingested_set = set(ingested)
     late_alerts = state.setdefault("late_trace_alerts", {})
@@ -837,6 +1113,7 @@ def ingest_traces(expectations, state, traces, now,
                                      "reason": "progress recorded; missed-"
                                                "deadline alert not swallowed"})
             else:
+                _pop_candidates(candidates, event_id, exp_kind)
                 candidates.pop(trace_key, None)
                 late_alerts.pop(trace_key, None)
                 observations.append({
@@ -855,18 +1132,63 @@ def ingest_traces(expectations, state, traces, now,
 
 
 def evaluate_with_expectations(expectations, state, bells, now,
-                               dry_run=False, traces=None):
+                               dry_run=False, traces=None,
+                               checked_at_epoch=None, seq=None,
+                               current_seq=None):
     """Return (alerts, observations, new_state, new_expectations).
 
     Traces (if supplied) are ingested before the overdue decision.
+    When the caller supplies snapshot metadata (``checked_at_epoch``
+    / ``seq`` / ``current_seq``) the shared stale classifier runs
+    first: a stale/superseded snapshot is rejected whole (no
+    ingest, no alert) so an old payload never pings or reports.
     Pure except caller persists state/expectations.
     """
+    errors, legacy = _validate_persisted_state(state)
+    if errors or (expectations is not None
+                  and not isinstance(expectations, list)):
+        if not isinstance(expectations, list) \
+                and expectations is not None:
+            errors = sorted(set(errors + ["expectations:not_list"]))
+        malformed = _persisted_state_malformed(errors)
+        return [malformed], [malformed], state, \
+            expectations if isinstance(expectations, list) else []
+    if checked_at_epoch is not None or seq is not None \
+            or current_seq is not None:
+        stale = classify_stale(now, checked_at_epoch, seq, current_seq)
+        if stale["stale"]:
+            clean_state = json.loads(json.dumps(state or {})) \
+                if isinstance(state, dict) else {}
+            clean_exps = json.loads(json.dumps(expectations or []))
+            return [], [{
+                "result": "stale_replay_rejected",
+                "reason": stale["reason"], "report_to_hao": False,
+                "actionable": False, "ack_rearmed": False,
+                "checked_at_epoch": checked_at_epoch, "seq": seq,
+                "current_seq": current_seq,
+                "next_action": "await_fresh_snapshot",
+                "next_action_at": iso(now)}], clean_state, clean_exps
+    state = json.loads(json.dumps(state or {}))
+    legacy_observations = []
+    for legacy_key in legacy:
+        state.get("candidates", {}).pop(legacy_key, None)
+        legacy_observations.append({
+            "result": "candidate_legacy_discarded",
+            "candidate_key": legacy_key,
+            "report_to_hao": False,
+            "reason": "pre-generation-scoped candidate discarded; "
+                      "two-confirmation restarts for the current "
+                      "generation"})
     expectations, trace_observations, state = ingest_traces(
         expectations, state, traces or [], now)
+    trace_observations = legacy_observations + trace_observations
     candidates = state.setdefault("candidates", {})
     alerted = set(state.setdefault("alerted", []))
     bell_traces = state.setdefault("traces", {})
     late_alerts = state.setdefault("late_trace_alerts", {})
+    pending_alerts = state.get("pending_alerts")
+    if not isinstance(pending_alerts, list):
+        pending_alerts = []
     alerts = []
     observations = list(trace_observations)
 
@@ -884,10 +1206,29 @@ def evaluate_with_expectations(expectations, state, bells, now,
         exp_state = str(exp.get("state", "working")).lower()
         if exp_state not in ACTIVE_STATES and trace_key not in late_alerts:
             continue
+        raw_fence = exp.get("fence", exp.get("generation", 1))
+        if isinstance(raw_fence, str) \
+                and re.fullmatch(r"[0-9]{1,15}", raw_fence.strip()):
+            raw_fence = int(raw_fence.strip())
+        fence = _strict_int(raw_fence, 1)
+        if fence is None:
+            # Malformed fence must not default to generation 1: it
+            # would borrow/suppress that generation's candidate,
+            # pending alert and dedupe keys.
+            observations.append({
+                "event_id": event_id, "role": role, "kind": kind,
+                "result": "expectation_malformed",
+                "reason": "fence/generation malformed; no candidate "
+                          "created or used, nothing suppressed"})
+            continue
         if kind == "ack" and _has_progress(exp) \
                 and trace_key not in late_alerts:
             # ACK expectation satisfied by CLAIM/checkpoint/DONE progress;
             # silence after that is a heartbeat expectation, not pickup-late.
+            # Generation-scoped clear: an old generation's ack must
+            # never clear the current generation's pending alert.
+            pending_alerts = clear_pending_alerts(
+                pending_alerts, event_id, kind, generation=fence)
             observations.append({"event_id": event_id, "role": role,
                                  "kind": kind, "state": exp.get("state"),
                                  "result": "ack_satisfied_no_alert"})
@@ -915,6 +1256,7 @@ def evaluate_with_expectations(expectations, state, bells, now,
                 bell_traces[trace_key] = observed_bell
                 exp["last_trace_epoch"] = max(last_trace, now)
                 exp["last_trace_at"] = iso(exp["last_trace_epoch"])
+                _pop_candidates(candidates, event_id, kind)
                 candidates.pop(trace_key, None)
                 observations.append({
                     "event_id": event_id, "role": role, "kind": kind,
@@ -924,7 +1266,6 @@ def evaluate_with_expectations(expectations, state, bells, now,
 
         lease_until = _parse_epoch(exp.get("lease_until_epoch")) or deadline
         grace_s = _parse_epoch(exp.get("grace_s", 60)) or 60
-        fence = _parse_epoch(exp.get("fence", 1)) or 1
         late = late_alerts.get(trace_key)
         overdue_deadline = None
         if late is not None:
@@ -937,7 +1278,9 @@ def evaluate_with_expectations(expectations, state, bells, now,
             "last_trace_at": iso(last_trace), "deadline_at": iso(deadline),
             "age_s": now - last_trace, "threshold_s": threshold,
             "lease_until_at": iso(lease_until), "grace_s": grace_s,
-            "fence": fence,
+            "fence": fence, "generation": fence,
+            "ack_rearmed": False,
+            "escalate_every_s": ESCALATE_EVERY_S,
             "lease_expired": now > lease_until + grace_s,
             "takeover_eligible": now > lease_until + grace_s,
             "recommended_action": (
@@ -946,7 +1289,11 @@ def evaluate_with_expectations(expectations, state, bells, now,
             ),
         }
         if overdue_deadline is None:
+            _pop_candidates(candidates, event_id, kind,
+                            generation=fence)
             candidates.pop(trace_key, None)
+            pending_alerts = clear_pending_alerts(
+                pending_alerts, event_id, kind, generation=fence)
             obs["result"] = "within_threshold"
             observations.append(obs)
             continue
@@ -954,36 +1301,106 @@ def evaluate_with_expectations(expectations, state, bells, now,
             obs["late_trace"] = True
             obs["missed_deadline_at"] = iso(overdue_deadline)
 
-        alert_key = f"{event_id}:{kind}:{overdue_deadline}"
-        if alert_key in alerted:
+        # Dedupe key includes generation (fencing AMENDMENT): an old
+        # generation's alert never suppresses the current one.  The
+        # legacy key without fence is honoured once so upgrading the
+        # deployed watchdog cannot re-alert the same deadline.
+        bucket = max(0, int((now - overdue_deadline)
+                            // ESCALATE_EVERY_S))
+        alert_key = _alert_key(event_id, kind, overdue_deadline,
+                               fence, bucket)
+        legacy_key = f"{event_id}:{kind}:{overdue_deadline}"
+        already = alert_key in alerted or (
+            bucket == 0 and legacy_key in alerted)
+        if already:
+            _pop_candidates(candidates, event_id, kind,
+                            generation=fence)
+            candidates.pop(trace_key, None)
             late_alerts.pop(trace_key, None)
             obs["result"] = "already_alerted"
+            obs["alert_key"] = alert_key
+            obs["bucket"] = bucket
+            obs["next_escalation_at"] = iso(
+                overdue_deadline + (bucket + 1) * ESCALATE_EVERY_S)
             observations.append(obs)
             continue
 
-        first_seen = candidates.get(trace_key)
-        if first_seen is None \
-                or int(first_seen.get("deadline", 0)) != overdue_deadline:
-            candidates[trace_key] = {"deadline": overdue_deadline,
-                                     "first_seen_epoch": now}
+        candidate_key = _candidate_key(event_id, kind, fence)
+        first_seen = candidates.get(candidate_key)
+        if first_seen is not None and (
+                first_seen.get("generation",
+                               first_seen.get("fence")) != fence
+                or first_seen.get("event_id", event_id) != event_id
+                or first_seen.get("kind", kind) != kind):
+            first_seen = None
+        # Exact generation match with a trailing delimiter: fence 1
+        # must not match keys for f10/f11 (nor fence 2 match f20),
+        # or another generation's alert would skip this
+        # generation's two-confirmation rule.
+        fence_prefix = f"{event_id}:{kind}:{overdue_deadline}:f{fence}"
+        confirmed_before = any(
+            key == fence_prefix
+            or key.startswith(fence_prefix + ":")
+            or key == legacy_key for key in alerted)
+        if not confirmed_before and (
+                first_seen is None
+                or int(first_seen.get("deadline", 0))
+                != overdue_deadline):
+            # Drop stale-generation candidates for this event/kind;
+            # a future generation's candidate is never used here.
+            for other_key in list(candidates):
+                other = candidates.get(other_key)
+                if isinstance(other, dict) \
+                        and other.get("event_id") == event_id \
+                        and other.get("kind") == kind \
+                        and _strict_int(other.get(
+                            "generation", other.get("fence")), 1) \
+                        is not None \
+                        and other.get("generation",
+                                      other.get("fence")) < fence:
+                    candidates.pop(other_key, None)
+            candidates.pop(trace_key, None)
+            candidates[candidate_key] = {
+                "deadline": overdue_deadline,
+                "first_seen_epoch": now,
+                "generation": fence, "fence": fence,
+                "event_id": event_id, "kind": kind}
             obs["result"] = "candidate_first_confirmation"
+            obs["candidate_key"] = candidate_key
+            obs["report_to_hao"] = False
             observations.append(obs)
             continue
 
-        # Second consecutive overdue observation: alert once for deadline.
+        # Second consecutive overdue observation (or a 900s
+        # escalation bucket after a confirmed alert): emit exactly
+        # one actionable alert for this bucket.
         for incident in continuation_gate([exp], now):
             obs["continuation_incident"] = incident["kind"]
             obs["ping_required"] = True
         alerted.add(alert_key)
+        _pop_candidates(candidates, event_id, kind, generation=fence)
         candidates.pop(trace_key, None)
         late_alerts.pop(trace_key, None)
-        obs["result"] = "alert_second_confirmation"
+        obs["result"] = ("alert_escalation" if bucket else
+                         "alert_second_confirmation")
         obs["alert_key"] = alert_key
-        obs["first_seen_at"] = iso(int(first_seen["first_seen_epoch"]))
+        obs["bucket"] = bucket
+        obs["escalation"] = bucket > 0
+        obs["report_to_hao"] = True
+        obs["actionable"] = True
+        obs["deadline_epoch"] = overdue_deadline
+        obs["next_escalation_at"] = iso(
+            overdue_deadline + (bucket + 1) * ESCALATE_EVERY_S)
+        if first_seen is not None:
+            obs["first_seen_at"] = iso(
+                int(first_seen["first_seen_epoch"]))
+        pending_alerts, _added = enqueue_pending_alert(
+            pending_alerts, obs, now)
         observations.append(obs)
         alerts.append(obs)
 
     state["alerted"] = sorted(alerted)[-500:]
+    state["pending_alerts"] = pending_alerts[-500:]
     state["updated_at"] = iso(now)
     return alerts, observations, state, expectations
 
@@ -1424,6 +1841,12 @@ def trace_from_comment(comment, comment_id=None, created_at=None):
     fence = re.search(r"fence\s*[:=]\s*(\d+)", body)
     if fence:
         trace["fence"] = int(fence.group(1))
+        trace["generation"] = int(fence.group(1))
+    else:
+        generation = re.search(r"generation\s*[:=]\s*(\d+)", body)
+        if generation:
+            trace["fence"] = int(generation.group(1))
+            trace["generation"] = int(generation.group(1))
     return trace
 
 
@@ -2031,6 +2454,57 @@ def dry_run_replay() -> dict:
     assert first["send"] is True, first
     assert second["result"] == "duplicate_existing", second
     assert second["send"] is False and not second["ack_rearmed"]
+    # Alert enforcement: stale snapshot rejected whole; fresh
+    # overdue alert is report_to_hao with generation in the key and
+    # enters the pending queue; +900s silence escalates once.
+    stale_alerts, stale_obs, _, _ = evaluate_with_expectations(
+        [exp], {}, {}, now, checked_at_epoch=now - 181, seq=5,
+        current_seq=5)
+    assert not stale_alerts, stale_obs
+    assert stale_obs[0]["result"] == "stale_replay_rejected", stale_obs
+    _, _, ae_state, _ = evaluate_with_expectations(
+        [exp], {}, {}, now, checked_at_epoch=now, seq=5, current_seq=5)
+    ae_alerts, _, ae_state, _ = evaluate_with_expectations(
+        [exp], ae_state, {}, now + 60, checked_at_epoch=now + 60,
+        seq=5, current_seq=5)
+    assert len(ae_alerts) == 1, ae_alerts
+    assert ae_alerts[0]["report_to_hao"] is True, ae_alerts
+    assert ae_alerts[0]["alert_key"].endswith(":f1"), ae_alerts
+    assert ae_state["pending_alerts"], ae_state
+    esc_alerts, _, ae_state, _ = evaluate_with_expectations(
+        [exp], ae_state, {}, now + 60 + ESCALATE_EVERY_S,
+        checked_at_epoch=now + 60 + ESCALATE_EVERY_S, seq=5,
+        current_seq=5)
+    assert len(esc_alerts) == 1, esc_alerts
+    assert esc_alerts[0]["result"] == "alert_escalation", esc_alerts
+    # G1: candidate two-confirmation is generation-scoped; the
+    # first poll of generation 2 never borrows generation 1's
+    # confirmation for the same event/kind/deadline.
+    gen_exp = {**exp, "fence": 1}
+    _, _, gen_state, _ = evaluate_with_expectations(
+        [gen_exp], {}, {}, now)
+    assert list(gen_state["candidates"]) == [
+        f"e1:ack:f1"], gen_state
+    gen_alerts, gen_obs, gen_state, _ = evaluate_with_expectations(
+        [{**exp, "fence": 2}], gen_state, {}, now + 60)
+    assert not gen_alerts, gen_obs
+    assert gen_obs[-1]["result"] == \
+        "candidate_first_confirmation", gen_obs
+    gen_alerts, _, _, _ = evaluate_with_expectations(
+        [{**exp, "fence": 2}], gen_state, {}, now + 120)
+    assert len(gen_alerts) == 1, gen_alerts
+    # G2: corrupt persisted state fails closed with a
+    # machine-readable malformed alert, never a traceback or a
+    # silent no-alert pass, and the state is returned untouched.
+    for corrupt in ({"alerted": [{"x": 1}]}, {"alerted": [123]},
+                    {"candidates": {"e1:ack": "junk"}},
+                    {"candidates": "junk"}):
+        bad_alerts, bad_obs, bad_state, _ = \
+            evaluate_with_expectations([exp], corrupt, {}, now)
+        assert bad_obs[0]["result"] == \
+            "persisted_state_malformed", bad_obs
+        assert bad_alerts and bad_alerts[0]["report_to_hao"]
+        assert bad_state == corrupt, bad_state
     # Short ACK+CLAIM comment parses to a claim trace.
     short = trace_from_comment(
         "[Dev-Platform] ACK + CLAIM #141 — event_id e1",
@@ -2044,6 +2518,11 @@ def dry_run_replay() -> dict:
                       "continuation_claim_only_silence",
                       "coordinator_ping_ping_escalate_fence",
                       "lead_ping_parallel_duplicate_existing",
+                      "alert_enforcement_stale_replay_rejected",
+                      "alert_enforcement_report_to_hao_pending",
+                      "alert_enforcement_escalation_900s",
+                      "candidate_generation_scoped_g1",
+                      "corrupt_persisted_state_fail_closed_g2",
                       "short_ack_claim_trace_parse"],
             "benchmark": benchmark(items=10, rounds=10)}
 
@@ -2053,10 +2532,26 @@ def cmd_check(args) -> int:
     BASE.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        data = load_json(Path(args.expectations), {"expectations": []})
+        data, expectations_error = load_json_strict(
+            Path(args.expectations), {"expectations": []})
         expectations = data.get("expectations", []) if isinstance(data, dict) else data
-        state = load_json(Path(args.state), {})
+        state, state_error = load_json_strict(Path(args.state), {})
         now = int(args.now_epoch or now_epoch())
+        load_errors = [f"expectations:{expectations_error}"
+                       for _ in [0] if expectations_error] + \
+            [f"state:{state_error}" for _ in [0] if state_error]
+        if load_errors:
+            malformed = _persisted_state_malformed(load_errors)
+            print(json.dumps({
+                "source": "lead_watchdog_v2",
+                "checked_at": iso(now),
+                "dry_run": bool(args.dry_run),
+                "alerts": [malformed],
+                "observations": [malformed],
+                "overhead_ms": 0,
+                "network_requests": 0,
+            }, ensure_ascii=True, separators=(",", ":")))
+            return 10
         traces = []
         trace_load_error = None
         if getattr(args, "traces_file", None):
@@ -2073,16 +2568,22 @@ def cmd_check(args) -> int:
         alerts, observations, new_state, new_expectations = \
             evaluate_with_expectations(
             expectations, state, parse_bells(args.bells), now,
-            dry_run=args.dry_run, traces=traces)
+            dry_run=args.dry_run, traces=traces,
+            checked_at_epoch=getattr(args, "checked_at_epoch", None),
+            seq=getattr(args, "seq", None),
+            current_seq=getattr(args, "current_seq", None))
         overhead_ms = round((time.perf_counter() - started) * 1000, 3)
         if trace_load_error:
             observations.insert(0, {"result": "trace_file_malformed",
                                     "error": trace_load_error,
                                     "reason": "evaluated without traces; "
                                               "overdue alert not swallowed"})
-        if not args.dry_run:
+        state_malformed = any(
+            obs.get("result") == "persisted_state_malformed"
+            for obs in observations if isinstance(obs, dict))
+        if not args.dry_run and not state_malformed:
             save_json(Path(args.state), new_state)
-            if traces:
+            if traces and not state_malformed:
                 # Persist ingested progress so a later amendment cannot
                 # re-arm ACK for an event that already CLAIMed/DONE.
                 out = data if isinstance(data, dict) else {"version": 1}
@@ -2096,7 +2597,7 @@ def cmd_check(args) -> int:
             "observations": observations,
             "overhead_ms": overhead_ms,
             "network_requests": 0,
-        }, ensure_ascii=False, separators=(",", ":")))
+        }, ensure_ascii=True, separators=(",", ":")))
         return 10 if alerts else 0
 
 
@@ -2167,6 +2668,11 @@ def main() -> int:
                    help="JSON list/{traces:[...]} of newest traces already "
                         "fetched by the caller (pointer/last comment page)")
     c.add_argument("--dry-run", action="store_true")
+    c.add_argument("--checked-at-epoch", type=int,
+                   help="snapshot checked_at epoch; with --seq/"
+                        "--current-seq enables the stale classifier")
+    c.add_argument("--seq", type=int)
+    c.add_argument("--current-seq", type=int)
     c.set_defaults(fn=cmd_check)
     s = sub.add_parser("set")
     s.add_argument("--event-id", required=True)
