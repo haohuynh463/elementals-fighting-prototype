@@ -234,7 +234,7 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
                     sha.lower()
                 ):
                     errors.append(f"invalid_sha256:{name}")
-                elif expected is not None and name in expected:
+                elif isinstance(expected,dict) and name in expected:
                     if sha.lower() != str(expected[name]).lower():
                         errors.append(f"checksum_mismatch:{name}")
 

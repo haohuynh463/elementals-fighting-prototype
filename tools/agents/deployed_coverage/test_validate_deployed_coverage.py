@@ -353,5 +353,9 @@ class FixPr253F1aF1bF3Tests(unittest.TestCase):
             self.assertEqual(self.errors(m, check_deployed=True), [])
 
 
+class ExpectedNonObject(unittest.TestCase):
+    def test_expected_non_object(self):
+        for bad in (123,True,"agent_bell",["agent_bell"],None):
+            self.assertIn("expected_not_object",validate_manifest(valid_manifest(),MAIN_SHA,expected=bad))
 if __name__ == "__main__":
     unittest.main(verbosity=2)
