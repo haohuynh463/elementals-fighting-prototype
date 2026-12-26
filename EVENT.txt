@@ -1,5 +1,5 @@
 role=qa
 event=claim
 issue=141
-event_id=qa-wake-trial-a4-verdict-pr237-pr239-20261226-0725
-at=2026-12-26T07:26:40+07:00
+event_id=qa-wake-trial-a5-reverdict-pr236-ddf951f6-20261226-0740
+at=2026-12-26T07:39:35+07:00
