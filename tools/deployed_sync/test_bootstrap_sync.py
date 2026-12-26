@@ -54,6 +54,34 @@ class Preflight(unittest.TestCase):
             for bad in bads:
                 r=bs.sync(bad,c,d,"platform"); self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
             self.assertFalse((d/"x.py").exists())
+    def test_roles_unhashable_and_not_covered_schema_fail_closed(self):
+        import copy,io,contextlib
+        with tempfile.TemporaryDirectory() as t:
+            c,d,m=make(t)
+            for roles in ([["qa"]],[{"r":"qa"}],[None],[123],[True],["platform",["qa"]],["platform","platform"],"platform"):
+                x=copy.deepcopy(m); x["entries"][0]["roles"]=roles
+                errs=bs.validate_manifest(x,c); self.assertTrue(errs,roles)
+                r=bs.sync(x,c,d,"platform"); self.assertFalse(r["ok"],roles); self.assertEqual(r["writes"],0)
+            for nc in ([123],[{"name":"z"}],[{"name":"z","owner":"Dev-Platform"}],
+                       [{"name":"z","owner":"Dev-Platform","blocked_by":"x","extra":1}],
+                       [{"name":["z"],"owner":"Dev-Platform","blocked_by":"x"}]):
+                x=copy.deepcopy(m); x["not_covered"]=nc
+                self.assertTrue(bs.validate_manifest(x,c),nc)
+                r=bs.sync(x,c,d,"platform"); self.assertFalse(r["ok"],nc); self.assertEqual(r["writes"],0)
+            x=copy.deepcopy(m); x["not_covered"]=[{"name":"z","owner":"Dev-Platform","blocked_by":"wiring"}]
+            self.assertEqual(bs.validate_manifest(x,c),[])
+            x=copy.deepcopy(m); x["entries"][0]["source"]=["tools/x.py"]
+            self.assertTrue(bs.validate_manifest(x,c))
+            self.assertFalse((d/"x.py").exists())
+            # CLI: invalid roles -> JSON fail-closed exit 2, no traceback, writes=0
+            x=copy.deepcopy(m); x["entries"][0]["roles"]=[["qa"]]
+            mp=Path(t)/"bad.json"; mp.write_text(json.dumps(x))
+            buf=io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code=bs.main(["--manifest",str(mp),"--canonical-root",str(c),"--deployed-root",str(d),"--role","platform"])
+            self.assertEqual(code,2); out=json.loads(buf.getvalue())
+            self.assertFalse(out["ok"]); self.assertEqual(out["writes"],0)
+            self.assertFalse((d/"x.py").exists())
     def test_cli_strict_json_exit2(self):
         with tempfile.TemporaryDirectory() as t:
             c,d,m=make(t); mp=Path(t)/"m.json"

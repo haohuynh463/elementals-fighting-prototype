@@ -31,7 +31,13 @@ def validate_manifest(m:dict, canonical_root:Path|None=None)->list[str]:
     if isinstance(m,dict) and set(m)-TOP_FIELDS: e.append("unknown_field")
     if not isinstance(m,dict) or not _clean(m.get("version")): e.append("manifest_version_missing")
     if isinstance(m,dict) and "main_sha" in m and not (isinstance(m["main_sha"],str) and MAIN_SHA_RE.match(m["main_sha"])): e.append("main_sha_invalid")
-    if isinstance(m,dict) and "not_covered" in m and not isinstance(m["not_covered"],list): e.append("not_covered_invalid")
+    if isinstance(m,dict) and "not_covered" in m:
+        nc=m["not_covered"]
+        if not isinstance(nc,list): e.append("not_covered_invalid")
+        else:
+            for j,item in enumerate(nc):
+                if not isinstance(item,dict) or set(item)-{"name","owner","blocked_by"} or not all(_clean(item.get(f)) for f in ("name","owner","blocked_by")):
+                    e.append(f"not_covered{j}:invalid")
     entries=m.get("entries") if isinstance(m,dict) else None
     if not isinstance(entries,list) or not entries: return e+["entries_empty"]
     seen=set(); names=set()
@@ -48,13 +54,15 @@ def validate_manifest(m:dict, canonical_root:Path|None=None)->list[str]:
         for f in ("name","version","sha256","source","deployed_target","roles"):
             if not en.get(f): e.append(f"entry{i}:missing_{f}")
         if en.get("sha256") and not SHA_RE.match(str(en["sha256"])): e.append(f"entry{i}:sha256_invalid")
-        roles=en.get("roles") if isinstance(en.get("roles"),list) else []
+        raw_roles=en.get("roles") if isinstance(en.get("roles"),list) else []
+        roles=[r for r in raw_roles if isinstance(r,str)]
+        if len(roles)!=len(set(roles)): e.append(f"entry{i}:duplicate_role")
         if not set(roles)<=ROLES: e.append(f"entry{i}:role_invalid")
         for r in roles:
             k=(r,en.get("deployed_target") if isinstance(en.get("deployed_target"),str) else "")
             if k in seen: e.append(f"entry{i}:duplicate_target_role")
             seen.add(k)
-        if canonical_root and en.get("source") and not (canonical_root/en["source"]).is_file():
+        if canonical_root and _clean(en.get("source")) and not _bad_path(en["source"]) and not (canonical_root/en["source"]).is_file():
             e.append(f"entry{i}:source_missing_on_main")
     return e
 def sync(manifest:dict, canonical_root:Path, deployed_root:Path, role:str, dry_run:bool=False)->dict:
@@ -139,6 +147,14 @@ def main(argv=None)->int:
     except Exception as ex:
         print(json.dumps({"ok":False,"errors":[f"input_invalid:{type(ex).__name__}"],"writes":0,"entries":[]},ensure_ascii=True,separators=(",",":")))
         return 2
-    r=sync(m,Path(a.canonical_root),Path(a.deployed_root),a.role,a.dry_run)
+    errors=validate_manifest(m,Path(a.canonical_root))
+    if errors:
+        print(json.dumps({"ok":False,"errors":errors,"writes":0,"entries":[]},ensure_ascii=True,separators=(",",":")))
+        return 2
+    try:
+        r=sync(m,Path(a.canonical_root),Path(a.deployed_root),a.role,a.dry_run)
+    except Exception as ex:
+        print(json.dumps({"ok":False,"errors":[f"sync_invalid:{type(ex).__name__}"],"writes":0,"entries":[]},ensure_ascii=True,separators=(",",":")))
+        return 2
     print(json.dumps(r,indent=1,ensure_ascii=True)); return 0 if r["ok"] else 1
 if __name__=="__main__": raise SystemExit(main())
