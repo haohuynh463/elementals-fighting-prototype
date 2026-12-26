@@ -67,12 +67,71 @@ the work, not the attempt:
   `assign_duplicate_existing`.
 - Not blocked (IDEM-3): a ping/retry under the **same** `event_id`
   (retrying a failed assign must reuse its event_id), a genuinely
-  different explicit work-key (deliberate supersede/new work), and
-  reusing a work-key after a STATUS body fresher than the earlier
-  assign's STATUS seq proves the role terminal/idle (stale
-  expectations for that key are then dropped). A stale idle-looking
-  STATUS fetched before the first assign proves nothing and never
-  unblocks a duplicate.
+  different explicit work-key for genuinely different work (see the
+  semantic guard below: a different work-key alone no longer
+  supersedes the same semantic target), and reusing a work-key after
+  a STATUS body fresher than the earlier assign's STATUS seq proves
+  the role terminal/idle (stale expectations for that key are then
+  dropped). A stale idle-looking STATUS fetched before the first
+  assign proves nothing and never unblocks a duplicate.
+
+### Semantic duplicate guard (SEM-1..SEM-4, PR #232 incident)
+
+Incident 01:20+07 26/12/2026 (Issue #141): two parallel Lead runs
+assigned Dev-Presentation the same PR #232 branch update under
+different `event_id` **and** different `work_key`
+(8073286498 seq1089, 8073292006 seq1090), so the work-key guard saw
+two different works. `assign` therefore also normalizes a
+**semantic identity** — `role + issue + action + target` — from
+`--action`/`--target` (or `--head` as the target; `--action`
+defaults to `--kind` when a target/head is given):
+
+- Normalization (`semantic_key` = `role:issue:action:target`): PR
+  spellings (`pr232`, `pr:232`, `PR #232`, `pull/232`) collapse to
+  `pr232`; `head:<sha>` validates like `--head` and matches by
+  prefix (abbreviated vs full); file paths lose `./`, duplicate
+  slashes and trailing slash; action separators/aliases collapse
+  (`branch_update`/`branch-update` → `update-branch`). The identity
+  is stored on the expectations (`semantic_key`/`action`/`target`)
+  and appended to the STATUS role line as `sem:...`, so dedupe works
+  from STATUS alone if the registry is lost. Target-less legacy
+  assigns keep the exact IDEM-1..3 behavior.
+- SEM-1/SEM-2: an active assignment with the same semantic identity
+  under a different `event_id` returns `duplicate_existing`
+  (`duplicate_source: registry-semantic|status-semantic`,
+  `reason: same_semantic_target`) however fresh its
+  event_id/work_key look — no comment, STATUS, signal/token or
+  expectation is written, and the attempt is audit-logged as
+  `assign_duplicate_existing` with `semantic_key` + `reason`.
+  Legacy expectations/STATUS lines without `sem:` still match on
+  role+issue+head (fail-closed; `--supersede` is the escape).
+- Not blocked: ping/retry under the same `event_id`, an explicit
+  `--supersede` (deliberate Lead replacement; the superseded
+  expectations are dropped and the audit records `supersede: true`),
+  a genuinely different target or action, and reuse after a fresher
+  terminal STATUS proves the earlier work finished.
+- Guard overhead (semantic normalize + duplicate check, fixture
+  median 0.0122 ms/call, p95 0.0143 ms, n=2000) is reported as
+  `timings_ms.guard_ms` in every assign result/audit, same as the
+  work-key guard.
+- SEM-3 fail-closed: a corrupt expectation registry (unreadable,
+  non-JSON, bad shape, malformed expectation) aborts the assign
+  before any write with an `assign_failed_before_expectations`
+  audit (`reason: registry_*`), registry file untouched — the guard
+  never assigns blind. Invalid `--action`/`--target` (injection
+  shapes) raise before any write, like an invalid head/work-key.
+- Deployed-copy sync (after QA PASS exact-head + Lead merge only):
+  the Lead account's deployed `lead_automation.py` is **not** updated
+  by merging this repo change. Sync procedure: copy
+  `tools/lead_automation/lead_automation.py` from merged `main` to
+  the deployed Lead copy, compare `sha256sum` of canonical vs
+  deployed (must match), confirm `assign --help` shows
+  `--action/--target/--supersede`, run one dry-run duplicate fixture
+  (same semantic target, different event/work-key →
+  `duplicate_existing`, zero writes), and record both checksums +
+  fixture result on Issue #141. Until that evidence exists the
+  semantic guard is repo-only (`blocked_by:
+  lead-deployed-copy-sync-checksum`) and no production claim is made.
 - Guard overhead is measured as `timings_ms.guard_ms` in every assign
   result/audit (fixture median ~0.004 ms/call, n=2000).
 - Fail-loud inputs (QA FAIL round 1 PR #156), all validated before any
@@ -196,6 +255,15 @@ the 17:17–17:20 duplicate-assignment incident yields exactly one
 assignment with no second comment/STATUS/signal, plus the QA FAIL
 round 1 PR #156 cases: garbage/truncated STATUS (empty or corrupt
 registry) fails loud with zero writes and the registry untouched,
+plus the semantic-guard matrix SEM-1..SEM-4: a fixture replaying
+the PR #232 duplicate assignment (different event_id AND work_key,
+same role+issue+action+target) yields `duplicate_existing` with
+zero second writes, STATUS-only `sem:` dedupe without a registry,
+negative cases (same-event ping, explicit `--supersede`, different
+target/action, terminal-fresh reuse) are not blocked, corrupt
+registry and injection-shaped action/target fail closed with audit
+reasons, and PR/file/head normalization collapses spelling
+variants,
 injection/short/non-hex heads are rejected before any write, and a
 missing role line in `status_lines` is rejected, and the
 reconcile stale-STATUS guard matrix REC-1..REC-4: a fixture replaying
