@@ -1586,6 +1586,100 @@ class RoleBusyLeasePingFenceTests(unittest.TestCase):
             self.assertEqual(r["reason"], reason)
             self.assertEqual(r["writes"], 0)
 
+
+    def test_corrupt_fencing_record_fail_closed(self):
+        # QA FAIL PR #255 exact-head 60c7b8e (F1): a corrupt
+        # fencing record must reject corrupt_fencing writes: 0 with
+        # the registry unchanged -- never reset generation to 1,
+        # never bump/overwrite the corrupt record.
+        import copy
+        good = {"generation": 5, "event_id": "evt-old",
+                "head": "abc1234"}
+        variants = [
+            "junk", 123, ["generation"], True,
+            {**good, "generation": "7"},
+            {**good, "generation": True},
+            {**good, "generation": 10 ** 400},
+            {**good, "generation": 0},
+            {**good, "generation": 5.0},
+            {k: v for k, v in good.items() if k != "generation"},
+            {**good, "event_id": "e\x01x"},
+            {**good, "event_id": "e\ud800x"},
+            {**good, "event_id": ""},
+            {**good, "event_id": 123},
+            {**good, "head": "nope!"},
+            {**good, "head": 123},
+            {**good, "head": ["abc1234"]},
+            {**good, "bogus": 1},
+            {**good, "updated_at_epoch": "soon"},
+            {**good, "updated_at_epoch": 10 ** 400},
+            {**good, "state": "working"},
+        ]
+        for rec in variants:
+            data = {"expectations": [],
+                    "fencing": {"assignments": {"wk-x": rec}}}
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "corrupt_fencing", rec)
+            self.assertEqual(r["writes"], 0, rec)
+            self.assertEqual(data, before, rec)
+            # Atomic wrapper: registry file byte-for-byte unchanged.
+            la.save_registry(copy.deepcopy(data))
+            before_bytes = la.EXPECTATIONS.read_bytes()
+            r = la.atomic_claim_role_lease(
+                role="qa", event_id="evt-x", assignment_key="wk-x",
+                head="abc1234", now=T0)
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "corrupt_fencing", rec)
+            self.assertEqual(r["writes"], 0, rec)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, rec)
+        # Valid records still work: same event does not churn,
+        # new event bumps, completed record re-claims with a bump.
+        data = {"fencing": {"assignments": {"wk-x": {
+            "generation": 5, "event_id": "evt-x",
+            "head": "abc1234", "updated_at_epoch": T0}}}}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 5)
+        data = {"fencing": {"assignments": {"wk-x": {
+            "generation": 5, "event_id": "evt-old",
+            "head": "abc1234", "state": "completed",
+            "updated_at_epoch": T0}}}}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 6)
+
+    def test_atomic_ping_kwargs_invalid_input(self):
+        # QA FAIL PR #255 exact-head 60c7b8e (F2): missing/unknown
+        # kwargs reject invalid_input writes: 0, never TypeError,
+        # registry file untouched.
+        la.save_registry({"expectations": []})
+        before_bytes = la.EXPECTATIONS.read_bytes()
+        for kw in ({}, {"role": "qa"}, {"event_id": "evt-x"},
+                   {"role": "qa", "event_id": "evt-x", "bogus": 1},
+                   {"role": "qa", "event_id": "evt-x",
+                    "assignment_key": "wk-x"}):
+            r = la.atomic_ping_role_lease(**kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0, kw)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, kw)
+        # Well-formed kwargs still reach the ping gate.
+        r = la.atomic_ping_role_lease(
+            role="qa", event_id="evt-x", now=T0)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["reason"], "no_lease", r)
+        self.assertEqual(r["writes"], 0, r)
+
     def test_preflight_common_input_boundary(self):
         cases = [
             (b'{"a":1,"a":2}', "duplicate_key"),

@@ -25,7 +25,22 @@ sync deployed/checksum/canary only after QA PASS exact-head + merge.
   (unhashable role included, with or without an existing lease)
   returns deterministic `invalid_input`, `writes: 0`, registry
   byte-for-byte unchanged, never `TypeError`. Missing/unknown
-  atomic-wrapper arguments reject the same way before the lock.
+  atomic-wrapper arguments reject the same way before the lock,
+  for `atomic_ping_role_lease` as well as
+  `atomic_claim_role_lease` (QA FAIL exact-head `60c7b8e` F2):
+  missing `role`/`event_id` or an unknown kwarg returns
+  `{ok: false, reason: invalid_input, writes: 0}`.
+- A present fencing record is validated at record level before
+  any claim mutation/persist (QA FAIL exact-head `60c7b8e` F1):
+  junk/string record, string/bool/huge/malformed `generation`,
+  corrupt/control/surrogate `event_id`, corrupt/wrong-typed
+  `head`, unknown field, malformed `updated_at_epoch` or a
+  `state` other than `completed` rejects `corrupt_fencing`
+  `writes: 0` with the registry byte-for-byte unchanged; the
+  generation is never reset to 1 and the corrupt record is never
+  bumped or overwritten. Container-level corruption keeps
+  rejecting the same way, and valid records (same-event no churn,
+  new-event bump, `completed` re-claim bump) are unchanged.
 - G2: `ping_gate` range-checks `last_ping_at`/`now`/`cooldown_s`
   before any float conversion. Bool/NaN/inf/negative/future and
   huge-int (e.g. `10**400`) values reject zero-write, never raise

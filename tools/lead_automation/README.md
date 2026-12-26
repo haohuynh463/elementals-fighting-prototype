@@ -764,7 +764,12 @@ with zero GitHub writes. `event_id` is a strict ASCII slug
 (type-checked, unhashable included), strict `event_id` and
 None-or-hex `head` before any mutation/persist, so invalid
 arguments return `invalid_input` `writes: 0` with the registry
-unchanged; and `ping_gate` range-checks huge ints before float
+unchanged (`atomic_ping_role_lease` validates missing/unknown
+kwargs the same way, never `TypeError`); a corrupt fencing
+record (junk, string/bool/huge generation, corrupt
+event_id/head, unknown field) rejects `corrupt_fencing`
+`writes: 0` registry-unchanged, never reset/bumped/overwritten;
+and `ping_gate` range-checks huge ints before float
 conversion (never `OverflowError`). Supersede/takeover bumps
 the generation for the assignment_key before the write; ping/amendment of the same event
 does not churn it; the fence is written to expectations, the Lead

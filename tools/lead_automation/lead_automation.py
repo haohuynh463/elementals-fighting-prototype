@@ -244,6 +244,36 @@ def _fencing_assignments(data: dict):
     return raw.get("assignments", {}), False
 
 
+_FENCING_RECORD_FIELDS = {"generation", "event_id", "head",
+                          "updated_at_epoch", "state"}
+
+
+def _fencing_record_corrupt(rec) -> bool:
+    """Record-level fencing corruption (QA FAIL PR #255 exact-head
+    60c7b8e, F1): a present record must be a dict carrying only the
+    known fields, a strict generation, a strict ASCII event_id, a
+    None-or-hex head, a finite in-range updated_at_epoch when
+    present, and state only ``completed`` (written by
+    complete_event). Anything else -- junk/string record, string/
+    bool/huge generation, corrupt event_id/head, unknown field --
+    is corrupt and must reject zero-write, never be reset to
+    generation 1 or bumped/overwritten."""
+    if not isinstance(rec, dict) \
+            or set(rec) - _FENCING_RECORD_FIELDS:
+        return True
+    if not _strict_fence(rec.get("generation")) \
+            or not _strict_event_id(rec.get("event_id")) \
+            or not (rec.get("head") is None
+                    or _strict_head(rec.get("head"))):
+        return True
+    if "updated_at_epoch" in rec \
+            and _strict_epoch_s(rec["updated_at_epoch"]) is None:
+        return True
+    if "state" in rec and rec["state"] != "completed":
+        return True
+    return False
+
+
 def _role_lease_map(data: dict):
     raw = data.get("role_leases")
     if raw is None:
@@ -282,11 +312,7 @@ def fence_check(data: dict, *, assignment_key, event_id, fence=None,
             return {"ok": False, "reason": "future_fence", "writes": 0}
         return {"ok": True, "reason": "fence_ok", "generation": 1,
                 "writes": 0}
-    if not isinstance(rec, dict) \
-            or not _strict_fence(rec.get("generation")) \
-            or not _strict_event_id(rec.get("event_id")) \
-            or (rec.get("head") is not None
-                and not _strict_head(rec.get("head"))):
+    if _fencing_record_corrupt(rec):
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
     generation = rec["generation"]
     if fence is None:
@@ -383,6 +409,12 @@ def claim_role_lease(data: dict, *, role, event_id, assignment_key,
     _assignments, _fence_corrupt = _fencing_assignments(data)
     if _fence_corrupt:
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
+    _fence_rec = _assignments.get(assignment_key)
+    if _fence_rec is not None and _fencing_record_corrupt(_fence_rec):
+        # Record-level corrupt fencing rejects before any mutation:
+        # never reset generation to 1, never bump/overwrite the
+        # corrupt record (QA FAIL PR #255 exact-head 60c7b8e, F1).
+        return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
     lease = leases.get(role)
     if lease is not None and (not isinstance(lease, dict)
                               or not _strict_event_id(lease.get("event_id"))
@@ -466,7 +498,15 @@ def atomic_claim_role_lease(**kwargs) -> dict:
 
 def atomic_ping_role_lease(**kwargs) -> dict:
     """Lock + load + ping-gate + save: duplicate concurrent pings
-    collapse to one allowed ping, the rest ping_cooldown (G3)."""
+    collapse to one allowed ping, the rest ping_cooldown (G3).
+    Missing/unknown arguments reject ``invalid_input`` writes: 0
+    before the lock, never TypeError, mirroring
+    atomic_claim_role_lease (QA FAIL PR #255 exact-head 60c7b8e,
+    F2); the registry is saved only on success."""
+    if not {"role", "event_id"} <= set(kwargs) \
+            or set(kwargs) - {"role", "event_id", "now",
+                              "cooldown_s"}:
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
     with Locked(blocking=True):
         data = load_registry()
         result = ping_role_lease(data, **kwargs)
