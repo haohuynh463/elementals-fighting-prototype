@@ -4,13 +4,14 @@
 Run this *before* any auto-refresh of the progress Space. A snapshot may
 only be published when every check passes:
 
-- schema: required fields present with strict types (bool is not int);
+- schema: required fields present with strict types (bool is not int,
+  unknown fields rejected, non-finite numbers rejected);
 - ``main_sha`` is a full 40-hex SHA and equals the expected main SHA
   supplied by the caller (mismatch => stale);
 - ``updated_at`` parses with a timezone and is at most
   ``--max-age-minutes`` old (default 60; older => stale);
 - ``percent`` equals the recomputation ``100 * passed / total``
-  (2 decimal places);
+  rounded to 2 decimal places exactly (epsilon 1e-9 only);
 - ``official_percent`` is non-null only with a QA verdict of PASS whose
   ``exact_head`` equals ``main_sha`` and whose ``comment_id`` is a
   positive integer; otherwise it must stay null (fail-closed);
@@ -29,6 +30,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -56,6 +58,8 @@ REQUIRED_FIELDS = (
 EXACT_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_MAX_AGE_MINUTES = 60
 FUTURE_SKEW_SECONDS = 300
+VERDICT_FIELDS = ("verdict", "exact_head", "comment_id")
+WORKER_OBJECT_FIELDS = ("role", "state")
 
 
 def _is_int(value) -> bool:
@@ -63,8 +67,21 @@ def _is_int(value) -> bool:
 
 
 def _is_number(value) -> bool:
-    return (isinstance(value, (int, float))
-            and not isinstance(value, bool))
+    """Finite int/float only: bool, NaN and +/-Infinity are invalid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _percent_matches(value, recomputed) -> bool:
+    """Exact match to the 2-decimal recomputation (epsilon 1e-9)."""
+    try:
+        return abs(float(value) - recomputed) <= 1e-9
+    except (OverflowError, ValueError):
+        return False
 
 
 def parse_timestamp(value):
@@ -102,11 +119,21 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
     for field in REQUIRED_FIELDS:
         if field not in data:
             errors.append(f"missing_field:{field}")
+    for field in sorted(set(data) - set(REQUIRED_FIELDS)):
+        errors.append(f"unknown_field:{field}")
     if errors:
         return errors, stale
 
-    if data["schema_version"] != SCHEMA_VERSION or isinstance(
-            data["schema_version"], bool):
+    max_age_ok = _is_number(max_age_minutes) and max_age_minutes > 0
+    if not max_age_ok:
+        errors.append("max_age_minutes_invalid")
+    if now is not None and (not isinstance(now, datetime)
+                            or now.tzinfo is None):
+        errors.append("now_invalid")
+        now = None
+
+    if not _is_int(data["schema_version"]) or \
+            data["schema_version"] != SCHEMA_VERSION:
         errors.append(f"schema_version_invalid:{data['schema_version']!r}")
 
     main_sha = data["main_sha"]
@@ -115,7 +142,8 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
         main_sha = None
     if expected_main_sha is None:
         errors.append("missing_expected_main_sha")
-    elif not EXACT_HEAD_RE.match(str(expected_main_sha)):
+    elif not isinstance(expected_main_sha, str) or \
+            not EXACT_HEAD_RE.match(expected_main_sha):
         errors.append("expected_main_sha_invalid")
     elif main_sha is not None and main_sha != expected_main_sha:
         errors.append(f"stale_main_sha:{main_sha}!={expected_main_sha}")
@@ -129,7 +157,7 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
         age_seconds = (moment - updated_at).total_seconds()
         if age_seconds < -FUTURE_SKEW_SECONDS:
             errors.append("updated_at_in_future")
-        elif age_seconds > max_age_minutes * 60:
+        elif max_age_ok and age_seconds > max_age_minutes * 60:
             errors.append(
                 f"stale_updated_at:age_minutes={age_seconds / 60:.1f}"
                 f">max_age_minutes={max_age_minutes}")
@@ -151,16 +179,31 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
     percent = data["percent"]
     if not _is_number(percent):
         errors.append("percent_invalid")
-    elif recomputed is not None and abs(float(percent) - recomputed) > 0.01:
+    elif recomputed is not None and not _percent_matches(
+            percent, recomputed):
         errors.append(f"percent_mismatch:{percent}!={recomputed}")
 
     official = data["official_percent"]
     verdict = data["qa_verdict"]
+    if isinstance(verdict, dict):
+        for field in sorted(set(verdict) - set(VERDICT_FIELDS)):
+            errors.append(f"qa_verdict_unknown_field:{field}")
+        if "verdict" in verdict and verdict["verdict"] not in (
+                "PASS", "FAIL"):
+            errors.append("qa_verdict_verdict_invalid")
+        if "exact_head" in verdict and (
+                not isinstance(verdict["exact_head"], str)
+                or not EXACT_HEAD_RE.match(verdict["exact_head"])):
+            errors.append("qa_verdict_exact_head_invalid")
+        if "comment_id" in verdict and (
+                not _is_int(verdict["comment_id"])
+                or verdict["comment_id"] <= 0):
+            errors.append("qa_verdict_comment_id_invalid")
     if official is not None:
         if not _is_number(official):
             errors.append("official_percent_invalid")
-        elif recomputed is not None and abs(
-                float(official) - recomputed) > 0.01:
+        elif recomputed is not None and not _percent_matches(
+                official, recomputed):
             errors.append(
                 f"official_percent_mismatch:{official}!={recomputed}")
         if not isinstance(verdict, dict):
@@ -189,6 +232,15 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
         roles = [worker_role(entry) for entry in workers]
         if any(role is None for role in roles):
             errors.append("worker_entry_invalid")
+        for entry in workers:
+            if isinstance(entry, dict):
+                for field in sorted(
+                        set(entry) - set(WORKER_OBJECT_FIELDS)):
+                    errors.append(f"worker_unknown_field:{field}")
+                if "state" in entry and (
+                        not isinstance(entry["state"], str)
+                        or not entry["state"].strip()):
+                    errors.append("worker_state_invalid")
         if "Lead" in roles:
             errors.append("worker_lead_present")
         if len(roles) != len(WORKER_ROLES):
@@ -205,12 +257,18 @@ def validate(data, expected_main_sha=None, expected_open_prs=None,
         errors.append("open_prs_duplicate")
     elif expected_open_prs is None:
         errors.append("missing_expected_open_prs")
+    elif not isinstance(expected_open_prs, list) or any(
+            not _is_int(pr) or pr <= 0 for pr in expected_open_prs) or \
+            len(set(expected_open_prs)) != len(expected_open_prs):
+        errors.append("expected_open_prs_invalid")
     elif sorted(open_prs) != sorted(expected_open_prs):
         errors.append(
             f"open_prs_mismatch:{sorted(open_prs)}"
             f"!={sorted(expected_open_prs)}")
 
-    return errors, stale
+    # De-duplicate while preserving order (strict checks above can
+    # legitimately flag the same verdict field twice).
+    return list(dict.fromkeys(errors)), stale
 
 
 def parse_open_prs(text):
@@ -220,11 +278,15 @@ def parse_open_prs(text):
     text = text.strip()
     if not text:
         return []
-    try:
-        values = [int(part.strip()) for part in text.split(",")]
-    except ValueError:
-        return None
+    values = []
+    for part in text.split(","):
+        part = part.strip()
+        if not re.fullmatch(r"[0-9]+", part):
+            return None
+        values.append(int(part))
     if any(value <= 0 for value in values):
+        return None
+    if len(set(values)) != len(values):
         return None
     return values
 
@@ -238,10 +300,19 @@ def main(argv=None) -> int:
                         help="comma-separated open PR numbers, '' for none")
     parser.add_argument("--now", default=None,
                         help="ISO timestamp override (testing/replay)")
-    parser.add_argument("--max-age-minutes", type=float,
-                        default=DEFAULT_MAX_AGE_MINUTES)
+    parser.add_argument("--max-age-minutes", type=str,
+                        default=str(DEFAULT_MAX_AGE_MINUTES))
     args = parser.parse_args(argv)
 
+    try:
+        max_age_minutes = float(args.max_age_minutes)
+    except (TypeError, ValueError):
+        max_age_minutes = None
+    if max_age_minutes is None or not _is_number(max_age_minutes) \
+            or max_age_minutes <= 0:
+        print(json.dumps({"ok": False, "stale": False,
+                          "errors": ["max_age_minutes_invalid"]}))
+        return 2
     expected_open_prs = parse_open_prs(args.expected_open_prs)
     if expected_open_prs is None:
         print(json.dumps({"ok": False, "stale": False,
@@ -256,12 +327,37 @@ def main(argv=None) -> int:
             return 2
     try:
         raw = Path(args.snapshot).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        print(json.dumps({"ok": False, "stale": False,
+                          "errors": ["snapshot_corrupt_utf8"]}))
+        return 2
     except OSError as exc:
         print(json.dumps({"ok": False, "stale": False,
                           "errors": [f"snapshot_unreadable:{exc.strerror}"]}))
         return 2
+
+    def _no_constant(token):
+        raise ValueError(f"non_finite_constant:{token}")
+
+    def _no_duplicate_keys(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(f"duplicate_key:{key}")
+            obj[key] = value
+        return obj
+
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, parse_constant=_no_constant,
+                          object_pairs_hook=_no_duplicate_keys)
+    except ValueError as exc:
+        msg = str(exc)
+        code = msg if msg.startswith(
+            ("non_finite_constant:", "duplicate_key:")) \
+            else f"snapshot_corrupt_json:{msg}"
+        print(json.dumps({"ok": False, "stale": False,
+                          "errors": [code]}))
+        return 2
     except json.JSONDecodeError as exc:
         print(json.dumps({"ok": False, "stale": False,
                           "errors": [f"snapshot_corrupt_json:{exc.msg}"]}))
@@ -270,7 +366,7 @@ def main(argv=None) -> int:
     errors, stale = validate(
         data, expected_main_sha=args.expected_main_sha,
         expected_open_prs=expected_open_prs, now=now,
-        max_age_minutes=args.max_age_minutes)
+        max_age_minutes=max_age_minutes)
     print(json.dumps({"ok": not errors, "stale": stale,
                       "errors": errors}, ensure_ascii=False))
     return 0 if not errors else 1

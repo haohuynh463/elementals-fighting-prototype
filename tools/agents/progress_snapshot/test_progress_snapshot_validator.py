@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -178,6 +179,111 @@ class ValidateTest(unittest.TestCase):
         errors, _stale = check([1, 2, 3])
         self.assertEqual(errors, ["snapshot_not_object"])
 
+    # --- QA FAIL PR #246 F1: non-finite percent/official_percent ---
+    def test_nan_inf_percent_rejected(self):
+        for bad in (math.nan, math.inf, -math.inf):
+            data = valid_snapshot()
+            data["percent"] = bad
+            self.assert_error(data, "percent_invalid")
+
+    def test_nan_inf_official_percent_rejected_even_with_pass(self):
+        for bad in (math.nan, math.inf, -math.inf):
+            data = valid_snapshot()
+            data["official_percent"] = bad
+            data["qa_verdict"] = {"verdict": "PASS",
+                                  "exact_head": MAIN_SHA,
+                                  "comment_id": 8081000001}
+            self.assert_error(data, "official_percent_invalid")
+
+    def test_bool_percent_and_official_rejected(self):
+        data = valid_snapshot()
+        data["percent"] = True
+        self.assert_error(data, "percent_invalid")
+        data = valid_snapshot()
+        data["official_percent"] = False
+        self.assert_error(data, "official_percent_invalid")
+
+    # --- QA FAIL PR #246 F2: percent tolerance boundary ---
+    def test_percent_tolerance_boundary_rejected(self):
+        data = valid_snapshot()
+        data["percent"] = 14.009  # within old 0.01 tolerance
+        self.assert_error(data, "percent_mismatch")
+        data = valid_snapshot()
+        data.update(passed=0, percent=0.01)
+        self.assert_error(data, "percent_mismatch")
+        data = valid_snapshot()
+        data["percent"] = 14.0 + 5e-10  # within epsilon 1e-9
+        self.assertEqual(check(data)[0], [])
+
+    def test_official_percent_tolerance_boundary_rejected(self):
+        data = valid_snapshot()
+        data["official_percent"] = 14.009
+        data["qa_verdict"] = {"verdict": "PASS", "exact_head": MAIN_SHA,
+                              "comment_id": 8081000001}
+        self.assert_error(data, "official_percent_mismatch")
+
+    # --- QA FAIL PR #246 F3: caller/schema strict ---
+    def test_max_age_minutes_caller_strict(self):
+        # Old snapshot must stay stale-checkable: bad max-age is an
+        # error, never a silent pass.
+        data = valid_snapshot()
+        data["updated_at"] = "2026-12-26T06:00:00+07:00"
+        for bad in (math.nan, math.inf, -math.inf, 0, -5, True, "60"):
+            self.assert_error(data, "max_age_minutes_invalid",
+                              max_age_minutes=bad)
+
+    def test_schema_version_strict_int(self):
+        for bad in (1.0, True, "1", 2, None):
+            data = valid_snapshot()
+            data["schema_version"] = bad
+            self.assert_error(data, "schema_version_invalid")
+
+    def test_unknown_top_level_field_rejected(self):
+        data = valid_snapshot()
+        data["surprise"] = 1
+        self.assert_error(data, "unknown_field:surprise")
+
+    def test_qa_verdict_strict_structure(self):
+        data = valid_snapshot()
+        data["qa_verdict"] = {"verdict": "PASS",
+                              "exact_head": MAIN_SHA,
+                              "comment_id": 1, "extra": True}
+        self.assert_error(data, "qa_verdict_unknown_field:extra")
+        data = valid_snapshot()
+        data["official_percent"] = 14.0
+        data["qa_verdict"] = {"verdict": "PASS",
+                              "exact_head": MAIN_SHA,
+                              "comment_id": True}
+        self.assert_error(data, "qa_verdict_comment_id_invalid")
+        data = valid_snapshot()
+        data["qa_verdict"] = {"verdict": "MAYBE"}
+        self.assert_error(data, "qa_verdict_verdict_invalid")
+
+    def test_worker_and_open_prs_strict(self):
+        data = valid_snapshot()
+        data["workers"] = [{"role": role, "state": "idle", "x": 1}
+                           for role in validator.WORKER_ROLES]
+        self.assert_error(data, "worker_unknown_field:x")
+        data = valid_snapshot()
+        data["open_prs"] = [200, True]
+        self.assert_error(data, "open_prs_invalid")
+        data = valid_snapshot()
+        data["open_prs"] = [200, 200]
+        self.assert_error(data, "open_prs_duplicate")
+        self.assert_error(valid_snapshot(), "expected_open_prs_invalid",
+                          expected_open_prs=[200, 200])
+        self.assert_error(valid_snapshot(), "expected_open_prs_invalid",
+                          expected_open_prs=[200, True])
+        self.assert_error(valid_snapshot(), "expected_main_sha_invalid",
+                          expected_main_sha=123)
+
+    def test_parse_open_prs_strict(self):
+        self.assertEqual(validator.parse_open_prs("200,239"), [200, 239])
+        self.assertEqual(validator.parse_open_prs(""), [])
+        for bad in ("200,200", "200.0", "-1", "0", "abc", "200,,239",
+                    "+200"):
+            self.assertIsNone(validator.parse_open_prs(bad), bad)
+
 
 class CliTest(unittest.TestCase):
     def run_cli(self, content, extra=()):
@@ -223,6 +329,57 @@ class CliTest(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
         self.assertFalse(json.loads(proc.stdout)["ok"])
+
+    def test_cli_non_finite_json_tokens_exit_two(self):
+        raw = json.dumps(valid_snapshot()).replace(
+            '"percent": 14.0', '"percent": NaN')
+        rc, out = self.run_cli(raw)
+        self.assertEqual(rc, 2)
+        self.assertTrue(out["errors"][0].startswith(
+            "non_finite_constant"))
+        raw = json.dumps(valid_snapshot()).replace(
+            '"official_percent": null', '"official_percent": Infinity')
+        rc, out = self.run_cli(raw)
+        self.assertEqual(rc, 2)
+        self.assertTrue(out["errors"][0].startswith(
+            "non_finite_constant"))
+
+    def test_cli_duplicate_key_and_bad_utf8_exit_two(self):
+        rc, out = self.run_cli(
+            '{"schema_version": 1, "schema_version": 1}')
+        self.assertEqual(rc, 2)
+        self.assertTrue(out["errors"][0].startswith("duplicate_key"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "snapshot.json"
+            path.write_bytes(b"\xff\xfe{}")
+            proc = subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).resolve().parent
+                     / "progress_snapshot_validator.py"),
+                 str(path), "--expected-main-sha", MAIN_SHA,
+                 "--expected-open-prs", ""],
+                capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(json.loads(proc.stdout)["errors"],
+                         ["snapshot_corrupt_utf8"])
+
+    def test_cli_max_age_minutes_bad_caller_exit_two(self):
+        data = valid_snapshot()
+        data["updated_at"] = "2026-12-26T06:00:00+07:00"  # stale
+        for bad in ("nan", "inf", "-inf", "0", "-5", "abc"):
+            rc, out = self.run_cli(json.dumps(data),
+                                   extra=(f"--max-age-minutes={bad}",))
+            self.assertEqual(rc, 2, bad)
+            self.assertEqual(out["errors"],
+                             ["max_age_minutes_invalid"], bad)
+
+    def test_cli_schema_version_float_exit_one(self):
+        data = valid_snapshot()
+        data["schema_version"] = 1.0
+        rc, out = self.run_cli(json.dumps(data))
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(e.startswith("schema_version_invalid")
+                            for e in out["errors"]))
 
 
 if __name__ == "__main__":

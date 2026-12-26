@@ -38,9 +38,12 @@ như dữ liệu mới.
 }
 ```
 
-`workers` nhận chuỗi vai trò hoặc object có trường `role`. Trường phụ
-ngoài schema được phép; trường bắt buộc thiếu/sai kiểu (kể cả `bool`
-thay cho số nguyên) là fail-closed.
+`workers` nhận chuỗi vai trò hoặc object chỉ gồm `role` (kèm `state`
+chuỗi nếu có). Schema strict: trường lạ ở cấp snapshot/`qa_verdict`/
+worker object, trường bắt buộc thiếu/sai kiểu (kể cả `bool` thay cho
+số, `schema_version` phải là int đúng `1`, không nhận `1.0`), số
+không hữu hạn (`NaN`/`Infinity`/`-Infinity`, kể cả token trong JSON)
+và khóa JSON trùng đều fail-closed.
 
 ## Luật kiểm tra
 
@@ -50,8 +53,13 @@ thay cho số nguyên) là fail-closed.
 2. `updated_at` phải parse được kèm múi giờ; tuổi lớn hơn
    `--max-age-minutes` (mặc định 60) => `stale_updated_at`,
    `stale: true`. Timestamp ở tương lai quá 5 phút cũng fail.
-3. `percent` phải bằng `100 * passed / total` tính lại, làm tròn 2 số
-   thập phân; sai => `percent_mismatch`.
+   Tham số caller `--max-age-minutes` phải là số hữu hạn dương;
+   `nan`/`inf`/`<= 0`/không parse được => exit 2
+   `max_age_minutes_invalid` (không tắt được kiểm tra stale).
+3. `percent` phải bằng đúng `100 * passed / total` tính lại làm tròn
+   2 số thập phân (chỉ dung sai epsilon `1e-9` cho biểu diễn float;
+   lệch `0.009` hay `0.01` đều fail); sai => `percent_mismatch`.
+   `percent`/`official_percent` không hữu hạn => `*_invalid`.
 4. `official_percent` chỉ non-null khi `qa_verdict` là
    `{"verdict": "PASS", "exact_head": "<= main_sha>", "comment_id": <số nguyên dương>}`
    và bằng percent tính lại. Thiếu/sai bất kỳ phần nào =>
@@ -59,11 +67,15 @@ thay cho số nguyên) là fail-closed.
 5. `workers` đúng 5 vai worker ở trên, không trùng, không có `Lead`.
 6. `open_prs` khớp đúng `--expected-open-prs` do caller cấp (không
    trùng, số nguyên dương; chuỗi rỗng nghĩa là không có PR mở).
-7. JSON corrupt, file thiếu/không đọc được, trường thiếu => exit khác
-   0 với mã lỗi máy đọc được (`snapshot_corrupt_json:...`,
-   `missing_field:...`, ...). Caller không cấp expected main/open PRs
-   cũng fail-closed (`missing_expected_*` ở tầng hàm; CLI bắt buộc hai
-   cờ này).
+7. JSON corrupt (kể cả UTF-8 hỏng `snapshot_corrupt_utf8`, token
+   `NaN`/`Infinity` `non_finite_constant:...`, khóa trùng
+   `duplicate_key:...`), file thiếu/không đọc được, trường
+   thiếu/lạ => exit khác 0 với mã lỗi máy đọc được
+   (`snapshot_corrupt_json:...`, `missing_field:...`,
+   `unknown_field:...`). Caller không cấp expected main/open PRs,
+   hoặc cấp sai kiểu/trùng/`bool` trong danh sách open PR, cũng
+   fail-closed (`missing_expected_*`/`expected_*_invalid` ở tầng
+   hàm; CLI bắt buộc hai cờ này).
 
 ## Cách Space refresh gọi validator
 
@@ -78,8 +90,11 @@ python3 tools/agents/progress_snapshot/progress_snapshot_validator.py \
 ```
 
 `--now <ISO kèm múi giờ>` chỉ dùng cho test/replay. Test
-fault-injection (stale main, cũ >60 phút, percent sai, official không
-verdict, thừa Lead/thiếu worker, corrupt JSON, ...) ở
+fault-injection (stale main, cũ >60 phút, percent sai/biên dung sai
+`14.009`/`0.01`, `NaN`/`Infinity` percent/official, caller
+`--max-age-minutes` nan/inf/âm, `schema_version=1.0`, trường lạ,
+official không verdict, thừa Lead/thiếu worker, corrupt
+JSON/UTF-8/khóa trùng, ...) ở
 `tools/agents/progress_snapshot/test_progress_snapshot_validator.py`:
 
 ```bash

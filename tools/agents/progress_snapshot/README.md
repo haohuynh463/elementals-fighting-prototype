@@ -1,11 +1,15 @@
 # Progress snapshot validator
 
 Fail-closed validator chạy trước mỗi lần auto-refresh Space tiến độ
-(Issue #141): kiểm schema, `main_sha` khớp main được cấp, `updated_at`
-không cũ quá 60 phút, `percent` tính lại từ `passed/total`,
+(Issue #141): kiểm schema strict (trường lạ/sai kiểu/`bool`-as-number/
+số không hữu hạn `NaN`/`Infinity` đều reject), `main_sha` khớp main
+được cấp, `updated_at` không cũ quá `--max-age-minutes` (caller phải
+cấp số hữu hạn dương, mặc định 60), `percent` bằng đúng giá trị tính
+lại từ `passed/total` làm tròn 2 số (epsilon `1e-9`),
 `official_percent` chỉ non-null khi có QA verdict PASS exact-head +
 `comment_id`, đúng 5 worker không Lead, `open_prs` khớp danh sách được
-cấp; snapshot corrupt/thiếu trường exit khác 0 kèm lý do máy đọc được.
+cấp; snapshot corrupt (JSON/UTF-8/khóa trùng)/thiếu trường exit khác
+0 kèm lý do máy đọc được.
 
 ```bash
 python3 tools/agents/progress_snapshot/progress_snapshot_validator.py \
