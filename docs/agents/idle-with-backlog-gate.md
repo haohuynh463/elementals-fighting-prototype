@@ -105,3 +105,4 @@ process-gate review, whichever is earlier; if the coordinator poll
 stops persisting gate state, `idle_since` resets to first sight and
 the gate degrades to threshold-from-first-poll, which must be treated
 as a new incident, not silence.
+
