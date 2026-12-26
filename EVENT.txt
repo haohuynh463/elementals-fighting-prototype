@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
 event_id=presentation-update-branch-pr258-20261226-1455
-at=2026-12-26T15:10:11+07:00
+at=2026-12-26T15:15:44+07:00
