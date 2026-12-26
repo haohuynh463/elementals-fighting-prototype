@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-alert-enforcement-production-20261226-1510
-at=2026-12-26T15:34:17+07:00
+at=2026-12-26T15:46:50+07:00
