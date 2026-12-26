@@ -39,3 +39,5 @@ or bad CLI values.
 
 See `docs/agents/deployed-coverage-audit.md` for the enforcement point,
 owner, expiry/review, and bootstrap-sync wiring plan.
+
+CI gate note: PR body must carry the `docs_sync: updated` line for the docs-sync workflow.
