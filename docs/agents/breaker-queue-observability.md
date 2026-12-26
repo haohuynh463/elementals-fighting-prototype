@@ -73,13 +73,21 @@ Boundary values themselves are OK; alerts fire strictly past them:
   every alert plus the computed `breaker` and `queue` metrics.
 - Exit `2`, `status: "fail_closed"` — the observer could not trust the
   input, with a machine-readable `reason`: `unreadable_input`,
-  `corrupt_json`, `unsupported_schema_version`, `invalid_schema`,
-  `missing_or_invalid_field`, `value_out_of_range`,
+  `corrupt_json` (including non-UTF-8 bytes and pathologically nested
+  JSON — never a traceback), `unsupported_schema_version`,
+  `invalid_schema`, `missing_or_invalid_field`, `value_out_of_range`,
   `invalid_timestamp`, `timestamp_without_timezone`,
   `timestamp_in_future` (beyond `--future-skew-seconds`, default 30),
-  `stale_state` (older than `--max-age-seconds`, default 300), or
-  `duplicate_queue_id`. Callers must treat exit 2 as "do not proceed",
-  never as "all clear".
+  `stale_state` (older than `--max-age-seconds`, default 300),
+  `duplicate_queue_id`, or `invalid_tuning`. Callers must treat exit 2
+  as "do not proceed", never as "all clear".
+
+Fail-closed strictness (QA FAIL PR #247, F1–F3): `schema_version` must
+be the strict JSON int `1` — `true` and `1.0` are rejected as
+`unsupported_schema_version` even though they equal 1 in Python.
+`--max-age-seconds` and `--future-skew-seconds` must be finite numbers
+`>= 0`; `nan`/`inf`/negative tuning is rejected as `invalid_tuning`
+(exit 2) so it can never silently disable the stale/future checks.
 
 ## How the coordinator/watchdog calls it
 
@@ -107,6 +115,7 @@ python3 tools/agents/breaker_queue/test_observe_breaker_queue.py
 ```
 
 Fault-injection coverage: boundary values 20/80/60 (OK) vs 19/81/61
-(alert), corrupt JSON, missing/mistyped fields, unknown schema version,
-future and stale timestamps, duplicate queue ids, empty queue (valid),
-and CLI exit codes 0/1/2.
+(alert), corrupt JSON, non-UTF-8 and deeply nested JSON files,
+missing/mistyped fields, unknown/bool/float schema version, NaN/Inf/
+negative CLI tuning, future and stale timestamps, duplicate queue ids,
+empty queue (valid), and CLI exit codes 0/1/2.
