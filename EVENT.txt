@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
-event_id=presentation-sentinel-anti-flap-canonical-20261227-0207
-at=2026-12-27T02:07:05+07:00
+event_id=presentation-fix-pr275-qa-fail-20261227-0252
+at=2026-12-27T02:59:39+07:00
