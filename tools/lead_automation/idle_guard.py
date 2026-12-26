@@ -715,7 +715,8 @@ def _awaiting_human(item: dict) -> bool:
 def _target_files_of(item: dict) -> list:
     files = item.get("target_files")
     if isinstance(files, (list, tuple)):
-        return sorted({str(f).strip() for f in files if str(f).strip()})
+        return sorted({str(f).strip() for f in files
+                       if isinstance(f, str) and f.strip()})
     return []
 
 
@@ -736,6 +737,10 @@ def classify_backlog_item(item, by_key, known_keys, active) -> dict:
     base = {"work_key": work_key, "event_id": item.get("event_id"),
             "role": role, "status": _item_status(item) or None,
             "target_files": _target_files_of(item)}
+    if item.get("target_files") is not None and not isinstance(
+            item.get("target_files"), (list, tuple)):
+        return {**base, "classification": "invalid",
+                "reason": "target_files_not_list"}
     event_id = item.get("event_id")
     if (isinstance(event_id, str) and event_id.strip()
             and event_id.strip() in active["event_ids"]):
@@ -773,6 +778,10 @@ def classify_backlog_item(item, by_key, known_keys, active) -> dict:
                 "unsatisfied_blocked_by": unsatisfied}
     if status in _BACKLOG_READY_STATUSES or (
             not status and item.get("ready") is True):
+        if role not in ("lead", "gameplay", "presentation",
+                        "platform", "qa", "content"):
+            return {**base, "classification": "invalid",
+                    "reason": "ready_role_unassigned_or_unknown"}
         return {**base, "classification": "ready",
                 "reason": "backlog_ready_blocked_by_satisfied"}
     return {**base, "classification": "not_ready",
@@ -832,7 +841,7 @@ def evaluate_idle_with_backlog(snapshot: dict,
     for name, value, maximum in (
             ("threshold_seconds", threshold_seconds,
              IDLE_WITH_BACKLOG_MAX_THRESHOLD_SECONDS),
-            ("poll_interval_seconds", poll_interval_seconds, None)):
+            ("poll_interval_seconds", poll_interval_seconds, 900)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) \
                 or value != value or value in (float("inf"),
                                                float("-inf")) \
@@ -843,11 +852,28 @@ def evaluate_idle_with_backlog(snapshot: dict,
     if not isinstance(state, dict):
         state = {}
         errors.append({"code": "invalid_state", "field": "state"})
-    idle_since_state = dict(state.get("idle_since") or {})
-    alerted = set(state.get("alerted") or [])
-    watermark = int(state.get("status_seq_watermark", 0)) \
-        if not isinstance(state.get("status_seq_watermark"), bool) \
-        else 0
+    _is = state.get("idle_since")
+    if _is is not None and not isinstance(_is, dict):
+        errors.append({"code": "invalid_state_idle_since",
+                       "field": "state.idle_since"}); _is = {}
+    idle_since_state = dict(_is or {})
+    for _k, _v in list(idle_since_state.items()):
+        if _parse_timestamp(_v) is None:
+            errors.append({"code": "invalid_state_idle_since_value",
+                           "field": "state.idle_since"})
+    _al = state.get("alerted")
+    if _al is not None and not isinstance(_al, (list, tuple, set)):
+        errors.append({"code": "invalid_state_alerted",
+                       "field": "state.alerted"}); _al = []
+    alerted = {str(x) for x in (_al or [])}
+    _wm = state.get("status_seq_watermark", 0)
+    if isinstance(_wm, bool) or not isinstance(_wm, (int, float)):
+        errors.append({"code": "invalid_state_watermark",
+                       "field": "state.status_seq_watermark"}); _wm = 0
+    watermark = int(_wm)
+    if not isinstance(snapshot, dict):
+        snapshot = {}; errors.append(
+            {"code": "invalid_snapshot", "field": "snapshot"})
     status_seq = snapshot.get("status_seq", 0)
     status_seq = int(status_seq) if isinstance(
         status_seq, (int, float)) and not isinstance(
@@ -880,6 +906,10 @@ def evaluate_idle_with_backlog(snapshot: dict,
                       [], stale=True)
 
     roles_raw = snapshot.get("roles") or {}
+    if not isinstance(roles_raw, dict):
+        errors.append({"code": "malformed_roles", "field": "roles"})
+        return finish([], [{"result": "invalid_input_fail_closed",
+                            "errors": ["malformed_roles"]}], [])
     roles = {}
     for raw_role, raw_state in roles_raw.items():
         role = normalize_role(raw_role)

@@ -1145,5 +1145,37 @@ class IdleWithBacklogGateTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, proc.stderr)
 
 
+class IdleBacklogFaultF1F4Tests(unittest.TestCase):
+    def snap(self, backlog):
+        return {"status_seq": 10,
+                "roles": {"platform": {"state": "idle",
+                          "idle_since": "2026-12-26T03:40:00+07:00"}},
+                "backlog": backlog, "active_assignments": []}
+    def test_f1_malformed_state_fail_closed(self):
+        for st in ({"idle_since": "x"}, {"idle_since": {"platform": "bad"}},
+                   {"alerted": 5}, {"status_seq_watermark": "x"}):
+            r = idle_guard.evaluate_idle_with_backlog(
+                self.snap([]), state=st, now="2026-12-26T04:00:00+07:00")
+            self.assertFalse(r["valid"]); self.assertEqual(r["actions"], [])
+    def test_f2_unknown_ready_not_silence(self):
+        r = idle_guard.evaluate_idle_with_backlog(self.snap(
+            [{"role": "mystery", "status": "approved", "work_key": "k1",
+              "blocked_by": [], "target_files": []}]),
+            now="2026-12-26T04:00:00+07:00")
+        self.assertEqual(r["classifications"][0]["classification"], "invalid")
+    def test_f3_poll_cap(self):
+        r = idle_guard.evaluate_idle_with_backlog(
+            self.snap([]), now="2026-12-26T04:00:00+07:00",
+            poll_interval_seconds=315360000)
+        self.assertFalse(r["valid"])
+    def test_f4_target_files_string_invalid(self):
+        r = idle_guard.evaluate_idle_with_backlog(self.snap(
+            [{"role": "platform", "status": "approved", "work_key": "k2",
+              "blocked_by": [], "target_files": "tools/x.py"}]),
+            now="2026-12-26T04:00:00+07:00")
+        self.assertEqual(r["classifications"][0]["classification"], "invalid")
+        self.assertEqual(r["actions"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
