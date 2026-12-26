@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-breaker-queue-observability-20261226-0835
-at=2026-12-26T08:55:19+07:00
+event_id=gameplay-lead-decision-gate-20261226-0900
+at=2026-12-26T09:03:48+07:00
