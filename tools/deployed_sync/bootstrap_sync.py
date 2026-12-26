@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Canonical manifest + bootstrap sync for deployed tools (Issue #141 A4).
+Exact-bytes from a local canonical checkout (git clone/pull on main),
+verify sha256 before/after, fail-closed, dry-run writes=0."""
+from __future__ import annotations
+import argparse, hashlib, json, os, re, shutil, sys, tempfile
+from pathlib import Path
+ROLES={"lead","gameplay","presentation","content","qa","platform"}
+SHA_RE=re.compile(r"^[0-9a-f]{64}$")
+def sha(b:bytes)->str: return hashlib.sha256(b).hexdigest()
+def validate_manifest(m:dict, canonical_root:Path|None=None)->list[str]:
+    e=[]
+    if not isinstance(m,dict) or not m.get("version"): e.append("manifest_version_missing")
+    entries=m.get("entries") if isinstance(m,dict) else None
+    if not isinstance(entries,list) or not entries: return e+["entries_empty"]
+    seen=set()
+    for i,en in enumerate(entries):
+        for f in ("name","version","sha256","source","deployed_target","roles"):
+            if not en.get(f): e.append(f"entry{i}:missing_{f}")
+        if en.get("sha256") and not SHA_RE.match(str(en["sha256"])): e.append(f"entry{i}:sha256_invalid")
+        roles=en.get("roles") or []
+        if not set(roles)<=ROLES: e.append(f"entry{i}:role_invalid")
+        for r in roles:
+            k=(r,en.get("deployed_target"))
+            if k in seen: e.append(f"entry{i}:duplicate_target_role")
+            seen.add(k)
+        if canonical_root and en.get("source") and not (canonical_root/en["source"]).is_file():
+            e.append(f"entry{i}:source_missing_on_main")
+    return e
+def sync(manifest:dict, canonical_root:Path, deployed_root:Path, role:str, dry_run:bool=False)->dict:
+    if role not in ROLES: return {"ok":False,"errors":["role_invalid"],"writes":0,"entries":[]}
+    errors=validate_manifest(manifest,canonical_root)
+    if errors: return {"ok":False,"errors":errors,"writes":0,"entries":[]}
+    report=[]; writes=0
+    for en in manifest["entries"]:
+        if role not in en["roles"]:
+            report.append({"name":en["name"],"status":"not_applicable"}); continue
+        src=canonical_root/en["source"]; dst=deployed_root/en["deployed_target"]
+        if not src.is_file():
+            report.append({"name":en["name"],"status":"missing_canonical"}); errors.append(f"{en['name']}:canonical_missing"); continue
+        data=src.read_bytes()
+        if sha(data)!=en["sha256"]:
+            report.append({"name":en["name"],"status":"manifest_checksum_stale"}); errors.append(f"{en['name']}:manifest_checksum_stale"); continue
+        if dst.is_file() and sha(dst.read_bytes())==en["sha256"]:
+            report.append({"name":en["name"],"status":"match"}); continue
+        status="drift" if dst.is_file() else "missing"
+        if dry_run:
+            report.append({"name":en["name"],"status":status}); continue
+        dst.parent.mkdir(parents=True,exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=dst.parent)
+        try:
+            os.write(fd,data); os.close(fd)
+            if sha(Path(tmp).read_bytes())!=en["sha256"]: raise IOError("checksum_after_write")
+            os.replace(tmp,dst); writes+=1
+            if sha(dst.read_bytes())!=en["sha256"]: raise IOError("checksum_after_replace")
+            report.append({"name":en["name"],"status":"synced"})
+        except Exception as ex:
+            if os.path.exists(tmp): os.unlink(tmp)
+            errors.append(f"{en['name']}:write_failed:{ex}"); report.append({"name":en["name"],"status":"write_failed"})
+    return {"ok":not errors,"errors":errors,"writes":writes,"entries":report}
+def main(argv=None)->int:
+    p=argparse.ArgumentParser(); p.add_argument("--manifest",required=True); p.add_argument("--canonical-root",required=True)
+    p.add_argument("--deployed-root",required=True); p.add_argument("--role",required=True); p.add_argument("--dry-run",action="store_true")
+    a=p.parse_args(argv)
+    m=json.loads(Path(a.manifest).read_text())
+    r=sync(m,Path(a.canonical_root),Path(a.deployed_root),a.role,a.dry_run)
+    print(json.dumps(r,indent=1)); return 0 if r["ok"] else 1
+if __name__=="__main__": raise SystemExit(main())

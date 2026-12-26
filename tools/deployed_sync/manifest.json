@@ -1,0 +1,4 @@
+{"version":"1","main_sha":"7d2710d28fcf22a4d5efa09626b641ff683f2c56","entries":[
+{"name":"agent_bell","version":"1.4.4","sha256":"ba37f5bd7b79d7138945b593843b6f39d33551aad1eaeea62094c4f2822fe368","source":"tools/agent_bell/agent_bell.py","deployed_target":"agent-bell-helper/agent_bell.py","roles":["lead","gameplay","presentation","content","qa","platform"]},
+{"name":"lead_automation","version":"pr235","sha256":"af413cbb4f7abfaa997428b96810e6d2de9de163559fb6f806871f9b3442e5c2","source":"tools/lead_automation/lead_automation.py","deployed_target":"lead-automation/lead_automation.py","roles":["lead"]}
+],"not_covered":[{"name":"watchdog/coordinator/stale/lifecycle/trace/infra_progress","owner":"Dev-Platform","blocked_by":"checksum manifest entries to add after QA verdict on schema"}]}

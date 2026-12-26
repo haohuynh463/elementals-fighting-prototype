@@ -1,0 +1,2 @@
+# Canonical manifest + bootstrap sync
+Mọi deployed tool có entry trong `tools/deployed_sync/manifest.json` (version, sha256, source trên main, deployed target, roles). Mỗi role tự clone/pull Git rồi chạy `bootstrap_sync.py --role <role> --dry-run` trước, sync thật verify checksum trước/sau, fail-closed khi lệch/thiếu/sai role, không qua workspace Lead, không secret trong manifest. Enforcement: validator + CI tests. Residual: entry chưa bao phủ ghi rõ owner/blocked_by trong manifest, không tuyên bố toàn đội khi còn not_accessible.
