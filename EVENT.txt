@@ -1,5 +1,5 @@
 role=content
-event=blocked
+event=claim
 issue=259
-event_id=content-prep-pr266-sync-canary-sentinel-20261226-1823
-at=2026-12-26T18:37:53+07:00
+event_id=content-fix-pr266-f1-f4-20261226-1859
+at=2026-12-26T19:04:40+07:00
