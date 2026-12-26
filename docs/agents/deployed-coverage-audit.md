@@ -12,12 +12,17 @@ that gap with a fail-closed validator instead of a prose claim.
 ## Enforcement point
 
 - Validator: `tools/agents/deployed_coverage/validate_deployed_coverage.py`
-  (tests: `test_validate_deployed_coverage.py`, 22 fault-injection cases).
+  (tests: `test_validate_deployed_coverage.py`, 32 fault-injection cases).
 - Gate rule: a deployed-coverage claim is only valid when the validator
   exits `0` against the manifest and the current `main` sha. Any
   `not_covered`/`missing_tool`/`duplicate_tool`/`unknown_tool`/
   `invalid_sha256`/`checksum_mismatch`/`main_stale`/corrupt-input result
-  exits non-zero with a machine-readable JSON `errors` list.
+  exits non-zero with a machine-readable JSON `errors` list. Canonical
+  paths are locked to their exact tool (directory segment or file stem
+  under `tools/.../<file>.py`; substring/fake/bare-name paths and
+  control/format characters such as DEL or zero-width space fail), and
+  `--check-deployed-files` rejects alias/symlink/hardlink duplicates of
+  one real deployed file (`duplicate_deployed_file`).
 - This PR deliberately does **not** edit PR #242's files, so its exact head
   awaiting QA re-verdict does not change.
 

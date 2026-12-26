@@ -38,7 +38,11 @@ manifest checksum that differs from the expected value fails
 (``checksum_mismatch``). ``--check-deployed-files`` additionally hashes each
 ``deployed_path`` (``~`` expanded) on this machine and fails on a missing
 file or a hash mismatch; it is off by default because deployed paths are
-per-machine.
+per-machine. Canonical paths are locked to their exact tool (directory
+segment or file stem, ``tools/.../<file>.py``, no control/format chars),
+and with ``--check-deployed-files`` two tools resolving to the same real
+file -- via ``./``/``../`` aliases, symlinks or hardlinks (same
+``(st_dev, st_ino)``) -- fail as ``duplicate_deployed_file``.
 
 Exit codes: 0 = valid, 1 = validation errors, 2 = unreadable/corrupt input
 or bad CLI values. The JSON report is always printed to stdout.
@@ -49,6 +53,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 REQUIRED_TOOLS = (
@@ -67,6 +72,12 @@ TOOL_KEYS = {"name", "canonical_path", "deployed_path", "sha256", "status"}
 
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 MAIN_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
+# Canonical path segments are plain repo-relative names only. This alone
+# rejects percent-encoding, whitespace, DEL and zero-width/format chars;
+# _check_canonical_path also checks Unicode categories explicitly so the
+# F3 contract does not depend on this charset alone.
+SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+STEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 
 
 def _is_bool(value):
@@ -99,19 +110,50 @@ def load_json_strict(path):
 
 
 def _check_canonical_path(value, errors, tool_name):
+    """Fail closed unless the canonical path is locked to this exact tool.
+
+    F1a: a substring match is not coverage. The path must be a
+    repo-relative ``tools/.../<file>.py`` path with at least three
+    segments, and either a directory segment exactly equal to the tool
+    name or a file stem exactly equal to the tool name (so
+    ``xwatchdogx/tool.py``, ``fake/watchdog.txt`` and the bare name
+    ``agent_bell`` all fail). A segment/stem exactly naming a different
+    required tool also fails, even if this tool's stem is present.
+    F3: every control/format character fails, not only ``ord(c) < 32``
+    or whitespace -- DEL (U+007F), zero-width space (U+200B), joiners,
+    BOM and bidi controls are Unicode categories Cc/Cf, and line/
+    paragraph separators are Zl/Zp.
+    """
     if not isinstance(value, str) or not value.strip():
         errors.append(f"invalid_canonical_path:{tool_name}")
         return
     parts = value.split("/")
+    basename = parts[-1] if parts else ""
+    stem = basename[:-3] if basename.endswith(".py") else ""
+    other_tools = set(REQUIRED_TOOLS) - {tool_name}
     if (
-        any(ord(c) < 32 or c.isspace() for c in value)
+        any(
+            ord(c) < 32
+            or ord(c) == 0x7F
+            or c.isspace()
+            or unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp")
+            for c in value
+        )
         or value.startswith("~")
-        or "%2e" in value.lower() or "%2f" in value.lower()
-        or tool_name not in value
+        or "%" in value
         or value.startswith("/")
         or "\\" in value
         or ":" in parts[0]
+        or len(parts) < 3
+        or parts[0] != "tools"
         or any(part in ("", ".", "..") for part in parts)
+        or any(not SEGMENT_RE.fullmatch(part) for part in parts)
+        or any(part.endswith(".") or ".." in part for part in parts)
+        or not basename.endswith(".py")
+        or not STEM_RE.fullmatch(stem)
+        or (tool_name not in parts[:-1] and stem != tool_name)
+        or any(part in other_tools for part in parts[:-1])
+        or stem in other_tools
     ):
         errors.append(f"invalid_canonical_path:{tool_name}")
 
@@ -150,6 +192,10 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
         tools = None
 
     seen = {}
+    # F1b: resolved deployed-file identity -> first tool claiming it.
+    # String inequality is not distinctness: ./, ../, symlink and
+    # hardlink aliases of one real file must not read as eight tools.
+    deployed_identities = {}
     if isinstance(tools, list):
         for index, entry in enumerate(tools):
             if not isinstance(entry, dict):
@@ -200,10 +246,28 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
                 path = Path(deployed).expanduser()
                 if not path.is_file():
                     errors.append(f"deployed_file_missing:{name}")
-                elif isinstance(sha, str) and SHA256_RE.fullmatch(sha.lower()):
-                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                    if digest != sha.lower():
-                        errors.append(f"deployed_checksum_mismatch:{name}")
+                else:
+                    try:
+                        resolved = str(path.resolve())
+                        stat = path.stat()
+                        identity = (stat.st_dev, stat.st_ino)
+                    except OSError:
+                        errors.append(f"deployed_file_missing:{name}")
+                    else:
+                        for key in (("resolved", resolved), ("inode", identity)):
+                            first = deployed_identities.get(key)
+                            if first is not None and first != name:
+                                errors.append(
+                                    f"duplicate_deployed_file:{name}:{first}"
+                                )
+                                break
+                        else:
+                            deployed_identities[("resolved", resolved)] = name
+                            deployed_identities[("inode", identity)] = name
+                    if isinstance(sha, str) and SHA256_RE.fullmatch(sha.lower()):
+                        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                        if digest != sha.lower():
+                            errors.append(f"deployed_checksum_mismatch:{name}")
 
     for field in ("canonical_path", "deployed_path"):
         vals = [e.get(field) for e in seen.values() if isinstance(e.get(field), str)]
