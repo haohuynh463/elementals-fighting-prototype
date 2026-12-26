@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=blocked
 issue=141
 event_id=platform-wake-trial-a3-semantic-guard-deployed-sync-20261226-0735
-at=2026-12-26T07:33:18+07:00
+at=2026-12-26T07:34:13+07:00
