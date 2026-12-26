@@ -22,4 +22,11 @@ class T(unittest.TestCase):
             c,d,m=make(t); del m["entries"][0]["roles"]; self.assertTrue(bs.validate_manifest(m,c))
             c,d,m=make(t); m["entries"].append(dict(m["entries"][0])); self.assertTrue(any("duplicate" in e for e in bs.validate_manifest(m,c)))
             c,d,m=make(t); (c/"tools/x.py").unlink(); self.assertFalse(bs.sync(m,c,d,"platform")["ok"])
+    def test_escape_and_preflight_zero_write(self):
+        with tempfile.TemporaryDirectory() as t:
+            c,d,m=make(t); m["entries"][0]["deployed_target"]="../escape.py"
+            r=bs.sync(m,c,d,"platform"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
+            c,d,m=make(t); m["entries"].append({"name":"y","version":"1","sha256":"0"*64,"source":"tools/x.py","deployed_target":"y.py","roles":["platform"]})
+            r=bs.sync(m,c,d,"platform"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0); self.assertFalse((d/"x.py").exists())
+            c,d,m=make(t); m["entries"].append("bad"); self.assertTrue(bs.validate_manifest(m,c))
 if __name__=="__main__": unittest.main()

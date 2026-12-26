@@ -13,8 +13,14 @@ def validate_manifest(m:dict, canonical_root:Path|None=None)->list[str]:
     if not isinstance(m,dict) or not m.get("version"): e.append("manifest_version_missing")
     entries=m.get("entries") if isinstance(m,dict) else None
     if not isinstance(entries,list) or not entries: return e+["entries_empty"]
-    seen=set()
+    seen=set(); names=set()
     for i,en in enumerate(entries):
+        if not isinstance(en,dict): e.append(f"entry{i}:not_dict"); continue
+        if en.get("name") in names: e.append(f"entry{i}:duplicate_name")
+        names.add(en.get("name"))
+        for f in ("source","deployed_target"):
+            v=str(en.get(f,""))
+            if v.startswith("/") or ".." in Path(v).parts: e.append(f"entry{i}:{f}_escape")
         for f in ("name","version","sha256","source","deployed_target","roles"):
             if not en.get(f): e.append(f"entry{i}:missing_{f}")
         if en.get("sha256") and not SHA_RE.match(str(en["sha256"])): e.append(f"entry{i}:sha256_invalid")
@@ -32,6 +38,15 @@ def sync(manifest:dict, canonical_root:Path, deployed_root:Path, role:str, dry_r
     errors=validate_manifest(manifest,canonical_root)
     if errors: return {"ok":False,"errors":errors,"writes":0,"entries":[]}
     report=[]; writes=0
+    # preflight all entries before any write
+    for en in manifest["entries"]:
+        if role not in en["roles"]: continue
+        src=(canonical_root/en["source"]).resolve(); dst=(deployed_root/en["deployed_target"]).resolve()
+        if canonical_root.resolve() not in src.parents and src!=canonical_root.resolve(): errors.append(f"{en['name']}:source_escape")
+        if deployed_root.resolve() not in dst.parents and dst!=deployed_root.resolve(): errors.append(f"{en['name']}:target_escape")
+        if not src.is_file(): errors.append(f"{en['name']}:canonical_missing")
+        elif sha(src.read_bytes())!=en["sha256"]: errors.append(f"{en['name']}:manifest_checksum_stale")
+    if errors: return {"ok":False,"errors":errors,"writes":0,"entries":[]}
     for en in manifest["entries"]:
         if role not in en["roles"]:
             report.append({"name":en["name"],"status":"not_applicable"}); continue
@@ -45,7 +60,7 @@ def sync(manifest:dict, canonical_root:Path, deployed_root:Path, role:str, dry_r
             report.append({"name":en["name"],"status":"match"}); continue
         status="drift" if dst.is_file() else "missing"
         if dry_run:
-            report.append({"name":en["name"],"status":status}); continue
+            report.append({"name":en["name"],"status":status}); errors.append(f"{en['name']}:{status}"); continue
         dst.parent.mkdir(parents=True,exist_ok=True)
         fd,tmp=tempfile.mkstemp(dir=dst.parent)
         try:
