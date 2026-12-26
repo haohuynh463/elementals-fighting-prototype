@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
 event_id=presentation-status-assignment-consistency-20261226-1305
-at=2026-12-26T13:17:42+07:00
+at=2026-12-26T13:18:13+07:00
