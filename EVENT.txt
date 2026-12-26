@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-idle-with-backlog-gate-20261226-0655
-at=2026-12-26T07:37:57+07:00
+event_id=content-manifest-unlock-design-sheet-prep-20261226-0835
+at=2026-12-26T08:49:28+07:00
