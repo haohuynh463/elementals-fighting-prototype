@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-fix-pr243-f1-f4-20261226-0915
-at=2026-12-26T09:44:28+07:00
+event_id=gameplay-fix-pr247-f1-f3-20261226-0955
+at=2026-12-26T10:05:09+07:00
