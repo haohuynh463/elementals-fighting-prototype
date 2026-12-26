@@ -1084,6 +1084,90 @@ class TestProductionWiringLivePath(unittest.TestCase):
                 self.assertEqual(out2["coordinator_actions"], [],
                                  payload)
 
+    def test_cmd_check_field_malformed_traces_gate_coordinator(self):
+        # QA FAIL PR #271 exact-head ac3269f: a trace element that
+        # is an object but whose fields are the wrong type crashed
+        # cmd_check (event_id list/dict -> TypeError unhashable in
+        # ingest_traces) instead of gating fail-closed.  Every
+        # field-level malformed variant must record
+        # trace_file_malformed + coordinator_skipped_stale_or_
+        # malformed with zero coordinator_actions, alert
+        # evaluation still runs, and replay manufactures no ping.
+        import tempfile
+        now = 1_800_000_000
+        valid = {"event_id": EVENT, "role": "platform",
+                 "kind": "heartbeat", "id": 7,
+                 "timestamp_epoch": now - 10, "fence": 1}
+        bad_patches = (
+            {"event_id": []}, {"event_id": {}}, {"event_id": 7},
+            {"event_id": True}, {"event_id": None}, {"event_id": ""},
+            {"role": []}, {"role": {}}, {"role": 7}, {"role": None},
+            {"kind": []}, {"kind": {}}, {"kind": 7}, {"kind": None},
+            {"id": []}, {"id": {}}, {"id": True}, {"id": 1.5},
+            {"timestamp_epoch": []}, {"timestamp_epoch": {}},
+            {"timestamp_epoch": True}, {"timestamp_epoch": "junk"},
+            {"timestamp_epoch": None, "timestamp": []},
+            {"fence": True}, {"fence": "1"}, {"fence": 1.5},
+            {"fence": []}, {"fence": 0}, {"generation": {}},
+            {"body": 2}, {"body": []}, {"fields": []},
+        )
+        for patch in bad_patches:
+            trace = dict(valid)
+            trace.update(patch)
+            if patch.get("timestamp_epoch") is None \
+                    and "timestamp_epoch" in patch:
+                trace.pop("timestamp_epoch")
+            payload = {"traces": [trace]}
+            with tempfile.TemporaryDirectory() as tmp:
+                code, out, _, _ = self._cmd_check(
+                    tmp, [self._claimed(now)], traces_payload=payload,
+                    now=now)
+                self.assertEqual(out["coordinator_actions"], [], patch)
+                results = [o.get("result")
+                           for o in out["observations"]]
+                self.assertIn("trace_file_malformed", results, patch)
+                self.assertIn(
+                    "coordinator_skipped_stale_or_malformed", results,
+                    patch)
+                code2, out2, _, _ = self._cmd_check(
+                    tmp, [self._claimed(now)], traces_payload=payload,
+                    now=now)
+                self.assertEqual(out2["coordinator_actions"], [], patch)
+        # Comment-element field malformed gates the same way.
+        for comment in ({"id": [], "body": "x", "created_at": now},
+                        {"id": {}, "body": "x", "created_at": now},
+                        {"id": 1, "body": "x", "created_at": []},
+                        {"id": 1, "body": "x", "created_at": "junk"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                code, out, _, _ = self._cmd_check(
+                    tmp, [self._claimed(now)],
+                    traces_payload={"issue_comments": [comment]},
+                    now=now)
+                self.assertEqual(out["coordinator_actions"], [], comment)
+                results = [o.get("result")
+                           for o in out["observations"]]
+                self.assertIn("trace_file_malformed", results, comment)
+        # Valid structured heartbeat trace still ingests and renews
+        # the lease: no gate, no manufactured ping.
+        body = ("progress: field validation fix written\n"
+                "target_files: [tools/lead_automation/watchdog.py]\n"
+                "current_step: fault-injection\n"
+                "evidence: head ac3269f\n"
+                "next_step: PR + CI exact-head\n"
+                "next_checkpoint_at: 2027-01-15T16:00:00+07:00\n"
+                "blocker: none\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, exp_path, _ = self._cmd_check(
+                tmp, [self._claimed(now)],
+                traces_payload={"traces": [dict(valid, body=body)]},
+                now=now)
+            self.assertEqual(out["coordinator_actions"], [])
+            results = [o.get("result") for o in out["observations"]]
+            self.assertNotIn("trace_file_malformed", results)
+            with open(exp_path, encoding="utf-8") as handle:
+                exps = json.load(handle)["expectations"]
+            self.assertEqual(exps[0]["last_trace_epoch"], now - 10)
+
     def test_takeover_run_tick_malformed_inputs_fail_closed(self):
         # QA FAIL PR #271: string sources_read must never substring-
         # match into "PR read"; malformed shapes never crash/ping.

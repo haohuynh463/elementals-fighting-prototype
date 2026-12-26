@@ -335,3 +335,19 @@ future/missing fence, malformed record, and dead-CLAIM
 ping-x2-then-escalate cases remain covered by the suites above.
 
 Continuation note (cron fallback, Issue #259): docs-sync gate requires the exact one-line `docs_sync: updated` field in the PR body; the field was added and this commit retriggers CI on the new head. Residual for QA: `cmd_check` coordinator gate is stale/malformed-state/malformed-traces — when no traces payload is present at all the coordinator still runs from expectation state, so the caller-side fetcher must keep Issue+PR traces fresh or Lead must accept that silence basis.
+
+- QA FAIL PR #271 field-level fault injection (exact-head
+  `ac3269f`): trace element `{"event_id": [], ...}` / `{"event_id":
+  {}}` crashed `cmd_check` with `TypeError: unhashable type` in
+  `ingest_traces` instead of gating. Regression:
+  `test_cmd_check_field_malformed_traces_gate_coordinator` covers
+  `event_id`/`role`/`kind` list/dict/int/bool/null/empty,
+  `id` list/dict/bool/float, `timestamp_epoch` list/dict/bool/
+  junk-string, `fence` bool/string/float/list/zero and
+  `generation` dict, non-string `body`, non-object `fields`, plus
+  comment-element `id`/`created_at` malformed -- each gates
+  (`trace_file_malformed` +
+  `coordinator_skipped_stale_or_malformed`, zero
+  `coordinator_actions`, no crash) and replay manufactures no
+  ping; a valid structured heartbeat trace still ingests, renews
+  `last_trace_epoch`, and fires no ping.

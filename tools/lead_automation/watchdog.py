@@ -2527,6 +2527,59 @@ def dry_run_replay() -> dict:
             "benchmark": benchmark(items=10, rounds=10)}
 
 
+def _validate_trace_fields(trace):
+    """Strict field types for one structured trace element.
+
+    Field-level malformed input (QA FAIL PR #271 exact-head ac3269f)
+    must raise ValueError so the caller gates the coordinator
+    fail-closed, instead of crashing in ``ingest_traces`` (an
+    ``event_id`` list/dict is unhashable in ``by_event.get``) or
+    failing open into a manufactured ping.  Only fields that are
+    present are checked; a missing field keeps the existing
+    ingest-time observation (wrong event/kind, no id, ...).
+    """
+    for field in ("event_id", "role", "kind"):
+        if field in trace:
+            value = trace[field]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"traces element {field} must be a non-empty string")
+    for field in ("id", "comment_id", "bell_id", "trace_id"):
+        if field in trace and trace[field] is not None:
+            value = trace[field]
+            if isinstance(value, bool) or not isinstance(value, (int, str)) \
+                    or (isinstance(value, str) and not value.strip()):
+                raise ValueError(
+                    f"traces element {field} must be an int or "
+                    "non-empty string")
+    for field in ("timestamp_epoch", "timestamp", "created_at"):
+        if field in trace and trace[field] is not None:
+            value = trace[field]
+            if isinstance(value, bool) \
+                    or not isinstance(value, (int, float, str)) \
+                    or (isinstance(value, float)
+                        and not math.isfinite(value)) \
+                    or _parse_epoch(value) is None \
+                    or not 0 <= _parse_epoch(value) <= 4102444800:
+                raise ValueError(
+                    f"traces element {field} must be a finite epoch "
+                    "number or parseable timestamp string")
+    for field in ("fence", "generation"):
+        if field in trace and trace[field] is not None:
+            value = trace[field]
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or value < 1:
+                raise ValueError(
+                    f"traces element {field} must be a positive int")
+    for field in ("body", "content", "text"):
+        if field in trace and trace[field] is not None \
+                and not isinstance(trace[field], str):
+            raise ValueError(f"traces element {field} must be a string")
+    if "fields" in trace and trace["fields"] is not None \
+            and not isinstance(trace["fields"], dict):
+        raise ValueError("traces element fields must be an object")
+
+
 def traces_from_payload(raw):
     """Structured traces from a traces-file payload.
 
@@ -2558,6 +2611,12 @@ def traces_from_payload(raw):
     for trace in traces:
         if not isinstance(trace, dict):
             raise ValueError("traces element must be an object")
+        # Field-level strictness (QA FAIL PR #271 exact-head
+        # ac3269f): an object element whose event_id/role/kind/id/
+        # timestamp/fence fields are the wrong type is the same
+        # blind spot -- it crashed ingest_traces with an unhashable
+        # event_id instead of gating.  Validate before any ingest.
+        _validate_trace_fields(trace)
     for key, source in (("issue_comments", "issue"),
                         ("pr_comments", "pr")):
         comments = raw.get(key, [])
@@ -2569,6 +2628,32 @@ def traces_from_payload(raw):
             body = comment.get("body")
             if body is not None and not isinstance(body, str):
                 raise ValueError(f"{key} element body must be a string")
+            # Same field-level strictness for the comment fields
+            # trace_from_comment consumes (id / created_at): a
+            # list/dict/bool id or unparseable timestamp must gate,
+            # not silently dedupe/extend on a stringified value.
+            for field in ("id", "comment_id"):
+                if field in comment and comment[field] is not None:
+                    value = comment[field]
+                    if isinstance(value, bool) \
+                            or not isinstance(value, (int, str)) \
+                            or (isinstance(value, str)
+                                and not value.strip()):
+                        raise ValueError(
+                            f"{key} element {field} must be an int or "
+                            "non-empty string")
+            for field in ("created_at", "timestamp_epoch", "timestamp"):
+                if field in comment and comment[field] is not None:
+                    value = comment[field]
+                    if isinstance(value, bool) \
+                            or not isinstance(value, (int, float, str)) \
+                            or (isinstance(value, float)
+                                and not math.isfinite(value)) \
+                            or _parse_epoch(value) is None \
+                            or not 0 <= _parse_epoch(value) <= 4102444800:
+                        raise ValueError(
+                            f"{key} element {field} must be a finite "
+                            "epoch number or parseable timestamp string")
             trace = trace_from_comment(comment)
             if trace is not None:
                 trace["source"] = source

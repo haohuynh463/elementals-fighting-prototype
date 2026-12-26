@@ -913,3 +913,21 @@ deploying exact bytes to the Lead machine (sync manifest/canary)
 remain Lead-side steps. Merge/sync/canary alone is not
 production-closed without a live tick trace. `official_percent`
 stays null.
+
+Field-level trace validation (QA FAIL PR #271 exact-head `ac3269f`,
+Issue #259): a structured trace element that is an object but whose
+fields are the wrong type is malformed input too, never a crash or
+a fail-open ping. `traces_from_payload` validates present fields
+strictly before any ingest: `event_id`/`role`/`kind` non-empty
+strings; `id`/`comment_id`/`bell_id`/`trace_id` int (not bool) or
+non-empty string; `timestamp_epoch`/`timestamp`/`created_at` finite
+epoch number or parseable timestamp string within a sane epoch
+range; `fence`/`generation` positive int (bool rejected);
+`body`/`content`/`text` strings; `fields` an object. Comment
+elements get the same strictness for `id`/`comment_id` and
+`created_at`/`timestamp_epoch`/`timestamp`. Any violation raises
+`ValueError`, so `cmd_check` records `trace_file_malformed` +
+`coordinator_skipped_stale_or_malformed` with zero
+`coordinator_actions` while alert evaluation still runs; replaying
+the same malformed payload manufactures no ping. A valid structured
+heartbeat trace still ingests and renews the lease.
