@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=141
-event_id=gameplay-semantic-duplicate-guard-20261226-0626
-at=2026-12-26T06:49:36+07:00
+event_id=gameplay-heartbeat-bypass-gate-20261226-0658
+at=2026-12-26T07:04:31+07:00
