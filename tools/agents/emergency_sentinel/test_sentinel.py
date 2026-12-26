@@ -291,5 +291,74 @@ with tempfile.TemporaryDirectory() as d:
           sentinel._is_replay(st, "lead|x", None, lambda: 1000.0) is False
           and sentinel._is_replay(st, "lead|x", None, lambda: 2100.0) is True)
 
+
+# QA FAIL 8101796975 regressions:
+# (1) pending_reset needs two truly consecutive polls: interleaving stale
+# recent poll breaks it, so 777 stale -> 111 stale -> 777 stale no wake.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(1642, 0), _title(1643, 111), _title(1644, 27544),
+                _title(10, 777), _title(9, 111), _title(10, 777),
+                _title(1645, 27545)], d, c)
+    check("pending reset interleaving stale no wake",
+          _events(w) == ["presentation|111", "presentation|27544",
+                         "presentation|27545"])
+
+# (2) Empty/missing token title is no event, baseline/seen untouched.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    missing = "agent-status s12 g=0 t=0 q=0 c=0 l=0"
+    w = _drive([_title(10, 0), _title(11, 111), missing,
+                _title(13, 111), _title(14, 222)], d, c)
+    st = json.load(open(os.path.join(d, "sentinel-presentation.json")))
+    check("empty token no wake baseline kept",
+          _events(w) == ["presentation|111", "presentation|222"]
+          and st["baseline"] == "presentation|222")
+
+# (3) Rearm marker consumed on a non-replay wake; later replay of the
+# same key must not force a second wake.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(12, 222)], d, c,
+               max_rearms=2)
+    with open(os.path.join(d, "sentinel-presentation.rearm"), "w") as f:
+        f.write("presentation|111")
+    w += _drive([_title(13, 111), _title(14, 222), _title(13, 111),
+                 _title(15, 333)], d, c)
+    check("rearm consumed on non-replay wake no second force",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|111", "presentation|222",
+                         "presentation|333"]
+          and not os.path.exists(
+              os.path.join(d, "sentinel-presentation.rearm")))
+
+# (4) Corrupt-state validation: bad metrics/pending/max_seq/recent seq
+# fail closed exit 5 with invalid_state trace, never error-budget spin.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    for name, bad in [
+            ("metrics str", {"metrics": {"suppressed_stale": "x"}}),
+            ("pending count bool",
+             {"pending_reset": {"key": "presentation|7", "seq": 1,
+                                "count": True}}),
+            ("pending count negative",
+             {"pending_reset": {"key": "presentation|7", "seq": 1,
+                                "count": -1}}),
+            ("max_seq negative", {"max_seq": -1}),
+            ("recent seq negative",
+             {"recent_events": {"presentation|7": {"at": 1.0,
+                                                   "seq": -1}}})]:
+        with open(os.path.join(d, "sentinel-presentation.json"), "w") as f:
+            json.dump(bad, f)
+        code, out = sentinel.run(
+            "presentation", d, poll_s=20, max_runtime_s=200,
+            fetcher=fake_seq([_title(1, 999)]),
+            sleep=c.sleep, clock=c.mono, wall=c.wall_fn)
+        trace = json.load(open(os.path.join(
+            d, "sentinel-presentation.error.json")))
+        check(f"corrupt validation exit5 trace: {name}",
+              code == 5 and out.get("error_kind") == "invalid_state"
+              and trace["result"] == "invalid_state")
+
 print("ANTI-FLAP FAILURES", fails)
 sys.exit(1 if fails else 0)

@@ -69,17 +69,23 @@ identity `(role, token, seq)` lưu bền trong state:
 - Seq reset hợp lệ: token nonzero chưa từng emit, giữ nguyên 2 poll liên
   tiếp ở seq đã lùi, được chấp nhận là reset (re-base `max_seq`, đếm
   `metrics.seq_resets`) và wake — không bị `max_seq` cũ chặn vĩnh viễn.
-  Blip 1 poll không wake.
+  Blip 1 poll không wake; poll stale xen kẽ (seen/recent/zero/baseline)
+  phá vỡ chuỗi 2 poll liên tiếp, pending bị xoá.
 - Cùng token cấp lại với seq tiến (sau 0 hoặc token khác) là assignment
   mới và wake ngay, kể cả trong 600 giây; không suppress mù theo token.
   Replay cùng token ở seq không tiến hơn seq lúc emit bị suppress.
   Equal seq nhưng token khác vẫn wake.
 - Rearm tường minh: `python3 sentinel.py --role <role> --rearm-key
   '<role>|<token>'` ghi marker `sentinel-<role>.rearm`; lần thấy key kế
-  tiếp wake bất kể replay seq, marker bị consume một lần.
+  tiếp wake bất kể replay seq; marker bị consume ở mọi wake/sighting
+  của key đó nên replay sau đó không force wake lần hai. Title thiếu
+  token của vai là sighting no-op: không wake token rỗng, không prune
+  seen/reset baseline.
 - Lead không có seq nên giữ cửa sổ suppress 600 giây; clock skew lùi
   không kéo dài suppress.
-- State corrupt: exit 5 fail-closed + ghi `sentinel-<role>.error.json`
+- State corrupt (kể cả metrics sai kiểu, pending count bool/âm,
+  max_seq/recent seq âm): exit 5 fail-closed + ghi
+  `sentinel-<role>.error.json`
   trace. Supervisor phải surface BLOCKED_SYSTEM, không restart-loop im
   lặng; hook fallback cứu trong lúc sửa/xoá state.
 - Mất state khi token đang chờ: lần chạy đầu lấy token hiện tại làm

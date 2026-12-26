@@ -23,7 +23,10 @@ restart/rearm:
    is a new assignment and wakes immediately, even inside SUPPRESS_S;
    token identity is (role, token, seq), not token alone. An explicit
    rearm marker (sentinel-<role>.rearm containing the key, or
-   --rearm-key) also forces the next sighting of that key to wake.
+   --rearm-key) also forces the next sighting of that key to wake;
+   the marker is consumed on any wake/sighting of that key, so a
+   later replay cannot force a second wake. A title missing this
+   role's token is a no-op sighting, never an empty-token event.
    Lead keys carry no seq, so lead keeps the SUPPRESS_S window; a
    wall-clock jump backwards never extends suppression.
 3. Corrupt state fails closed exit 5 and writes sentinel-<role>.error.json
@@ -70,8 +73,13 @@ def _validate_state(data):
     baseline = data.get("baseline")
     if baseline is not None and not isinstance(baseline, str):
         raise InvalidState("baseline must be str or null")
-    if not isinstance(data.get("metrics", {}), dict):
-        raise InvalidState("metrics must be an object")
+    metrics = data.get("metrics", {})
+    if not isinstance(metrics, dict) or not all(
+            isinstance(k, str) and (
+                (isinstance(v, int) and not isinstance(v, bool) and v >= 0)
+                or (k == "last_event_at" and isinstance(v, str)))
+            for k, v in metrics.items()):
+        raise InvalidState("metrics values must be non-negative int")
     heads = data.get("heads", {})
     if not isinstance(heads, dict) or not all(
             isinstance(k, str) and isinstance(v, list) and len(v) == 2
@@ -82,18 +90,19 @@ def _validate_state(data):
         raise InvalidState("status_title must be str")
     max_seq = data.get("max_seq")
     if max_seq is not None and (not isinstance(max_seq, int)
-                                or isinstance(max_seq, bool)):
-        raise InvalidState("max_seq must be int or null")
+                                or isinstance(max_seq, bool) or max_seq < 0):
+        raise InvalidState("max_seq must be non-negative int or null")
     recent = data.get("recent_events", {})
     def _recent_ok(v):
         if isinstance(v, (int, float)) and not isinstance(v, bool):
-            return True  # legacy {key: epoch}
+            return v >= 0  # legacy {key: epoch}
         return (isinstance(v, dict)
                 and isinstance(v.get("at"), (int, float))
-                and not isinstance(v.get("at"), bool)
+                and not isinstance(v.get("at"), bool) and v.get("at") >= 0
                 and (v.get("seq") is None
                      or (isinstance(v.get("seq"), int)
-                         and not isinstance(v.get("seq"), bool))))
+                         and not isinstance(v.get("seq"), bool)
+                         and v.get("seq") >= 0)))
     if not isinstance(recent, dict) or not all(
             isinstance(k, str) and _recent_ok(v) for k, v in recent.items()):
         raise InvalidState("recent_events must be dict[str, {at, seq}]")
@@ -102,7 +111,10 @@ def _validate_state(data):
             isinstance(pending, dict) and isinstance(pending.get("key"), str)
             and isinstance(pending.get("seq"), int)
             and not isinstance(pending.get("seq"), bool)
-            and isinstance(pending.get("count"), int)):
+            and pending.get("seq") >= 0
+            and isinstance(pending.get("count"), int)
+            and not isinstance(pending.get("count"), bool)
+            and pending.get("count") >= 1):
         raise InvalidState("pending_reset must be {key, seq, count} or null")
 
 class State:
@@ -172,6 +184,13 @@ def snapshot(role, state, fetcher=fetch):
     title = state.data.get("status_title", "")
     seq, tokens = parse_status_title(title)
     token = tokens.get(ROLE_TOKEN[role], "")
+    if token == "":
+        # Missing/empty token in the title is not an event and must not
+        # prune seen or reset baseline: report the current baseline key
+        # (or zero before any baseline) so the poll is a no-op sighting.
+        key = state.data.get("baseline") or f"{role}|0"
+        return key, {"seq": seq, "token": "", "title": title,
+                     "missing_token": True}
     return f"{role}|{token}", {"seq": seq, "token": token, "title": title}
 
 def _is_replay(state, key, seq, wall):
@@ -256,6 +275,12 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
             key, detail = snapshot(role, state, fetcher)
             polls += 1
             seq = detail.get("seq") if isinstance(detail, dict) else None
+            if baseline is not None and key == baseline \
+                    and key.rsplit("|", 1)[-1] not in ("", "0") \
+                    and _rearm_armed(state_dir, role, key):
+                # Explicit rearm of the current baseline key: next
+                # sighting wakes once (marker consumed in event branch).
+                baseline = f"{role}|__rearm__"
             max_seq = state.data.get("max_seq")
             if seq is not None and max_seq is not None and seq >= max_seq:
                 state.data["pending_reset"] = None
@@ -271,7 +296,12 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                 # regressed seq is a legitimate reset instead (handled by
                 # _reset_confirmed re-basing max_seq, then falling through
                 # to the event branch below on the confirming poll).
-                if key.rsplit("|", 1)[-1] in ("", "0") or key == baseline:
+                pending = state.data.get("pending_reset")
+                if not (pending and pending.get("key") == key
+                        and pending.get("seq") == seq):
+                    # Any intervening stale poll (seen/recent/zero/
+                    # baseline/other candidate) breaks the two
+                    # consecutive polls a seq reset requires.
                     state.data["pending_reset"] = None
                 m = state.data.setdefault("metrics", {})
                 m["suppressed_stale"] = m.get("suppressed_stale", 0) + 1
@@ -308,6 +338,7 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                 m["suppressed_duplicates"] = m.get("suppressed_duplicates", 0) + 1
                 state.save()
             elif key != baseline:
+                _consume_rearm(state_dir, role, key)
                 if seq is not None:
                     state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
                 # Transition to a different value is a new generation,

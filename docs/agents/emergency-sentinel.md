@@ -16,6 +16,10 @@ Anti-flap: stale Atom replay (seq regression) is suppressed by persisted
 (role, token, seq) identity; the same token re-issued with an advancing
 seq wakes immediately, a legitimate seq reset (new token persisting two
 polls at a regressed seq) re-bases and wakes, and an explicit
-`--rearm-key` marker forces one wake. Corrupt state exits 5 with a
+`--rearm-key` marker forces one wake and is consumed on any wake of
+that key; a title missing the role token is a no-op, never an
+empty-token event; a seq reset needs two truly consecutive polls.
+Corrupt state (including bad metrics/pending/max_seq/recent values)
+exits 5 with a
 `sentinel-<role>.error.json` trace and must surface BLOCKED, not
 restart-loop silently.
