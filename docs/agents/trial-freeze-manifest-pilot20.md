@@ -1,0 +1,80 @@
+# Freeze trial manifest + pilot 20 protocol
+
+Issue #259, event `content-freeze-trial-manifest-pilot20-20261226-1730`,
+work_key `content:trial:freeze-manifest-pilot20:v1`. Machine-readable
+manifest: `docs/agents/trial-freeze-manifest-pilot20.json`; validator:
+`tools/agents/trial_freeze/trial_freeze_validator.py`.
+
+Trạng thái đóng gói: `frozen_not_started`, mode bình thường, sentinel
+tắt, `official_percent` vẫn `null`. Tài liệu này **không** chạy trial
+hay pilot, không tự verdict, không tự merge, không merge PR #200.
+
+## Điều kiện bắt đầu (start gate)
+
+Chỉ bắt đầu sau khi đủ cả năm điều kiện, ghi trong một comment kích hoạt
+của Lead: critical QA PASS độc lập, merge, deployed sync, canary, và
+comment kích hoạt của Lead. Thiếu bất kỳ điều kiện nào thì không giao
+mẫu trial/pilot nào.
+
+## Freeze tại kích hoạt
+
+Trước mẫu đầu tiên, Lead ghi vào manifest/comment kích hoạt:
+`exact_head` (40-hex), `main_sha` (40-hex), `tool_checksums_sha256`
+(sha256 từng tool/helper dùng trong trial/pilot), `frozen_at`, và số
+mẫu sạch bắt buộc của phase `trial_unknown` (số nguyên `>= 1`). Đổi bất
+kỳ giá trị freeze nào sau mẫu đầu tiên làm mất hiệu lực streak hiện tại
+và bắt buộc freeze lại từ đầu.
+
+## Hai phase
+
+1. `trial_unknown`: nội dung assignment không biết trước; số mẫu sạch
+   bắt buộc chốt tại kích hoạt như trên.
+2. `pilot_20`: đúng **20 mẫu sạch liên tiếp**, nội dung assignment
+   không biết trước. Một mẫu bẩn reset streak về 0.
+
+## Mẫu (sample record)
+
+Mỗi mẫu ghi: `sample_id` duy nhất trong phase, `role`, `event_id`,
+`size_class` (`S`/`M`/`L`), `wake_source`
+(`hook`/`cron_fallback`/`lead_pointer`/`watchdog`/`manual_lead`),
+`sentinel_enabled: false`, `assignment_known_in_advance: false`, và các
+mốc thời gian ISO-8601 có timezone: `assign_at`, `signal_at`,
+`pointer_at`, `claim_at`, `first_progress_at`, `heartbeat_at[]`,
+`done_at`, `lead_response_at` (phản hồi Lead đầu tiên sau DONE:
+ACCEPT/PING/điều phối verdict), `verdict_at`. Kèm `duplicate_claims`,
+`duplicate_prs`, `card_count_routine`, `continuation`, `breaker`,
+`exact_head`, `main_sha`.
+
+## Mẫu sạch
+
+- Pickup `claim_at - assign_at <= 60` giây.
+- Lead response `lead_response_at - done_at <= 60` giây.
+- Mọi khoảng heartbeat `claim_at -> heartbeat_at[] -> done_at`
+  `<= 300` giây.
+- Timestamp đơn điệu:
+  `assign <= signal <= pointer <= claim <= first_progress <= done <= verdict`
+  và `done <= lead_response`.
+- `duplicate_claims = 0`, `duplicate_prs = 0`,
+  `card_count_routine = 0`, `continuation = clean`,
+  `breaker = closed`, sentinel tắt, assignment không biết trước,
+  `exact_head`/`main_sha` khớp freeze.
+
+## Loại mẫu bẩn
+
+Mẫu vi phạm bất kỳ điều kiện sạch nào là mẫu bẩn: bị loại khỏi streak,
+reset streak liên tiếp về 0, và bắt buộc ghi lý do loại
+(`pickup_over_threshold`, `lead_response_over_threshold`,
+`heartbeat_gap_over_threshold`, `timestamps_not_monotonic`,
+`duplicate_claim`, `duplicate_pr`, `routine_card`,
+`continuation_not_clean`, `breaker_not_closed`, `sentinel_enabled`,
+`assignment_known_in_advance`, `freeze_mismatch`,
+`missing_or_invalid_field`, `unknown_size_class`, `unknown_wake_source`,
+`duplicate_sample_id`). Không sửa ngược mẫu bẩn thành mẫu sạch; đính
+chính chỉ được ghi thêm bằng chứng mới, mẫu vẫn bị loại.
+
+## Tuyên bố FAIL
+
+Nếu cổng không đạt trước **2026-12-30T18:00:00+07:00** thì tuyên bố
+FAIL rõ ràng. FAIL **không** đổi deadline đó, không hạ ngưỡng
+60/60/300 giây, không giảm 20 mẫu liên tiếp, và `official_percent` vẫn
+`null` cho tới verdict PASS độc lập của QA trên exact-head.
