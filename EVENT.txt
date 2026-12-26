@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-update-pr267-body-20261226-1951
-at=2026-12-26T19:50:55+07:00
+at=2026-12-26T19:52:02+07:00
