@@ -32,13 +32,18 @@ Alert thresholds (boundary values themselves are OK):
   * oldest queue age > 60s    -> alert ``queue_age_above_threshold``
 
 Fail-closed (exit 2, status ``fail_closed``): unreadable/corrupt JSON
-(including non-UTF-8 bytes and pathologically nested JSON), missing or
-mistyped fields, a ``schema_version`` that is not the strict int ``1``
-(JSON ``true``/``1.0`` are rejected, not silently equal to 1), duplicate
-queue ids, timestamps without timezone, timestamps in the future beyond
-the allowed clock skew, state older than ``--max-age-seconds``, and
-non-finite or negative ``--max-age-seconds``/``--future-skew-seconds``
-tuning (NaN/Inf must never disable the freshness checks).
+(including non-UTF-8 bytes and pathologically nested JSON), duplicate
+JSON keys at any level (never last-wins), lone-surrogate / control /
+format / line-or-paragraph-separator characters in any key or string,
+integers beyond the accepted range (including thousand-digit literals,
+never a traceback), missing or mistyped fields, a ``schema_version``
+that is not the strict int ``1`` (JSON ``true``/``1.0`` are rejected,
+not silently equal to 1), duplicate queue ids, timestamps without
+timezone, timestamps in the future beyond the allowed clock skew,
+state older than ``--max-age-seconds``, and tuning outside its bounds
+(``--max-age-seconds`` 0..86400, ``--future-skew-seconds`` 0..3600;
+NaN/Inf/huge values such as 1e308 must never disable the stale/future
+checks). Every report is one ASCII-safe JSON line.
 
 Exit codes: 0 = ok, 1 = alert, 2 = fail_closed.
 """
@@ -47,6 +52,7 @@ import argparse
 import json
 import math
 import sys
+import unicodedata
 from datetime import datetime, timezone
 
 SCHEMA_VERSION = 1
@@ -57,6 +63,14 @@ DEFAULT_LIMIT = 200
 DEFAULT_GITHUB_LIMIT = 100
 DEFAULT_MAX_AGE_SECONDS = 300
 DEFAULT_FUTURE_SKEW_SECONDS = 30
+# Tuning upper bounds: freshness checks must not be tunable away.
+MAX_MAX_AGE_SECONDS = 86400          # 1 day
+MAX_FUTURE_SKEW_SECONDS = 3600       # 1 hour
+# Integer fields are counters, not bignums; anything past this is corrupt
+# input, rejected before it can reach formatting/printing.
+MAX_INT_FIELD = 1000000000
+MAX_INT_DIGITS = 18
+_FORBIDDEN_STRING_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 
 class FailClosed(Exception):
@@ -72,9 +86,63 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _check_string(value, label):
+    for char in value:
+        if unicodedata.category(char) in _FORBIDDEN_STRING_CATEGORIES:
+            raise FailClosed(
+                "invalid_string",
+                "%s: forbidden character U+%04X" % (label, ord(char)))
+
+
+def _validate_strings(data, label):
+    """Reject surrogate/control/format/separator chars in every key/string.
+
+    Iterative so deeply nested input cannot exhaust the call stack here.
+    """
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            _check_string(node, label)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str):
+                    _check_string(key, label)
+                stack.append(value)
+        elif isinstance(node, (list, tuple)):
+            stack.extend(node)
+
+
+def _object_no_duplicates(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise FailClosed("duplicate_key", "duplicate JSON key")
+        obj[key] = value
+    return obj
+
+
+def _reject_constant(name):
+    raise FailClosed("corrupt_json", "non-JSON constant %s" % name)
+
+
+def _parse_int_bounded(text):
+    digits = text[1:] if text[:1] in "+-" else text
+    if len(digits) > MAX_INT_DIGITS:
+        raise FailClosed("value_out_of_range", "integer literal too large")
+    return int(text)
+
+
+def _bounded_int(value, field, minimum=0):
+    if not _is_int(value) or value < minimum or value > MAX_INT_FIELD:
+        raise FailClosed("missing_or_invalid_field", field)
+    return value
+
+
 def parse_timestamp(value, field):
     if not isinstance(value, str) or not value.strip():
         raise FailClosed("missing_or_invalid_field", field)
+    _check_string(value, field)
     text = value.strip()
     if text.endswith(("Z", "z")):
         text = text[:-1] + "+00:00"
@@ -96,9 +164,14 @@ def load_json_file(path, label):
     except OSError as exc:
         raise FailClosed("unreadable_input", "%s: %s" % (label, exc))
     try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, RecursionError) as exc:
+        data = json.loads(raw, object_pairs_hook=_object_no_duplicates,
+                          parse_int=_parse_int_bounded,
+                          parse_constant=_reject_constant)
+    except FailClosed:
+        raise
+    except (json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise FailClosed("corrupt_json", "%s: %s" % (label, exc))
+    _validate_strings(data, label)
     if not isinstance(data, dict):
         raise FailClosed("invalid_schema", "%s: top level must be an object" % label)
     # Strict int: JSON true and 1.0 both == 1 in Python but are not
@@ -107,19 +180,21 @@ def load_json_file(path, label):
             data.get("schema_version") != SCHEMA_VERSION:
         raise FailClosed(
             "unsupported_schema_version",
-            "%s: schema_version=%r" % (label, data.get("schema_version")),
+            "%s: schema_version is not strict int 1" % label,
         )
     return data
 
 
 def validate_tuning(max_age_seconds, skew_seconds):
-    for name, value in (("--max-age-seconds", max_age_seconds),
-                        ("--future-skew-seconds", skew_seconds)):
+    for name, value, upper in (
+            ("--max-age-seconds", max_age_seconds, MAX_MAX_AGE_SECONDS),
+            ("--future-skew-seconds", skew_seconds,
+             MAX_FUTURE_SKEW_SECONDS)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) \
-                or not math.isfinite(value) or value < 0:
+                or not math.isfinite(value) or value < 0 or value > upper:
             raise FailClosed(
                 "invalid_tuning",
-                "%s must be a finite number >= 0, got %r" % (name, value))
+                "%s must be a finite number in [0, %s]" % (name, upper))
 
 
 def check_freshness(observed_at, now, max_age_seconds, skew_seconds, label):
@@ -132,22 +207,20 @@ def check_freshness(observed_at, now, max_age_seconds, skew_seconds, label):
 
 
 def observe_breaker(data, now, max_age_seconds, skew_seconds):
+    if not isinstance(data, dict):
+        raise FailClosed("invalid_schema", "breaker: top level must be an object")
+    _validate_strings(data, "breaker")
     observed_at = parse_timestamp(data.get("observed_at"), "breaker.observed_at")
     age = check_freshness(observed_at, now, max_age_seconds, skew_seconds, "breaker")
-    remaining = data.get("remaining")
-    if not _is_int(remaining):
-        raise FailClosed("missing_or_invalid_field", "breaker.remaining")
-    limit = data.get("limit", DEFAULT_LIMIT)
-    if not _is_int(limit) or limit <= 0:
-        raise FailClosed("missing_or_invalid_field", "breaker.limit")
+    remaining = _bounded_int(data.get("remaining"), "breaker.remaining")
+    limit = _bounded_int(data.get("limit", DEFAULT_LIMIT),
+                         "breaker.limit", minimum=1)
     if remaining < 0 or remaining > limit:
         raise FailClosed("value_out_of_range", "breaker.remaining")
-    github_attempts = data.get("github_attempts")
-    if not _is_int(github_attempts) or github_attempts < 0:
-        raise FailClosed("missing_or_invalid_field", "breaker.github_attempts")
-    github_limit = data.get("github_limit", DEFAULT_GITHUB_LIMIT)
-    if not _is_int(github_limit) or github_limit <= 0:
-        raise FailClosed("missing_or_invalid_field", "breaker.github_limit")
+    github_attempts = _bounded_int(data.get("github_attempts"),
+                                   "breaker.github_attempts")
+    github_limit = _bounded_int(data.get("github_limit", DEFAULT_GITHUB_LIMIT),
+                                "breaker.github_limit", minimum=1)
     return {
         "remaining": remaining,
         "limit": limit,
@@ -158,6 +231,9 @@ def observe_breaker(data, now, max_age_seconds, skew_seconds):
 
 
 def observe_queue(data, now, max_age_seconds, skew_seconds):
+    if not isinstance(data, dict):
+        raise FailClosed("invalid_schema", "queue: top level must be an object")
+    _validate_strings(data, "queue")
     observed_at = parse_timestamp(data.get("observed_at"), "queue.observed_at")
     age = check_freshness(observed_at, now, max_age_seconds, skew_seconds, "queue")
     entries = data.get("entries")
@@ -222,6 +298,30 @@ def observe(breaker_data, queue_data, now,
     return status, (1 if alerts else 0), report
 
 
+def _normalize_argv(argv):
+    """Rewrite ``--flag -inf`` to ``--flag=-inf`` for numeric flags.
+
+    argparse otherwise treats a detached negative/inf/nan value as a new
+    option and exits with a usage error instead of the fail-closed JSON
+    report; the value must reach validate_tuning either way.
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+    out = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token in ("--max-age-seconds", "--future-skew-seconds") \
+                and index + 1 < len(argv) \
+                and argv[index + 1].startswith("-"):
+            out.append("%s=%s" % (token, argv[index + 1]))
+            index += 2
+        else:
+            out.append(token)
+            index += 1
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--breaker", required=True, help="breaker state JSON file")
@@ -234,7 +334,7 @@ def main(argv=None):
     parser.add_argument("--future-skew-seconds", type=float,
                         default=DEFAULT_FUTURE_SKEW_SECONDS,
                         help="allowed clock skew for future timestamps")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_normalize_argv(argv))
     try:
         now = (parse_timestamp(args.now, "--now") if args.now
                else datetime.now(timezone.utc))
@@ -253,9 +353,9 @@ def main(argv=None):
             "read_only": True,
             "signal_sent": False,
             "breaker_overridden": False,
-        }, ensure_ascii=False, sort_keys=True))
+        }, ensure_ascii=True, sort_keys=True))
         return 2
-    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    print(json.dumps(report, ensure_ascii=True, sort_keys=True))
     return exit_code
 
 

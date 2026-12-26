@@ -79,15 +79,27 @@ Boundary values themselves are OK; alerts fire strictly past them:
   `invalid_timestamp`, `timestamp_without_timezone`,
   `timestamp_in_future` (beyond `--future-skew-seconds`, default 30),
   `stale_state` (older than `--max-age-seconds`, default 300),
-  `duplicate_queue_id`, or `invalid_tuning`. Callers must treat exit 2
-  as "do not proceed", never as "all clear".
+  `duplicate_queue_id`, `duplicate_key`, `invalid_string`, or
+  `invalid_tuning`. Callers must treat exit 2 as "do not proceed",
+  never as "all clear". Every report is one ASCII-safe JSON line.
 
-Fail-closed strictness (QA FAIL PR #247, F1–F3): `schema_version` must
-be the strict JSON int `1` — `true` and `1.0` are rejected as
-`unsupported_schema_version` even though they equal 1 in Python.
-`--max-age-seconds` and `--future-skew-seconds` must be finite numbers
-`>= 0`; `nan`/`inf`/negative tuning is rejected as `invalid_tuning`
-(exit 2) so it can never silently disable the stale/future checks.
+Fail-closed strictness (QA FAIL PR #247, F1–F3 then G1–G4):
+`schema_version` must be the strict JSON int `1` — `true` and `1.0`
+are rejected as `unsupported_schema_version` even though they equal 1
+in Python. Duplicate JSON keys at any level (breaker, queue, entry, or
+unknown nested objects) are rejected as `duplicate_key`, never
+last-wins, so an alert value cannot be overwritten by a later key.
+Lone-surrogate, control, format, and line/paragraph-separator
+characters in any key or string are rejected as `invalid_string`.
+Integer fields are bounded counters (<= 1,000,000,000; literals over
+18 digits rejected as `value_out_of_range`), and non-JSON constants
+(`NaN`/`Infinity`) are `corrupt_json` — thousand-digit input returns
+exit 2 JSON, never a traceback. `--max-age-seconds` must be finite and
+within `[0, 86400]` and `--future-skew-seconds` finite within
+`[0, 3600]`; `nan`/`inf`/negative/huge tuning such as `1e308` (in
+either `--flag value` or `--flag=value` form) is rejected as
+`invalid_tuning` (exit 2) so tuning can never disable the
+stale/future checks.
 
 ## How the coordinator/watchdog calls it
 
@@ -117,5 +129,9 @@ python3 tools/agents/breaker_queue/test_observe_breaker_queue.py
 Fault-injection coverage: boundary values 20/80/60 (OK) vs 19/81/61
 (alert), corrupt JSON, non-UTF-8 and deeply nested JSON files,
 missing/mistyped fields, unknown/bool/float schema version, NaN/Inf/
-negative CLI tuning, future and stale timestamps, duplicate queue ids,
-empty queue (valid), and CLI exit codes 0/1/2.
+negative/huge CLI tuning (including detached `-inf`), duplicate JSON
+keys at every level, lone-surrogate/control/format/separator strings,
+5000-digit integer literals in every int field, non-JSON constants,
+future and stale timestamps (including at the tuning upper bounds),
+duplicate queue ids, empty queue (valid), and CLI exit codes 0/1/2
+with empty stderr on fail-closed paths.

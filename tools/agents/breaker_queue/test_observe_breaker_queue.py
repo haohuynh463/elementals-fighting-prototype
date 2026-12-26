@@ -301,5 +301,162 @@ class CliTest(unittest.TestCase):
             self.assertEqual(stderr, "", extra)
 
 
+class G1G4RegressionTest(unittest.TestCase):
+    """QA FAIL 8087586825 G1-G4: duplicate keys, bad strings, huge ints,
+    tuning upper bounds."""
+
+    def load_raw(self, raw, label="breaker"):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "state.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(raw)
+            return obs.load_json_file(path, label)
+
+    def assert_load_reason(self, raw, reason, label="breaker"):
+        with self.assertRaises(obs.FailClosed) as ctx:
+            self.load_raw(raw, label)
+        self.assertEqual(ctx.exception.reason, reason, raw[:80])
+
+    # G1 duplicate keys at every level, never last-wins
+    def test_g1_duplicate_key_top_level(self):
+        raw = json.dumps(breaker()).replace(
+            '"remaining": 42', '"remaining": 0, "remaining": 100')
+        self.assert_load_reason(raw, "duplicate_key")
+
+    def test_g1_duplicate_schema_version(self):
+        self.assert_load_reason(
+            '{"schema_version": 2, "schema_version": 1}', "duplicate_key")
+
+    def test_g1_duplicate_key_in_queue_entry(self):
+        raw = json.dumps(queue([entry(10, "a")])).replace(
+            '"id": "a"', '"id": "a", "id": "b"')
+        self.assert_load_reason(raw, "duplicate_key", label="queue")
+
+    def test_g1_duplicate_key_in_unknown_nested_object(self):
+        raw = json.dumps(breaker(extra={"x": 1})).replace(
+            '"x": 1', '"x": 1, "x": 2')
+        self.assert_load_reason(raw, "duplicate_key")
+
+    # G2 lone surrogate / control / format / separator in any string
+    def test_g2_bad_string_in_entry_id(self):
+        for bad in ("\\ud800", "\\udfff", "a\\u0000b", "a\\u001fb",
+                    "a\\u200bb", "a\\ufeffb", "a\\u2028b", "a\\u2029b",
+                    "a\\u2060b", "a\\u00adb"):
+            raw = json.dumps(queue([entry(10, "evt")])).replace(
+                '"evt"', '"%s"' % bad)
+            self.assert_load_reason(raw, "invalid_string", label="queue")
+
+    def test_g2_bad_string_in_unknown_field_and_key(self):
+        raw = json.dumps(breaker(note="ok")).replace('"ok"', '"\\ud800"')
+        self.assert_load_reason(raw, "invalid_string")
+        raw = json.dumps(breaker()).replace(
+            '"remaining"', '"rem\\u200baining"')
+        self.assert_load_reason(raw, "invalid_string")
+
+    def test_g2_bad_string_via_observe_api(self):
+        with self.assertRaises(obs.FailClosed) as ctx:
+            obs.observe(breaker(), queue([entry(10, "\ud800")]), NOW)
+        self.assertEqual(ctx.exception.reason, "invalid_string")
+        with self.assertRaises(obs.FailClosed) as ctx:
+            obs.observe(breaker(note="a\u0007b"), queue(), NOW)
+        self.assertEqual(ctx.exception.reason, "invalid_string")
+
+    def test_g2_valid_unicode_still_ok(self):
+        status, code, _ = obs.observe(
+            breaker(), queue([entry(10, "evt-\u00e9-\u4e2d")]), NOW)
+        self.assertEqual((status, code), ("ok", 0))
+
+    # G3 huge ints: literal and API, every int field, no traceback
+    def test_g3_huge_int_literals(self):
+        huge = "9" * 5000
+        for field in ("remaining", "limit", "github_attempts",
+                      "github_limit", "schema_version"):
+            raw = json.dumps(breaker()).replace(
+                '"%s": %s' % (field, breaker()[field]),
+                '"%s": %s' % (field, huge))
+            self.assert_load_reason(raw, "value_out_of_range")
+
+    def test_g3_huge_int_via_observe_api(self):
+        for kwargs in ({"remaining": 10 ** 5000},
+                       {"github_attempts": 10 ** 5000},
+                       {"limit": 10 ** 5000},
+                       {"github_limit": 10 ** 5000}):
+            with self.assertRaises(obs.FailClosed):
+                obs.observe(breaker(**kwargs), queue(), NOW)
+
+    def test_g3_non_json_constants_rejected(self):
+        for const in ("NaN", "Infinity", "-Infinity"):
+            raw = json.dumps(breaker()).replace(
+                '"remaining": 42', '"remaining": %s' % const)
+            self.assert_load_reason(raw, "corrupt_json")
+
+    # G4 tuning upper bounds cannot disable stale/future gates
+    def test_g4_huge_tuning_rejected(self):
+        for max_age, skew in ((1e308, 30), (300, 1e308),
+                              (obs.MAX_MAX_AGE_SECONDS + 1, 30),
+                              (300, obs.MAX_FUTURE_SKEW_SECONDS + 1)):
+            with self.assertRaises(obs.FailClosed) as ctx:
+                obs.observe(breaker(), queue(), NOW,
+                            max_age_seconds=max_age, skew_seconds=skew)
+            self.assertEqual(ctx.exception.reason, "invalid_tuning")
+
+    def test_g4_tuning_at_upper_bound_still_gates(self):
+        stale = NOW - timedelta(seconds=obs.MAX_MAX_AGE_SECONDS + 60)
+        with self.assertRaises(obs.FailClosed) as ctx:
+            obs.observe(breaker(observed_at=stale), queue(), NOW,
+                        max_age_seconds=obs.MAX_MAX_AGE_SECONDS)
+        self.assertEqual(ctx.exception.reason, "stale_state")
+        future = NOW + timedelta(seconds=obs.MAX_FUTURE_SKEW_SECONDS + 60)
+        with self.assertRaises(obs.FailClosed) as ctx:
+            obs.observe(breaker(observed_at=future), queue(), NOW,
+                        skew_seconds=obs.MAX_FUTURE_SKEW_SECONDS)
+        self.assertEqual(ctx.exception.reason, "timestamp_in_future")
+
+
+class G1G4CliTest(unittest.TestCase):
+    run_cli = CliTest.run_cli
+
+    def test_cli_g1_duplicate_key_exit_2(self):
+        raw = json.dumps(breaker()).replace(
+            '"remaining": 0' if False else '"remaining": 42',
+            '"remaining": 0, "remaining": 100')
+        code, report, stderr = self.run_cli(raw, queue())
+        self.assertEqual((code, report["reason"]), (2, "duplicate_key"))
+        self.assertEqual(stderr, "")
+
+    def test_cli_g2_surrogate_exit_2_json_no_traceback(self):
+        raw = json.dumps(queue([entry(10, "evt"), entry(20, "evt2")]))
+        raw = raw.replace('"evt"', '"\\ud800"').replace(
+            '"evt2"', '"\\ud800"')
+        code, report, stderr = self.run_cli(breaker(), raw)
+        self.assertEqual((code, report["reason"]), (2, "invalid_string"))
+        self.assertFalse(report["signal_sent"])
+        self.assertEqual(stderr, "")
+
+    def test_cli_g3_huge_int_exit_2_json_no_traceback(self):
+        raw = json.dumps(breaker()).replace(
+            '"github_attempts": 12',
+            '"github_attempts": %s' % ("9" * 5000))
+        code, report, stderr = self.run_cli(raw, queue())
+        self.assertEqual((code, report["reason"]), (2, "value_out_of_range"))
+        self.assertEqual(stderr, "")
+
+    def test_cli_g4_huge_tuning_exit_2(self):
+        stale = breaker(observed_at=datetime(2020, 1, 1, tzinfo=timezone.utc))
+        code, report, stderr = self.run_cli(
+            stale, queue(), ("--max-age-seconds", "1e308"))
+        self.assertEqual((code, report["reason"]), (2, "invalid_tuning"))
+        self.assertEqual(stderr, "")
+        code, report, stderr = self.run_cli(
+            breaker(), queue(), ("--max-age-seconds", "-inf"))
+        self.assertEqual((code, report["reason"]), (2, "invalid_tuning"))
+        self.assertEqual(stderr, "")
+        future = breaker(observed_at=datetime(2030, 1, 1, tzinfo=timezone.utc))
+        code, report, stderr = self.run_cli(
+            future, queue(), ("--future-skew-seconds", "1e308"))
+        self.assertEqual((code, report["reason"]), (2, "invalid_tuning"))
+        self.assertEqual(stderr, "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
