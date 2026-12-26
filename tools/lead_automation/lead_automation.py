@@ -1431,24 +1431,55 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 # --- role-busy lease + ping idempotency gate (Issue #141) ---
+_KNOWN_EXPECTATION_STATES = ("assigned", "claimed", "working", "blocked",
+                             "needs-help", "ready", "done")
+
+def _strict_event_id(value):
+    return isinstance(value, str) and bool(value) \
+        and value == value.strip() \
+        and not any(ch.isspace() for ch in value)
+
 def role_busy_gate(active_expectations, role, event_id, supersede=False):
-    """Pure: reject assignment when role has other active expectation."""
-    if not isinstance(active_expectations, list) or not role or not event_id:
+    """Pure: reject assignment when role has other active expectation.
+
+    Fail-closed: any corrupt expectation (missing/wrong-typed
+    role/event_id/state, unknown role/state), a non-enum role, a
+    malformed event_id, or a non-bool supersede is rejected with
+    zero writes. Only ``supersede is True`` supersedes, and it
+    supersedes every active lease of the role deterministically.
+    """
+    if not isinstance(active_expectations, list) \
+            or role not in ROLE_LABEL \
+            or not _strict_event_id(event_id) \
+            or not isinstance(supersede, bool):
         return {"ok": False, "reason": "invalid_input", "writes": 0}
+    busy = []
     for e in active_expectations:
-        if not isinstance(e, dict):
-            return {"ok": False, "reason": "corrupt_expectation", "writes": 0}
-        if e.get("role") == role and e.get("event_id") != event_id \
-                and e.get("state") in ("assigned", "claimed", "working", "blocked"):
-            if supersede:
-                return {"ok": True, "reason": "supersede_audit_logged",
-                        "superseded": e.get("event_id"), "writes": 1}
-            return {"ok": False, "reason": "role_busy",
-                    "existing_event": e.get("event_id"), "writes": 0}
+        if not isinstance(e, dict) \
+                or e.get("role") not in ROLE_LABEL \
+                or not _strict_event_id(e.get("event_id")) \
+                or e.get("state") not in _KNOWN_EXPECTATION_STATES:
+            return {"ok": False, "reason": "corrupt_expectation",
+                    "writes": 0}
+        if e["role"] == role and e["event_id"] != event_id \
+                and e["state"] != "done":
+            busy.append(e["event_id"])
+    if busy:
+        if supersede:
+            return {"ok": True, "reason": "supersede_audit_logged",
+                    "superseded": busy, "writes": 1}
+        return {"ok": False, "reason": "role_busy",
+                "existing_event": busy[0], "existing_events": busy,
+                "writes": 0}
     return {"ok": True, "reason": "role_free", "writes": 1}
 
 def ping_gate(last_ping_at, now, cooldown_s=180):
-    """Pure ping idempotency: duplicate within cooldown = zero write."""
+    """Pure ping idempotency: duplicate within cooldown = zero write.
+
+    Fail-closed: last_ping_at must be finite, non-negative and not
+    in the future; bool/NaN/inf/negative/future values are rejected
+    with zero writes, so retry_after_s stays within [0, cooldown_s].
+    """
     import math as _m
     for v in (now, cooldown_s):
         if isinstance(v, bool) or not isinstance(v, (int, float)) \
@@ -1457,7 +1488,10 @@ def ping_gate(last_ping_at, now, cooldown_s=180):
     if cooldown_s < 180:
         return {"ok": False, "reason": "cooldown_too_small", "writes": 0}
     if last_ping_at is not None:
-        if isinstance(last_ping_at, bool) or not isinstance(last_ping_at, (int, float)):
+        if isinstance(last_ping_at, bool) \
+                or not isinstance(last_ping_at, (int, float)) \
+                or _m.isnan(last_ping_at) or _m.isinf(last_ping_at) \
+                or last_ping_at < 0 or last_ping_at > now:
             return {"ok": False, "reason": "corrupt_last_ping", "writes": 0}
         if now - last_ping_at < cooldown_s:
             return {"ok": False, "reason": "ping_cooldown", "writes": 0,
