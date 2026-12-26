@@ -90,3 +90,20 @@ Chưa wiring vào watchdog/helper production, chưa có bằng chứng
 production rằng ping/takeover chạy đúng thang này ngoài trace mô
 phỏng; cần QA PASS exact-head + Lead merge + sync bản deployed +
 fault-injection production riêng mới được tính là cổng hạ tầng đạt.
+
+## End-of-run / stale-CLAIM enforcement (2026-12-26)
+
+Continuation failure (run stops after CLAIM/heartbeat without
+PR/DONE/BLOCKED) now has a deterministic gate:
+`tools/agent_observability/stale_gate.py` (Lead ASSIGN
+8078987362; QA SG-1..SG-13, DONE 8079282446). It replays the two
+verified cases — Dev-Platform 02:00:41 heartbeat-then-vanish and
+QA 02:57:52 CLAIM-then-silence — and catches both inside the QA
+windows (ping1 within 60s after the 300s stale threshold, max 2
+pings per fence, escalate + takeover fence, fallback dedupe
+never silent on a stale CLAIM). This slice itself is evidence:
+the 06:26:13 one-line ACK+CLAIM 8078995142 produced no trace
+for >900s and the 06:42 cron fallback took over with heartbeat
+8079356826 instead of dedupe-exiting. Not closed until QA PASS
+exact-head + Lead merge + deployed sync checksum/dry-run +
+production evidence; process/pilot/breaker gates remain open.

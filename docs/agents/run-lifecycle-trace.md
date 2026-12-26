@@ -165,3 +165,39 @@ python3 tools/lead_automation/run_lifecycle.py --input trace.json
   riêng. Test local đầy đủ là bằng chứng của slice này.
 - Chưa wiring vào watchdog/continuation gate, chưa phát chuông từ
   trace, chưa deploy/sync bản local của vai nào.
+
+## Stale-CLAIM / end-of-run gate (Issue #141, 2026-12-26)
+
+Lead ASSIGN 8078987362, QA acceptance matrix SG-1..SG-13
+(DONE 8079282446). Canonical pure core:
+`tools/agent_observability/stale_gate.py` (+ `test_stale_gate.py`,
+run by `.github/workflows/agent-observability.yml` unittest
+discovery). State machine per fence/epoch: `healthy_working` ->
+no accepted progress >300s or checkpoint missed ->
+`stale_suspect` + ping1 (due within 60s of threshold) -> +300s
+ping2 -> +300s (or checkpoint missed) `escalate_lead` +
+takeover with a new fence. Max 2 pings per fence; empty/unchanged
+heartbeat or heartbeat without evidence/next_step never renews;
+fallback dedupe checks last-progress age and triggers
+ping/escalate instead of exiting silently or waiting for the DONE
+deadline; takeover is exactly-one (fence + work_key + head) and
+old-fence writes are rejected; accepted PR/DONE/BLOCKED closes
+the timer; future/naive/mixed-offset timestamps are
+`invalid_trace` fail-closed. Every alert carries the
+run-lifecycle trace (final step + timestamp + declared
+next_step); a missing trace is `unknown`, never healthy.
+Fault-injection replay covers the verified incidents:
+Dev-Platform heartbeat 02:00:41+07 then vanish (ping1 02:06:41,
+escalate 02:16:41, before the 02:27 cron rescue) and QA CLAIM
+02:57:52 then silence (ping1 03:03, ping2 03:08, escalate 03:13,
+before the 03:30 checkpoint). Overhead is measured by
+`stale_gate.overhead_report()` (pure, 0 requests).
+
+Sync plan after QA PASS exact-head + Lead merge: sync the module
+to the running watchdog/coordinator copies, verify by
+checksum/dry-run (`python3 tools/agent_observability/stale_gate.py
+--dry-run`) without re-running privileged commands, then collect
+real-path evidence (a production stale CLAIM pinged/escalated by
+the gate itself). Until then this is advisory: process FAIL /
+pilot FAIL / breaker gate remain open and the incident is not
+closed.
