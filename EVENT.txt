@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-fix-pr266-residual-20261226-1944
-at=2026-12-26T19:57:23+07:00
+event_id=content-sentinel-canonical-sync-canary-20261226-2001
+at=2026-12-26T20:04:41+07:00
