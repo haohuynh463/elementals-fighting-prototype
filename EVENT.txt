@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-emergency-pr244-trialprep-20261226-1539
-at=2026-12-26T15:45:57+07:00
+at=2026-12-26T17:22:06+07:00
