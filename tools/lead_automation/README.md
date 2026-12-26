@@ -848,3 +848,86 @@ watchdog / alarm proposal and pilot rules:
 `docs/agents/sentinel-trace-schema.md`. Canonical emitter + watchdog
 remain Dev-Platform's slice; this module alone is not machine
 enforcement of live traces.
+
+## Production wiring live path (Issue #259, 2026-12-27)
+
+The 60s Lead hook (`elementals-status-hook-pilot.sh`) now drives the
+full live path, not only alert evaluation:
+
+1. `watchdog.py check` receives `--traces-file` when
+   `$HATCH_HOOK_STATE_DIR/primary/traces.json` exists (override
+   `TRACES_FILE`). The payload may be a bare trace list,
+   `{"traces": [...]}`, and/or raw `issue_comments` / `pr_comments`,
+   converted via `trace_from_comment` and ingested before any
+   alert/ping decision, so a landed CLAIM/HEARTBEAT is never
+   false-pinged.
+2. After `evaluate_with_expectations`, `cmd_check` runs
+   `coordinator_step` (CG-5 auto-ping at most twice, then
+   `escalate_lead` with a new fence) and emits `coordinator_actions`
+   in the JSON payload; rc=10 wakes Lead for alerts and coordinator
+   actions alike. A stale/superseded snapshot
+   (`stale_replay_rejected`), malformed persisted state, or a
+   malformed traces file (`trace_file_malformed`) gates the
+   coordinator fail-closed
+   (`coordinator_skipped_stale_or_malformed`): no ping/escalate is
+   manufactured from stale, corrupt, or unreadable input, while
+   alert evaluation still runs. Element-level malformed traces
+   payloads gate the same way: a non-object element in `traces`,
+   `issue_comments`, or `pr_comments` (or a non-string comment
+   `body`, or a non-list/`null` comments value) is malformed
+   input, never a silently skipped trace. Coordinator dedupe
+   keys and fence transitions persist in the state/expectations
+   files, so a hook retry never double-pings.
+3. The hook then runs `watchdog_takeover.py tick` live (deployed
+   path override `WATCHDOG_TAKEOVER_SCRIPT`, state override
+   `TAKEOVER_STATE`). Events are read from
+   `takeover-events.json` in the hook state dir (override
+   `TAKEOVER_EVENTS_FILE`): a record list, or
+   `{"records": [...], "issue_comments": [...],
+   "pr_comments": [...], "sources_read": ["issue", "pr"]}`.
+   Raw comments ingest idempotently across Issue+PR; when the PR
+   source was not read the tick degrades to `unknown_degraded`
+   instead of asserting worker silence. Tick inputs are validated
+   strictly before any ingest: `records`/`issue_comments`/
+   `pr_comments` must be lists of objects and `sources_read` a
+   list of exact `"issue"`/`"pr"` tokens -- a bare string such as
+   `"xprx"` is malformed, never substring-matched into "PR read".
+   Malformed input (including an unreadable/invalid events file or
+   a non-list/non-object payload) is a JSON
+   `malformed_tick_input_blocked` tick, exit 2, zero writes, state
+   untouched. A stale-hook snapshot at
+   `stale-hook-snapshot.json` (override
+   `STALE_HOOK_SNAPSHOT_FILE`) gates the tick zero-write when not
+   fresh. Dry-run skips the tick (it writes state); a missing
+   deployed takeover script is reported as
+   `skipped: takeover_missing` in the payload, never silently
+   treated as production-closed.
+4. The hook wakes Lead on `watchdog_coordinator_action` /
+   `watchdog_takeover_action` when either action list is non-empty,
+   so ping/escalate/takeover actions are executed instead of
+   sitting in the payload.
+
+Residual: the hook consumes traces/events/snapshot files dropped in
+its state dir; fetching Issue/PR comments into those files and
+deploying exact bytes to the Lead machine (sync manifest/canary)
+remain Lead-side steps. Merge/sync/canary alone is not
+production-closed without a live tick trace. `official_percent`
+stays null.
+
+Field-level trace validation (QA FAIL PR #271 exact-head `ac3269f`,
+Issue #259): a structured trace element that is an object but whose
+fields are the wrong type is malformed input too, never a crash or
+a fail-open ping. `traces_from_payload` validates present fields
+strictly before any ingest: `event_id`/`role`/`kind` non-empty
+strings; `id`/`comment_id`/`bell_id`/`trace_id` int (not bool) or
+non-empty string; `timestamp_epoch`/`timestamp`/`created_at` finite
+epoch number or parseable timestamp string within a sane epoch
+range; `fence`/`generation` positive int (bool rejected);
+`body`/`content`/`text` strings; `fields` an object. Comment
+elements get the same strictness for `id`/`comment_id` and
+`created_at`/`timestamp_epoch`/`timestamp`. Any violation raises
+`ValueError`, so `cmd_check` records `trace_file_malformed` +
+`coordinator_skipped_stale_or_malformed` with zero
+`coordinator_actions` while alert evaluation still runs; replaying
+the same malformed payload manufactures no ping. A valid structured
+heartbeat trace still ingests and renews the lease.

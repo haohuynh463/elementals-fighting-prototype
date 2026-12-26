@@ -2527,6 +2527,140 @@ def dry_run_replay() -> dict:
             "benchmark": benchmark(items=10, rounds=10)}
 
 
+def _validate_trace_fields(trace):
+    """Strict field types for one structured trace element.
+
+    Field-level malformed input (QA FAIL PR #271 exact-head ac3269f)
+    must raise ValueError so the caller gates the coordinator
+    fail-closed, instead of crashing in ``ingest_traces`` (an
+    ``event_id`` list/dict is unhashable in ``by_event.get``) or
+    failing open into a manufactured ping.  Only fields that are
+    present are checked; a missing field keeps the existing
+    ingest-time observation (wrong event/kind, no id, ...).
+    """
+    for field in ("event_id", "role", "kind"):
+        if field in trace:
+            value = trace[field]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"traces element {field} must be a non-empty string")
+    for field in ("id", "comment_id", "bell_id", "trace_id"):
+        if field in trace and trace[field] is not None:
+            value = trace[field]
+            if isinstance(value, bool) or not isinstance(value, (int, str)) \
+                    or (isinstance(value, str) and not value.strip()):
+                raise ValueError(
+                    f"traces element {field} must be an int or "
+                    "non-empty string")
+    for field in ("timestamp_epoch", "timestamp", "created_at"):
+        if field in trace and trace[field] is not None:
+            value = trace[field]
+            if isinstance(value, bool) \
+                    or not isinstance(value, (int, float, str)) \
+                    or (isinstance(value, float)
+                        and not math.isfinite(value)) \
+                    or _parse_epoch(value) is None \
+                    or not 0 <= _parse_epoch(value) <= 4102444800:
+                raise ValueError(
+                    f"traces element {field} must be a finite epoch "
+                    "number or parseable timestamp string")
+    for field in ("fence", "generation"):
+        if field in trace and trace[field] is not None:
+            value = trace[field]
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or value < 1:
+                raise ValueError(
+                    f"traces element {field} must be a positive int")
+    for field in ("body", "content", "text"):
+        if field in trace and trace[field] is not None \
+                and not isinstance(trace[field], str):
+            raise ValueError(f"traces element {field} must be a string")
+    if "fields" in trace and trace["fields"] is not None \
+            and not isinstance(trace["fields"], dict):
+        raise ValueError("traces element fields must be an object")
+
+
+def traces_from_payload(raw):
+    """Structured traces from a traces-file payload.
+
+    Accepts a bare list, ``{"traces": [...]}``, and/or raw GitHub
+    ``issue_comments`` / ``pr_comments`` lists, which are converted
+    with ``trace_from_comment`` (Lead/unmarked comments yield no
+    trace) and tagged with their source so duplicate CLAIM/DONE
+    delivery across Issue+PR dedupes in ``ingest_traces`` by comment
+    id. Malformed shapes raise ValueError; the caller fails safe and
+    still evaluates without traces.
+    """
+    if isinstance(raw, list):
+        traces = list(raw)
+        raw = {}
+    elif isinstance(raw, dict):
+        traces = raw.get("traces", [])
+        if not isinstance(traces, list):
+            raise ValueError("traces must be a list")
+        traces = list(traces)
+    else:
+        raise ValueError("traces payload must be a list or object")
+    # Element-level strictness (QA FAIL PR #271 re-verdict): a
+    # non-object trace/comment element is malformed input, not a
+    # silently-skipped trace.  The newest CLAIM/HEARTBEAT may be
+    # hiding in the unreadable element, so the caller must gate
+    # the coordinator (trace_file_malformed +
+    # coordinator_skipped_stale_or_malformed) instead of
+    # manufacturing an auto_ping/escalate from that blind spot.
+    for trace in traces:
+        if not isinstance(trace, dict):
+            raise ValueError("traces element must be an object")
+        # Field-level strictness (QA FAIL PR #271 exact-head
+        # ac3269f): an object element whose event_id/role/kind/id/
+        # timestamp/fence fields are the wrong type is the same
+        # blind spot -- it crashed ingest_traces with an unhashable
+        # event_id instead of gating.  Validate before any ingest.
+        _validate_trace_fields(trace)
+    for key, source in (("issue_comments", "issue"),
+                        ("pr_comments", "pr")):
+        comments = raw.get(key, [])
+        if not isinstance(comments, list):
+            raise ValueError(f"{key} must be a list")
+        for comment in comments:
+            if not isinstance(comment, dict):
+                raise ValueError(f"{key} element must be an object")
+            body = comment.get("body")
+            if body is not None and not isinstance(body, str):
+                raise ValueError(f"{key} element body must be a string")
+            # Same field-level strictness for the comment fields
+            # trace_from_comment consumes (id / created_at): a
+            # list/dict/bool id or unparseable timestamp must gate,
+            # not silently dedupe/extend on a stringified value.
+            for field in ("id", "comment_id"):
+                if field in comment and comment[field] is not None:
+                    value = comment[field]
+                    if isinstance(value, bool) \
+                            or not isinstance(value, (int, str)) \
+                            or (isinstance(value, str)
+                                and not value.strip()):
+                        raise ValueError(
+                            f"{key} element {field} must be an int or "
+                            "non-empty string")
+            for field in ("created_at", "timestamp_epoch", "timestamp"):
+                if field in comment and comment[field] is not None:
+                    value = comment[field]
+                    if isinstance(value, bool) \
+                            or not isinstance(value, (int, float, str)) \
+                            or (isinstance(value, float)
+                                and not math.isfinite(value)) \
+                            or _parse_epoch(value) is None \
+                            or not 0 <= _parse_epoch(value) <= 4102444800:
+                        raise ValueError(
+                            f"{key} element {field} must be a finite "
+                            "epoch number or parseable timestamp string")
+            trace = trace_from_comment(comment)
+            if trace is not None:
+                trace["source"] = source
+                traces.append(trace)
+    return traces
+
+
 def cmd_check(args) -> int:
     lock_path = BASE / "watchdog.lock"
     BASE.mkdir(parents=True, exist_ok=True)
@@ -2558,9 +2692,7 @@ def cmd_check(args) -> int:
             try:
                 raw = json.loads(Path(args.traces_file).read_text(
                     encoding="utf-8"))
-                traces = raw.get("traces", []) if isinstance(raw, dict) else raw
-                if not isinstance(traces, list):
-                    raise ValueError("traces must be a list")
+                traces = traces_from_payload(raw)
             except Exception as exc:  # fail-safe: still evaluate, no swallow
                 traces = []
                 trace_load_error = type(exc).__name__
@@ -2581,9 +2713,38 @@ def cmd_check(args) -> int:
         state_malformed = any(
             obs.get("result") == "persisted_state_malformed"
             for obs in observations if isinstance(obs, dict))
+        # Production wiring (Issue #259): the live check must run the
+        # CG-5 coordinator, not only evaluate alerts -- otherwise a
+        # dead CLAIM is reported but never auto-pinged/escalated with
+        # a takeover fence. Traces were already ingested by evaluate,
+        # so the coordinator step ingests none again (dedupe state is
+        # shared). A stale/superseded snapshot, malformed persisted
+        # state, or a malformed traces file gates the coordinator
+        # fail-closed (QA FAIL PR #271): when traces could not be
+        # read, the newest CLAIM/HEARTBEAT may be invisible, so no
+        # ping/escalate/fence is manufactured from that blind spot.
+        # Alert evaluation above still runs (not swallowed).
+        coordinator_actions = []
+        coordinator_observations = []
+        stale_snapshot = any(
+            obs.get("result") == "stale_replay_rejected"
+            for obs in observations if isinstance(obs, dict))
+        if stale_snapshot or state_malformed or trace_load_error:
+            coordinator_observations.append({
+                "result": "coordinator_skipped_stale_or_malformed",
+                "reason": "stale snapshot, malformed persisted "
+                          "state, or malformed traces file; no "
+                          "ping/escalate manufactured",
+                "trace_load_error": trace_load_error})
+        else:
+            (coordinator_actions, coordinator_observations,
+             new_state, new_expectations) = coordinator_step(
+                new_expectations, new_state, now, traces=[])
+        observations = observations + coordinator_observations
         if not args.dry_run and not state_malformed:
             save_json(Path(args.state), new_state)
-            if traces and not state_malformed:
+            if (traces or coordinator_actions
+                    or new_expectations != expectations):
                 # Persist ingested progress so a later amendment cannot
                 # re-arm ACK for an event that already CLAIMed/DONE.
                 out = data if isinstance(data, dict) else {"version": 1}
@@ -2595,10 +2756,13 @@ def cmd_check(args) -> int:
             "dry_run": bool(args.dry_run),
             "alerts": alerts,
             "observations": observations,
+            "coordinator_actions": coordinator_actions,
             "overhead_ms": overhead_ms,
             "network_requests": 0,
         }, ensure_ascii=True, separators=(",", ":")))
-        return 10 if alerts else 0
+        # rc=10 wakes Lead for alerts and for coordinator
+        # auto_ping/escalate_lead actions alike.
+        return 10 if alerts or coordinator_actions else 0
 
 
 def cmd_set(args) -> int:
@@ -2665,7 +2829,7 @@ def main() -> int:
     c.add_argument("--expectations", default=str(EXPECTATIONS))
     c.add_argument("--state", default=str(STATE))
     c.add_argument("--traces-file",
-                   help="JSON list/{traces:[...]} of newest traces already "
+                   help="JSON list/{traces,issue_comments,pr_comments} of newest traces/comments already "
                         "fetched by the caller (pointer/last comment page)")
     c.add_argument("--dry-run", action="store_true")
     c.add_argument("--checked-at-epoch", type=int,

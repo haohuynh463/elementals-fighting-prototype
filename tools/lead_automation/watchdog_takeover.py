@@ -113,6 +113,7 @@ ACT_DUPLICATE_NON_OFFICIAL = "duplicate_non_official"
 ACT_VERDICT_OFFICIAL = "verdict_official"
 ACT_UNKNOWN_DEGRADED = "unknown_degraded"
 ACT_STALE_HOOK_BLOCKED = "stale_hook_gate_blocked"
+ACT_MALFORMED_TICK_BLOCKED = "malformed_tick_input_blocked"
 
 
 def sha256_hex(data: bytes) -> str:
@@ -234,6 +235,49 @@ def _stale_hook_blocked_action(now, result) -> dict:
             "classification": result["classification"],
             "errors": list(result.get("errors", [])),
             "reason": "stale_hook_gate_not_fresh_zero_write",
+            "writes": 0}
+
+
+def validate_tick_inputs(records, issue_comments=None,
+                         pr_comments=None, sources_read=None):
+    """Strict shape check for tick inputs (QA FAIL PR #271, #259).
+
+    Returns a list of error strings (empty = valid). ``records`` and
+    the comment lists must be lists of dicts; ``sources_read`` must
+    be a list of exact ``"issue"``/``"pr"`` tokens. A bare string
+    such as ``"xprx"``/``"pr"`` is malformed, never substring-matched
+    into "PR source read" -- that bypass manufactured a silence ping
+    from an unread PR source.
+    """
+    errors = []
+    if not isinstance(records, list):
+        errors.append("records_not_list")
+    elif any(not isinstance(item, dict) for item in records):
+        errors.append("records_element_not_object")
+    for name, comments in (("issue_comments", issue_comments),
+                           ("pr_comments", pr_comments)):
+        if comments is None:
+            continue
+        if not isinstance(comments, list):
+            errors.append(f"{name}_not_list")
+        elif any(not isinstance(item, dict) for item in comments):
+            errors.append(f"{name}_element_not_object")
+    if sources_read is not None:
+        if not isinstance(sources_read, list):
+            errors.append("sources_read_not_list")
+        elif any(not isinstance(item, str)
+                 or item not in COMMENT_SOURCES
+                 for item in sources_read):
+            errors.append("sources_read_invalid_token")
+    return errors
+
+
+def _malformed_tick_blocked_action(now, errors) -> dict:
+    return {"action": ACT_MALFORMED_TICK_BLOCKED, "event_id": None,
+            "owner": None, "fence": None, "new_fence": None,
+            "at": float(now), "ping_count": 0,
+            "classification": "invalid", "errors": list(errors),
+            "reason": "malformed_tick_input_zero_write",
             "writes": 0}
 
 
@@ -735,7 +779,21 @@ class WatchdogTakeover:
 
     def run_tick(self, records, now: float, *,
                  status_updated_at: float | None = None,
-                 sources_read=None, stale_hook_snapshot=None) -> dict:
+                 sources_read=None, stale_hook_snapshot=None,
+                 issue_comments=None, pr_comments=None) -> dict:
+        # Validate first (QA FAIL PR #271): malformed records /
+        # comments / sources_read fail closed zero-write -- no
+        # ingest, no ladder, no crash, and a string sources_read
+        # never substring-matches into "PR source read".
+        errors = validate_tick_inputs(records, issue_comments,
+                                      pr_comments, sources_read)
+        if errors:
+            return {"ingest": [],
+                    "actions": [_malformed_tick_blocked_action(
+                        now, errors)],
+                    "counters": dict(self.counters),
+                    "malformed_input": {"errors": errors},
+                    "writes": 0}
         # Gate first: a stale/invalid hook snapshot must not ingest
         # records or advance any ladder (zero-write tick).
         gate = None
@@ -747,6 +805,22 @@ class WatchdogTakeover:
                         "counters": dict(self.counters),
                         "stale_hook_gate": gate, "writes": 0}
         results = [self.ingest(record) for record in records]
+        # Production wiring (Issue #259): the live tick ingests raw
+        # Issue+PR comments through ingest_comment (idempotent across
+        # sources), not only pre-structured records. When comment
+        # sources are supplied, sources_read derives from which lists
+        # were actually read, so an unread PR source yields
+        # unknown_degraded instead of a false silence ping.
+        for comments, source in ((issue_comments, "issue"),
+                                 (pr_comments, "pr")):
+            for comment in comments or []:
+                results.append(self.ingest_comment(comment, source))
+        if sources_read is None and (issue_comments is not None
+                                     or pr_comments is not None):
+            sources_read = [name for name, comments in
+                            (("issue", issue_comments),
+                             ("pr", pr_comments))
+                            if comments is not None]
         pr_read = sources_read is None or "pr" in sources_read
         actions = self.tick(now, status_updated_at=status_updated_at,
                             pr_source_read=pr_read)
@@ -1110,6 +1184,10 @@ def main(argv=None) -> int:
     tick_parser.add_argument("--now", type=float, default=None)
     tick_parser.add_argument("--status-updated-at", type=float, default=None)
     tick_parser.add_argument(
+        "--sources-read",
+        help="comma list of comment sources actually read "
+             "(issue,pr); omitted PR source degrades fail-closed")
+    tick_parser.add_argument(
         "--stale-hook-snapshot",
         help="JSON hook/watchdog snapshot; stale/invalid blocks the "
              "tick fail-closed with zero writes (no state save)")
@@ -1162,14 +1240,58 @@ def main(argv=None) -> int:
                      "stale_hook_gate": gate, "writes": 0},
                     sort_keys=True))
                 return 2
-        adapter = WatchdogTakeover.load(args.state)
+        # Parse + validate events before touching state (QA FAIL
+        # PR #271): a malformed payload is a JSON blocked tick
+        # (exit 2, zero writes, state untouched), never a traceback
+        # and never a manufactured silence ping.
         records = []
+        issue_comments = pr_comments = None
+        sources_read = None
+        if args.sources_read:
+            sources_read = [item.strip() for item in
+                            args.sources_read.split(",") if item.strip()]
         if args.events:
-            with open(args.events, encoding="utf-8") as handle:
-                records = json.load(handle)
+            try:
+                with open(args.events, encoding="utf-8") as handle:
+                    payload = json.load(handle)
+            except Exception as exc:
+                errors = ["events_unreadable", type(exc).__name__]
+                print(json.dumps(
+                    {"ingest": [],
+                     "actions": [_malformed_tick_blocked_action(
+                         now, errors)],
+                     "malformed_input": {"errors": errors},
+                     "writes": 0}, sort_keys=True))
+                return 2
+            if isinstance(payload, dict):
+                records = payload.get("records", [])
+                issue_comments = payload.get("issue_comments")
+                pr_comments = payload.get("pr_comments")
+                if sources_read is None:
+                    sources_read = payload.get("sources_read")
+            elif isinstance(payload, list):
+                records = payload
+            else:
+                records = payload  # validator rejects non-list below
+        errors = validate_tick_inputs(records, issue_comments,
+                                      pr_comments, sources_read)
+        if errors:
+            print(json.dumps(
+                {"ingest": [],
+                 "actions": [_malformed_tick_blocked_action(
+                     now, errors)],
+                 "malformed_input": {"errors": errors},
+                 "writes": 0}, sort_keys=True))
+            return 2
+        adapter = WatchdogTakeover.load(args.state)
         report = adapter.run_tick(
             records, now, status_updated_at=args.status_updated_at,
-            stale_hook_snapshot=snapshot)
+            sources_read=sources_read,
+            stale_hook_snapshot=snapshot,
+            issue_comments=issue_comments, pr_comments=pr_comments)
+        if report.get("malformed_input"):
+            print(json.dumps(report, sort_keys=True))
+            return 2
         adapter.save(args.state)
         print(json.dumps(report, sort_keys=True))
         return 0

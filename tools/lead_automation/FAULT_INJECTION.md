@@ -287,3 +287,67 @@ Regression: malformed matrix thêm `at=+-10**400`, `owner=None`/`""` và
 vẫn giả định fence là `int` theo type hint — đường production qua
 `watchdog_takeover.ingest` đã validate. Chưa QA PASS + merge + sync
 deployed từng vai thì không tuyên bố production-closed.
+
+## Live-path wiring fault injection (Issue #259, 2026-12-27)
+
+`TestProductionWiringLivePath` in `test_coordinator_takeover.py`
+replays the production caller path end to end:
+
+- CLAIM-then-silence through `watchdog.py cmd_check` emits exactly
+  one `auto_ping` (ping 1), persists the coordinator dedupe key,
+  and a replay from persisted state emits no duplicate ping.
+- The same canonical HEARTBEAT comment delivered as both
+  `issue_comments` and `pr_comments` in the traces file ingests
+  once (comment-id dedupe), renews `last_trace_epoch`, and no
+  coordinator ping fires.
+- A stale/superseded snapshot (`seq < current_seq`) is rejected
+  whole and gates the coordinator
+  (`coordinator_skipped_stale_or_malformed`): zero manufactured
+  ping/escalate.
+- `WatchdogTakeover.run_tick` ingests raw Issue+PR comments
+  idempotently (duplicate comment suppressed and counted); with
+  only the Issue source read it emits `unknown_degraded` and runs
+  no silence ladder.
+- The takeover CLI `tick --events` accepts the dict payload
+  (`records` / `issue_comments` / `pr_comments` / `sources_read`)
+  and persists state/fence; `--sources-read` overrides the payload.
+- QA FAIL PR #271 fault injection: a malformed traces file
+  (`{not json`, `{"traces": "x"}`, `{"issue_comments": "abc"}`,
+  and element-level non-objects `{"traces": [1]}`,
+  `{"issue_comments": [1]}`, `{"pr_comments": [1]}`, bare `[1]`,
+  mixed valid + non-object elements, non-string comment `body`,
+  `null` comments values; replay of the same malformed payload
+  still manufactures no ping)
+  gates the `cmd_check` coordinator
+  (`trace_file_malformed` +
+  `coordinator_skipped_stale_or_malformed`, zero
+  `coordinator_actions`) while alert evaluation still runs.
+  Malformed takeover inputs -- string/int/unknown-token
+  `sources_read` (`"xprx"` must not substring-match `"pr"`),
+  non-list/non-object `records`/`issue_comments`/`pr_comments`,
+  non-object payloads, invalid JSON events -- fail closed as
+  `malformed_tick_input_blocked` (CLI exit 2, one JSON object,
+  zero writes, state bytes unchanged, no crash); a later valid
+  issue-only tick still emits `unknown_degraded` exactly once.
+
+Existing stale-hook gate, duplicate CLAIM/DONE/verdict, stale/
+future/missing fence, malformed record, and dead-CLAIM
+ping-x2-then-escalate cases remain covered by the suites above.
+
+Continuation note (cron fallback, Issue #259): docs-sync gate requires the exact one-line `docs_sync: updated` field in the PR body; the field was added and this commit retriggers CI on the new head. Residual for QA: `cmd_check` coordinator gate is stale/malformed-state/malformed-traces — when no traces payload is present at all the coordinator still runs from expectation state, so the caller-side fetcher must keep Issue+PR traces fresh or Lead must accept that silence basis.
+
+- QA FAIL PR #271 field-level fault injection (exact-head
+  `ac3269f`): trace element `{"event_id": [], ...}` / `{"event_id":
+  {}}` crashed `cmd_check` with `TypeError: unhashable type` in
+  `ingest_traces` instead of gating. Regression:
+  `test_cmd_check_field_malformed_traces_gate_coordinator` covers
+  `event_id`/`role`/`kind` list/dict/int/bool/null/empty,
+  `id` list/dict/bool/float, `timestamp_epoch` list/dict/bool/
+  junk-string, `fence` bool/string/float/list/zero and
+  `generation` dict, non-string `body`, non-object `fields`, plus
+  comment-element `id`/`created_at` malformed -- each gates
+  (`trace_file_malformed` +
+  `coordinator_skipped_stale_or_malformed`, zero
+  `coordinator_actions`, no crash) and replay manufactures no
+  ping; a valid structured heartbeat trace still ingests, renews
+  `last_trace_epoch`, and fires no ping.
