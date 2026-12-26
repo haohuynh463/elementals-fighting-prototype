@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-queue-recorded-gate-canonical-20261227-0027
-at=2026-12-27T00:46:43+07:00
+event_id=content-fix-pr272-validate-record-20261227-0100
+at=2026-12-27T01:04:32+07:00
