@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=pr
 issue=141
 event_id=presentation-official-percent-f2-refresh-20261226-0655
-at=2026-12-26T07:06:44+07:00
+at=2026-12-26T07:11:49+07:00
