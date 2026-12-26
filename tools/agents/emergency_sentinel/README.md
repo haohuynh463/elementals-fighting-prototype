@@ -78,9 +78,14 @@ identity `(role, token, seq)` lưu bền trong state:
 - Rearm tường minh: `python3 sentinel.py --role <role> --rearm-key
   '<role>|<token>'` ghi marker `sentinel-<role>.rearm`; lần thấy key kế
   tiếp wake bất kể replay seq; marker bị consume ở mọi wake/sighting
-  của key đó nên replay sau đó không force wake lần hai. Title thiếu
-  token của vai là sighting no-op: không wake token rỗng, không prune
-  seen/reset baseline.
+  của key đó nên replay sau đó không force wake lần hai. Title thiếu token của vai hoặc token rỗng (`p=`) là no-op thật:
+  không wake, không prune seen/reset baseline, không consume rearm
+  marker (key snapshot chỉ là baseline đã nhớ, không phải sighting),
+  không xác nhận pending seq reset và không tăng `max_seq` (title
+  không mang thông tin token; token hợp lệ seq thấp hơn tới sau do
+  Atom flap/replay không bị coi stale, wake ngay poll đầu thay vì
+  phải qua đường seq reset 2 poll; token hợp lệ seq tiến sau missing
+  cũng wake; replay token đã emit vẫn bị suppress như thường).
 - Lead không có seq nên giữ cửa sổ suppress 600 giây; clock skew lùi
   không kéo dài suppress.
 - State corrupt (kể cả metrics sai kiểu, pending count bool/âm,
@@ -90,6 +95,22 @@ identity `(role, token, seq)` lưu bền trong state:
   lặng; hook fallback cứu trong lúc sửa/xoá state.
 - Mất state khi token đang chờ: lần chạy đầu lấy token hiện tại làm
   baseline (không wake); hook 60s + STATUS #15 là đường phục hồi.
+
+Bảng contract 8 ca (wake/no-wake, mỗi ca có regression test trong
+`test_sentinel.py`):
+
+| # | Ca | Kết quả |
+|---|----|---------|
+| 1 | Missing token (title không có token của vai) | no-wake, marker giữ nguyên, không tăng `max_seq` |
+| 2 | Empty token (`p=`) | no-wake, marker giữ nguyên, không tăng `max_seq` |
+| 1b | Missing/empty seq cao, rồi token hợp lệ seq thấp hơn | wake poll đầu (không stale, không cần seq reset) |
+| 1c | Missing token, rồi token hợp lệ seq tiến | wake |
+| 3 | Rearm ở baseline + sighting thật | wake đúng 1 lần |
+| 4 | Rearm consume | marker bị xoá khi wake, replay không force lần hai |
+| 5 | Token reuse, seq tiến | wake (assignment mới) |
+| 6 | Equal seq, token khác | wake |
+| 7 | Seq reset, token mới giữ 2 poll liên tiếp | wake, re-base `max_seq` |
+| 8 | Corrupt state | exit 5 + error trace, không fake event |
 
 Fault-injection: `python3 test_sentinel.py` (mock feed, không mạng thật)
 gồm flap quan sát thật, A-B-A, equal-seq, seq reset, token reuse/rearm,

@@ -26,7 +26,9 @@ restart/rearm:
    --rearm-key) also forces the next sighting of that key to wake;
    the marker is consumed on any wake/sighting of that key, so a
    later replay cannot force a second wake. A title missing this
-   role's token is a no-op sighting, never an empty-token event.
+   role's token is a no-op sighting, never an empty-token event, and
+   does not advance max_seq (it carries no token information, so a
+   later valid token at a lower seq is not stale).
    Lead keys carry no seq, so lead keeps the SUPPRESS_S window; a
    wall-clock jump backwards never extends suppression.
 3. Corrupt state fails closed exit 5 and writes sentinel-<role>.error.json
@@ -275,7 +277,22 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
             key, detail = snapshot(role, state, fetcher)
             polls += 1
             seq = detail.get("seq") if isinstance(detail, dict) else None
-            if baseline is not None and key == baseline \
+            missing = bool(detail.get("missing_token")) \
+                if isinstance(detail, dict) else False
+            if missing:
+                # Missing/empty role token: true no-op. The snapshot key
+                # is only the remembered baseline, not a sighting, so it
+                # must never wake, consume a rearm marker, prune seen, or
+                # confirm a pending seq reset. It must not advance
+                # max_seq either: the title carries no token information,
+                # so a later valid token at a lower seq (Atom flap/replay
+                # ordering) is not stale and wakes on first sighting
+                # instead of needing the two-poll seq-reset path. The
+                # poll still breaks a pending reset's two-consecutive-
+                # polls chain.
+                state.data["pending_reset"] = None
+                state.save()
+            elif baseline is not None and key == baseline \
                     and key.rsplit("|", 1)[-1] not in ("", "0") \
                     and _rearm_armed(state_dir, role, key):
                 # Explicit rearm of the current baseline key: next
@@ -284,7 +301,9 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
             max_seq = state.data.get("max_seq")
             if seq is not None and max_seq is not None and seq >= max_seq:
                 state.data["pending_reset"] = None
-            if seq is not None and max_seq is not None and seq < max_seq \
+            if missing:
+                pass  # handled above: no transition of any kind
+            elif seq is not None and max_seq is not None and seq < max_seq \
                     and not _rearm_armed(state_dir, role, key) and not (
                     key != baseline and key.rsplit("|", 1)[-1] not in ("", "0")
                     and key not in state.data.get("recent_events", {})

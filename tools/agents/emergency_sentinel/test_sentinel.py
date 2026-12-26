@@ -360,5 +360,80 @@ with tempfile.TemporaryDirectory() as d:
               code == 5 and out.get("error_kind") == "invalid_state"
               and trace["result"] == "invalid_state")
 
+# QA FAIL 8102208986 regression + contract table (8 cases):
+# 1 missing token: no wake, marker kept. 2 empty token (p=): same.
+# 3 rearm at baseline, real sighting: wake once. 4 rearm consume:
+# marker gone after wake, replay no second force (also case (3) above).
+# 5 token reuse advancing seq: wake. 6 equal-seq other token: wake.
+# 7 seq reset two polls: wake. 8 corrupt state: exit 5 + trace.
+# Cases 5-8 are covered by the named checks above; 1-4 pinned here.
+for _name, _bad in [
+        ("missing token rearm baseline no wake marker kept",
+         "agent-status s12 g=0 t=0 q=0 c=0 l=0"),
+        ("empty token rearm baseline no wake marker kept",
+         "agent-status s12 g=0 p= t=0 q=0 c=0 l=0")]:
+    with tempfile.TemporaryDirectory() as d:
+        c = _Clock()
+        w = _drive([_title(10, 0), _title(11, 111)], d, c, max_rearms=1)
+        with open(os.path.join(d, "sentinel-presentation.rearm"), "w") as f:
+            f.write("presentation|111")
+        w_bad = _drive([_bad], d, c)
+        marker_kept = os.path.exists(
+            os.path.join(d, "sentinel-presentation.rearm"))
+        w_real = _drive([_title(13, 111)], d, c)
+        check(_name,
+              _events(w) == ["presentation|111"]
+              and _events(w_bad) == [] and marker_kept
+              and _events(w_real) == ["presentation|111"]
+              and not os.path.exists(
+                  os.path.join(d, "sentinel-presentation.rearm")))
+
+# Rearm at baseline with a real sighting wakes exactly once; the next
+# identical sighting is a plain baseline poll (no second wake).
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111)], d, c, max_rearms=1)
+    with open(os.path.join(d, "sentinel-presentation.rearm"), "w") as f:
+        f.write("presentation|111")
+    w += _drive([_title(12, 111), _title(13, 111)], d, c)
+    check("rearm baseline real sighting wakes once",
+          _events(w) == ["presentation|111", "presentation|111"])
+
+
+# Missing/empty token must not advance max_seq: it carries no token
+# information, so a later valid token at a lower seq (Atom flap/replay
+# ordering) is not stale and must wake on first sighting, without
+# needing the two-poll seq-reset path (seq_resets stays 0). A valid
+# token at an advancing seq after a missing title also wakes. Replay
+# of an already-emitted token after a missing title stays suppressed.
+for _name, _bad in [
+        ("missing token high seq then valid lower seq wakes",
+         "agent-status s20 g=0 t=0 q=0 c=0 l=0"),
+        ("empty token high seq then valid lower seq wakes",
+         "agent-status s20 g=0 p= t=0 q=0 c=0 l=0")]:
+    with tempfile.TemporaryDirectory() as d:
+        c = _Clock()
+        w = _drive([_title(10, 0), _bad, _title(15, 111)], d, c)
+        st = json.load(open(os.path.join(d, "sentinel-presentation.json")))
+        check(_name,
+              _events(w) == ["presentation|111"]
+              and st["metrics"].get("seq_resets", 0) == 0
+              and st.get("max_seq") == 15)
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0),
+                "agent-status s12 g=0 t=0 q=0 c=0 l=0",
+                _title(13, 111)], d, c)
+    check("valid advancing seq after missing token wakes",
+          _events(w) == ["presentation|111"])
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111), _title(12, 222),
+                "agent-status s20 g=0 t=0 q=0 c=0 l=0",
+                _title(11, 111), _title(13, 333)], d, c)
+    check("missing token then emitted replay still suppressed",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|333"])
+
 print("ANTI-FLAP FAILURES", fails)
 sys.exit(1 if fails else 0)
