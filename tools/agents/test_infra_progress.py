@@ -139,11 +139,12 @@ class InfraProgressTest(unittest.TestCase):
 
     def test_official_percent_with_structured_pass_verdict(self) -> None:
         data = load()
+        data["status"] = "qa-pass"
         data["official_percent"] = data["computed"]["percent"]
         data["qa_verdict"] = {
             "verdict": "pass",
             "comment_id": 8071178145,
-            "exact_head": "ea40d8c7a76f79e32f380eeaccf1904411233088",
+            "exact_head": data["main_sha"],
         }
         self.assertEqual(infra_progress.validate(data), [])
 
@@ -153,7 +154,7 @@ class InfraProgressTest(unittest.TestCase):
         data["qa_verdict"] = {
             "verdict": "fail",
             "comment_id": 8071178145,
-            "exact_head": "ea40d8c7a76f79e32f380eeaccf1904411233088",
+            "exact_head": data["main_sha"],
         }
         self.assertIn(
             "qa_verdict_not_pass", infra_progress.validate(data)
@@ -186,6 +187,16 @@ class InfraProgressTest(unittest.TestCase):
                 item["blocked_by"] = []
                 break
         self.assertTrue(infra_progress.validate(data))
+
+
+    def test_exact_head_mismatch_is_rejected(self) -> None:
+        data = load()
+        data["status"] = "qa-pass"
+        data["official_percent"] = data["computed"]["percent"]
+        data["qa_verdict"] = {"verdict": "pass", "comment_id": 123456,
+                              "exact_head": "f" * 40}
+        self.assertTrue(any(e.startswith("qa_verdict_exact_head_mismatch")
+                            for e in infra_progress.validate(data)))
 
 
 if __name__ == "__main__":

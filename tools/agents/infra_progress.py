@@ -12,6 +12,7 @@ until an independent QA verdict passes the exact head.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import re
 import sys
@@ -74,10 +75,12 @@ def compute(items: list[dict]) -> dict:
     }
 
 
-def validate(data: dict) -> list[str]:
+def validate(data: dict, expected_main_sha: str | None = None,
+             now: datetime | None = None, max_age_hours: float = 24) -> list[str]:
     errors: list[str] = []
     for field in ("checklist_version", "verified_at", "main_sha", "formula",
-                  "denominator_rule", "pass_rule", "computed", "items"):
+                  "denominator_rule", "pass_rule", "computed", "items",
+                  "status", "official_percent", "qa_verdict"):
         if field not in data:
             errors.append(f"missing_top_level:{field}")
     if errors:
@@ -86,8 +89,32 @@ def validate(data: dict) -> list[str]:
     if version not in VERSION_DENOMINATORS:
         errors.append(f"unknown_checklist_version:{version}")
     qa_verdict = data.get("qa_verdict")
+    status = str(data.get("status", ""))
+    if not status.strip():
+        errors.append("status_empty")
+    if status.startswith("draft") and data.get("official_percent") is not None:
+        errors.append("draft_official_percent_not_null")
+    if data.get("official_percent") is not None and not status.startswith("qa-pass"):
+        errors.append("official_percent_without_qa_pass_status")
     if data.get("official_percent") is not None and not qa_verdict:
         errors.append("official_percent_without_qa_verdict")
+    main_sha = str(data.get("main_sha", ""))
+    if not EXACT_HEAD_RE.match(main_sha):
+        errors.append("main_sha_invalid")
+    elif expected_main_sha and main_sha != expected_main_sha:
+        errors.append(f"main_sha_stale:{main_sha}!={expected_main_sha}")
+    try:
+        verified_at = datetime.fromisoformat(str(data.get("verified_at", "")))
+        if verified_at.tzinfo is None:
+            errors.append("verified_at_naive")
+        else:
+            current = now or datetime.now(timezone.utc)
+            if verified_at > current + timedelta(minutes=5):
+                errors.append("verified_at_future")
+            elif current - verified_at > timedelta(hours=max_age_hours):
+                errors.append("verified_at_stale")
+    except ValueError:
+        errors.append("verified_at_invalid")
     if qa_verdict is not None:
         # A verdict must be traceable: structured pass + comment id + exact
         # head. A bare string such as "x" never unlocks official_percent.
@@ -99,8 +126,11 @@ def validate(data: dict) -> list[str]:
             comment_id = qa_verdict.get("comment_id")
             if type(comment_id) is not int or comment_id <= 0:
                 errors.append("qa_verdict_comment_id_invalid")
-            if not EXACT_HEAD_RE.match(str(qa_verdict.get("exact_head", ""))):
+            exact_head = str(qa_verdict.get("exact_head", ""))
+            if not EXACT_HEAD_RE.match(exact_head):
                 errors.append("qa_verdict_exact_head_invalid")
+            elif exact_head != main_sha:
+                errors.append(f"qa_verdict_exact_head_mismatch:{exact_head}!={main_sha}")
 
     items = data["items"]
     if not isinstance(items, list) or not items:
@@ -164,6 +194,11 @@ def validate(data: dict) -> list[str]:
                 f"denominator_not_locked:{version}:"
                 f"{expected['denominator_weight']}!={locked}"
             )
+    computed = data["computed"] if isinstance(data["computed"], dict) else {}
+    if computed.get("numerator_weight") != expected["numerator_weight"]:
+        errors.append("numerator_mismatch")
+    if computed.get("denominator_weight") != expected["denominator_weight"]:
+        errors.append("denominator_mismatch")
     if data["computed"] != expected:
         errors.append(
             f"computed_mismatch:file={data['computed']} recomputed={expected}"
@@ -184,9 +219,12 @@ def main(argv: list[str] | None = None) -> int:
         default="docs/agents/infra-progress-checklist.json",
         help="path to infra-progress-checklist.json",
     )
+    parser.add_argument("--expected-main-sha", default=None)
+    parser.add_argument("--max-age-hours", type=float, default=24)
     args = parser.parse_args(argv)
     data = json.loads(Path(args.checklist).read_text(encoding="utf-8"))
-    errors = validate(data)
+    errors = validate(data, expected_main_sha=args.expected_main_sha,
+                      max_age_hours=args.max_age_hours)
     if errors:
         for error in errors:
             print(f"FAIL {error}")
