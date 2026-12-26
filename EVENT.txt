@@ -1,5 +1,5 @@
 role=gameplay
 event=claim
-issue=141
-event_id=gameplay-fix-pr255-f1residual-20261226-1207
-at=2026-12-26T12:26:56+07:00
+issue=259
+event_id=gameplay-qa-queue-freshness-audit-20261226-1325
+at=2026-12-26T13:26:32+07:00
