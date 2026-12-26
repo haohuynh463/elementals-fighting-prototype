@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=blocked
 issue=259
-event_id=platform-fix-pr242-incident-gate-20261226-2134
-at=2026-12-26T21:55:43+07:00
+event_id=platform-fix-pr271-qa-fail-20261227-0118
+at=2026-12-27T02:04:40+07:00
