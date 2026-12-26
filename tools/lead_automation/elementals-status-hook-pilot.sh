@@ -8,6 +8,12 @@ mkdir -p "$state_dir"
 # Lead watchdog v2 runs after Atom observation below. It uses explicit
 # expectation/deadline state, two consecutive overdue confirmations, and
 # deadline-scoped dedupe. No cron change and no extra GitHub request.
+# Alert enforcement (Issue #259 A1-A5): the observation metadata
+# (checked_at=fetch time, seq from the agent-status title) is passed to
+# watchdog check, which classifies stale/superseded observations before
+# any alert, records pending_alerts and reports report_to_hao in its
+# payload; rc=10 wakes Lead. watchdog.py and alert_enforcement.py are
+# deployed/synced together (exact bytes) or the check fails closed.
 backoff_file="$state_dir/backoff-until"
 now="$(date +%s)"
 if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ] && [ -f "$backoff_file" ]; then
@@ -69,6 +75,8 @@ if ! fetch_conditional "status" "https://github.com/haohuynh463/elementals-fight
 fi
 status_code="$FETCH_CODE"; status_id="$FETCH_ID"; status_title="$FETCH_TITLE"
 lead_signal="$(printf '%s' "$status_title" | tr ' ' '\n' | grep -E '^l=' | head -n 1 | cut -d= -f2- || true)"
+status_seq="$(printf '%s' "$status_title" | tr ' ' '\n' | grep -E '^seq=' | head -n 1 | cut -d= -f2- || true)"
+case "$status_seq" in ''|*[!0-9]*) status_seq="";; esac
 
 if ! fetch_conditional "main" "https://github.com/haohuynh463/elementals-fighting-prototype/commits/main.atom"; then
   payload="$(jq -cn --arg code "$FETCH_CODE" '{source:"github_main_atom",http_code:$code}')"
@@ -123,14 +131,18 @@ if [ -f "$lead_automation_script" ]; then
 fi
 log "lead_automation_reconcile" "$reconcile_payload"
 
-watchdog_script="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-watchdog/watchdog.py"
+watchdog_script="${WATCHDOG_SCRIPT:-$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-watchdog/watchdog.py}"
+watchdog_observation_args=(--checked-at-epoch "$now")
+if [ -n "$status_seq" ]; then
+  watchdog_observation_args+=(--seq "$status_seq" --current-seq "$status_seq")
+fi
 watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_missing"}'
 watchdog_rc=0
 if [ -f "$watchdog_script" ]; then
   if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
-    watchdog_payload="$(python3 "$watchdog_script" check --dry-run --bells "$event_state" 2>/dev/null)" || watchdog_rc=$?
+    watchdog_payload="$(python3 "$watchdog_script" check --dry-run --bells "$event_state" "${watchdog_observation_args[@]}" 2>/dev/null)" || watchdog_rc=$?
   else
-    watchdog_payload="$(python3 "$watchdog_script" check --bells "$event_state" 2>/dev/null)" || watchdog_rc=$?
+    watchdog_payload="$(python3 "$watchdog_script" check --bells "$event_state" "${watchdog_observation_args[@]}" 2>/dev/null)" || watchdog_rc=$?
   fi
   if ! printf '%s' "$watchdog_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
     watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_invalid_output"}'
