@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-official-percent-f1-20261226-0705
-at=2026-12-26T07:22:01+07:00
+event_id=platform-wake-trial-a2-pr236-incident-gate-fix-20261226-0725
+at=2026-12-26T07:25:26+07:00
