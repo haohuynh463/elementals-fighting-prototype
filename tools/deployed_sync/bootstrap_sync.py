@@ -3,27 +3,48 @@
 Exact-bytes from a local canonical checkout (git clone/pull on main),
 verify sha256 before/after, fail-closed, dry-run writes=0."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, shutil, sys, tempfile
+import argparse, hashlib, json, math, os, re, shutil, sys, tempfile
 from pathlib import Path
 ROLES={"lead","gameplay","presentation","content","qa","platform"}
 SHA_RE=re.compile(r"^[0-9a-f]{64}$")
+MAIN_SHA_RE=re.compile(r"^[0-9a-f]{40}$")
+TOP_FIELDS={"version","main_sha","entries","not_covered"}
+ENTRY_FIELDS={"name","version","sha256","source","deployed_target","roles"}
+def _clean(v):
+    return isinstance(v,str) and bool(v) and all(ord(c)>=0x20 and ord(c)!=0x7f and not 0xd800<=ord(c)<=0xdfff for c in v)
+def _preflight(v,depth=0):
+    if depth>10: return False
+    if isinstance(v,dict): return all(_clean(k) and _preflight(x,depth+1) for k,x in v.items())
+    if isinstance(v,(list,tuple)): return all(_preflight(x,depth+1) for x in v)
+    if isinstance(v,str): return _clean(v) or v==""
+    if isinstance(v,bool) or v is None: return True
+    if isinstance(v,int): return abs(v)<=2**63-1
+    if isinstance(v,float): return math.isfinite(v)
+    return False
+def _bad_path(v):
+    return (not _clean(v) or "\\" in v or v.startswith(("/","~")) or re.match(r"^[A-Za-z]:",v)
+            or any(part in ("",".","..") for part in v.split("/")))
 def sha(b:bytes)->str: return hashlib.sha256(b).hexdigest()
 def validate_manifest(m:dict, canonical_root:Path|None=None)->list[str]:
     e=[]
-    if not isinstance(m,dict) or not m.get("version"): e.append("manifest_version_missing")
+    if not _preflight(m): e.append("preflight_invalid")
+    if isinstance(m,dict) and set(m)-TOP_FIELDS: e.append("unknown_field")
+    if not isinstance(m,dict) or not _clean(m.get("version")): e.append("manifest_version_missing")
+    if isinstance(m,dict) and "main_sha" in m and not (isinstance(m["main_sha"],str) and MAIN_SHA_RE.match(m["main_sha"])): e.append("main_sha_invalid")
+    if isinstance(m,dict) and "not_covered" in m and not isinstance(m["not_covered"],list): e.append("not_covered_invalid")
     entries=m.get("entries") if isinstance(m,dict) else None
     if not isinstance(entries,list) or not entries: return e+["entries_empty"]
     seen=set(); names=set()
     for i,en in enumerate(entries):
         if not isinstance(en,dict): e.append(f"entry{i}:not_dict"); continue
+        if set(en)-ENTRY_FIELDS: e.append(f"entry{i}:unknown_field")
         for f in ("name","version","sha256","source","deployed_target"):
-            if not isinstance(en.get(f),str) or not en.get(f): e.append(f"entry{i}:invalid_{f}")
+            if not _clean(en.get(f)): e.append(f"entry{i}:invalid_{f}")
         if not isinstance(en.get("roles"),list) or any(not isinstance(r,str) for r in en.get("roles") or []): e.append(f"entry{i}:invalid_roles")
         if isinstance(en.get("name"),str) and en.get("name") in names: e.append(f"entry{i}:duplicate_name")
         if isinstance(en.get("name"),str): names.add(en.get("name"))
         for f in ("source","deployed_target"):
-            v=str(en.get(f,""))
-            if v.startswith("/") or ".." in Path(v).parts: e.append(f"entry{i}:{f}_escape")
+            if _bad_path(en.get(f)): e.append(f"entry{i}:{f}_escape")
         for f in ("name","version","sha256","source","deployed_target","roles"):
             if not en.get(f): e.append(f"entry{i}:missing_{f}")
         if en.get("sha256") and not SHA_RE.match(str(en["sha256"])): e.append(f"entry{i}:sha256_invalid")
@@ -94,11 +115,30 @@ def sync(manifest:dict, canonical_root:Path, deployed_root:Path, role:str, dry_r
             else: dst.write_bytes(old)
         return {"ok":False,"errors":[f"write_failed_rolled_back:{ex}"],"writes":0,"entries":report}
     return {"ok":not errors,"errors":errors,"writes":writes,"entries":report}
+def _strict_loads(raw:bytes):
+    text=raw.decode("utf-8","strict")
+    def pairs(items):
+        out={}
+        for k,v in items:
+            if k in out: raise ValueError("duplicate_key")
+            out[k]=v
+        return out
+    def bad_const(x): raise ValueError("non_finite")
+    def bounded_int(x):
+        if len(x.lstrip("-"))>19: raise ValueError("huge_int")
+        return int(x)
+    return json.loads(text,object_pairs_hook=pairs,parse_constant=bad_const,parse_int=bounded_int)
 def main(argv=None)->int:
     p=argparse.ArgumentParser(); p.add_argument("--manifest",required=True); p.add_argument("--canonical-root",required=True)
     p.add_argument("--deployed-root",required=True); p.add_argument("--role",required=True); p.add_argument("--dry-run",action="store_true")
     a=p.parse_args(argv)
-    m=json.loads(Path(a.manifest).read_text())
+    try:
+        if not all(_clean(x) for x in (a.manifest,a.canonical_root,a.deployed_root,a.role)): raise ValueError("arg_preflight")
+        m=_strict_loads(Path(a.manifest).read_bytes())
+        if not _preflight(m): raise ValueError("preflight_invalid")
+    except Exception as ex:
+        print(json.dumps({"ok":False,"errors":[f"input_invalid:{type(ex).__name__}"],"writes":0,"entries":[]},ensure_ascii=True,separators=(",",":")))
+        return 2
     r=sync(m,Path(a.canonical_root),Path(a.deployed_root),a.role,a.dry_run)
-    print(json.dumps(r,indent=1)); return 0 if r["ok"] else 1
+    print(json.dumps(r,indent=1,ensure_ascii=True)); return 0 if r["ok"] else 1
 if __name__=="__main__": raise SystemExit(main())
