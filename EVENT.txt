@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-wake-trial-a5-adapter-payload-path-lifecycle-trace-gate-20261226-0805
-at=2026-12-26T08:08:11+07:00
+event_id=platform-wake-trial-a6-continuation-stale-fault-injection-20261226-0815
+at=2026-12-26T08:17:03+07:00
