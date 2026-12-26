@@ -336,6 +336,9 @@ def main(argv=None):
             )
             return 2
 
+    if args.expected and not isinstance(expected, dict):
+        print(json.dumps({"ok": False, "errors": ["expected_not_object"]}))
+        return 2
     errors = validate_manifest(
         manifest,
         args.main_sha,
