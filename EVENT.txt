@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=141
 event_id=qa-wake-trial-a5-reverdict-pr236-ddf951f6-20261226-0740
-at=2026-12-26T07:39:35+07:00
+at=2026-12-26T07:40:42+07:00
