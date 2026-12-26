@@ -5,6 +5,7 @@ Run: python3 tools/agents/breaker_queue/test_observe_breaker_queue.py
 """
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -138,6 +139,47 @@ class FailClosedTest(unittest.TestCase):
                 obs.load_json_file(path, "breaker")
         self.assertEqual(ctx.exception.reason, "unsupported_schema_version")
 
+    def test_schema_version_bool_and_float_rejected(self):
+        # JSON true and 1.0 both == 1 in Python; neither is schema 1.
+        for raw in ('{"schema_version": true}', '{"schema_version": 1.0}',
+                    '{"schema_version": "1"}'):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "breaker.json")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(raw)
+                with self.assertRaises(obs.FailClosed) as ctx:
+                    obs.load_json_file(path, "breaker")
+            self.assertEqual(ctx.exception.reason,
+                             "unsupported_schema_version", raw)
+
+    def test_non_utf8_file_is_corrupt_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "breaker.json")
+            with open(path, "wb") as handle:
+                handle.write(b'{"schema_version": 1, "x": "\xff\xfe"}')
+            with self.assertRaises(obs.FailClosed) as ctx:
+                obs.load_json_file(path, "breaker")
+        self.assertEqual(ctx.exception.reason, "corrupt_json")
+
+    def test_deeply_nested_json_is_corrupt_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "queue.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("[" * 20000 + "]" * 20000)
+            with self.assertRaises(obs.FailClosed) as ctx:
+                obs.load_json_file(path, "queue")
+        self.assertEqual(ctx.exception.reason, "corrupt_json")
+
+    def test_invalid_tuning_rejected(self):
+        for max_age, skew in ((math.nan, 30), (math.inf, 30), (-1, 30),
+                              (300, math.nan), (300, math.inf),
+                              (300, -math.inf), (300, -1), (True, 30)):
+            with self.assertRaises(obs.FailClosed) as ctx:
+                obs.observe(breaker(), queue(), NOW,
+                            max_age_seconds=max_age, skew_seconds=skew)
+            self.assertEqual(ctx.exception.reason, "invalid_tuning",
+                             (max_age, skew))
+
     def test_corrupt_json_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "queue.json")
@@ -187,40 +229,76 @@ class FailClosedTest(unittest.TestCase):
 
 
 class CliTest(unittest.TestCase):
-    def run_cli(self, breaker_data, queue_data):
+    def run_cli(self, breaker_data, queue_data, extra_args=()):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "observe_breaker_queue.py")
         with tempfile.TemporaryDirectory() as tmp:
             breaker_path = os.path.join(tmp, "breaker.json")
             queue_path = os.path.join(tmp, "queue.json")
             for path, data in ((breaker_path, breaker_data), (queue_path, queue_data)):
-                with open(path, "w", encoding="utf-8") as handle:
-                    if isinstance(data, str):
+                if isinstance(data, bytes):
+                    with open(path, "wb") as handle:
                         handle.write(data)
-                    else:
-                        json.dump(data, handle)
+                else:
+                    with open(path, "w", encoding="utf-8") as handle:
+                        if isinstance(data, str):
+                            handle.write(data)
+                        else:
+                            json.dump(data, handle)
             proc = subprocess.run(
                 [sys.executable, script, "--breaker", breaker_path,
-                 "--queue", queue_path, "--now", iso(NOW)],
+                 "--queue", queue_path, "--now", iso(NOW)] + list(extra_args),
                 capture_output=True, text=True, timeout=30)
-        return proc.returncode, json.loads(proc.stdout)
+        return proc.returncode, json.loads(proc.stdout), proc.stderr
 
     def test_cli_ok_exit_0(self):
-        code, report = self.run_cli(breaker(), queue())
+        code, report, _stderr = self.run_cli(breaker(), queue())
         self.assertEqual(code, 0)
         self.assertEqual(report["status"], "ok")
 
     def test_cli_alert_exit_1(self):
-        code, report = self.run_cli(breaker(remaining=5), queue())
+        code, report, _stderr = self.run_cli(breaker(remaining=5), queue())
         self.assertEqual(code, 1)
         self.assertEqual(report["status"], "alert")
 
     def test_cli_corrupt_exit_2_fail_closed(self):
-        code, report = self.run_cli("{broken", queue())
+        code, report, _stderr = self.run_cli("{broken", queue())
         self.assertEqual(code, 2)
         self.assertEqual(report["status"], "fail_closed")
         self.assertEqual(report["reason"], "corrupt_json")
         self.assertFalse(report["signal_sent"])
+
+    def test_cli_non_utf8_exit_2_fail_closed_no_traceback(self):
+        code, report, stderr = self.run_cli(
+            b'{"schema_version": 1, "x": "\xff"}', queue())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["status"], "fail_closed")
+        self.assertEqual(report["reason"], "corrupt_json")
+        self.assertFalse(report["signal_sent"])
+        self.assertFalse(report["breaker_overridden"])
+        self.assertEqual(stderr, "")
+
+    def test_cli_schema_version_float_exit_2(self):
+        raw = json.dumps(breaker()).replace(
+            '"schema_version": 1', '"schema_version": 1.0')
+        code, report, _stderr = self.run_cli(raw, queue())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["reason"], "unsupported_schema_version")
+
+    def test_cli_invalid_tuning_exit_2_fail_closed(self):
+        for extra in (("--max-age-seconds", "nan"),
+                      ("--max-age-seconds", "inf"),
+                      ("--max-age-seconds", "-1"),
+                      ("--future-skew-seconds", "nan"),
+                      ("--future-skew-seconds", "inf"),
+                      ("--future-skew-seconds", "-5")):
+            code, report, stderr = self.run_cli(breaker(), queue(), extra)
+            self.assertEqual(code, 2, extra)
+            self.assertEqual(report["status"], "fail_closed", extra)
+            self.assertEqual(report["reason"], "invalid_tuning", extra)
+            self.assertFalse(report["signal_sent"], extra)
+            self.assertFalse(report["breaker_overridden"], extra)
+            self.assertEqual(stderr, "", extra)
 
 
 if __name__ == "__main__":
