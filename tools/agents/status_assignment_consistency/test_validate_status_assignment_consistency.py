@@ -181,6 +181,59 @@ class ConsistencyTests(unittest.TestCase):
         data["assignments"].append(extra)
         self.assertIn("duplicate_active_assignment", codes(data))
 
+    def test_duplicate_active_work_key_two_roles(self):
+        # QA fault-injection: STATUS matches each assignment, two roles,
+        # two event_ids, one shared active work_key.
+        data = valid_snapshot()
+        shared = data["assignments"][1]["work_key"]
+        data["assignments"][0]["work_key"] = shared
+        data["status"]["roles"]["Dev-Gameplay"]["work_key"] = shared
+        result = codes(data)
+        self.assertIn("duplicate_active_work_key", result)
+        self.assertNotIn("status_overwritten_or_stale", result)
+        code, report = run_cli(json.dumps(data).encode())
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate_active_work_key",
+                      [e["code"] for e in report["errors"]])
+
+    def test_terminal_same_work_key_then_active_retry_passes(self):
+        data = valid_snapshot()
+        # Terminal history reusing the now-active work_key is a legal retry.
+        data["assignments"][-1]["work_key"] = \
+            data["assignments"][1]["work_key"]
+        self.assertEqual(codes(data), [])
+        # Two terminal records sharing a work_key also pass.
+        extra = copy.deepcopy(data["assignments"][-1])
+        extra["event_id"] = "presentation-queue-snapshot-builder-retry"
+        extra["comment_id"] = 8085339999
+        data["assignments"].append(extra)
+        self.assertEqual(codes(data), [])
+
+    def test_terminal_seq_in_future_rejected_boundary_ok(self):
+        data = valid_snapshot()
+        data["assignments"][-1]["terminal_seq"] = 9999
+        self.assertIn("status_seq_before_terminal_seq", codes(data))
+        code, report = run_cli(json.dumps(data).encode())
+        self.assertEqual(code, 2)
+        self.assertIn("status_seq_before_terminal_seq",
+                      [e["code"] for e in report["errors"]])
+        # Boundary: terminal_seq == status.seq is consistent.
+        data = valid_snapshot()
+        data["assignments"][-1]["terminal_seq"] = data["status"]["seq"]
+        self.assertEqual(codes(data), [])
+
+    def test_assigned_seq_in_future_terminal_and_active(self):
+        data = valid_snapshot()
+        data["assignments"][-1]["assigned_seq"] = 1261
+        data["assignments"][-1]["terminal_seq"] = 1261
+        result = codes(data)
+        self.assertIn("status_seq_before_assigned_seq", result)
+        self.assertIn("status_seq_before_terminal_seq", result)
+        data = valid_snapshot()
+        data["assignments"][0]["assigned_seq"] = 1261
+        self.assertIn("status_seq_before_assigned_seq", codes(data))
+        # Boundary: assigned_seq == status.seq passes (fixture has two).
+
     def test_seq_regression_below_assigned_seq(self):
         data = valid_snapshot()
         data["status"]["seq"] = 1259
@@ -337,6 +390,53 @@ class FailClosedTests(unittest.TestCase):
             data = valid_snapshot()
             data["status"]["roles"]["QA"]["state"] = bad
             self.assertIn("unknown_state", codes(data))
+
+    def test_cli_preflight_surrogate_control_ascii_one_line(self):
+        for raw in (b'{"x": "\\ud800"}', b'{"x": "a\\u0001b"}',
+                    b'{"status": {"seq": 1, "seq": 2}}'):
+            proc = subprocess.run(
+                [sys.executable,
+                 str(HERE / "validate_status_assignment_consistency.py")],
+                input=raw, capture_output=True)
+            self.assertEqual(proc.returncode, 2, raw)
+            proc.stdout.decode("ascii")  # ASCII-safe one line
+            self.assertEqual(len(proc.stdout.strip().splitlines()), 1)
+            self.assertNotIn(b"Traceback", proc.stderr)
+        # Non-ASCII detail (unknown role) still emits ASCII-safe JSON.
+        data = valid_snapshot()
+        data["status"]["roles"]["V\u00e0i-L\u1ea1"] = role_entry()
+        proc = subprocess.run(
+            [sys.executable,
+             str(HERE / "validate_status_assignment_consistency.py")],
+            input=json.dumps(data).encode(), capture_output=True)
+        self.assertEqual(proc.returncode, 2)
+        proc.stdout.decode("ascii")
+        self.assertNotIn(b"Traceback", proc.stderr)
+
+    def test_cli_unreadable_and_directory_path_fail_closed(self):
+        for path in ("../no-such-snapshot-260.json", "."):
+            proc = subprocess.run(
+                [sys.executable,
+                 str(HERE / "validate_status_assignment_consistency.py"),
+                 "--file", path],
+                capture_output=True, cwd=str(HERE))
+            self.assertEqual(proc.returncode, 2, path)
+            report = json.loads(proc.stdout.decode("ascii"))
+            self.assertEqual(report["errors"][0]["code"],
+                             "unreadable_input")
+            self.assertEqual(report["writes"], 0)
+            self.assertNotIn(b"Traceback", proc.stderr)
+
+    def test_unknown_nested_field_and_wrong_type_seq(self):
+        data = valid_snapshot()
+        data["assignments"][0]["extra"] = 1
+        self.assertIn("unknown_field", codes(data))
+        data = valid_snapshot()
+        data["assignments"][-1]["terminal_seq"] = "1259"
+        self.assertIn("invalid_terminal_seq", codes(data))
+        data = valid_snapshot()
+        data["assignments"][0]["work_key"] = ["x"]
+        self.assertIn("invalid_work_key", codes(data))
 
     def test_cli_invalid_exit2(self):
         data = valid_snapshot()

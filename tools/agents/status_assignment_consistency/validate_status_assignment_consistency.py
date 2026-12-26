@@ -350,11 +350,14 @@ def validate(data):
 
     by_role_active = {}
     by_event_active = {}
+    by_work_key_active = {}
     for item in active:
         if item["role"] is not None:
             by_role_active.setdefault(item["role"], []).append(item)
         if item["event_id"] is not None:
             by_event_active.setdefault(item["event_id"], []).append(item)
+        if item["work_key"] is not None:
+            by_work_key_active.setdefault(item["work_key"], []).append(item)
     for role, items in sorted(by_role_active.items()):
         if len(items) > 1:
             chk.fail(
@@ -368,6 +371,14 @@ def validate(data):
                 "duplicate_active_event",
                 "event_id=%s active for %s"
                 % (event_id, ",".join(sorted(r for r in roles if r))),
+            )
+    for work_key, items in sorted(by_work_key_active.items()):
+        if len(items) > 1:
+            chk.fail(
+                "duplicate_active_work_key",
+                "work_key=%s active for %s"
+                % (work_key, ",".join(sorted(
+                    "%s/%s" % (i["role"], i["event_id"]) for i in items))),
             )
 
     # --- status -----------------------------------------------------------
@@ -479,18 +490,31 @@ def validate(data):
     elif "status" in data:
         chk.fail("invalid_type", "status must be an object")
 
+    # --- seq must not lag any assignment, active or terminal ------------
+    if seq is not None:
+        for item in parsed_assignments:
+            if item["assigned_seq"] is not None \
+                    and seq < item["assigned_seq"]:
+                chk.fail(
+                    "status_seq_before_assigned_seq",
+                    "%s event_id=%s status.seq=%d assigned_seq=%d"
+                    % (item["role"], item["event_id"], seq,
+                       item["assigned_seq"]),
+                )
+            if item["terminal_seq"] is not None \
+                    and seq < item["terminal_seq"]:
+                chk.fail(
+                    "status_seq_before_terminal_seq",
+                    "%s event_id=%s status.seq=%d terminal_seq=%d"
+                    % (item["role"], item["event_id"], seq,
+                       item["terminal_seq"]),
+                )
+
     # --- cross-check: assignments vs STATUS -------------------------------
     for item in active:
         role, event_id = item["role"], item["event_id"]
         if role is None or event_id is None:
             continue
-        if seq is not None and item["assigned_seq"] is not None \
-                and seq < item["assigned_seq"]:
-            chk.fail(
-                "status_seq_before_assigned_seq",
-                "%s event_id=%s status.seq=%d assigned_seq=%d"
-                % (role, event_id, seq, item["assigned_seq"]),
-            )
         entry = status_roles.get(role)
         if entry is None:
             chk.fail(
@@ -542,7 +566,7 @@ class _Parser(argparse.ArgumentParser):
              "errors": [{"code": "invalid_arguments",
                          "detail": _safe_detail(message)}],
              "writes": 0},
-            ensure_ascii=False, sort_keys=True))
+            ensure_ascii=True, sort_keys=True))
         sys.exit(2)
 
 
@@ -563,7 +587,7 @@ def main(argv=None):
              "errors": [{"code": "unreadable_input",
                          "detail": _safe_detail(exc)}],
              "writes": 0},
-            ensure_ascii=False, sort_keys=True))
+            ensure_ascii=True, sort_keys=True))
         return 2
 
     try:
@@ -585,7 +609,7 @@ def main(argv=None):
         "writes": 0,
         **summary,
     }
-    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    print(json.dumps(report, ensure_ascii=True, sort_keys=True))
     return 0 if not errors else 2
 
 

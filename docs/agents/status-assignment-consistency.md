@@ -19,7 +19,7 @@ python3 tools/agents/status_assignment_consistency/validate_status_assignment_co
 python3 tools/agents/status_assignment_consistency/test_validate_status_assignment_consistency.py
 ```
 
-Kết quả là một dòng JSON: `status` (`pass`/`fail_closed`),
+Kết quả là một dòng JSON ASCII-safe: `status` (`pass`/`fail_closed`),
 `errors` (danh sách `{code, detail}` máy đọc được), `writes: 0`
 (validator chỉ đọc), `seq`, `main`, `open_prs`, tóm tắt từng vai
 và `active_assignments`. Exit code `0` chỉ khi nhất quán hoàn
@@ -89,9 +89,18 @@ Nhất quán assignment ↔ STATUS:
 - `duplicate_active_event`: cùng `event_id` active cho hai vai.
 - `duplicate_active_assignment`: cùng một vai có hai assignment
   active.
+- `duplicate_active_work_key`: cùng một `work_key` active cho
+  hai assignment (khác vai/`event_id`, kể cả STATUS khớp từng
+  assignment). Assignment terminal cùng `work_key` với assignment
+  active mới là retry hợp lệ, không lỗi.
 - `status_seq_before_assigned_seq`: `status.seq` nhỏ hơn
-  `assigned_seq` của một assignment active (STATUS cũ hơn lệnh
-  giao).
+  `assigned_seq` của một assignment active hoặc terminal
+  (STATUS cũ hơn lệnh giao).
+- `status_seq_before_terminal_seq`: `status.seq` nhỏ hơn
+  `terminal_seq` của một assignment terminal (snapshot khẳng
+  định assignment kết thúc ở seq tương lai chưa tới).
+  `terminal_seq == status.seq` và `assigned_seq == status.seq`
+  là biên hợp lệ.
 - `main_mismatch` / `open_prs_mismatch`: STATUS lệch
   `observed`.
 - `invalid_checkpoint` / `invalid_deadline` /

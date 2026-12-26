@@ -14,11 +14,17 @@ python3 tools/agents/status_assignment_consistency/validate_status_assignment_co
 python3 tools/agents/status_assignment_consistency/test_validate_status_assignment_consistency.py
 ```
 
-Exit code `0` with a one-line JSON `status: pass` report only when
-the snapshot is fully consistent; any invalid or inconsistent input
-exits `2` with `status: fail_closed`, stable machine-readable error
-`code` values and `writes: 0`. Corrupt/duplicate-key/NaN/deep JSON,
-non-UTF8 and huge numbers fail closed with one-line JSON, never a
-traceback. The validator only reads its input: it never edits
+Exit code `0` with a one-line ASCII-safe JSON `status: pass` report
+only when the snapshot is fully consistent; any invalid or
+inconsistent input exits `2` with `status: fail_closed`, stable
+machine-readable error `code` values and `writes: 0`. That includes
+a `work_key` shared by two active assignments
+(`duplicate_active_work_key`; a terminal record reusing the key is a
+legal retry) and future seq values
+(`status_seq_before_assigned_seq` /
+`status_seq_before_terminal_seq` when `assigned_seq` or
+`terminal_seq` exceeds `status.seq`). Corrupt/duplicate-key/NaN/deep
+JSON, non-UTF8 and huge numbers fail closed with one-line JSON,
+never a traceback. The validator only reads its input: it never edits
 STATUS or GitHub. Full schema, error codes, Lead workflow and
 limits live in `docs/agents/status-assignment-consistency.md`.
