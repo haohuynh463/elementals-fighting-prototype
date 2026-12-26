@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-disable-cron-sentinel-hook-20261227-0150
-at=2026-12-27T01:50:19+07:00
+event_id=presentation-sentinel-anti-flap-canonical-20261227-0207
+at=2026-12-27T02:07:05+07:00
