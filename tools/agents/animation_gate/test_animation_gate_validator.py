@@ -125,6 +125,22 @@ class FpsFaultTest(unittest.TestCase):
     def test_fps_string_rejected(self):
         self.assertIn("wrong_type", codes(self.with_fps("12")))
 
+    def test_fps_huge_int_10pow400_rejected_not_crash(self):
+        # QA FAIL PR #252 exact-head 89d450a2: fps=10**400 crashed
+        # _is_number with OverflowError (math.isfinite on huge int).
+        self.assertIn("wrong_type", codes(self.with_fps(10 ** 400)))
+        self.assertIn("wrong_type",
+                      codes(self.with_fps(10 ** 400, profile=None)))
+
+    def test_fps_huge_negative_int_rejected_not_crash(self):
+        self.assertIn("wrong_type",
+                      codes(self.with_fps(-(10 ** 400), profile=None)))
+
+    def test_fps_nan_and_infinity_rejected(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            self.assertIn("wrong_type",
+                          codes(self.with_fps(bad, profile=None)))
+
     def test_unknown_spec_profile_rejected(self):
         self.assertIn("wrong_value",
                       codes(self.with_fps(12, profile="blue_metal")))
@@ -331,6 +347,19 @@ class CliFaultTest(unittest.TestCase):
         payload = json.loads(proc.stdout)
         self.assertFalse(payload["ok"])
         self.assertIn("wrong_value",
+                      [e["code"] for e in payload["errors"]])
+
+    def test_fps_huge_int_10pow400_cli_exit_two_with_json_reason(self):
+        # QA FAIL PR #252: literal 1 followed by 400 zeros as fps must
+        # exit 2 with JSON, never OverflowError traceback exit 1.
+        manifest = valid_manifest()
+        manifest["animations"][0]["fps"] = 10 ** 400
+        proc = self.run_cli(json.dumps(manifest))
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stderr, "")
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertIn("wrong_type",
                       [e["code"] for e in payload["errors"]])
 
     def test_invalid_manifest_exit_nonzero(self):

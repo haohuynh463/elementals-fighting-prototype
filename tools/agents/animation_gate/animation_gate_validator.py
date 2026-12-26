@@ -82,9 +82,15 @@ def _is_int(value):
 
 
 def _is_number(value):
-    return (isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value))
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        # math.isfinite(huge_int) raises OverflowError converting to
+        # float (QA FAIL PR #252, fps=10**400). Compare against the
+        # finite float range instead: int/float comparison is exact
+        # and never overflows, so out-of-range ints fail closed.
+        return abs(value) <= sys.float_info.max
+    return math.isfinite(value)
 
 
 def _check_keys(obj, required, optional, path, errors):

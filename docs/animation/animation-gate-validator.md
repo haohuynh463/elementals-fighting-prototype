@@ -40,7 +40,7 @@ là số, số không được tính là khai báo bool.
 | `animations` | list không rỗng; cặp `(character, state)` không trùng |
 | `character` | một trong `Rion`, `Kael`, `Selene`, `Raka`, `Doro` |
 | `state` | một trong `idle`, `walk`, `attack`, `skill`, `ultimate`, `hit`, `death` |
-| `fps` | số hữu hạn dương; nếu khai `spec_profile: "red_metal"` thì đúng `12` |
+| `fps` | số hữu hạn dương trong khoảng float hữu hạn (số nguyên cực lớn như `10^400` bị từ chối fail-closed, không crash); nếu khai `spec_profile: "red_metal"` thì đúng `12` |
 | `spec_profile` | tùy chọn; chuỗi duy nhất hiện tại `red_metal`, giá trị lạ/sai kiểu (list/dict/null/số) bị từ chối fail-closed |
 | `canvas` | đúng `{"width": 256, "height": 256}` |
 | `pivot` | đúng `{"x": 128, "y": 240}` |
