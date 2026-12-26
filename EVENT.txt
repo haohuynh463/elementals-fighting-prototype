@@ -1,5 +1,5 @@
 role=platform
-event=blocked
+event=done
 issue=259
-event_id=platform-sync-canary-pr265-20261226-2000
-at=2026-12-26T21:18:53+07:00
+event_id=platform-fix-pr242-incident-gate-20261226-2134
+at=2026-12-26T21:55:43+07:00
