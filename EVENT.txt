@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-queue-rion-skills-canonical-20261226-2126
-at=2026-12-26T21:34:31+07:00
+at=2026-12-26T21:35:06+07:00
