@@ -826,3 +826,17 @@ or processed marking. Detail and fault-injection
 evidence: `FAULT_INJECTION.md` (takeover/duplicate fence poison
 section); regression: `TakeoverDuplicateFencePoisonTest` in
 `test_coordinator_takeover.py`.
+
+## Sentinel trace schema/fixtures (Issue #259)
+
+`sentinel_trace_schema.py` is the fail-closed conditional START/EXIT
+record contract for machine-generated Sentinel traces (gap_seconds on
+the next START, chain_start_reason on chain start, no secret fields,
+token only distinguishing/hash), with chain validation, the strict
+fallback-reduction gate (100% START/EXIT accounted, p95 gap <= 60s, no
+unexplained gap > 180s) and per-wake_source pickup-latency stats.
+Acceptance fixtures: `test_sentinel_trace_schema.py`. Shared-sink /
+watchdog / alarm proposal and pilot rules:
+`docs/agents/sentinel-trace-schema.md`. Canonical emitter + watchdog
+remain Dev-Platform's slice; this module alone is not machine
+enforcement of live traces.
