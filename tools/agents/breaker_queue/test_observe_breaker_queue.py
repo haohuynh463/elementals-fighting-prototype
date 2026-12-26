@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Fault-injection tests for observe_breaker_queue.py (Issue #141).
+
+Run: python3 tools/agents/breaker_queue/test_observe_breaker_queue.py
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import observe_breaker_queue as obs  # noqa: E402
+
+NOW = datetime(2026, 12, 26, 8, 35, 0, tzinfo=timezone(timedelta(hours=7)))
+
+
+def iso(moment):
+    return moment.isoformat()
+
+
+def breaker(remaining=42, github_attempts=12, observed_at=None, **extra):
+    data = {
+        "schema_version": 1,
+        "observed_at": iso(observed_at or NOW),
+        "remaining": remaining,
+        "limit": 200,
+        "github_attempts": github_attempts,
+        "github_limit": 100,
+    }
+    data.update(extra)
+    return data
+
+
+def queue(entries=None, observed_at=None):
+    return {
+        "schema_version": 1,
+        "observed_at": iso(observed_at or NOW),
+        "entries": entries if entries is not None else [],
+    }
+
+
+def entry(age_seconds, entry_id="evt-1"):
+    return {"id": entry_id, "enqueued_at": iso(NOW - timedelta(seconds=age_seconds))}
+
+
+class BoundaryTest(unittest.TestCase):
+    def test_healthy_state_ok(self):
+        status, code, report = obs.observe(breaker(), queue([entry(30)]), NOW)
+        self.assertEqual((status, code), ("ok", 0))
+        self.assertEqual(report["alerts"], [])
+        self.assertFalse(report["signal_sent"])
+        self.assertFalse(report["breaker_overridden"])
+
+    def test_remaining_boundary_20_ok_19_alerts(self):
+        status, code, _ = obs.observe(breaker(remaining=20), queue(), NOW)
+        self.assertEqual((status, code), ("ok", 0))
+        status, code, report = obs.observe(breaker(remaining=19), queue(), NOW)
+        self.assertEqual((status, code), ("alert", 1))
+        self.assertIn("remaining_below_threshold", report["alerts"])
+
+    def test_github_boundary_80_ok_81_alerts(self):
+        status, code, _ = obs.observe(breaker(github_attempts=80), queue(), NOW)
+        self.assertEqual((status, code), ("ok", 0))
+        status, code, report = obs.observe(breaker(github_attempts=81), queue(), NOW)
+        self.assertEqual((status, code), ("alert", 1))
+        self.assertIn("github_attempts_above_threshold", report["alerts"])
+
+    def test_queue_age_boundary_60_ok_61_alerts(self):
+        status, code, _ = obs.observe(breaker(), queue([entry(60)]), NOW)
+        self.assertEqual((status, code), ("ok", 0))
+        status, code, report = obs.observe(breaker(), queue([entry(61)]), NOW)
+        self.assertEqual((status, code), ("alert", 1))
+        self.assertIn("queue_age_above_threshold", report["alerts"])
+        self.assertEqual(report["queue"]["oldest_age_seconds"], 61)
+
+    def test_empty_queue_is_valid(self):
+        status, code, report = obs.observe(breaker(), queue([]), NOW)
+        self.assertEqual((status, code), ("ok", 0))
+        self.assertEqual(report["queue"]["depth"], 0)
+        self.assertEqual(report["queue"]["oldest_age_seconds"], 0)
+
+    def test_oldest_entry_wins(self):
+        entries = [entry(10, "a"), entry(90, "b"), entry(30, "c")]
+        _status, _code, report = obs.observe(breaker(), queue(entries), NOW)
+        self.assertEqual(report["queue"]["depth"], 3)
+        self.assertEqual(report["queue"]["oldest_age_seconds"], 90)
+
+    def test_multiple_alerts_all_reported(self):
+        _status, code, report = obs.observe(
+            breaker(remaining=0, github_attempts=100), queue([entry(3600)]), NOW)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(report["alerts"]), 3)
+
+
+class FailClosedTest(unittest.TestCase):
+    def assert_fail_closed(self, breaker_data, queue_data, reason):
+        with self.assertRaises(obs.FailClosed) as ctx:
+            obs.observe(breaker_data, queue_data, NOW)
+        self.assertEqual(ctx.exception.reason, reason)
+
+    def test_missing_remaining(self):
+        data = breaker()
+        del data["remaining"]
+        self.assert_fail_closed(data, queue(), "missing_or_invalid_field")
+
+    def test_missing_github_attempts(self):
+        data = breaker()
+        del data["github_attempts"]
+        self.assert_fail_closed(data, queue(), "missing_or_invalid_field")
+
+    def test_missing_queue_entries(self):
+        data = queue()
+        del data["entries"]
+        self.assert_fail_closed(breaker(), data, "missing_or_invalid_field")
+
+    def test_bool_is_not_an_int(self):
+        self.assert_fail_closed(breaker(remaining=True), queue(),
+                                "missing_or_invalid_field")
+
+    def test_remaining_above_limit(self):
+        self.assert_fail_closed(breaker(remaining=201), queue(), "value_out_of_range")
+
+    def test_negative_github_attempts(self):
+        self.assert_fail_closed(breaker(github_attempts=-1), queue(),
+                                "missing_or_invalid_field")
+
+    def test_unknown_schema_version(self):
+        data = breaker(schema_version=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "breaker.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
+            with self.assertRaises(obs.FailClosed) as ctx:
+                obs.load_json_file(path, "breaker")
+        self.assertEqual(ctx.exception.reason, "unsupported_schema_version")
+
+    def test_corrupt_json_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "queue.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("{not json")
+            with self.assertRaises(obs.FailClosed) as ctx:
+                obs.load_json_file(path, "queue")
+        self.assertEqual(ctx.exception.reason, "corrupt_json")
+
+    def test_missing_file(self):
+        with self.assertRaises(obs.FailClosed) as ctx:
+            obs.load_json_file("/nonexistent/breaker.json", "breaker")
+        self.assertEqual(ctx.exception.reason, "unreadable_input")
+
+    def test_future_breaker_timestamp(self):
+        future = NOW + timedelta(hours=1)
+        self.assert_fail_closed(breaker(observed_at=future), queue(),
+                                "timestamp_in_future")
+
+    def test_future_queue_entry(self):
+        future_entry = {"id": "evt-x",
+                        "enqueued_at": iso(NOW + timedelta(hours=1))}
+        self.assert_fail_closed(breaker(), queue([future_entry]),
+                                "timestamp_in_future")
+
+    def test_stale_breaker_state(self):
+        stale = NOW - timedelta(seconds=obs.DEFAULT_MAX_AGE_SECONDS + 1)
+        self.assert_fail_closed(breaker(observed_at=stale), queue(), "stale_state")
+
+    def test_stale_queue_state(self):
+        stale = NOW - timedelta(seconds=obs.DEFAULT_MAX_AGE_SECONDS + 1)
+        self.assert_fail_closed(breaker(), queue(observed_at=stale), "stale_state")
+
+    def test_timestamp_without_timezone(self):
+        data = breaker()
+        data["observed_at"] = "2026-12-26T08:35:00"
+        self.assert_fail_closed(data, queue(), "timestamp_without_timezone")
+
+    def test_duplicate_queue_id(self):
+        entries = [entry(10, "dup"), entry(20, "dup")]
+        self.assert_fail_closed(breaker(), queue(entries), "duplicate_queue_id")
+
+    def test_entry_missing_id(self):
+        bad = {"enqueued_at": iso(NOW)}
+        self.assert_fail_closed(breaker(), queue([bad]),
+                                "missing_or_invalid_field")
+
+
+class CliTest(unittest.TestCase):
+    def run_cli(self, breaker_data, queue_data):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "observe_breaker_queue.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            breaker_path = os.path.join(tmp, "breaker.json")
+            queue_path = os.path.join(tmp, "queue.json")
+            for path, data in ((breaker_path, breaker_data), (queue_path, queue_data)):
+                with open(path, "w", encoding="utf-8") as handle:
+                    if isinstance(data, str):
+                        handle.write(data)
+                    else:
+                        json.dump(data, handle)
+            proc = subprocess.run(
+                [sys.executable, script, "--breaker", breaker_path,
+                 "--queue", queue_path, "--now", iso(NOW)],
+                capture_output=True, text=True, timeout=30)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def test_cli_ok_exit_0(self):
+        code, report = self.run_cli(breaker(), queue())
+        self.assertEqual(code, 0)
+        self.assertEqual(report["status"], "ok")
+
+    def test_cli_alert_exit_1(self):
+        code, report = self.run_cli(breaker(remaining=5), queue())
+        self.assertEqual(code, 1)
+        self.assertEqual(report["status"], "alert")
+
+    def test_cli_corrupt_exit_2_fail_closed(self):
+        code, report = self.run_cli("{broken", queue())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["status"], "fail_closed")
+        self.assertEqual(report["reason"], "corrupt_json")
+        self.assertFalse(report["signal_sent"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
