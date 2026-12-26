@@ -1,8 +1,77 @@
 # Lead automation role-busy lease
-role_busy_gate rejects other active event zero-write unless explicit supersede; ping_gate cooldown >=180s duplicate zero-write. Chưa production canary.
 
-Fail-closed strictness (fix PR #255 F1-F3, QA FAIL 8083933164):
-- F1: every expectation must be a dict with role in the ROLE_LABEL enum, a strict non-empty event_id (no whitespace), and state in {assigned, claimed, working, blocked, needs-help, ready, done}; missing/wrong-typed/unknown values reject `corrupt_expectation` with `writes: 0`, never `role_free`. The role/event_id arguments are validated the same way. `done` is terminal/free; other known states are active/busy.
-- F2: only `supersede is True` supersedes; `"false"`, `1`, or any non-bool rejects `invalid_input` zero-write. A valid supersede covers every active lease of the role and returns them deterministically as `superseded: [event_id, ...]`; without supersede all busy leases are reported as `existing_events`.
-- F3: `ping_gate` requires `last_ping_at` finite, non-negative, and not in the future; bool/NaN/inf/negative/future rejects `corrupt_last_ping` zero-write, so `retry_after_s` always stays within `[0, cooldown_s]`.
-- F1 residual: `role` is type-checked with `isinstance(role, str)` before any `ROLE_LABEL` lookup on both the argument and expectation paths, so unhashable list/dict (and bool/None/number) roles reject `invalid_input`/`corrupt_expectation` with `writes: 0` instead of raising `TypeError`.
+`role_busy_gate` rejects another active event for the role with zero
+writes unless explicit supersede; `ping_gate` enforces a >=180s
+duplicate-ping cooldown with zero writes. Since PR #255 G1-G3/F1-F8
+(Issue #259) the gates are wired into production `assign` /
+`complete_event`, not pure functions only. Chưa production canary:
+sync deployed/checksum/canary only after QA PASS exact-head + merge.
+
+## Fail-closed strictness
+
+- G1: `event_id` is a strict ASCII slug
+  (`[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`) on argument and expectation
+  paths. Lone surrogate, control, non-ASCII, whitespace, empty and
+  overlong values reject `invalid_input`/`corrupt_expectation` with
+  `writes: 0`, never `role_free`. Every expectation must be a dict
+  with role in the `ROLE_LABEL` enum (type-checked before lookup, so
+  unhashable list/dict roles cannot raise), strict `event_id`, state
+  in {assigned, claimed, working, blocked, needs-help, ready, done}
+  and, when present, a strict fence.
+- G2: `ping_gate` range-checks `last_ping_at`/`now`/`cooldown_s`
+  before any float conversion. Bool/NaN/inf/negative/future and
+  huge-int (e.g. `10**400`) values reject zero-write, never raise
+  `OverflowError`, and `retry_after_s` stays in `[0, cooldown_s]`.
+- Only `supersede is True` supersedes; `"false"`, `1` or any
+  non-bool rejects `invalid_input` zero-write. A valid supersede
+  covers every active lease of the role deterministically
+  (`superseded: [event_id, ...]`); without it all busy leases are
+  reported as `existing_events`. `done` is terminal/free.
+
+## Atomic wiring (G3)
+
+- `assign` runs `claim_role_lease` + `ping_role_lease` under the
+  same `Locked()` flock as the duplicate guard and persists
+  `role_leases[role] = {event_id, assignment_key, fence, head,
+  last_ping_at}` plus the fencing record in the registry with the
+  expectations, before any comment/STATUS/signal write. Two
+  concurrent processes therefore cannot both observe `role_free` or
+  `ping_allowed` (`atomic_claim_role_lease` /
+  `atomic_ping_role_lease` expose lock+load+check+save; fault
+  injection spawns two real processes for both races).
+- Busy role (other active event, no supersede, no fresher terminal
+  STATUS proof) returns `role_busy` zero-GitHub-write. Duplicate
+  ping (same event, previous assign reached signal, no trace
+  progress, inside 180s) returns `ping_cooldown` zero-GitHub-write.
+  Amendment with trace progress and retry after a failed assign
+  phase are not duplicate pings.
+
+## Fencing generation (F1-F8)
+
+- F1: `fencing.assignments[assignment_key]` (semantic/work key)
+  carries a durable monotonic generation; assign writes the fence
+  to expectations, the Lead comment and the STATUS role line.
+- F2: ping/amendment of the same event does not churn generation;
+  takeover/supersede/new event for the same assignment_key (or a
+  superseded role lease) bumps it before the GitHub write.
+- F3: `fence_check` rejects stale, missing-after-takeover
+  (generation > 1), future/unissued, malformed/bool/huge,
+  wrong-event and wrong-head fences fail-closed zero-write.
+  Generation-1 legacy completes without a fence are the only
+  pre-takeover exception.
+- F4: a stale complete clears no expectation and no tombstone;
+  duplicate full terminal complete is rejected.
+- F5: reconcile upsert preserves the known fence (STATUS/lease/
+  fencing record), never resets a bumped fence to 1.
+- F6: fault injection covers the old-generation worker waking
+  after takeover (stale DONE/complete/merge reject, current
+  generation passes) and persistence across registry reload.
+- F7: `merge_fence_gate` / CLI `fence-check` require an issued
+  record + explicit fence + exact head; a PR-body trailer
+  self-declaring a fence is not authoritative.
+- F8: common input preflight (`preflight_json_bytes` / CLI
+  `preflight`) rejects duplicate keys, lone surrogates, control
+  chars, huge ints, NaN/Inf, deep nesting, wrong types, path
+  alias/traversal and unknown fields with exit 2, one-line
+  ASCII-safe JSON, no traceback/false-pass. QA verdict is a
+  separate exact-head step before merge.

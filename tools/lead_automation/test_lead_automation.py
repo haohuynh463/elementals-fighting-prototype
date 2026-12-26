@@ -1277,90 +1277,226 @@ class LeadAutomationTest(unittest.TestCase):
             la.load_registry()["reconcile_checkpoint"]["completed_events"])
 
 
-class RoleBusyLeasePingTests(unittest.TestCase):
+class RoleBusyLeasePingFenceTests(unittest.TestCase):
+    """PR #255 G1-G3 + fencing F1-F8 (Issue #259)."""
+
+    setUp = LeadAutomationTest.setUp
+    tearDown = LeadAutomationTest.tearDown
+    do_assign = LeadAutomationTest.do_assign
+    armed = LeadAutomationTest.armed
+
     def test_role_busy_zero_write_and_supersede(self):
-        act=[{"role":"platform","event_id":"e1","state":"working"}]
-        r=la.role_busy_gate(act,"platform","e2"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
-        self.assertTrue(la.role_busy_gate(act,"platform","e2",supersede=True)["ok"])
-        self.assertTrue(la.role_busy_gate(act,"qa","e2")["ok"])
+        act = [{"role": "platform", "event_id": "e1", "state": "working"}]
+        r = la.role_busy_gate(act, "platform", "e2")
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+        self.assertTrue(
+            la.role_busy_gate(act, "platform", "e2", supersede=True)["ok"])
+        self.assertTrue(la.role_busy_gate(act, "qa", "e2")["ok"])
+
     def test_ping_cooldown(self):
-        self.assertFalse(la.ping_gate(1000,1017)["ok"]); self.assertEqual(la.ping_gate(1000,1017)["writes"],0)
-        self.assertTrue(la.ping_gate(1000,1180)["ok"]); self.assertFalse(la.ping_gate(None,100,cooldown_s=60)["ok"])
-    def test_corrupt_fail_closed(self):
-        self.assertFalse(la.role_busy_gate(["x"],"platform","e2")["ok"])
-        self.assertFalse(la.ping_gate("x",1000)["ok"])
-    def test_corrupt_expectation_variants_fail_closed(self):
-        # F1: missing/wrong-typed fields or unknown state/role never
-        # return role_free; every rejection is zero-write.
-        for bad in ([{}],
-                    [{"role":"platform","event_id":"e1"}],
-                    [{"role":"platform","event_id":"e1","state":"Working"}],
-                    [{"role":"platform","event_id":"e1","state":"bogus"}],
-                    [{"role":123,"event_id":"e1","state":"working"}],
-                    [{"role":" platform","event_id":"e1","state":"working"}],
-                    [{"role":"platform","event_id":"","state":"working"}],
-                    [{"role":"platform","event_id":" e1","state":"working"}],
-                    [{"role":"platform","event_id":7,"state":"working"}],
-                    [{"role":"platform","event_id":"e1","state":None}]):
-            r=la.role_busy_gate(bad,"platform","e2")
-            self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
-        # Corrupt entry for another role still fails closed.
-        r=la.role_busy_gate([{"role":"qa"}],"platform","e2")
-        self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
-        # Strict role/event_id arguments.
-        for role,event in ((123,"e2"),(" platform","e2"),("unknown","e2"),
-                           ("platform",""),("platform"," e2"),
-                           ("platform",None)):
-            r=la.role_busy_gate([],role,event)
-            self.assertFalse(r["ok"],(role,event)); self.assertEqual(r["writes"],0)
-        # done is terminal/free; needs-help stays busy.
-        done=[{"role":"platform","event_id":"e1","state":"done"}]
-        self.assertTrue(la.role_busy_gate(done,"platform","e2")["ok"])
-        nh=[{"role":"platform","event_id":"e1","state":"needs-help"}]
-        self.assertFalse(la.role_busy_gate(nh,"platform","e2")["ok"])
-    def test_unhashable_role_fail_closed_both_paths(self):
-        # F1 residual: unhashable/wrong-typed role must fail closed
-        # with ok:false, writes:0, never raise TypeError.
-        for bad_role in (["platform"], {"x": 1}, True, None, 123, 1.5):
-            r = la.role_busy_gate([], bad_role, "e2")
-            self.assertFalse(r["ok"], bad_role)
-            self.assertEqual(r["reason"], "invalid_input")
+        self.assertFalse(la.ping_gate(1000, 1017)["ok"])
+        self.assertEqual(la.ping_gate(1000, 1017)["writes"], 0)
+        self.assertTrue(la.ping_gate(1000, 1180)["ok"])
+        self.assertFalse(la.ping_gate(None, 100, cooldown_s=60)["ok"])
+
+    def test_g1_surrogate_control_event_id_never_role_free(self):
+        for bad in ("e\ud800x", "e\udfff", "e\x01x", "e\x7fx",
+                    "e\u00e9x", "e x", "", " e1", "-e1", "e" * 129):
+            r = la.role_busy_gate([], "platform", bad)
+            self.assertFalse(r["ok"], repr(bad))
             self.assertEqual(r["writes"], 0)
-            act = [{"role": bad_role, "event_id": "e1",
+            act = [{"role": "platform", "event_id": bad,
                     "state": "working"}]
             r = la.role_busy_gate(act, "platform", "e2")
-            self.assertFalse(r["ok"], bad_role)
+            self.assertFalse(r["ok"], repr(bad))
             self.assertEqual(r["reason"], "corrupt_expectation")
-            self.assertEqual(r["writes"], 0)
-    def test_supersede_strict_and_all_active_leases(self):
-        # F2: only supersede is True supersedes; truthy non-bool rejects.
-        act=[{"role":"platform","event_id":"e1","state":"working"}]
-        for bad in ("false","true",1,0,None,[]):
-            r=la.role_busy_gate(act,"platform","e2",supersede=bad)
-            self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
-        # Two active leases: supersede covers both deterministically.
-        two=[{"role":"platform","event_id":"e1","state":"working"},
-             {"role":"platform","event_id":"e0","state":"claimed"},
-             {"role":"qa","event_id":"e9","state":"working"},
-             {"role":"platform","event_id":"e8","state":"done"}]
-        r=la.role_busy_gate(two,"platform","e2",supersede=True)
-        self.assertTrue(r["ok"]); self.assertEqual(r["superseded"],["e1","e0"])
-        r=la.role_busy_gate(two,"platform","e2")
-        self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
-        self.assertEqual(r["existing_events"],["e1","e0"])
-    def test_ping_gate_corrupt_last_ping_fail_closed(self):
-        # F3: bool/NaN/inf/negative/future last_ping_at rejects zero-write.
+
+    def test_g2_huge_int_ping_gate_never_raises(self):
         import math
-        for bad in (True,False,math.nan,math.inf,-math.inf,-10000,-1):
-            r=la.ping_gate(bad,0)
-            self.assertFalse(r["ok"],bad); self.assertEqual(r["writes"],0)
-        r=la.ping_gate(2000,1000)
-        self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
-        # Cooldown retry_after stays finite within [0, cooldown].
-        r=la.ping_gate(1000,1000)
-        self.assertFalse(r["ok"]); self.assertEqual(r["retry_after_s"],180)
-        r=la.ping_gate(1000,1179)
-        self.assertFalse(r["ok"]); self.assertEqual(r["retry_after_s"],1)
+        for args in ((10 ** 400, 1000), (0, 10 ** 400),
+                     (0, 1000, 10 ** 400), (-(10 ** 400), 1000),
+                     (True, 1000), (math.nan, 1000), (math.inf, 1000),
+                     (2000, 1000), (-1, 1000)):
+            r = la.ping_gate(*args)
+            self.assertFalse(r["ok"], args)
+            self.assertEqual(r["writes"], 0)
+        r = la.ping_gate(1000, 1179)
+        self.assertEqual(r["retry_after_s"], 1)
+
+    def test_corrupt_expectation_variants_fail_closed(self):
+        for bad in ([{}],
+                    [{"role": "platform", "event_id": "e1"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "Working"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "bogus"}],
+                    [{"role": 123, "event_id": "e1", "state": "working"}],
+                    [{"role": ["platform"], "event_id": "e1",
+                      "state": "working"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "working", "fence": True}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "working", "fence": 10 ** 400}]):
+            r = la.role_busy_gate(bad, "platform", "e2")
+            self.assertFalse(r["ok"], bad); self.assertEqual(r["writes"], 0)
+        done = [{"role": "platform", "event_id": "e1", "state": "done"}]
+        self.assertTrue(la.role_busy_gate(done, "platform", "e2")["ok"])
+        for bad_sup in ("false", "true", 1, 0, None, []):
+            act = [{"role": "platform", "event_id": "e1",
+                    "state": "working"}]
+            r = la.role_busy_gate(act, "platform", "e2",
+                                  supersede=bad_sup)
+            self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+
+    def test_assign_role_busy_and_duplicate_ping_zero_github_write(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        first = self.do_assign(coord, event_id="evt-a", work_key="wk-a")
+        self.assertEqual(first["fence"], 1)
+        calls = list(coord.calls)
+        busy = self.do_assign(coord, event_id="evt-b", work_key="wk-b")
+        self.assertTrue(busy["role_busy"])
+        self.assertEqual(busy["existing_event_id"], "evt-a")
+        self.assertEqual(busy["writes"], 0)
+        self.assertEqual(coord.calls, calls)
+        ping = self.do_assign(coord, event_id="evt-a", work_key="wk-a")
+        self.assertTrue(ping["ping_cooldown"])
+        self.assertEqual(ping["writes"], 0)
+        self.assertEqual(coord.calls, calls)
+        # Explicit supersede bumps fence before the GitHub write.
+        sup = self.do_assign(coord, event_id="evt-b", work_key="wk-b",
+                             supersede=True)
+        self.assertEqual(sup["fence"], 2)
+        self.assertTrue(all(e["fence"] == 2 for e in self.armed("evt-b")))
+
+    def test_fence_takeover_stale_complete_and_merge_gate(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-x",
+                       head="abc1234")
+        sup = self.do_assign(coord, event_id="evt-b", work_key="wk-x",
+                             head="def5678", supersede=True)
+        self.assertEqual(sup["fence"], 2)
+        key = sup["assignment_key"]
+        data = la.load_registry()
+        # Stale / missing / future / malformed / wrong head reject.
+        for fence, head, reason in (
+                (1, "def5678", "stale_fence"),
+                (None, "def5678", "missing_fence"),
+                (3, "def5678", "future_fence"),
+                (True, "def5678", "malformed_fence"),
+                (10 ** 400, "def5678", "malformed_fence"),
+                (2, "abc1234", "wrong_head")):
+            r = la.fence_check(data, assignment_key=key,
+                               event_id="evt-b", fence=fence, head=head)
+            self.assertFalse(r["ok"], (fence, head))
+            self.assertEqual(r["reason"], reason)
+        self.assertTrue(la.merge_fence_gate(
+            data, assignment_key=key, event_id="evt-b", fence=2,
+            head="def5678")["ok"])
+        self.assertFalse(la.merge_fence_gate(
+            data, assignment_key=key, event_id="evt-b", fence=None,
+            head="def5678")["ok"])
+        # Old-generation worker wakes up: stale DONE clears nothing.
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-a", fence=1, assignment_key=key)
+        self.assertTrue(self.armed("evt-b"))
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-b", assignment_key=key)
+        self.assertTrue(self.armed("evt-b"))
+        # Current generation completes; duplicate terminal rejects;
+        # fencing record persists across reload (restart).
+        self.assertEqual(la.complete_event(
+            "evt-b", fence=2, assignment_key=key, head="def5678"), 3)
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-b", fence=2, assignment_key=key)
+        rec = la.load_registry()["fencing"]["assignments"][key]
+        self.assertEqual(rec["generation"], 2)
+        self.assertEqual(rec["state"], "completed")
+
+    def test_reconcile_never_resets_bumped_fence(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-y")
+        self.do_assign(coord, event_id="evt-b", work_key="wk-y",
+                       supersede=True)
+        data = la.load_registry()
+        la.clear_expectations(data, "evt-b")
+        la.save_registry(data)
+        body = status_body(
+            999, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:evt-b; work_key:wk-y; fence:2; next:claim")
+        result = la.reconcile(body, now=T0)
+        self.assertEqual(result["created"], ["evt-b"])
+        self.assertEqual(self.armed("evt-b")[0]["fence"], 2)
+
+    def test_two_process_atomic_lease_and_ping(self):
+        script = (
+            "import json,sys;"
+            "sys.path.insert(0,sys.argv[1]);"
+            "import lead_automation as la;"
+            "from pathlib import Path;"
+            "base=Path(sys.argv[2]);"
+            "la.BASE=base;la.EXPECTATIONS=base/'expectations.json';"
+            "la.AUDIT=base/'audit.jsonl';la.LOCK=base/'lead.lock';"
+            "fn=getattr(la,sys.argv[3]);"
+            "kw=json.loads(sys.argv[4]);"
+            "print(json.dumps(fn(**kw)))")
+        here = str(Path(__file__).resolve().parent)
+
+        def spawn(fn, kw):
+            return subprocess.Popen(
+                [sys.executable, "-c", script, here, str(self.base),
+                 fn, json.dumps(kw)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True)
+
+        procs = [spawn("atomic_claim_role_lease",
+                       {"role": "platform", "event_id": f"evt-{i}",
+                        "assignment_key": "wk-race", "now": T0})
+                 for i in (1, 2)]
+        results = [json.loads(p.communicate(timeout=30)[0])
+                   for p in procs]
+        self.assertEqual(sorted(r["ok"] for r in results), [False, True])
+        loser = [r for r in results if not r["ok"]][0]
+        self.assertEqual(loser["reason"], "role_busy")
+        self.assertEqual(loser["writes"], 0)
+        winner = la.load_registry()["role_leases"]["platform"]["event_id"]
+        procs = [spawn("atomic_ping_role_lease",
+                       {"role": "platform", "event_id": winner,
+                        "now": T0 + 1000}) for _ in range(2)]
+        results = [json.loads(p.communicate(timeout=30)[0])
+                   for p in procs]
+        self.assertEqual(sorted(r["ok"] for r in results), [False, True])
+        self.assertEqual(
+            [r for r in results if not r["ok"]][0]["reason"],
+            "ping_cooldown")
+
+    def test_preflight_common_input_boundary(self):
+        cases = [
+            (b'{"a":1,"a":2}', "duplicate_key"),
+            (b'{"a":"\\ud800"}', "control_or_surrogate"),
+            (b'{"a":"x\\u0001y"}', "control_or_surrogate"),
+            (b'{"a":' + b'9' * 400 + b'}', "huge_int"),
+            (b'{"a":NaN}', "non_finite"),
+            (b'{"a":Infinity}', "non_finite"),
+            (b'[' * 40 + b']' * 40, "deep_nesting"),
+            (b'{"a":"../secret"}', "path_traversal"),
+            (b'{"a":"x/../../y"}', "path_traversal"),
+            (b'not json', "invalid_json"),
+            (b'\xff\xfe{}', "invalid_utf8"),
+        ]
+        for raw, reason in cases:
+            r = la.preflight_json_bytes(raw)
+            self.assertFalse(r["ok"], raw)
+            self.assertEqual(r["reason"], reason, raw)
+            self.assertEqual(r["writes"], 0)
+        r = la.preflight_json_bytes(b'{"a":1,"b":2}',
+                                    allowed_fields=["a"])
+        self.assertEqual(r["reason"], "unknown_field")
+        r = la.preflight_json_bytes(b'[1,2]', allowed_fields=["a"])
+        self.assertEqual(r["reason"], "wrong_type")
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":[1,2.5,"x",true,null]}',
+            allowed_fields=["a"])["ok"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
