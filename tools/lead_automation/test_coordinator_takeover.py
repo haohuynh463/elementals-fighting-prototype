@@ -21,7 +21,8 @@ from fault_injection import (
     MAX_PINGS, Deadlines,
 )
 from watchdog_takeover import (
-    ACT_DUPLICATE_NON_OFFICIAL, ACT_UNKNOWN_DEGRADED,
+    ACT_DUPLICATE_NON_OFFICIAL, ACT_STALE_HOOK_BLOCKED,
+    ACT_UNKNOWN_DEGRADED,
     ACT_VERDICT_OFFICIAL, SCENARIOS as PROD_SCENARIOS, SyncBlocked,
     WatchdogTakeover, parse_comment_trace, simulate_production,
     sync_deployed,
@@ -598,6 +599,142 @@ class TraceIngestDuplicateFenceTest(unittest.TestCase):
             "pr_source_unread_no_false_ping", deadlines=D)
         self.assertIn(ACT_UNKNOWN_DEGRADED,
                       [row["action"] for row in degraded["timeline"]])
+
+
+def _stale_hook_snapshot(**hook_overrides):
+    sha = "a" * 40
+    snapshot = {
+        "hook": {"polled_at": "2026-12-26T13:24:00+07:00",
+                 "status_seq": 1268, "main_sha": sha,
+                 "reason": "watchdog"},
+        "observed": {"checked_at": "2026-12-26T13:24:00+07:00",
+                     "status_seq": 1268, "main_sha": sha,
+                     "open_prs": 20},
+        "thresholds": {"max_payload_age_s": 600, "max_seq_lag": 10}}
+    snapshot["hook"].update(hook_overrides)
+    return snapshot
+
+
+class StaleHookGateWiringTest(unittest.TestCase):
+    """PR #261 fix: gate wired into the production ping/takeover tick."""
+
+    def _adapter(self):
+        adapter = WatchdogTakeover(deadlines=D)
+        adapter.ingest({"trace_id": "t-assign", "event_id": EVENT,
+                        "kind": "assign", "at": 0.0,
+                        "owner": "Dev-Gameplay"})
+        return adapter
+
+    def test_stale_snapshot_blocks_ping_zero_write(self):
+        adapter = self._adapter()
+        before = json.dumps(adapter.to_dict(), sort_keys=True)
+        stale = _stale_hook_snapshot(
+            polled_at="2026-12-26T07:03:00+07:00", status_seq=1128)
+        actions = adapter.tick(D.ack_s + 1,
+                               stale_hook_snapshot=stale)
+        self.assertEqual([a["action"] for a in actions],
+                         [ACT_STALE_HOOK_BLOCKED])
+        self.assertEqual(actions[0]["classification"], "stale")
+        self.assertEqual(actions[0]["writes"], 0)
+        # Zero-write: state byte-identical, ladder not advanced.
+        self.assertEqual(json.dumps(adapter.to_dict(), sort_keys=True),
+                         before)
+        # A later fresh tick still pings exactly once (dedupe intact).
+        fresh = adapter.tick(D.ack_s + 1,
+                             stale_hook_snapshot=_stale_hook_snapshot())
+        self.assertEqual([a["action"] for a in fresh], [ACT_PING])
+        self.assertEqual(adapter.tick(
+            D.ack_s + 1,
+            stale_hook_snapshot=_stale_hook_snapshot()), [])
+
+    def test_invalid_snapshot_blocks_takeover_zero_write(self):
+        adapter = self._adapter()
+        adapter.ingest({"trace_id": "t-claim", "event_id": EVENT,
+                        "kind": "claim", "at": 30.0, "fence": 1})
+        invalid = _stale_hook_snapshot(watchdog_checked_at=None)
+        now = 30.0 + D.heartbeat_s + 1
+        for step in range(3):  # would ping/ping/takeover ungated
+            actions = adapter.tick(
+                now + step * D.ping_interval_s,
+                stale_hook_snapshot=invalid)
+            self.assertEqual([a["action"] for a in actions],
+                             [ACT_STALE_HOOK_BLOCKED])
+            self.assertEqual(actions[0]["classification"], "invalid")
+        tracked = adapter.coordinator.tracked[EVENT]
+        self.assertEqual(tracked.fence, 1)
+        self.assertEqual(tracked.takeover_count, 0)
+
+    def test_run_tick_gate_blocks_ingest(self):
+        adapter = WatchdogTakeover(deadlines=D)
+        stale = _stale_hook_snapshot(status_seq=100)
+        report = adapter.run_tick(
+            [{"trace_id": "t-assign", "event_id": EVENT,
+              "kind": "assign", "at": 0.0, "owner": "Dev-Gameplay"}],
+            D.ack_s + 1, stale_hook_snapshot=stale)
+        self.assertEqual(report["ingest"], [])
+        self.assertEqual(report["writes"], 0)
+        self.assertEqual(adapter.coordinator.tracked, {})
+        self.assertEqual(adapter.processed_trace_ids, set())
+
+    def test_superseded_and_fence_after_fresh_gate(self):
+        # Gate passes fresh; duplicate claim + stale fence still
+        # rejected by the existing fence path, takeover fence+1.
+        result = simulate_production("stale_hook_gate", deadlines=D)
+        actions = [row["action"] for row in result["timeline"]]
+        self.assertEqual(actions.count(ACT_STALE_HOOK_BLOCKED), 1)
+        self.assertEqual(actions.count(ACT_PING), 1)
+        self.assertNotIn(ACT_TAKEOVER, actions)
+        adapter = self._adapter()
+        adapter.ingest({"trace_id": "t-claim", "event_id": EVENT,
+                        "kind": "claim", "at": 30.0, "fence": 1})
+        now = 30.0 + D.heartbeat_s + 1
+        fresh = _stale_hook_snapshot()
+        adapter.tick(now, stale_hook_snapshot=fresh)
+        adapter.tick(now + D.ping_interval_s,
+                     stale_hook_snapshot=fresh)
+        actions = adapter.tick(now + 2 * D.ping_interval_s,
+                               stale_hook_snapshot=fresh)
+        self.assertEqual(actions[-1]["action"], ACT_TAKEOVER)
+        self.assertEqual(actions[-1]["new_fence"], 2)
+        old = adapter.ingest({"trace_id": "t-old-done",
+                              "event_id": EVENT, "kind": "done",
+                              "at": now + 2 * D.ping_interval_s + 10,
+                              "fence": 1})
+        self.assertFalse(old["accepted"])
+
+    def test_cli_tick_stale_snapshot_no_state_write(self):
+        import os
+        import tempfile
+        import watchdog_takeover
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "state.json")
+            snap = os.path.join(tmp, "snapshot.json")
+            with open(snap, "w", encoding="utf-8") as handle:
+                json.dump(_stale_hook_snapshot(status_seq=100), handle)
+            code = watchdog_takeover.main(
+                ["tick", "--state", state, "--now", "1000",
+                 "--stale-hook-snapshot", snap])
+            self.assertEqual(code, 2)
+            self.assertFalse(os.path.exists(state))
+            with open(snap, "w", encoding="utf-8") as handle:
+                json.dump(_stale_hook_snapshot(), handle)
+            code = watchdog_takeover.main(
+                ["tick", "--state", state, "--now", "1000",
+                 "--stale-hook-snapshot", snap])
+            self.assertEqual(code, 0)
+            self.assertTrue(os.path.exists(state))
+            # Duplicate-key snapshot file: invalid, state untouched.
+            with open(state, encoding="utf-8") as handle:
+                before = handle.read()
+            with open(snap, "w", encoding="utf-8") as handle:
+                handle.write('{"hook": {}, "hook": {}}')
+            code = watchdog_takeover.main(
+                ["tick", "--state", state, "--now", "1001",
+                 "--stale-hook-snapshot", snap])
+            self.assertEqual(code, 2)
+            with open(state, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), before)
+
 
 
 if __name__ == "__main__":
