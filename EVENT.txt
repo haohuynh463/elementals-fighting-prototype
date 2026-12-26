@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=141
 event_id=presentation-fix-pr246-f1-f3-20261226-0955
-at=2026-12-26T10:06:39+07:00
+at=2026-12-26T10:14:47+07:00
