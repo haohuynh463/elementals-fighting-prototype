@@ -1,6 +1,6 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-fix-pr249-f2-20261226-1137
-comment_id=8084900646
-timestamp=2026-12-26T11:50:16+07:00
+comment_id=8085013016
+timestamp=2026-12-26T11:57:03+07:00
