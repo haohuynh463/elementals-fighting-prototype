@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sentinel-trace-schema-fixtures-20261227-0215
-at=2026-12-27T02:22:34+07:00
+event_id=content-fix-pr276-qa-fail-20261227-0305
+at=2026-12-27T03:05:28+07:00
