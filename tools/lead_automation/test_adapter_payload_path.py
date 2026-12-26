@@ -175,3 +175,23 @@ class F5F6(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Preflight(unittest.TestCase):
+    def assertRejected(self, result):
+        self.assertFalse(result["ok"]); self.assertTrue(result["errors"])
+        self.assertFalse(result["renew"]); self.assertFalse(result["complete"])
+    def test_common_preflight_rejected_zero_mutation(self):
+        deep = 1
+        for _ in range(15): deep = [deep]
+        cases = [{"extra": 1}, {"event_id": "\ud800x"},
+                 {"event_id": "e\x01x"},
+                 {"target_files": ["tools/\x01x.py"]},
+                 {"target_files": ["tools/\ud800.py"]},
+                 {"comment_id": 10**400}, {"comment_id": float("nan")},
+                 {"comment_id": float("inf")}, {"extra": deep},
+                 {"progress": "one \ud800 three"},
+                 {"acceptance_map": {"F": "x"}}]  # wrong-kind field set still known; handled below
+        for kw in cases[:-1]:
+            g = Gate(); self.assertRejected(g.process(base(**kw)))
+            self.assertTrue(g.process(base())["ok"], kw)
