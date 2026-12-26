@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sync-canary-pr266-20261226-2019
-at=2026-12-26T20:22:21+07:00
+event_id=content-sync-canary-pr255-20261226-2031
+at=2026-12-26T20:34:59+07:00
