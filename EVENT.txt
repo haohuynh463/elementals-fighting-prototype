@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-fix-pr252-overflow-20261226-2146
-at=2026-12-26T22:05:11+07:00
+at=2026-12-26T22:11:46+07:00
