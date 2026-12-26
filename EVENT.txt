@@ -1,5 +1,5 @@
 role=presentation
 event=claim
 issue=259
-event_id=presentation-fix-pr260-duplicate-workkey-terminal-seq-20261226-1719
-at=2026-12-26T17:21:59+07:00
+event_id=presentation-fix-pr244-path-control-20261226-1739
+at=2026-12-26T17:52:32+07:00
