@@ -6,6 +6,7 @@ Run: python3 tools/agents/lead_decision_gate/test_lead_decision_gate.py
 
 import copy
 import json
+import math
 import os
 import subprocess
 import sys
@@ -260,22 +261,66 @@ class DecideTest(unittest.TestCase):
                                 reason="invalid_timestamp")
 
 
+    # --- QA FAIL 8083080891 F1-F3 regression ---------------------------
+    def test_f1_schema_version_strict_int(self):
+        for bad in (1.0, True, "1"):
+            wrk = worker()
+            wrk["schema_version"] = bad
+            self.assert_fail_closed(
+                wrk=wrk, reason="unsupported_schema_version")
+
+    def test_f2_nonfinite_or_bool_ages_rejected(self):
+        for bad in (math.nan, math.inf, -math.inf, -1.0, True):
+            obs = observer()
+            obs["breaker"]["observed_age_seconds"] = bad
+            self.assert_fail_closed(
+                obs, reason="missing_or_invalid_field")
+            obs = observer()
+            obs["queue"]["observed_age_seconds"] = bad
+            self.assert_fail_closed(
+                obs, reason="missing_or_invalid_field")
+            obs = observer()
+            obs["queue"]["oldest_age_seconds"] = bad
+            self.assert_fail_closed(
+                obs, reason="missing_or_invalid_field")
+
+    def test_f2_nonfinite_or_negative_tuning_rejected(self):
+        for bad in (math.nan, math.inf, -math.inf, -1.0, True, "300"):
+            with self.assertRaises(gate.FailClosed) as ctx:
+                gate.decide(observer(), worker(), NOW,
+                            max_age_seconds=bad)
+            self.assertEqual(ctx.exception.reason, "invalid_tuning")
+            with self.assertRaises(gate.FailClosed) as ctx:
+                gate.decide(observer(), worker(), NOW,
+                            skew_seconds=bad)
+            self.assertEqual(ctx.exception.reason, "invalid_tuning")
+
+
 class CliTest(unittest.TestCase):
-    def run_cli(self, obs, wrk):
+    def run_cli_full(self, obs, wrk, extra=()):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "lead_decision_gate.py")
         with tempfile.TemporaryDirectory() as tmp:
             obs_path = os.path.join(tmp, "observer.json")
             wrk_path = os.path.join(tmp, "worker.json")
-            with open(obs_path, "w", encoding="utf-8") as handle:
-                handle.write(obs if isinstance(obs, str) else json.dumps(obs))
-            with open(wrk_path, "w", encoding="utf-8") as handle:
-                handle.write(wrk if isinstance(wrk, str) else json.dumps(wrk))
+            for path, payload in ((obs_path, obs), (wrk_path, wrk)):
+                if isinstance(payload, bytes):
+                    with open(path, "wb") as handle:
+                        handle.write(payload)
+                else:
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(payload if isinstance(payload, str)
+                                     else json.dumps(payload))
             proc = subprocess.run(
                 [sys.executable, script, "--observer", obs_path,
-                 "--worker", wrk_path, "--now", NOW.isoformat()],
+                 "--worker", wrk_path, "--now", NOW.isoformat()]
+                + list(extra),
                 capture_output=True, text=True)
-        return proc.returncode, json.loads(proc.stdout)
+        return proc.returncode, json.loads(proc.stdout), proc.stderr
+
+    def run_cli(self, obs, wrk):
+        code, report, _stderr = self.run_cli_full(obs, wrk)
+        return code, report
 
     def test_cli_allow_exit_0(self):
         code, report = self.run_cli(observer(), worker())
@@ -313,6 +358,71 @@ class CliTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(json.loads(proc.stdout)["reason"],
                          "unreadable_input")
+
+
+    def test_cli_f1_schema_version_float_exit_2(self):
+        wrk = worker()
+        wrk["schema_version"] = 1.0
+        code, report, stderr = self.run_cli_full(observer(), wrk)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(report["reason"], "unsupported_schema_version")
+        self.assertEqual(stderr, "")
+
+    def test_cli_f2_tuning_nan_inf_negative_exit_2(self):
+        for flag in ("--max-age-seconds", "--future-skew-seconds"):
+            for bad in ("nan", "inf", "-inf", "-1"):
+                code, report, stderr = self.run_cli_full(
+                    observer(), worker(), extra=(flag, bad))
+                self.assertEqual(code, 2, (flag, bad))
+                self.assertEqual(report["decision"], "fail_closed")
+                self.assertEqual(report["reason"], "invalid_tuning")
+                self.assertFalse(report["signal_sent"])
+                self.assertFalse(report["breaker_overridden"])
+                self.assertEqual(stderr, "")
+
+    def test_cli_f2_nan_age_exit_2(self):
+        obs = observer()
+        obs["breaker"]["observed_age_seconds"] = math.nan
+        code, report, stderr = self.run_cli_full(obs, worker())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(stderr, "")
+        obs = observer()
+        obs["queue"]["oldest_age_seconds"] = math.nan
+        code, report, stderr = self.run_cli_full(obs, worker())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(stderr, "")
+
+    def test_cli_f3_invalid_utf8_exit_2_no_traceback(self):
+        code, report, stderr = self.run_cli_full(b"\xff\xfe", worker())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(report["reason"], "corrupt_json")
+        self.assertEqual(stderr, "")
+        code, report, stderr = self.run_cli_full(observer(), b"\xff\xfe")
+        self.assertEqual(code, 2)
+        self.assertEqual(report["reason"], "corrupt_json")
+        self.assertEqual(stderr, "")
+
+    def test_cli_f3_duplicate_key_exit_2(self):
+        raw = json.dumps(worker())
+        raw = raw.replace('"schema_version": 1',
+                          '"schema_version": 1, "schema_version": 1', 1)
+        code, report, stderr = self.run_cli_full(observer(), raw)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(report["reason"], "corrupt_json")
+        self.assertEqual(stderr, "")
+
+    def test_cli_f3_deep_nesting_exit_2_no_traceback(self):
+        raw = '{"x":' * 20000 + "1" + "}" * 20000
+        code, report, stderr = self.run_cli_full(raw, worker())
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(report["reason"], "corrupt_json")
+        self.assertEqual(stderr, "")
 
 
 if __name__ == "__main__":
