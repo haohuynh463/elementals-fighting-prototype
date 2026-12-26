@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-update-pr272-readme-resolve-20261227-0532
-at=2026-12-27T05:32:44+07:00
+at=2026-12-27T06:08:40+07:00
