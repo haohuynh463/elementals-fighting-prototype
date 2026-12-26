@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=259
-event_id=gameplay-disable-cron-sentinel-hook-20261227-0132
-at=2026-12-27T01:34:37+07:00
+event_id=gameplay-fix-pr274-qa-fail-20261227-0155
+at=2026-12-27T01:53:40+07:00
