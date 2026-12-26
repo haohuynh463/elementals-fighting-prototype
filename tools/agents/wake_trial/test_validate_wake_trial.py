@@ -200,5 +200,109 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(samples, snapshot)
 
 
+class QaFailRegressionTests(unittest.TestCase):
+    """F1-F3: QA FAIL PR #245 exact-head 6bb9b00 regressions."""
+
+    def test_f1_null_assign_claim_checkpoint_invalid(self):
+        for field in ("assign_ts", "claim_ts", "checkpoint_ts"):
+            with self.subTest(field=field):
+                report = vwt.evaluate([sample(**{field: None})])
+                entry = report["samples"][0]
+                self.assertEqual(entry["status"], "invalid")
+                self.assertIn(f"invalid_timestamp:{field}",
+                              entry["errors"])
+                self.assertEqual(report["groups"]["A"]["n_clean"], 0)
+                self.assertEqual(report["verdict"]["status"],
+                                 "invalid_samples")
+                self.assertIsNone(report["verdict"]["winner"])
+
+    def test_f1_null_timestamps_never_conclusive_or_crash(self):
+        # 5+5 null assign/claim: previously conclusive tie, no metric.
+        samples = [sample(event_id=f"a-{i}", assign_ts=None,
+                          claim_ts=None) for i in range(5)] + \
+            [sample(event_id=f"b-{i}", group="B", assign_ts=None,
+                    claim_ts=None) for i in range(5)]
+        report = vwt.evaluate(samples)
+        self.assertNotEqual(report["verdict"]["status"], "conclusive")
+        self.assertIsNone(report["verdict"]["winner"])
+        self.assertEqual(report["groups"]["A"]["n_clean"], 0)
+        # A null vs B real: previously TypeError median None < float.
+        mixed = [sample(event_id=f"a-{i}", assign_ts=None)
+                 for i in range(5)] + clean_set("B", [400] * 5, "b")
+        report = vwt.evaluate(mixed)
+        self.assertNotEqual(report["verdict"]["status"], "conclusive")
+        # Empty input with a zero floor must not crash on None median.
+        report = vwt.evaluate([], min_clean=0)
+        self.assertEqual(report["verdict"]["status"], "insufficient")
+        self.assertIsNone(report["verdict"]["winner"])
+
+    def test_f1_nullable_timestamps_stay_confounded_not_invalid(self):
+        for overrides, flag in (
+                ({"pointer_ts": None}, "missing_timestamp:pointer_ts"),
+                ({"first_progress_ts": None},
+                 "missing_timestamp:first_progress_ts"),
+                ({"done_ts": None}, "missing_timestamp:done_ts")):
+            with self.subTest(flag=flag):
+                report = vwt.evaluate([sample(**overrides)])
+                self.assertEqual(report["samples"][0]["status"],
+                                 "confounded")
+                self.assertIn(flag, report["samples"][0]["flags"])
+
+    def test_f2_wake_source_whitelist_by_group(self):
+        dirty = [
+            ("a_hook", sample(wake_source="hook")),
+            ("a_scheduled_fallback",
+             sample(wake_source="scheduled-fallback-5min")),
+            ("a_unknown", sample(wake_source="unknown")),
+            ("a_signal", sample(wake_source="github signal")),
+            ("a_random", sample(wake_source="carrier pigeon")),
+            ("b_pointer",
+             sample(group="B", wake_source="Muse Connection pointer")),
+            ("b_unknown", sample(group="B", wake_source="unknown")),
+            ("b_random", sample(group="B", wake_source="carrier pigeon")),
+        ]
+        for name, bad in dirty:
+            with self.subTest(name=name):
+                report = vwt.evaluate([bad])
+                entry = report["samples"][0]
+                self.assertEqual(entry["status"], "confounded")
+                self.assertTrue(
+                    {"wake_source_mismatch", "unknown_wake_source",
+                     "cron_confounder"} & set(entry["flags"]))
+                self.assertEqual(
+                    report["groups"][bad["group"]]["n_clean"], 0)
+        clean = [
+            sample(wake_source="muse-connection pointer"),
+            sample(group="B", wake_source="cron 15m watch"),
+            sample(group="B", wake_source="github hook signal"),
+            sample(group="B", wake_source="scheduled fallback poll"),
+        ]
+        for good in clean:
+            with self.subTest(wake=good["wake_source"]):
+                report = vwt.evaluate([good])
+                self.assertEqual(report["samples"][0]["status"],
+                                 "clean")
+
+    def test_f3_unknown_fields_rejected(self):
+        for field in ("confounders", "hook_wake", "extra_note"):
+            with self.subTest(field=field):
+                report = vwt.evaluate([sample(**{field: ["x"]})])
+                entry = report["samples"][0]
+                self.assertEqual(entry["status"], "invalid")
+                self.assertIn(f"unknown_field:{field}",
+                              entry["errors"])
+                self.assertEqual(report["verdict"]["status"],
+                                 "invalid_samples")
+
+    def test_f3_event_id_whitespace_normalized_for_dedupe(self):
+        report = vwt.evaluate([sample(event_id="evt-1"),
+                               sample(event_id="  evt-1  ")])
+        self.assertEqual([s["status"] for s in report["samples"]],
+                         ["confounded", "confounded"])
+        for entry in report["samples"]:
+            self.assertIn("duplicate_event", entry["flags"])
+            self.assertEqual(entry["event_id"], "evt-1")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -21,6 +21,9 @@ Each sample:
     (optional), idle_at_assign (bool), assign_ts, pointer_ts (group A;
     null for group B), claim_ts, first_progress_ts, checkpoint_ts,
     done_ts, duplicate_attempts (int), card_count (int), wake_source.
+    Unknown fields are schema-invalid; assign/claim/checkpoint
+    timestamps must be non-null (only pointer/first_progress/done may
+    be null); wake_source is whitelist-checked against the group.
 
 Exit codes: 0 = report produced (including an "insufficient" verdict),
 2 = at least one schema-invalid sample, 3 = malformed input.
@@ -49,6 +52,30 @@ TIMESTAMP_FIELDS = (
 # the pointer. For group B cron/hook is the treatment itself.
 CRON_MARKERS = ("cron", "qa5p", "qa-5p", "worker15p", "worker-15p",
                 "15m watch", "5m watch")
+# Strict schema: any field outside this set is schema-invalid, so a
+# sample cannot smuggle unmeasured confounders (e.g. ``confounders`` or
+# ``hook_wake``) past the classifier by hiding them in extra fields.
+ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | {
+    "pointer_ts", "expected_size_class"}
+# Only these timestamps may be null (absent pointer for group B, or a
+# sample that has not progressed/finished yet -> confounded). A null
+# assign/claim/checkpoint is schema-invalid: without them the primary
+# assign->claim metric does not exist and must never count as clean.
+NULLABLE_TIMESTAMP_FIELDS = frozenset(
+    ("pointer_ts", "first_progress_ts", "done_ts"))
+# Wake-source whitelist per group (fail-closed). Group A measures the
+# Muse Connection pointer, so only a pointer wake is clean there;
+# hook/scheduled-fallback/unknown/signal wakes are confounders even
+# when they carry no cron marker. Group B measures the legacy
+# signal/hook/cron path, so a pointer wake there is a mismatch and an
+# unrecognized source is never clean in either group.
+POINTER_MARKERS = ("pointer", "muse connection", "muse-connection")
+GROUP_A_FORBIDDEN_MARKERS = CRON_MARKERS + (
+    "hook", "scheduled", "fallback", "unknown", "poll", "signal",
+    "github", "watch", "manual", "chat")
+GROUP_B_WAKE_MARKERS = CRON_MARKERS + (
+    "hook", "scheduled", "fallback", "poll", "signal", "github",
+    "watch", "15m", "5m")
 
 
 def _is_bool(value):
@@ -81,6 +108,9 @@ def validate_schema(sample):
     for field in REQUIRED_FIELDS:
         if field not in sample:
             errors.append(f"missing_field:{field}")
+    for field in sorted(sample):
+        if field not in ALLOWED_FIELDS:
+            errors.append(f"unknown_field:{field}")
     for field in ("event_id", "role", "size_class", "wake_source"):
         value = sample.get(field)
         if field in sample and (not isinstance(value, str)
@@ -106,6 +136,8 @@ def validate_schema(sample):
             continue
         value = sample[field]
         if value is None:
+            if field not in NULLABLE_TIMESTAMP_FIELDS:
+                errors.append(f"invalid_timestamp:{field}")
             timestamps[field] = None
             continue
         try:
@@ -120,7 +152,7 @@ def confounder_flags(sample, ts, duplicate_event_ids):
     """Reasons a schema-valid sample is not a clean measurement."""
     flags = []
     group = sample["group"]
-    if sample["event_id"] in duplicate_event_ids:
+    if normalize_event_id(sample["event_id"]) in duplicate_event_ids:
         flags.append("duplicate_event")
     if not sample["idle_at_assign"]:
         flags.append("not_idle_at_assign")
@@ -132,8 +164,20 @@ def confounder_flags(sample, ts, duplicate_event_ids):
     if sample["card_count"] > 0:
         flags.append("card_count_positive")
     wake = sample["wake_source"].lower()
-    if group == "A" and any(marker in wake for marker in CRON_MARKERS):
-        flags.append("cron_confounder")
+    if group == "A":
+        if any(marker in wake for marker in CRON_MARKERS):
+            flags.append("cron_confounder")
+        elif any(marker in wake
+                 for marker in GROUP_A_FORBIDDEN_MARKERS) \
+                or not any(marker in wake
+                           for marker in POINTER_MARKERS):
+            flags.append("wake_source_mismatch")
+    else:
+        if any(marker in wake for marker in POINTER_MARKERS):
+            flags.append("wake_source_mismatch")
+        elif not any(marker in wake
+                     for marker in GROUP_B_WAKE_MARKERS):
+            flags.append("unknown_wake_source")
     # Missing timestamps: pointer is required to measure group A and
     # must be absent for group B; progress/done complete the sample.
     if group == "A" and ts.get("pointer_ts") is None:
@@ -186,12 +230,17 @@ def _summarize(values):
             "max_s": max(present)}
 
 
+def normalize_event_id(value):
+    """Canonical event_id for dedupe: collapse all whitespace runs."""
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
 def evaluate(samples, min_clean=MIN_CLEAN_DEFAULT):
     """Classify samples and build the measurement report."""
     if not isinstance(samples, list):
         raise ValueError("samples must be a list")
     event_counts = Counter(
-        s.get("event_id") for s in samples
+        normalize_event_id(s.get("event_id")) for s in samples
         if isinstance(s, dict) and isinstance(s.get("event_id"), str))
     duplicate_event_ids = {eid for eid, n in event_counts.items() if n > 1}
 
@@ -200,7 +249,7 @@ def evaluate(samples, min_clean=MIN_CLEAN_DEFAULT):
         errors, ts = validate_schema(sample)
         entry = {
             "index": index,
-            "event_id": sample.get("event_id")
+            "event_id": normalize_event_id(sample.get("event_id"))
             if isinstance(sample, dict) else None,
             "role": sample.get("role") if isinstance(sample, dict) else None,
             "group": sample.get("group")
@@ -237,14 +286,23 @@ def evaluate(samples, min_clean=MIN_CLEAN_DEFAULT):
 
     invalid = [c for c in classified if c["status"] == "invalid"]
     enough = all(groups[g]["n_clean"] >= min_clean for g in GROUPS)
+    # The primary metric must actually exist on both sides; a clean
+    # count without assign->claim latencies can never be conclusive
+    # (and must not crash comparing a None median).
+    metric_ready = all(
+        groups[g]["assign_to_claim"]["n"] >= min_clean
+        and groups[g]["assign_to_claim"]["median_s"] is not None
+        for g in GROUPS)
     if invalid:
         verdict = {"status": "invalid_samples", "winner": None,
                    "reason": "schema-invalid samples present; fix the "
                              "sample source before measuring"}
-    elif not enough:
+    elif not enough or not metric_ready:
         verdict = {"status": "insufficient", "winner": None,
-                   "reason": f"fewer than {min_clean} clean samples in "
-                             "at least one group; no winner declared"}
+                   "reason": f"fewer than {min_clean} clean samples "
+                             "with a primary assign_to_claim metric "
+                             "in at least one group; no winner "
+                             "declared"}
     else:
         median_a = groups["A"]["assign_to_claim"]["median_s"]
         median_b = groups["B"]["assign_to_claim"]["median_s"]

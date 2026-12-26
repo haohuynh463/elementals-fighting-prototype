@@ -19,24 +19,37 @@ sai schema bị `invalid` và CLI thoát khác 0.
 
 | Trường | Kiểu | Ghi chú |
 |---|---|---|
-| `event_id` | string | trùng `event_id` giữa hai mẫu → cả hai `duplicate_event` |
+| `event_id` | string | chuẩn hóa khoảng trắng (strip/gộp) trước dedupe; trùng sau chuẩn hóa → cả hai `duplicate_event` |
 | `role` | string | vai worker, vd `gameplay`, `qa` |
 | `group` | `"A"` \| `"B"` | A = pointer, B = signal/hook/cron cũ |
 | `size_class` / `expected_size_class` | string | lệch nhau → `size_mismatch` |
 | `idle_at_assign` | bool | `false` → `not_idle_at_assign` |
-| `assign_ts` | ISO-8601 có timezone | mốc Lead ASSIGN |
+| `assign_ts` | ISO-8601 có timezone, không `null` | mốc Lead ASSIGN; `null` → `invalid_timestamp:assign_ts` |
 | `pointer_ts` | ISO-8601 hoặc `null` | bắt buộc với A; B có pointer → `unexpected_pointer_ts` |
-| `claim_ts` | ISO-8601 có timezone | CLAIM trước pointer → `claim_before_pointer` |
+| `claim_ts` | ISO-8601 có timezone, không `null` | CLAIM trước pointer → `claim_before_pointer`; `null` → invalid |
 | `first_progress_ts` | ISO-8601 hoặc `null` | thiếu → mẫu chưa hoàn chỉnh, confounded |
-| `checkpoint_ts` | ISO-8601 có timezone | mốc checkpoint Lead giao |
+| `checkpoint_ts` | ISO-8601 có timezone, không `null` | mốc checkpoint Lead giao; `null` → invalid |
 | `done_ts` | ISO-8601 hoặc `null` | thiếu → confounded |
 | `duplicate_attempts` | int ≥ 0 | > 0 → gắn cờ, confounded |
 | `card_count` | int ≥ 0 | > 0 → gắn cờ, confounded |
-| `wake_source` | string | nhóm A mà wake chứa cron/QA-5p/worker-15p → `cron_confounder` |
+| `wake_source` | string | whitelist theo nhóm (xem dưới); nguồn lạ/không khớp nhóm → confounded |
 
 Timestamp thiếu timezone hoặc không parse được là lỗi schema
 (`invalid_timestamp:<field>`), không phải confounder: nguồn mẫu phải
-sửa trước khi đo. Thứ tự đảo (claim trước assign, progress trước
+sửa trước khi đo. Chỉ `pointer_ts`/`first_progress_ts`/`done_ts` được
+phép `null` (mẫu chưa hoàn chỉnh → confounded); `assign_ts`/`claim_ts`/
+`checkpoint_ts` bằng `null` là invalid, không bao giờ tính clean.
+Schema là strict: trường ngoài danh sách trên (vd `confounders`,
+`hook_wake`) bị reject máy đọc được `unknown_field:<field>` → invalid,
+không được giấu confounder trong trường lạ.
+
+`wake_source` whitelist fail-closed theo nhóm: nhóm A chỉ clean khi
+wake là pointer/Muse Connection và không chứa dấu hiệu
+cron/hook/scheduled/fallback/unknown/poll/signal/GitHub/watch/manual/
+chat (cron giữ cờ `cron_confounder`, còn lại `wake_source_mismatch`);
+nhóm B chỉ clean với nguồn legacy cron/hook/signal/scheduled/fallback/
+poll/watch, wake pointer ở nhóm B là `wake_source_mismatch`, nguồn
+không nhận diện được là `unknown_wake_source` ở cả hai nhóm. Thứ tự đảo (claim trước assign, progress trước
 claim, done trước progress, checkpoint trước assign) bị gắn cờ
 `timestamp_reversed:*` và loại khỏi thống kê.
 
@@ -59,9 +72,11 @@ Thống kê theo nhóm chỉ tính trên mẫu `clean`: `assign_to_claim`,
 - Ít hơn 5 mẫu clean ở bất kỳ nhóm nào (`--min-clean`, mặc định 5) →
   `verdict.status = "insufficient"`, `winner: null`. Validator từ chối
   tuyên bố thắng khi chưa đủ mẫu sạch, kể cả khi median lệch rõ.
-- Đủ mẫu clean cả hai nhóm → `conclusive`, winner theo median
-  `assign_to_claim` của mẫu clean (metric chung duy nhất hai nhóm đều
-  có; `pointer_to_claim` của nhóm A báo riêng để đọc kèm).
+- Đủ mẫu clean cả hai nhóm **và** metric chính `assign_to_claim` tồn
+  tại đủ sàn ở cả hai nhóm (median khác `null`) → `conclusive`,
+  winner theo median `assign_to_claim` của mẫu clean (metric chung duy
+  nhất hai nhóm đều có; `pointer_to_claim` của nhóm A báo riêng để
+  đọc kèm). Thiếu metric chính thì `insufficient`, không kết luận.
 
 ## Cách chạy
 
