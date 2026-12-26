@@ -1,5 +1,5 @@
 role=gameplay
 event=claim
 issue=259
-event_id=gameplay-fix-pr255-residual-20261226-1944
-at=2026-12-26T19:47:43+07:00
+event_id=gameplay-sentinel-canonical-sync-canary-20261226-2021
+at=2026-12-26T20:21:34+07:00
