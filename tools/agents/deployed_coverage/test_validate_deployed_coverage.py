@@ -192,5 +192,24 @@ class CliTest(unittest.TestCase):
         )
 
 
+class FixF1F3Tests(unittest.TestCase):
+    def errors(self,m,**k): return validate_manifest(m,MAIN_SHA,**k)
+    def test_same_path_and_wrong_tool(self):
+        m=valid_manifest()
+        for e in m["tools"]: e["canonical_path"]="tools/agents/agent_bell/tool.py"
+        self.assertTrue(self.errors(m))
+        m=valid_manifest(); m["tools"][0]["canonical_path"]="tools/agents/watchdog/tool.py"
+        self.assertTrue(self.errors(m))
+    def test_strict_format(self):
+        m=valid_manifest(); m["tools"][0]["sha256"]+="\n"; self.assertTrue(self.errors(m))
+        m=valid_manifest(); m["main_sha"]+="\n"; self.assertTrue(self.errors(m))
+        for bad in ("~/agent_bell.py","tools/agent_bell/%2e%2e/x.py","tools/agent_bell/a b.py"):
+            m=valid_manifest(); m["tools"][0]["canonical_path"]=bad; self.assertTrue(self.errors(m),bad)
+    def test_deep_json_exit2(self):
+        deep="["*5000+"]"*5000
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"m.json"; p.write_text(deep)
+            self.assertEqual(main(["--manifest",str(p),"--main-sha",MAIN_SHA]),2)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

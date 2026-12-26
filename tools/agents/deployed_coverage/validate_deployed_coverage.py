@@ -65,8 +65,8 @@ REQUIRED_TOOLS = (
 TOP_LEVEL_KEYS = {"schema_version", "main_sha", "tools"}
 TOOL_KEYS = {"name", "canonical_path", "deployed_path", "sha256", "status"}
 
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-MAIN_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+MAIN_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 
 
 def _is_bool(value):
@@ -102,7 +102,11 @@ def _check_canonical_path(value, errors, tool_name):
         return
     parts = value.split("/")
     if (
-        value.startswith("/")
+        any(ord(c) < 32 or c.isspace() for c in value)
+        or value.startswith("~")
+        or "%2e" in value.lower() or "%2f" in value.lower()
+        or tool_name not in value
+        or value.startswith("/")
         or "\\" in value
         or ":" in parts[0]
         or any(part in ("", ".", "..") for part in parts)
@@ -131,7 +135,7 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
 
     manifest_main = manifest.get("main_sha")
     if "main_sha" in manifest:
-        if not isinstance(manifest_main, str) or not MAIN_SHA_RE.match(
+        if not isinstance(manifest_main, str) or not MAIN_SHA_RE.fullmatch(
             manifest_main.lower()
         ):
             errors.append("invalid_main_sha")
@@ -178,7 +182,7 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
 
             sha = entry.get("sha256")
             if "sha256" in entry:
-                if _is_bool(sha) or not isinstance(sha, str) or not SHA256_RE.match(
+                if _is_bool(sha) or not isinstance(sha, str) or not SHA256_RE.fullmatch(
                     sha.lower()
                 ):
                     errors.append(f"invalid_sha256:{name}")
@@ -194,11 +198,15 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
                 path = Path(deployed).expanduser()
                 if not path.is_file():
                     errors.append(f"deployed_file_missing:{name}")
-                elif isinstance(sha, str) and SHA256_RE.match(sha.lower()):
+                elif isinstance(sha, str) and SHA256_RE.fullmatch(sha.lower()):
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
                     if digest != sha.lower():
                         errors.append(f"deployed_checksum_mismatch:{name}")
 
+    for field in ("canonical_path", "deployed_path"):
+        vals = [e.get(field) for e in seen.values() if isinstance(e.get(field), str)]
+        if len(vals) != len(set(vals)):
+            errors.append(f"duplicate_{field}")
     for name in REQUIRED_TOOLS:
         if name not in seen:
             errors.append(f"missing_tool:{name}")
@@ -210,7 +218,7 @@ def validate_manifest(manifest, main_sha, expected=None, check_deployed=False):
             for name in sorted(set(expected) - set(REQUIRED_TOOLS)):
                 errors.append(f"unknown_expected_tool:{name}")
             for name, value in expected.items():
-                if not isinstance(value, str) or not SHA256_RE.match(value.lower()):
+                if not isinstance(value, str) or not SHA256_RE.fullmatch(value.lower()):
                     errors.append(f"invalid_expected_sha256:{name}")
 
     return errors
@@ -233,13 +241,13 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
-    if not MAIN_SHA_RE.match(args.main_sha.lower()):
+    if not MAIN_SHA_RE.fullmatch(args.main_sha.lower()):
         print(json.dumps({"ok": False, "errors": ["invalid_main_sha_argument"]}))
         return 2
 
     try:
         manifest = load_json_strict(args.manifest)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         print(
             json.dumps(
                 {"ok": False, "errors": [f"manifest_unreadable:{type(exc).__name__}"]}
@@ -251,7 +259,7 @@ def main(argv=None):
     if args.expected:
         try:
             expected = load_json_strict(args.expected)
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
             print(
                 json.dumps(
                     {
