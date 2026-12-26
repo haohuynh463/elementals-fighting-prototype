@@ -78,3 +78,10 @@ Nếu cổng không đạt trước **2026-12-30T18:00:00+07:00** thì tuyên b�
 FAIL rõ ràng. FAIL **không** đổi deadline đó, không hạ ngưỡng
 60/60/300 giây, không giảm 20 mẫu liên tiếp, và `official_percent` vẫn
 `null` cho tới verdict PASS độc lập của QA trên exact-head.
+
+## Ghi chú base/main (2026-12-26)
+
+PR #266 mở trên base `c5797b1da9ffb886c019dea67fc7adf65613ea8e`; `main`
+sau đó tiến tới `f4f70654378cd61e44ba05581e2a16fb97089483` (merge
+PR #260). Protocol không đổi: `main_sha`/`exact_head` vẫn chỉ freeze tại
+comment kích hoạt của Lead theo mục "Freeze tại kích hoạt" ở trên.
