@@ -1,5 +1,5 @@
 role=presentation
-event=pr
+event=done
 issue=259
 event_id=presentation-watchdog-alert-freshness-validator-20261226-1402
-at=2026-12-26T14:18:17+07:00
+at=2026-12-26T14:18:58+07:00
