@@ -1449,6 +1449,7 @@ def role_busy_gate(active_expectations, role, event_id, supersede=False):
     supersedes every active lease of the role deterministically.
     """
     if not isinstance(active_expectations, list) \
+            or not isinstance(role, str) \
             or role not in ROLE_LABEL \
             or not _strict_event_id(event_id) \
             or not isinstance(supersede, bool):
@@ -1456,6 +1457,7 @@ def role_busy_gate(active_expectations, role, event_id, supersede=False):
     busy = []
     for e in active_expectations:
         if not isinstance(e, dict) \
+                or not isinstance(e.get("role"), str) \
                 or e.get("role") not in ROLE_LABEL \
                 or not _strict_event_id(e.get("event_id")) \
                 or e.get("state") not in _KNOWN_EXPECTATION_STATES:

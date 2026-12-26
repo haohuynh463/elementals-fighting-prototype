@@ -1318,6 +1318,20 @@ class RoleBusyLeasePingTests(unittest.TestCase):
         self.assertTrue(la.role_busy_gate(done,"platform","e2")["ok"])
         nh=[{"role":"platform","event_id":"e1","state":"needs-help"}]
         self.assertFalse(la.role_busy_gate(nh,"platform","e2")["ok"])
+    def test_unhashable_role_fail_closed_both_paths(self):
+        # F1 residual: unhashable/wrong-typed role must fail closed
+        # with ok:false, writes:0, never raise TypeError.
+        for bad_role in (["platform"], {"x": 1}, True, None, 123, 1.5):
+            r = la.role_busy_gate([], bad_role, "e2")
+            self.assertFalse(r["ok"], bad_role)
+            self.assertEqual(r["reason"], "invalid_input")
+            self.assertEqual(r["writes"], 0)
+            act = [{"role": bad_role, "event_id": "e1",
+                    "state": "working"}]
+            r = la.role_busy_gate(act, "platform", "e2")
+            self.assertFalse(r["ok"], bad_role)
+            self.assertEqual(r["reason"], "corrupt_expectation")
+            self.assertEqual(r["writes"], 0)
     def test_supersede_strict_and_all_active_leases(self):
         # F2: only supersede is True supersedes; truthy non-bool rejects.
         act=[{"role":"platform","event_id":"e1","state":"working"}]
