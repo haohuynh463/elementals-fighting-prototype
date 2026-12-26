@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-watchdog-alert-freshness-validator-20261226-1402
-at=2026-12-26T14:18:58+07:00
+event_id=presentation-fix-pr246-g1g3-20261226-1425
+at=2026-12-26T14:38:17+07:00
