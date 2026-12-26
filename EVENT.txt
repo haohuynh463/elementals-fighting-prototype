@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-wake-trial-a4-canonical-manifest-bootstrap-sync-20261226-0755
-at=2026-12-26T07:58:17+07:00
+event_id=platform-wake-trial-a5-adapter-payload-path-lifecycle-trace-gate-20261226-0805
+at=2026-12-26T08:03:28+07:00
