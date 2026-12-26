@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-emergency-pr244-trialprep-20261226-1539
-at=2026-12-26T17:22:06+07:00
+event_id=content-freeze-trial-manifest-pilot20-20261226-1730
+at=2026-12-26T17:36:22+07:00
