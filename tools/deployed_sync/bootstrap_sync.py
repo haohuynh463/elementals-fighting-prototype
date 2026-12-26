@@ -47,31 +47,40 @@ def sync(manifest:dict, canonical_root:Path, deployed_root:Path, role:str, dry_r
         if not src.is_file(): errors.append(f"{en['name']}:canonical_missing")
         elif sha(src.read_bytes())!=en["sha256"]: errors.append(f"{en['name']}:manifest_checksum_stale")
     if errors: return {"ok":False,"errors":errors,"writes":0,"entries":[]}
+    # stage all, then commit with rollback: no partial writes
+    plan=[]
     for en in manifest["entries"]:
         if role not in en["roles"]:
             report.append({"name":en["name"],"status":"not_applicable"}); continue
         src=canonical_root/en["source"]; dst=deployed_root/en["deployed_target"]
-        if not src.is_file():
-            report.append({"name":en["name"],"status":"missing_canonical"}); errors.append(f"{en['name']}:canonical_missing"); continue
         data=src.read_bytes()
-        if sha(data)!=en["sha256"]:
-            report.append({"name":en["name"],"status":"manifest_checksum_stale"}); errors.append(f"{en['name']}:manifest_checksum_stale"); continue
+        if dst.exists() and not dst.is_file():
+            errors.append(f"{en['name']}:destination_not_file"); continue
         if dst.is_file() and sha(dst.read_bytes())==en["sha256"]:
             report.append({"name":en["name"],"status":"match"}); continue
         status="drift" if dst.is_file() else "missing"
         if dry_run:
             report.append({"name":en["name"],"status":status}); errors.append(f"{en['name']}:{status}"); continue
-        dst.parent.mkdir(parents=True,exist_ok=True)
-        fd,tmp=tempfile.mkstemp(dir=dst.parent)
-        try:
-            os.write(fd,data); os.close(fd)
-            if sha(Path(tmp).read_bytes())!=en["sha256"]: raise IOError("checksum_after_write")
+        plan.append((en,dst,data))
+    if errors: return {"ok":False,"errors":errors,"writes":0,"entries":report}
+    staged=[]
+    try:
+        for en,dst,data in plan:
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            fd,tmp=tempfile.mkstemp(dir=dst.parent); os.write(fd,data); os.close(fd)
+            if sha(Path(tmp).read_bytes())!=en["sha256"]: raise IOError("checksum_staged")
+            staged.append((en,dst,tmp,dst.read_bytes() if dst.is_file() else None))
+        for en,dst,tmp,_ in staged:
             os.replace(tmp,dst); writes+=1
             if sha(dst.read_bytes())!=en["sha256"]: raise IOError("checksum_after_replace")
             report.append({"name":en["name"],"status":"synced"})
-        except Exception as ex:
+    except Exception as ex:
+        for en,dst,tmp,old in staged:
             if os.path.exists(tmp): os.unlink(tmp)
-            errors.append(f"{en['name']}:write_failed:{ex}"); report.append({"name":en["name"],"status":"write_failed"})
+            if old is None:
+                if dst.is_file(): dst.unlink()
+            else: dst.write_bytes(old)
+        return {"ok":False,"errors":[f"write_failed_rolled_back:{ex}"],"writes":0,"entries":report}
     return {"ok":not errors,"errors":errors,"writes":writes,"entries":report}
 def main(argv=None)->int:
     p=argparse.ArgumentParser(); p.add_argument("--manifest",required=True); p.add_argument("--canonical-root",required=True)

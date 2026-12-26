@@ -29,4 +29,8 @@ class T(unittest.TestCase):
             c,d,m=make(t); m["entries"].append({"name":"y","version":"1","sha256":"0"*64,"source":"tools/x.py","deployed_target":"y.py","roles":["platform"]})
             r=bs.sync(m,c,d,"platform"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0); self.assertFalse((d/"x.py").exists())
             c,d,m=make(t); m["entries"].append("bad"); self.assertTrue(bs.validate_manifest(m,c))
+    def test_destination_dir_zero_write(self):
+        with tempfile.TemporaryDirectory() as t:
+            c,d,m=make(t); (d/"x.py").mkdir()
+            r=bs.sync(m,c,d,"platform"); self.assertFalse(r["ok"]); self.assertEqual(r["writes"],0)
 if __name__=="__main__": unittest.main()
