@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=259
-event_id=platform-fix-pr256-f2residual-20261226-1242
-at=2026-12-26T13:05:03+07:00
+event_id=platform-fix-pr253-f4residual-20261226-1311
+at=2026-12-26T13:15:17+07:00
