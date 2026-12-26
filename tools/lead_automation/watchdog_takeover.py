@@ -554,7 +554,13 @@ class WatchdogTakeover:
             malformed = "kind_missing_or_unknown"
         elif isinstance(at, bool) \
                 or not isinstance(at, (int, float)) \
-                or not math.isfinite(at):
+                or (isinstance(at, int)
+                    and abs(at) > sys.float_info.max) \
+                or (isinstance(at, float)
+                    and not math.isfinite(at)):
+            # int timestamps compare exactly against the float range:
+            # math.isfinite(huge_int) itself raises OverflowError
+            # converting to float (QA FAIL PR #268, at=+-10**400).
             malformed = "at_missing_or_not_finite"
         elif "fence" in record and (
                 isinstance(record["fence"], bool)
@@ -571,6 +577,15 @@ class WatchdogTakeover:
                  for field in ("owner", "source", "head", "work_key",
                                "result")):
             malformed = "owner/source/head/work_key/result_not_a_string"
+        elif kind in ("claim", "done", "verdict") \
+                and not record.get("owner"):
+            # A worker trace without an owner must not claim the
+            # winner slot: owner=None previously slipped past the
+            # owner-mismatch check and poisoned the slot so the
+            # legitimate owner's CLAIM was suppress_duplicate
+            # (QA FAIL PR #268). Fail closed before any winner or
+            # processed marking, so a corrected record can land.
+            malformed = "owner_missing_for_worker_trace"
         if malformed is not None:
             self.counters["records_rejected"] += 1
             return {"accepted": False, "action": "reject_malformed_record",
@@ -881,21 +896,21 @@ def simulate_production(scenario: str,
         tick(d.ack_s + 1 + d.ping_interval_s)
         tick(d.ack_s + 1 + 2 * d.ping_interval_s)
     elif scenario == "ping_no_wake":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         now = 30.0 + d.heartbeat_s + 1
         tick(now)
         tick(now + d.ping_interval_s)
         tick(now + 2 * d.ping_interval_s)
     elif scenario == "duplicate_claim_pr":
-        ingest("t-claim", "claim", 30.0, fence=1)
-        ingest("t-claim", "claim", 40.0, fence=1)          # same trace_id
-        ingest("t-claim-2", "claim", 50.0, fence=1)        # duplicate kind
-        ingest("t-done", "done", 60.0, fence=1)
-        ingest("t-done", "done", 70.0, fence=1)            # duplicate DONE
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
+        ingest("t-claim", "claim", 40.0, fence=1, owner="Dev-Gameplay")          # same trace_id
+        ingest("t-claim-2", "claim", 50.0, fence=1, owner="Dev-Gameplay")        # duplicate kind
+        ingest("t-done", "done", 60.0, fence=1, owner="Dev-Gameplay")
+        ingest("t-done", "done", 70.0, fence=1, owner="Dev-Gameplay")            # duplicate DONE
         tick(10 ** 6)
     elif scenario == "stale_status":
-        ingest("t-claim", "claim", 30.0, fence=1)
-        ingest("t-done", "done", 60.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
+        ingest("t-done", "done", 60.0, fence=1, owner="Dev-Gameplay")
         # Stale STATUS must not delete the DONE expectation or
         # re-create the event; a fresh tick stays quiet (terminal).
         tick(d.done_s + 9999, status_updated_at=0.0)
@@ -903,30 +918,30 @@ def simulate_production(scenario: str,
                owner="Dev-Gameplay")
         tick(d.done_s + 10001)
     elif scenario == "empty_heartbeat":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         ingest("t-hb-empty", "heartbeat", 800.0, fence=1, progress="  ")
         now = 30.0 + d.heartbeat_s + 1
         tick(now)
         tick(now + d.ping_interval_s)
         tick(now + 2 * d.ping_interval_s)
     elif scenario == "end_without_terminal":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         ingest("t-end", "run_ended", 300.0, fence=1,
                blocked_internally=True)
         tick(360.0)
         tick(420.0)  # incident must not repeat for the dead run
     elif scenario == "stale_fence_returns":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         now = 30.0 + d.heartbeat_s + 1
         tick(now)
         tick(now + d.ping_interval_s)
         tick(now + 2 * d.ping_interval_s)  # takeover fence 2
         ingest("t-old-done", "done", now + 2 * d.ping_interval_s + 10,
-               fence=1)
+               fence=1, owner="Dev-Gameplay")
         ingest("t-new-claim", "claim", now + 2 * d.ping_interval_s + 20,
-               fence=2)
+               fence=2, owner="Dev-Gameplay")
         ingest("t-new-done", "done", now + 2 * d.ping_interval_s + 30,
-               fence=2)
+               fence=2, owner="Dev-Gameplay")
     elif scenario == "pr_only_claim_pass":
         # Replay PR #214 class: QA CLAIM/PASS exist only on the PR;
         # ingesting PR comments means no false ping/escalate.

@@ -269,7 +269,19 @@ stale/missing/future fence) và tìm thấy ba lỗ hổng production trong
 Regression: `TakeoverDuplicateFencePoisonTest` trong
 `test_coordinator_takeover.py` (stale DONE/CLAIM, future CLAIM,
 wrong-owner CLAIM, verdict stale/missing/future sau takeover,
-malformed matrix). Giới hạn còn lại: verdict cho event chưa từng
+malformed matrix).
+
+Bổ sung sau QA FAIL PR #268 `8096746406` (event
+`gameplay-fix-pr268-at-owner-poison-20261226-2242`): `at` int cực lớn
+(`at=+-10**400`) từng crash `OverflowError` ngay trong
+`math.isfinite(at)`; nay int so sánh exact
+`abs(at) <= sys.float_info.max` không qua float, float mới dùng
+`math.isfinite`. CLAIM/DONE/verdict thiếu owner (`None`/rỗng) từng
+lọt qua owner-mismatch check, chiếm winner slot và làm CLAIM hợp lệ
+bị `suppress_duplicate`; nay fail-closed `reject_malformed_record`
+(reason `owner_missing_for_worker_trace`) trước winner/processed.
+Regression: malformed matrix thêm `at=+-10**400`, `owner=None`/`""` và
+`test_missing_owner_claim_does_not_poison_winner`. Giới hạn còn lại: verdict cho event chưa từng
 đăng ký assign với coordinator không có current fence để đối chiếu
 (vẫn theo head/work_key winner như cũ); coordinator API trực tiếp
 vẫn giả định fence là `int` theo type hint — đường production qua

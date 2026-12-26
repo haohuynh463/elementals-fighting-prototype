@@ -272,7 +272,8 @@ class WatchdogProductionTest(unittest.TestCase):
                         "kind": "assign", "at": 0.0,
                         "owner": "Dev-Gameplay"})
         adapter.ingest({"trace_id": "c1", "event_id": EVENT,
-                        "kind": "claim", "at": 30.0, "fence": 1})
+                        "kind": "claim", "at": 30.0, "fence": 1,
+                        "owner": "Dev-Gameplay"})
         return adapter
 
     def test_dead_claim_pings_twice_then_takeover_idempotent_tick(self):
@@ -293,7 +294,8 @@ class WatchdogProductionTest(unittest.TestCase):
     def test_duplicate_record_and_empty_heartbeat_suppressed(self):
         adapter = self._adapter_with_claim()
         dupe = adapter.ingest({"trace_id": "c1", "event_id": EVENT,
-                               "kind": "claim", "at": 40.0, "fence": 1})
+                               "kind": "claim", "at": 40.0, "fence": 1,
+                               "owner": "Dev-Gameplay"})
         self.assertEqual(dupe["action"], ACT_SUPPRESS)
         empty = adapter.ingest({"trace_id": "h1", "event_id": EVENT,
                                 "kind": "heartbeat", "at": 800.0,
@@ -330,7 +332,8 @@ class WatchdogProductionTest(unittest.TestCase):
             json.loads(json.dumps(adapter.to_dict())), deadlines=D)
         self.assertEqual(restored.tick(420.0), [])
         stale = restored.ingest({"trace_id": "d1", "event_id": EVENT,
-                                 "kind": "done", "at": 430.0, "fence": 1})
+                                 "kind": "done", "at": 430.0, "fence": 1,
+                                 "owner": "Dev-Gameplay"})
         self.assertEqual(stale["action"], ACT_REJECT_STALE_FENCE)
 
     def test_production_scenarios_all_deterministic(self):
@@ -708,8 +711,10 @@ class TakeoverDuplicateFencePoisonTest(unittest.TestCase):
                    {"fence": math.inf}, {"fence": True},
                    {"fence": 1.9}, {"fence": -1},
                    {"at": True}, {"at": math.nan}, {"at": math.inf},
+                   {"at": 10 ** 400}, {"at": -(10 ** 400)},
                    {"trace_id": [1]}, {"comment_id": [1]},
                    {"event_id": [1]}, {"owner": [1]},
+                   {"owner": None}, {"owner": ""},
                    {"head": 123}, {"kind": "explode"})
         for patch in patches:
             record = dict(base, **patch)
@@ -722,6 +727,37 @@ class TakeoverDuplicateFencePoisonTest(unittest.TestCase):
         # Malformed records are not marked processed: the corrected
         # record with the same trace_id still lands.
         self.assertTrue(adapter.ingest(base)["accepted"])
+
+    def test_missing_owner_claim_does_not_poison_winner(self):
+        # QA FAIL PR #268: claim owner=None was accepted, claimed the
+        # winner slot, and the legitimate owner's CLAIM was then
+        # suppress_duplicate. Missing owner must fail closed for
+        # claim/done/verdict without setting winner/processed.
+        for kind in ("claim", "done", "verdict"):
+            adapter = WatchdogTakeover(deadlines=D)
+            adapter.ingest({"trace_id": "a1", "event_id": EVENT,
+                            "kind": "assign", "at": 0.0,
+                            "owner": "Dev-Gameplay", "fence": 1})
+            for owner in (None, ""):
+                bad = adapter.ingest(
+                    {"trace_id": f"bad-{kind}-{owner!r}",
+                     "event_id": EVENT, "kind": kind, "at": 10.0,
+                     "owner": owner, "fence": 1,
+                     "comment_id": 401})
+                self.assertFalse(bad["accepted"], (kind, owner))
+                self.assertEqual(bad["action"],
+                                 "reject_malformed_record",
+                                 (kind, owner))
+            entry = adapter.trace_events.get(EVENT, {})
+            self.assertIsNone(entry.get("claim_winner"))
+            self.assertIsNone(entry.get("done_winner"))
+            self.assertIsNone(entry.get("verdict_winner"))
+            good = adapter.ingest(
+                {"trace_id": "good-claim", "event_id": EVENT,
+                 "kind": "claim", "at": 20.0,
+                 "owner": "Dev-Gameplay", "fence": 1,
+                 "comment_id": 402})
+            self.assertTrue(good["accepted"], kind)
 
 
 def _stale_hook_snapshot(**hook_overrides):
@@ -773,7 +809,8 @@ class StaleHookGateWiringTest(unittest.TestCase):
     def test_invalid_snapshot_blocks_takeover_zero_write(self):
         adapter = self._adapter()
         adapter.ingest({"trace_id": "t-claim", "event_id": EVENT,
-                        "kind": "claim", "at": 30.0, "fence": 1})
+                        "kind": "claim", "at": 30.0, "fence": 1,
+                        "owner": "Dev-Gameplay"})
         invalid = _stale_hook_snapshot(watchdog_checked_at=None)
         now = 30.0 + D.heartbeat_s + 1
         for step in range(3):  # would ping/ping/takeover ungated
@@ -809,7 +846,8 @@ class StaleHookGateWiringTest(unittest.TestCase):
         self.assertNotIn(ACT_TAKEOVER, actions)
         adapter = self._adapter()
         adapter.ingest({"trace_id": "t-claim", "event_id": EVENT,
-                        "kind": "claim", "at": 30.0, "fence": 1})
+                        "kind": "claim", "at": 30.0, "fence": 1,
+                        "owner": "Dev-Gameplay"})
         now = 30.0 + D.heartbeat_s + 1
         fresh = _stale_hook_snapshot()
         adapter.tick(now, stale_hook_snapshot=fresh)
@@ -822,7 +860,7 @@ class StaleHookGateWiringTest(unittest.TestCase):
         old = adapter.ingest({"trace_id": "t-old-done",
                               "event_id": EVENT, "kind": "done",
                               "at": now + 2 * D.ping_interval_s + 10,
-                              "fence": 1})
+                              "fence": 1, "owner": "Dev-Gameplay"})
         self.assertFalse(old["accepted"])
 
     def test_cli_tick_stale_snapshot_no_state_write(self):

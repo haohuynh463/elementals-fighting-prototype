@@ -818,7 +818,11 @@ the assignment owner; stale/future-fence or wrong-owner traces after a
 takeover are rejected at the source and never poison the winner slot.
 Verdicts are fence-checked against the current fence, and malformed
 records (non-integer fence, non-finite/boolean `at`, unhashable ids)
-fail closed as `reject_malformed_record`. Detail and fault-injection
+fail closed as `reject_malformed_record`. Huge-int `at` (beyond the
+float range) is compared exactly against `sys.float_info.max`
+instead of crashing `math.isfinite`, and claim/done/verdict traces
+missing an owner (`None`/empty) fail closed before any winner slot
+or processed marking. Detail and fault-injection
 evidence: `FAULT_INJECTION.md` (takeover/duplicate fence poison
 section); regression: `TakeoverDuplicateFencePoisonTest` in
 `test_coordinator_takeover.py`.
