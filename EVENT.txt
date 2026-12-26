@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-wake-trial-a6-continuation-stale-fault-injection-20261226-0815
-at=2026-12-26T08:22:16+07:00
+event_id=platform-fix-pr242-containment-preflight-20261226-0830
+at=2026-12-26T08:30:57+07:00
