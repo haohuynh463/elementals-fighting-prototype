@@ -69,7 +69,9 @@ fail-closed — the gate never decides from an inconsistent report.
 }
 ```
 
-`observed_at` (timezone required), `idle_seconds` (int ≥ 0) and
+`schema_version` must be the strict int `1` — `1.0`, `true` and `"1"`
+are rejected fail-closed. `observed_at` (timezone required),
+`idle_seconds` (int ≥ 0) and
 `backlog_ready` (bool) are required; `worker_id` is optional;
 `backlog_ready_count` is optional but must agree with `backlog_ready`
 when present.
@@ -83,7 +85,7 @@ Boundary values themselves do not trigger.
 | `deny` (exit 1) | `remaining < 20` or `github_attempts > 80` | `remaining_below_threshold`, `github_attempts_above_threshold` |
 | `escalate` (exit 3) | oldest queue age `> 60s`, or worker idle `> 900s` while backlog ready | `queue_age_above_threshold`, `worker_idle_with_ready_backlog` |
 | `allow` (exit 0) | none of the above | — |
-| `fail_closed` (exit 2) | corrupt/unreadable JSON, missing or mistyped field (incl. bool-as-int), unknown `schema_version`, inconsistent observer/worker state, naive/future/stale timestamp | machine-readable `reason` + `detail` |
+| `fail_closed` (exit 2) | corrupt/unreadable JSON, invalid UTF-8, duplicate JSON keys, excessively nested JSON, missing or mistyped field (incl. bool-as-int), non-strict/unknown `schema_version`, non-finite (NaN/Inf), negative or bool age/CLI tuning (`--max-age-seconds`/`--future-skew-seconds`), inconsistent observer/worker state, naive/future/stale timestamp | machine-readable `reason` + `detail` |
 
 - **No override:** an `override` field in either input is ignored
   (reported as `override_ignored: true`) and never changes a `deny`.
@@ -114,9 +116,13 @@ dominates.
 python3 tools/agents/lead_decision_gate/test_lead_decision_gate.py
 ```
 
-37 fault-injection tests: boundaries 19/20, 80/81, 60/61 and 900/901,
+46 fault-injection tests: boundaries 19/20, 80/81, 60/61 and 900/901,
 idle-without-backlog allow, deny-over-escalate precedence, override
 ignored, corrupt JSON, missing/wrong fields, bool-as-int,
 out-of-range values, inconsistent observer alerts and worker backlog
 count, unknown schema version, and naive/future/stale/invalid
-timestamps, plus CLI exit codes 0/1/2/3.
+timestamps, plus CLI exit codes 0/1/2/3. QA FAIL `8083080891`
+regression coverage: strict-int `schema_version` (`1.0`/`true`/`"1"`),
+NaN/Inf/negative/bool ages and CLI tuning, invalid UTF-8,
+duplicate keys and deep nesting — all fail-closed exit 2 JSON with
+no traceback (unit + CLI).
