@@ -49,3 +49,5 @@ tạo đang khóa cả 6 vai nên validator exit 1 kèm đúng 6 violation
 `gate_locked` — đúng trạng thái cổng đang đóng, advisory cho tới
 QA PASS exact-head + merge `main` có SHA + sync/checksum bản
 deploy (nếu có).
+
+Validator: qa_verdict.exact_head must equal main_sha (qa_verdict_exact_head_mismatch).
