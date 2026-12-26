@@ -75,3 +75,7 @@ allowlists for every nested manifest object; duplicate JSON keys and
 NaN/Infinity rejected on ingestion; wrong types fail closed without
 raising, strict-int thresholds, allowlisted sample timestamps,
 strictly increasing `heartbeat_at`, no control/surrogate ids.
+Residual (QA FAIL 8093168517): escaped field names + ASCII-escaped
+CLI JSON, so unknown surrogate keys (top/nested) exit 2 with
+readable errors; timestamps are ISO-8601 `T`-separator + timezone
+allowlisted (`X`/`_`/space separators rejected).

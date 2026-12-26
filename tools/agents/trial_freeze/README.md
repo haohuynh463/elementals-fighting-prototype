@@ -35,3 +35,12 @@ thresholds/counters are strict ints (no bool/float), sample
 timestamps are allowlisted, `heartbeat_at` must be strictly
 increasing, and control/surrogate characters in
 `sample_id`/`role`/`event_id` make a sample dirty.
+
+Residual hardening (QA FAIL 8093168517, PR #266): unknown/missing
+field names are escaped (`\uXXXX`) before entering any error string
+and CLI output is ASCII-escaped, so an unknown surrogate key at the
+top level or nested (JSON `"\ud800"`) fails closed with readable
+JSON and exit 2 instead of crashing the encoder. Timestamps must
+match the ISO-8601 allowlist `YYYY-MM-DDTHH:MM[:SS[.fraction]]`
+plus a `Z` or `+/-HH:MM` timezone; `X`/`_`/space separators, naive
+timestamps and colon-less offsets are dirty/invalid.

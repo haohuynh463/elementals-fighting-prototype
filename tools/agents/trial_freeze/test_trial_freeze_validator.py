@@ -436,5 +436,101 @@ class PilotTests(unittest.TestCase):
             self.assertFalse(result["pass"], repr(samples))
 
 
+class ResidualQaFailTests(unittest.TestCase):
+    """QA FAIL 8093168517: surrogate unknown keys + timestamp format."""
+
+    def _run_cli(self, manifest):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "manifest.json"
+            # ensure_ascii=True writes the surrogate as a \ud800 escape,
+            # exactly the JSON input QA probed.
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            return subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).with_name("trial_freeze_validator.py")),
+                 str(path)], capture_output=True, text=True)
+
+    def test_cli_unknown_surrogate_key_top_and_nested_exit2(self):
+        for label, mutate in (
+                ("manifest", lambda m: m.update({"\ud800": 1})),
+                ("start_gate",
+                 lambda m: m["start_gate"].update({"\ud800": 1})),
+                ("freeze", lambda m: m["freeze"].update({"\udfff": 1}))):
+            m = copy.deepcopy(MANIFEST); mutate(m)
+            proc = self._run_cli(m)
+            self.assertEqual(proc.returncode, 2, (label, proc.stderr))
+            self.assertEqual(proc.stderr, "", label)
+            payload = json.loads(proc.stdout)
+            self.assertFalse(payload["ok"], label)
+            self.assertTrue(
+                any("unknown_fields:" in e and "\\ud8" in e
+                    or "unknown_fields:" in e and "\\udf" in e
+                    for e in payload["errors"]),
+                (label, payload["errors"]))
+            # Error strings themselves must be UTF-8 encodable.
+            for error in payload["errors"]:
+                error.encode("utf-8")
+
+    def test_cli_surrogate_status_and_duplicate_key_exit2(self):
+        m = copy.deepcopy(MANIFEST); m["status"] = "\ud800"
+        proc = self._run_cli(m)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertFalse(json.loads(proc.stdout)["ok"])
+        with self.assertRaises(ValueError) as ctx:
+            loads_strict('{"\\ud800":1,"\\ud800":2}')
+        str(ctx.exception).encode("utf-8")
+        self.assertIn("\\ud800", str(ctx.exception))
+
+    def test_timestamp_separator_allowlist_dirty(self):
+        manifest = activated_manifest()
+        for separator in ("X", "_", " "):
+            s = clean_sample()
+            s["timestamps"] = {
+                key: ([] if key == "heartbeat_at"
+                      else value.replace("T", separator))
+                for key, value in s["timestamps"].items()}
+            clean, reasons = classify_sample(s, manifest)
+            self.assertFalse(clean, separator)
+            self.assertIn("missing_or_invalid_field", reasons)
+            # A single bad separator (incl. heartbeat/frozen_at) is dirty.
+            s = clean_sample()
+            s["timestamps"]["heartbeat_at"] = [
+                "2026-12-27%s09:03:00+07:00" % separator]
+            clean, reasons = classify_sample(s, manifest)
+            self.assertFalse(clean, separator)
+            self.assertIn("missing_or_invalid_field", reasons)
+            bad_freeze = activated_manifest()
+            bad_freeze["freeze"]["frozen_at"] = \
+                "2026-12-27%s08:00:00+07:00" % separator
+            self.assertIn("freeze_frozen_at_invalid",
+                          validate_manifest(bad_freeze))
+
+    def test_timestamp_timezone_forms_still_clean(self):
+        # Z form of the same instants (09:00+07:00 == 02:00Z) and a
+        # fractional-seconds heartbeat stay clean.
+        s = clean_sample()
+        s["timestamps"] = {
+            "assign_at": "2026-12-27T02:00:00Z",
+            "signal_at": "2026-12-27T02:00:05Z",
+            "pointer_at": "2026-12-27T02:00:10Z",
+            "claim_at": "2026-12-27T02:00:40Z",
+            "first_progress_at": "2026-12-27T02:01:00Z",
+            "heartbeat_at": ["2026-12-27T02:03:00.500000Z"],
+            "done_at": "2026-12-27T02:05:00Z",
+            "lead_response_at": "2026-12-27T02:05:30Z",
+            "verdict_at": "2026-12-27T02:06:00Z",
+        }
+        clean, reasons = classify_sample(s, activated_manifest())
+        self.assertTrue(clean, reasons)
+        # Naive / offset-without-colon forms are not allowlisted.
+        for bad in ("2026-12-27T09:00:40",
+                    "2026-12-27T09:00:40+0700",
+                    "2026-12-27T09:00:40+07"):
+            s = clean_sample(); s["timestamps"]["claim_at"] = bad
+            clean, reasons = classify_sample(s, activated_manifest())
+            self.assertFalse(clean, bad)
+            self.assertIn("missing_or_invalid_field", reasons)
+
+
 if __name__ == "__main__":
     unittest.main()

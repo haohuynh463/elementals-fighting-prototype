@@ -3,7 +3,8 @@
 
 Issue #259, event content-freeze-trial-manifest-pilot20-20261226-1730;
 F1-F4 hardening under content-fix-pr266-f1-f4-20261226-1859 (QA FAIL
-8092363453 on PR #266). This module only validates the frozen protocol
+8092363453 on PR #266); residual hardening under
+content-fix-pr266-residual-20261226-1944 (QA FAIL 8093168517). This module only validates the frozen protocol
 and, later, sample records recorded under it. It never starts a trial
 or pilot, never verdicts a PR, and never merges anything.
 ``official_percent`` stays null until an independent QA PASS on an
@@ -24,6 +25,12 @@ Fail-closed rules (F1-F4):
   thresholds and counters are strict ints (no bool/float); sample
   timestamps are allowlisted; ``heartbeat_at`` is strictly
   increasing; control/surrogate characters in ids are rejected.
+- Residual: unknown/missing field names are escaped before they enter
+  any error string and CLI output is ASCII-escaped, so a surrogate
+  unknown key (top-level or nested) fails closed with JSON exit 2
+  instead of crashing the encoder; timestamps must match the
+  ISO-8601 allowlist ``YYYY-MM-DDTHH:MM[:SS[.fraction]]`` plus a
+  ``Z`` or ``+/-HH:MM`` timezone (no X/_/space separators).
 """
 from __future__ import annotations
 
@@ -34,6 +41,11 @@ from datetime import datetime
 from pathlib import Path
 
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+# ISO-8601 allowlist: T separator and an explicit timezone are mandatory.
+TIMESTAMP_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"
+    r"(?::\d{2}(?:\.\d{1,6})?)?"
+    r"(?:Z|[+-]\d{2}:\d{2})$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SIZE_CLASSES = ("S", "M", "L")
 WAKE_SOURCES = ("hook", "cron_fallback", "lead_pointer", "watchdog", "manual_lead")
@@ -177,8 +189,28 @@ def _is_clean_string(value):
             and not _has_control_or_surrogate(value))
 
 
+def _safe_field_name(key):
+    """Escape a field name for error strings (residual F4).
+
+    Ordinary names pass through unchanged; anything outside
+    ``[A-Za-z0-9_.-]`` (control, surrogate, comma, non-ASCII, ...)
+    becomes a ``\\uXXXX`` escape, so error strings are always
+    encodable and never echo raw surrogate/control characters.
+    """
+    text = str(key)
+    out = []
+    for ch in text:
+        if ch.isascii() and (ch.isalnum() or ch in "_.-"):
+            out.append(ch)
+        elif ord(ch) <= 0xFFFF:
+            out.append("\\u%04x" % ord(ch))
+        else:
+            out.append("\\U%08x" % ord(ch))
+    return "".join(out)
+
+
 def _parse_ts(value):
-    if not _is_clean_string(value):
+    if not _is_clean_string(value) or not TIMESTAMP_RE.match(value):
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -197,11 +229,13 @@ def _check_exact_keys(obj, expected, label, errors):
     unknown = set(obj) - expected
     if unknown:
         errors.append("%s_unknown_fields:%s" % (
-            label, ",".join(sorted(str(k) for k in unknown))))
+            label, ",".join(sorted(_safe_field_name(k)
+                                   for k in unknown))))
     missing = expected - set(obj)
     if missing:
         errors.append("%s_missing_fields:%s" % (
-            label, ",".join(sorted(str(k) for k in missing))))
+            label, ",".join(sorted(_safe_field_name(k)
+                                   for k in missing))))
     return True
 
 
@@ -216,7 +250,8 @@ def loads_strict(text):
         obj = {}
         for key, value in pairs:
             if key in obj:
-                raise ValueError("duplicate_json_key:%s" % key)
+                raise ValueError("duplicate_json_key:%s"
+                                 % _safe_field_name(key))
             obj[key] = value
         return obj
 
@@ -238,11 +273,13 @@ def validate_manifest(manifest):
     unknown = set(manifest) - MANIFEST_KEYS
     if unknown:
         errors.append("manifest_unknown_fields:%s"
-                      % ",".join(sorted(str(k) for k in unknown)))
+                      % ",".join(sorted(_safe_field_name(k)
+                                        for k in unknown)))
     missing = MANIFEST_KEYS - set(manifest)
     if missing:
         errors.append("manifest_missing_fields:%s"
-                      % ",".join(sorted(str(k) for k in missing)))
+                      % ",".join(sorted(_safe_field_name(k)
+                                        for k in missing)))
         return errors
     if not _is_int(manifest["manifest_version"]) \
             or manifest["manifest_version"] != 1:
@@ -583,7 +620,11 @@ def evaluate_pilot(samples, manifest):
             streak += 1
         else:
             streak = 0
-            excluded.append({"sample_id": sample_id, "reasons": reasons})
+            safe_id = sample_id
+            if isinstance(sample_id, str) \
+                    and _has_control_or_surrogate(sample_id):
+                safe_id = _safe_field_name(sample_id)
+            excluded.append({"sample_id": safe_id, "reasons": reasons})
     return {"pass": streak >= 20, "manifest_errors": [],
             "current_streak": streak, "excluded": excluded,
             "required_consecutive_clean": 20,
@@ -597,13 +638,19 @@ def main(argv=None):
     try:
         manifest = loads_strict(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
-        print(json.dumps({"ok": False, "errors": ["unreadable:%s" % exc]}))
+        # ensure_ascii=True: surrogate-bearing input must still yield
+        # readable JSON on stdout (fail closed, exit 2), never crash.
+        print(json.dumps({"ok": False,
+                          "errors": ["unreadable:%s" % exc]},
+                         ensure_ascii=True))
         return 2
     errors = validate_manifest(manifest)
+    status = manifest.get("status") if isinstance(manifest, dict) else None
+    if isinstance(status, str) and _has_control_or_surrogate(status):
+        status = _safe_field_name(status)
     print(json.dumps({"ok": not errors, "errors": errors,
-                      "status": manifest.get("status")
-                      if isinstance(manifest, dict) else None,
-                      "official_percent": None}, ensure_ascii=False))
+                      "status": status,
+                      "official_percent": None}, ensure_ascii=True))
     return 0 if not errors else 2
 
 

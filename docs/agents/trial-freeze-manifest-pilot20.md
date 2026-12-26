@@ -103,3 +103,11 @@ comment kích hoạt của Lead theo mục "Freeze tại kích hoạt" ở trên
   bộ đếm là int nghiêm ngặt (không bool/float); `timestamps` của mẫu
   theo allowlist; `heartbeat_at` tăng nghiêm ngặt; ký tự
   control/surrogate trong `sample_id`/`role`/`event_id` làm mẫu bẩn.
+- **Residual (QA FAIL 8093168517):** Tên field lạ/thiếu được escape
+  (`\uXXXX`) trước khi vào chuỗi lỗi và CLI xuất JSON ASCII-escaped,
+  nên khóa lạ chứa surrogate ở top-level hoặc lồng nhau (JSON
+  `"\ud800"`) fail-closed với JSON đọc được và exit 2 thay vì crash
+  encoder. `timestamps` phải khớp allowlist ISO-8601
+  `YYYY-MM-DDTHH:MM[:SS[.fraction]]` kèm timezone `Z` hoặc
+  `+/-HH:MM`; separator `X`/`_`/space, timestamp không timezone và
+  offset không dấu hai chấm đều bị coi là bẩn/không hợp lệ.
