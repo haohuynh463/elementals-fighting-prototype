@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=259
 event_id=qa-verdict-pr274-3417d34-20261227-0148
-at=2026-12-27T01:48:28+07:00
+at=2026-12-27T01:51:15+07:00
