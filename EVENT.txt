@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=141
-event_id=presentation-queue-ready-audit-20261226-1123
-at=2026-12-26T12:04:58+07:00
+event_id=presentation-queue-snapshot-builder-20261226-1215
+at=2026-12-26T12:22:05+07:00
