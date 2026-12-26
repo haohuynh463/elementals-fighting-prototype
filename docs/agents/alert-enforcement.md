@@ -1,2 +1,56 @@
-# Alert enforcement
-Stale >180 reject, duplicate dedupe, escalate 900s. Not production wired until QA merge sync canary.
+# Alert enforcement (Issue #259)
+
+Production wiring for Lead watchdog alerts: `tools/lead_automation/alert_enforcement.py`
+(shared gate/classifier/pending queue) called from
+`tools/lead_automation/watchdog.py:evaluate_with_expectations`, plus
+event-reuse protection in `lead_automation.upsert_expectation`.
+Lead ASSIGN 8088674936 (A1-A5) and fencing AMENDMENT 8089359128;
+QA FAIL 8089298638 on the earlier pure-gate stub is the regression
+contract. QA PASS on the exact head is required before merge,
+deployed sync (exact bytes/checksum) and the production canary;
+until then this is advisory and the incident stays open.
+
+## Contract
+
+- A1: an overdue expectation alerts actionable with
+  `report_to_hao: true` by deadline + 2 watchdog polls (60s each,
+  two-confirmation), then re-escalates every 900s
+  (`alert_escalation`, new bucket) until a real trace resolves it.
+  Emitted alerts enter `state["pending_alerts"]`, deduplicated by
+  `alert_key`, with `next_escalation_at`.
+- A2: duplicate Lead runs sharing persisted state emit exactly one
+  alert per `event_id+kind+deadline+generation+bucket`.
+  `ack_rearmed` is always `false`; ping/decision/amendment reuse of
+  an event in `upsert_expectation` never resets `last_trace_epoch`,
+  fence/generation, progress rank or claimed/blocked/done state.
+- A3: `classify_stale` is the shared stale classifier. Callers pass
+  `checked_at_epoch`/`seq`/`current_seq` (watchdog `check
+  --checked-at-epoch --seq --current-seq`); a snapshot checked
+  >180s ago, from the future beyond 60s skew, or with a superseded
+  seq is `stale_replay_rejected` — no trace ingest, no ping, no
+  report from the old payload. A fresh snapshot still alerts.
+- A4: traces are ingested before the alert decision
+  (`watchdog.ingest_traces`). Valid CLAIM/heartbeat/DONE traces
+  satisfy/suppress exactly their event; empty, schema-invalid,
+  wrong role/event/fence traces never extend the lease.
+- A5/fencing: `fence`/`generation` is parsed from
+  CLAIM/HEARTBEAT/DONE/verdict comments and is part of every alert
+  dedupe/pending key. Stale generation is `stale_replay`, missing
+  fence after takeover and future/unissued/malformed generation
+  never extend, suppress or complete the current generation.
+  Fault-injection coverage: `test_alert_enforcement.py` (boundary
+  NaN/Inf/huge-int/bool/wrong-type, lone-surrogate/control/non-ASCII
+  event ids, duplicate JSON keys/unknown fields/deep nesting in the
+  CLI with exit 2 and one ASCII JSON line, stale/superseded/future
+  snapshots, duplicate Lead runs, 900s escalation, wrong-fence DONE).
+- CI: `.github/workflows/lead-automation.yml` runs
+  `test_alert_enforcement` and `alert_enforcement.py --dry-run`
+  alongside the watchdog suite on the exact head.
+
+## Caller duties
+
+Persist watchdog state (including `alerted` and `pending_alerts`)
+under the existing lock before acting on an alert, pass fresh
+snapshot metadata on every poll, and send/report only alerts with
+`report_to_hao: true`. `candidate_first_confirmation` and
+`stale_replay_rejected` observations are never reported to Hao.

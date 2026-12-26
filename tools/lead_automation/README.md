@@ -753,4 +753,12 @@ budget, coordinator ledger race, malformed ledger fail-safe, and
 the short ACK+CLAIM comment replay with no false alert) and
 `watchdog.py --dry-run` (CG-5 replay case included).
 
-- alert_enforcement gate added.
+## Alert enforcement (Issue #259)
+
+`alert_enforcement.py` is wired into `watchdog.py:evaluate_with_expectations`
+(shared stale classifier, `report_to_hao` alerts, generation-scoped
+dedupe, 900s escalation, `pending_alerts` queue) and
+`lead_automation.upsert_expectation` (ping/decision reuse never resets
+`last_trace`/fence/progress). Full contract: `docs/agents/alert-enforcement.md`.
+Tests: `test_alert_enforcement.py`, run by the lead-automation CI workflow
+with `alert_enforcement.py --dry-run`.

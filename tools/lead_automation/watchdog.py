@@ -159,6 +159,26 @@ Lead-ping idempotency contract (Issue #141
   trace for ``ingest_traces`` before the alert/ping decision.  Lead
   comments are never worker traces.  A short heartbeat parsed this
   way still fails the CG-1 schema and extends nothing.
+
+Alert-enforcement production wiring (Issue #259, Lead ASSIGN
+8088674936 A1-A5 + fencing AMENDMENT 8089359128):
+
+* ``evaluate_with_expectations(..., checked_at_epoch=, seq=,
+  current_seq=)`` runs the shared stale classifier
+  (``alert_enforcement.classify_stale``) before trace ingest/alert:
+  a snapshot checked >180s ago, from the future, or with a
+  superseded seq is ``stale_replay_rejected`` -- no ingest, no
+  ping, no report from the old payload; a fresh snapshot alerts.
+* Every emitted alert is actionable with ``report_to_hao: true``,
+  ``ack_rearmed: false``, its ``generation`` (fence) in the dedupe
+  key, and a ``next_escalation_at``; silence re-escalates every
+  900s (new bucket key) until a real trace resolves the event.
+  Duplicate Lead runs sharing persisted state emit exactly one
+  alert per event+kind+deadline+generation+bucket.
+* Emitted alerts enter ``state["pending_alerts"]`` (deduplicated
+  by alert_key); a resolved/within-threshold expectation clears
+  its pending entries generation-scoped, so an old generation
+  never clears or suppresses the current generation's alert.
 """
 
 from __future__ import annotations
@@ -174,6 +194,15 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+try:  # package import (tools.lead_automation.watchdog)
+    from .alert_enforcement import (
+        ESCALATE_EVERY_S, alert_key as _alert_key, classify_stale,
+        clear_pending_alerts, enqueue_pending_alert)
+except ImportError:  # script import (watchdog.py --dry-run / check)
+    from alert_enforcement import (  # noqa: E402
+        ESCALATE_EVERY_S, alert_key as _alert_key, classify_stale,
+        clear_pending_alerts, enqueue_pending_alert)
 
 BASE = Path(__file__).resolve().parent
 EXPECTATIONS = BASE / "expectations.json"
@@ -855,18 +884,42 @@ def ingest_traces(expectations, state, traces, now,
 
 
 def evaluate_with_expectations(expectations, state, bells, now,
-                               dry_run=False, traces=None):
+                               dry_run=False, traces=None,
+                               checked_at_epoch=None, seq=None,
+                               current_seq=None):
     """Return (alerts, observations, new_state, new_expectations).
 
     Traces (if supplied) are ingested before the overdue decision.
+    When the caller supplies snapshot metadata (``checked_at_epoch``
+    / ``seq`` / ``current_seq``) the shared stale classifier runs
+    first: a stale/superseded snapshot is rejected whole (no
+    ingest, no alert) so an old payload never pings or reports.
     Pure except caller persists state/expectations.
     """
+    if checked_at_epoch is not None or seq is not None \
+            or current_seq is not None:
+        stale = classify_stale(now, checked_at_epoch, seq, current_seq)
+        if stale["stale"]:
+            clean_state = json.loads(json.dumps(state or {})) \
+                if isinstance(state, dict) else {}
+            clean_exps = json.loads(json.dumps(expectations or []))
+            return [], [{
+                "result": "stale_replay_rejected",
+                "reason": stale["reason"], "report_to_hao": False,
+                "actionable": False, "ack_rearmed": False,
+                "checked_at_epoch": checked_at_epoch, "seq": seq,
+                "current_seq": current_seq,
+                "next_action": "await_fresh_snapshot",
+                "next_action_at": iso(now)}], clean_state, clean_exps
     expectations, trace_observations, state = ingest_traces(
         expectations, state, traces or [], now)
     candidates = state.setdefault("candidates", {})
     alerted = set(state.setdefault("alerted", []))
     bell_traces = state.setdefault("traces", {})
     late_alerts = state.setdefault("late_trace_alerts", {})
+    pending_alerts = state.get("pending_alerts")
+    if not isinstance(pending_alerts, list):
+        pending_alerts = []
     alerts = []
     observations = list(trace_observations)
 
@@ -888,6 +941,8 @@ def evaluate_with_expectations(expectations, state, bells, now,
                 and trace_key not in late_alerts:
             # ACK expectation satisfied by CLAIM/checkpoint/DONE progress;
             # silence after that is a heartbeat expectation, not pickup-late.
+            pending_alerts = clear_pending_alerts(
+                pending_alerts, event_id, kind)
             observations.append({"event_id": event_id, "role": role,
                                  "kind": kind, "state": exp.get("state"),
                                  "result": "ack_satisfied_no_alert"})
@@ -937,7 +992,9 @@ def evaluate_with_expectations(expectations, state, bells, now,
             "last_trace_at": iso(last_trace), "deadline_at": iso(deadline),
             "age_s": now - last_trace, "threshold_s": threshold,
             "lease_until_at": iso(lease_until), "grace_s": grace_s,
-            "fence": fence,
+            "fence": fence, "generation": fence,
+            "ack_rearmed": False,
+            "escalate_every_s": ESCALATE_EVERY_S,
             "lease_expired": now > lease_until + grace_s,
             "takeover_eligible": now > lease_until + grace_s,
             "recommended_action": (
@@ -947,6 +1004,8 @@ def evaluate_with_expectations(expectations, state, bells, now,
         }
         if overdue_deadline is None:
             candidates.pop(trace_key, None)
+            pending_alerts = clear_pending_alerts(
+                pending_alerts, event_id, kind, generation=fence)
             obs["result"] = "within_threshold"
             observations.append(obs)
             continue
@@ -954,36 +1013,72 @@ def evaluate_with_expectations(expectations, state, bells, now,
             obs["late_trace"] = True
             obs["missed_deadline_at"] = iso(overdue_deadline)
 
-        alert_key = f"{event_id}:{kind}:{overdue_deadline}"
-        if alert_key in alerted:
+        # Dedupe key includes generation (fencing AMENDMENT): an old
+        # generation's alert never suppresses the current one.  The
+        # legacy key without fence is honoured once so upgrading the
+        # deployed watchdog cannot re-alert the same deadline.
+        bucket = max(0, int((now - overdue_deadline)
+                            // ESCALATE_EVERY_S))
+        alert_key = _alert_key(event_id, kind, overdue_deadline,
+                               fence, bucket)
+        legacy_key = f"{event_id}:{kind}:{overdue_deadline}"
+        already = alert_key in alerted or (
+            bucket == 0 and legacy_key in alerted)
+        if already:
             late_alerts.pop(trace_key, None)
             obs["result"] = "already_alerted"
+            obs["alert_key"] = alert_key
+            obs["bucket"] = bucket
+            obs["next_escalation_at"] = iso(
+                overdue_deadline + (bucket + 1) * ESCALATE_EVERY_S)
             observations.append(obs)
             continue
 
         first_seen = candidates.get(trace_key)
-        if first_seen is None \
-                or int(first_seen.get("deadline", 0)) != overdue_deadline:
+        confirmed_before = any(
+            key.startswith(
+                f"{event_id}:{kind}:{overdue_deadline}:f{fence}")
+            or key == legacy_key for key in alerted)
+        if not confirmed_before and (
+                first_seen is None
+                or int(first_seen.get("deadline", 0))
+                != overdue_deadline):
             candidates[trace_key] = {"deadline": overdue_deadline,
                                      "first_seen_epoch": now}
             obs["result"] = "candidate_first_confirmation"
+            obs["report_to_hao"] = False
             observations.append(obs)
             continue
 
-        # Second consecutive overdue observation: alert once for deadline.
+        # Second consecutive overdue observation (or a 900s
+        # escalation bucket after a confirmed alert): emit exactly
+        # one actionable alert for this bucket.
         for incident in continuation_gate([exp], now):
             obs["continuation_incident"] = incident["kind"]
             obs["ping_required"] = True
         alerted.add(alert_key)
         candidates.pop(trace_key, None)
         late_alerts.pop(trace_key, None)
-        obs["result"] = "alert_second_confirmation"
+        obs["result"] = ("alert_escalation" if bucket else
+                         "alert_second_confirmation")
         obs["alert_key"] = alert_key
-        obs["first_seen_at"] = iso(int(first_seen["first_seen_epoch"]))
+        obs["bucket"] = bucket
+        obs["escalation"] = bucket > 0
+        obs["report_to_hao"] = True
+        obs["actionable"] = True
+        obs["deadline_epoch"] = overdue_deadline
+        obs["next_escalation_at"] = iso(
+            overdue_deadline + (bucket + 1) * ESCALATE_EVERY_S)
+        if first_seen is not None:
+            obs["first_seen_at"] = iso(
+                int(first_seen["first_seen_epoch"]))
+        pending_alerts, _added = enqueue_pending_alert(
+            pending_alerts, obs, now)
         observations.append(obs)
         alerts.append(obs)
 
     state["alerted"] = sorted(alerted)[-500:]
+    state["pending_alerts"] = pending_alerts[-500:]
     state["updated_at"] = iso(now)
     return alerts, observations, state, expectations
 
@@ -1424,6 +1519,12 @@ def trace_from_comment(comment, comment_id=None, created_at=None):
     fence = re.search(r"fence\s*[:=]\s*(\d+)", body)
     if fence:
         trace["fence"] = int(fence.group(1))
+        trace["generation"] = int(fence.group(1))
+    else:
+        generation = re.search(r"generation\s*[:=]\s*(\d+)", body)
+        if generation:
+            trace["fence"] = int(generation.group(1))
+            trace["generation"] = int(generation.group(1))
     return trace
 
 
@@ -2031,6 +2132,29 @@ def dry_run_replay() -> dict:
     assert first["send"] is True, first
     assert second["result"] == "duplicate_existing", second
     assert second["send"] is False and not second["ack_rearmed"]
+    # Alert enforcement: stale snapshot rejected whole; fresh
+    # overdue alert is report_to_hao with generation in the key and
+    # enters the pending queue; +900s silence escalates once.
+    stale_alerts, stale_obs, _, _ = evaluate_with_expectations(
+        [exp], {}, {}, now, checked_at_epoch=now - 181, seq=5,
+        current_seq=5)
+    assert not stale_alerts, stale_obs
+    assert stale_obs[0]["result"] == "stale_replay_rejected", stale_obs
+    _, _, ae_state, _ = evaluate_with_expectations(
+        [exp], {}, {}, now, checked_at_epoch=now, seq=5, current_seq=5)
+    ae_alerts, _, ae_state, _ = evaluate_with_expectations(
+        [exp], ae_state, {}, now + 60, checked_at_epoch=now + 60,
+        seq=5, current_seq=5)
+    assert len(ae_alerts) == 1, ae_alerts
+    assert ae_alerts[0]["report_to_hao"] is True, ae_alerts
+    assert ae_alerts[0]["alert_key"].endswith(":f1"), ae_alerts
+    assert ae_state["pending_alerts"], ae_state
+    esc_alerts, _, ae_state, _ = evaluate_with_expectations(
+        [exp], ae_state, {}, now + 60 + ESCALATE_EVERY_S,
+        checked_at_epoch=now + 60 + ESCALATE_EVERY_S, seq=5,
+        current_seq=5)
+    assert len(esc_alerts) == 1, esc_alerts
+    assert esc_alerts[0]["result"] == "alert_escalation", esc_alerts
     # Short ACK+CLAIM comment parses to a claim trace.
     short = trace_from_comment(
         "[Dev-Platform] ACK + CLAIM #141 — event_id e1",
@@ -2044,6 +2168,9 @@ def dry_run_replay() -> dict:
                       "continuation_claim_only_silence",
                       "coordinator_ping_ping_escalate_fence",
                       "lead_ping_parallel_duplicate_existing",
+                      "alert_enforcement_stale_replay_rejected",
+                      "alert_enforcement_report_to_hao_pending",
+                      "alert_enforcement_escalation_900s",
                       "short_ack_claim_trace_parse"],
             "benchmark": benchmark(items=10, rounds=10)}
 
@@ -2073,7 +2200,10 @@ def cmd_check(args) -> int:
         alerts, observations, new_state, new_expectations = \
             evaluate_with_expectations(
             expectations, state, parse_bells(args.bells), now,
-            dry_run=args.dry_run, traces=traces)
+            dry_run=args.dry_run, traces=traces,
+            checked_at_epoch=getattr(args, "checked_at_epoch", None),
+            seq=getattr(args, "seq", None),
+            current_seq=getattr(args, "current_seq", None))
         overhead_ms = round((time.perf_counter() - started) * 1000, 3)
         if trace_load_error:
             observations.insert(0, {"result": "trace_file_malformed",
@@ -2167,6 +2297,11 @@ def main() -> int:
                    help="JSON list/{traces:[...]} of newest traces already "
                         "fetched by the caller (pointer/last comment page)")
     c.add_argument("--dry-run", action="store_true")
+    c.add_argument("--checked-at-epoch", type=int,
+                   help="snapshot checked_at epoch; with --seq/"
+                        "--current-seq enables the stale classifier")
+    c.add_argument("--seq", type=int)
+    c.add_argument("--current-seq", type=int)
     c.set_defaults(fn=cmd_check)
     s = sub.add_parser("set")
     s.add_argument("--event-id", required=True)
