@@ -420,7 +420,7 @@ class WatchdogWiringTest(unittest.TestCase):
             self.assertEqual(alerts, [], bad_fence)
             self.assertEqual(obs[-1]["result"],
                              "expectation_malformed", bad_fence)
-            self.assertNotIn("candidates", state)
+            self.assertEqual(state.get("candidates"), {})
 
     def test_g2_corrupt_persisted_state_fails_closed(self):
         # QA FAIL 8091414494 G2 shapes plus boundary variants: no
