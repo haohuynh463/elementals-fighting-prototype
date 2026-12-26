@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=259
-event_id=platform-fix-pr265-candidate-state-20261226-1815
-at=2026-12-26T19:48:03+07:00
+event_id=platform-update-pr267-body-20261226-1951
+at=2026-12-26T19:50:55+07:00
