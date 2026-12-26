@@ -17,7 +17,15 @@ sync deployed/checksum/canary only after QA PASS exact-head + merge.
   with role in the `ROLE_LABEL` enum (type-checked before lookup, so
   unhashable list/dict roles cannot raise), strict `event_id`, state
   in {assigned, claimed, working, blocked, needs-help, ready, done}
-  and, when present, a strict fence.
+  and, when present, a strict fence. The same validation runs in
+  `claim_role_lease` / `atomic_claim_role_lease` BEFORE any
+  mutation or persist (QA FAIL exact-head `13f952a` residual):
+  role must be a str in the enum, `event_id` strict ASCII, `head`
+  None or exact/prefix hex (7-40 hex chars); any invalid argument
+  (unhashable role included, with or without an existing lease)
+  returns deterministic `invalid_input`, `writes: 0`, registry
+  byte-for-byte unchanged, never `TypeError`. Missing/unknown
+  atomic-wrapper arguments reject the same way before the lock.
 - G2: `ping_gate` range-checks `last_ping_at`/`now`/`cooldown_s`
   before any float conversion. Bool/NaN/inf/negative/future and
   huge-int (e.g. `10**400`) values reject zero-write, never raise
@@ -68,7 +76,12 @@ sync deployed/checksum/canary only after QA PASS exact-head + merge.
   generation passes) and persistence across registry reload.
 - F7: `merge_fence_gate` / CLI `fence-check` require an issued
   record + explicit fence + exact head; a PR-body trailer
-  self-declaring a fence is not authoritative.
+  self-declaring a fence is not authoritative. An issued record
+  whose `head` is null/missing rejects `missing_record_head`
+  `writes: 0` even when fence/event match and the supplied head is
+  well-formed; only an issued record head matching exact/prefix
+  passes. Stale/missing-after-takeover/future/malformed/
+  wrong-event/wrong-head still reject zero-write/zero-clear.
 - F8: common input preflight (`preflight_json_bytes` / CLI
   `preflight`) rejects duplicate keys, lone surrogates, control
   chars, huge ints, NaN/Inf, deep nesting, wrong types, path

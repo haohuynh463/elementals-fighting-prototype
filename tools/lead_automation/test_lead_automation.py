@@ -1469,6 +1469,123 @@ class RoleBusyLeasePingFenceTests(unittest.TestCase):
             [r for r in results if not r["ok"]][0]["reason"],
             "ping_cooldown")
 
+    def test_atomic_claim_invalid_arguments_zero_write(self):
+        # QA FAIL PR #255 exact-head 13f952a (G1 residual): the
+        # atomic lease path must validate role/event_id/head before
+        # any mutation/persist, with and without an existing lease.
+        import copy
+        bad_roles = ("bogus", "", ["platform"], {"r": 1}, True,
+                     None, 123, b"platform")
+        bad_events = ("", " ", " e1", "e 1", "e\x01x", "e\x7fx",
+                      "e\ud800x", "e\u00e9x", "-e1", "e" * 129,
+                      ["e1"], {"e": 1}, True, None, 123)
+        bad_heads = ("", "abc12", "zzzzzzz", "abc123g", "abc 123",
+                     "a" * 41, ["abc1234"], {"h": 1}, True, 123,
+                     10 ** 400)
+        variants = (
+            [{"role": r} for r in bad_roles]
+            + [{"event_id": e} for e in bad_events]
+            + [{"head": h} for h in bad_heads]
+            + [{"supersede": "true"}, {"assignment_key": "wk x"},
+               {"assignment_key": ["wk"]}])
+        for existing in (False, True):
+            for override in variants:
+                data = {}
+                if existing:
+                    ok = la.claim_role_lease(
+                        data, role="platform", event_id="evt-live",
+                        assignment_key="wk-live", head="abc1234",
+                        now=T0)
+                    self.assertTrue(ok["ok"], ok)
+                before = copy.deepcopy(data)
+                before_bytes = json.dumps(data, sort_keys=True)
+                kw = {"role": "platform", "event_id": "evt-new",
+                      "assignment_key": "wk-new", "head": "def5678",
+                      "now": T0}
+                kw.update(override)
+                r = la.claim_role_lease(data, **kw)
+                self.assertFalse(r["ok"], (existing, override, r))
+                self.assertEqual(r["reason"], "invalid_input",
+                                 (existing, override, r))
+                self.assertEqual(r["writes"], 0)
+                self.assertEqual(data, before, (existing, override))
+                self.assertEqual(json.dumps(data, sort_keys=True),
+                                 before_bytes, (existing, override))
+        # Valid exact/prefix/None heads still claim; role_free only
+        # for fully valid arguments.
+        for head in (None, "abc1234", "ABC1234",
+                     "a" * 40):
+            data = {}
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-ok",
+                assignment_key="wk-ok", head=head, now=T0)
+            self.assertTrue(r["ok"], (head, r))
+            self.assertEqual(r["writes"], 1)
+        # Atomic wrapper: invalid values and missing/unknown kwargs
+        # reject invalid_input zero-write, registry file untouched.
+        seed = {"expectations": []}
+        la.save_registry(seed)
+        before_bytes = la.EXPECTATIONS.read_bytes()
+        for kw in ({"role": ["platform"], "event_id": "evt-x",
+                    "assignment_key": "wk-x", "now": T0},
+                   {"role": "platform", "event_id": "e\x01x",
+                    "assignment_key": "wk-x", "now": T0},
+                   {"role": "platform", "event_id": "evt-x",
+                    "assignment_key": "wk-x", "head": "nope!",
+                    "now": T0},
+                   {"role": "platform", "event_id": "evt-x"},
+                   {"role": "platform", "event_id": "evt-x",
+                    "assignment_key": "wk-x", "bogus": 1}):
+            r = la.atomic_claim_role_lease(**kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, kw)
+
+    def test_merge_gate_record_head_null_rejects(self):
+        # QA FAIL PR #255 exact-head 13f952a (F7 residual): an
+        # issued record with head null/missing must not pass the
+        # merge gate on fence+event alone.
+        for rec in ({"generation": 1, "event_id": "evt-a",
+                     "head": None},
+                    {"generation": 1, "event_id": "evt-a"},
+                    {"generation": 2, "event_id": "evt-a",
+                     "head": None}):
+            data = {"fencing": {"assignments": {"wk-h": rec}}}
+            r = la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=rec["generation"], head="abc1234")
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "missing_record_head", rec)
+            self.assertEqual(r["writes"], 0)
+            r = la.fence_check(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=rec["generation"], head="abc1234")
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "missing_record_head", rec)
+        # Issued record with head: exact and prefix match pass,
+        # wrong head / stale / future / wrong event still reject.
+        data = {"fencing": {"assignments": {"wk-h": {
+            "generation": 2, "event_id": "evt-a",
+            "head": "abc1234def5678"}}}}
+        for head in ("abc1234def5678", "abc1234",
+                     "abc1234def5678" + "0" * 24):
+            self.assertTrue(la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=2, head=head)["ok"], head)
+        for fence, event_id, head, reason in (
+                (2, "evt-a", "def5678", "wrong_head"),
+                (1, "evt-a", "abc1234", "stale_fence"),
+                (3, "evt-a", "abc1234", "future_fence"),
+                (2, "evt-b", "abc1234", "wrong_event")):
+            r = la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id=event_id,
+                fence=fence, head=head)
+            self.assertFalse(r["ok"], (fence, event_id, head))
+            self.assertEqual(r["reason"], reason)
+            self.assertEqual(r["writes"], 0)
+
     def test_preflight_common_input_boundary(self):
         cases = [
             (b'{"a":1,"a":2}', "duplicate_key"),

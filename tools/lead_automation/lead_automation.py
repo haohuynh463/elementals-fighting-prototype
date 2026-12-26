@@ -148,6 +148,12 @@ def _strict_fence(value) -> bool:
             and 1 <= value <= _MAX_FENCE)
 
 
+def _strict_head(value) -> bool:
+    """Exact/prefix hex head (7-40 hex chars), type-checked first so
+    unhashable/wrong-typed heads reject instead of raising."""
+    return isinstance(value, str) and _HEAD_RE.fullmatch(value) is not None
+
+
 def _strict_epoch_s(value):
     """Finite epoch seconds as float, or None. Huge ints are rejected
     by range check BEFORE any float conversion, so ping_gate can
@@ -257,13 +263,13 @@ def fence_check(data: dict, *, assignment_key, event_id, fence=None,
     legacy pre-takeover path only; merge_fence_gate always requires
     an explicit fence + exact head + issued record.
     """
-    if not _strict_assignment_key(assignment_key) \
+    if not isinstance(data, dict) \
+            or not _strict_assignment_key(assignment_key) \
             or not _strict_event_id(event_id):
         return {"ok": False, "reason": "invalid_input", "writes": 0}
     if fence is not None and not _strict_fence(fence):
         return {"ok": False, "reason": "malformed_fence", "writes": 0}
-    if head is not None and not (isinstance(head, str)
-                                 and _HEAD_RE.fullmatch(head)):
+    if head is not None and not _strict_head(head):
         return {"ok": False, "reason": "malformed_head", "writes": 0}
     assignments, corrupt = _fencing_assignments(data)
     if corrupt:
@@ -280,8 +286,7 @@ def fence_check(data: dict, *, assignment_key, event_id, fence=None,
             or not _strict_fence(rec.get("generation")) \
             or not _strict_event_id(rec.get("event_id")) \
             or (rec.get("head") is not None
-                and not (isinstance(rec.get("head"), str)
-                         and _HEAD_RE.fullmatch(rec["head"]))):
+                and not _strict_head(rec.get("head"))):
         return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
     generation = rec["generation"]
     if fence is None:
@@ -298,7 +303,13 @@ def fence_check(data: dict, *, assignment_key, event_id, fence=None,
         return {"ok": False, "reason": "wrong_event", "writes": 0,
                 "generation": generation,
                 "existing_event": rec["event_id"]}
-    if head is not None and rec.get("head") is not None:
+    if head is not None:
+        # An issued record with head null/missing proves no exact
+        # head: never pass a merge/complete gate on fence+event
+        # alone (QA FAIL PR #255 exact-head 13f952a, F7 residual).
+        if rec.get("head") is None:
+            return {"ok": False, "reason": "missing_record_head",
+                    "writes": 0, "generation": generation}
         a, b = head.lower(), rec["head"].lower()
         if not (a.startswith(b) or b.startswith(a)):
             return {"ok": False, "reason": "wrong_head", "writes": 0,
@@ -348,15 +359,31 @@ def claim_role_lease(data: dict, *, role, event_id, assignment_key,
     """Atomic-when-locked role lease claim; mutates ``data`` only on
     success. Caller must hold Locked() and save_registry() before
     any external write (assign does; atomic_claim_role_lease wraps
-    lock+load+claim+save for other processes)."""
+    lock+load+claim+save for other processes).
+
+    Every argument is validated BEFORE any mutation/persist (QA
+    FAIL PR #255 exact-head 13f952a, G1 residual): role must be a
+    str in the ROLE_LABEL enum (unhashable list/dict included),
+    event_id a strict ASCII slug, head None or exact/prefix hex.
+    Any invalid argument returns deterministic ``invalid_input``
+    with writes: 0 and ``data`` byte-for-byte unchanged -- never
+    role_free, never TypeError/traceback, with or without an
+    existing lease."""
     now_s = _strict_epoch_s(now_epoch() if now is None else now)
-    if now_s is None or not _strict_assignment_key(assignment_key) \
-            or not isinstance(supersede, bool):
+    if not isinstance(data, dict) or now_s is None \
+            or not isinstance(role, str) or role not in ROLE_LABEL \
+            or not _strict_event_id(event_id) \
+            or not _strict_assignment_key(assignment_key) \
+            or not isinstance(supersede, bool) \
+            or not (head is None or _strict_head(head)):
         return {"ok": False, "reason": "invalid_input", "writes": 0}
     leases, corrupt = _role_lease_map(data)
     if corrupt:
         return {"ok": False, "reason": "corrupt_lease", "writes": 0}
-    lease = leases.get(role) if isinstance(role, str) else None
+    _assignments, _fence_corrupt = _fencing_assignments(data)
+    if _fence_corrupt:
+        return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
+    lease = leases.get(role)
     if lease is not None and (not isinstance(lease, dict)
                               or not _strict_event_id(lease.get("event_id"))
                               or ("fence" in lease
@@ -420,7 +447,15 @@ def ping_role_lease(data: dict, *, role, event_id, now=None,
 
 def atomic_claim_role_lease(**kwargs) -> dict:
     """Lock + load + claim + save: exactly one concurrent process
-    wins the role lease; the loser gets role_busy zero-write (G3)."""
+    wins the role lease; the loser gets role_busy zero-write (G3).
+    Missing/unknown arguments reject ``invalid_input`` writes: 0
+    before the lock, never TypeError; argument values are
+    validated inside claim_role_lease before any persist, and the
+    registry is saved only on success."""
+    if not {"role", "event_id", "assignment_key"} <= set(kwargs) \
+            or set(kwargs) - {"role", "event_id", "assignment_key",
+                              "supersede", "head", "now"}:
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
     with Locked(blocking=True):
         data = load_registry()
         result = claim_role_lease(data, **kwargs)
