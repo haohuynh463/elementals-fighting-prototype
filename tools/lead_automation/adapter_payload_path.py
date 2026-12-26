@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Adapter payload-path lifecycle/trace gate (Issue #141 A5). Fail-closed.
 
-Fix F1-F4 (QA FAIL 8081728245 on PR #243): payload must be a dict, every
+Fix F1-F6 (QA FAIL 8081728245 + F5/F6 queue 8086867305 on PR #243):
+payload must be a dict, every
 field is type/format validated, target_files must be a non-empty list of
 relative paths, head/exact_head must be 40-hex and equal for verdicts,
 DONE fields must be correctly typed, and lifecycle transitions must be
 valid (heartbeat/done/verdict only after a claim for the same event_id,
-nothing renews or completes after completion). Any violation returns
+nothing renews or completes after completion). F5: any "." path segment
+in target_files is rejected (no repo-root or alias claim/renew) and
+duplicates after canonicalisation are rejected. F6: head+role are stored
+per event_id at claim; heartbeat/done/verdict with a different head or
+role, and a second claim while the event is open, are rejected. Any
+violation returns
 {ok: False, errors: [...], renew: False, complete: False}; process()
 never raises on malformed input.
 """
@@ -44,6 +50,7 @@ def _parse_ts(value):
 def _valid_target_files(value) -> bool:
     if not isinstance(value, list) or not value:
         return False
+    canonical = []
     for item in value:
         if not isinstance(item, str) or not item.strip():
             return False
@@ -53,8 +60,13 @@ def _valid_target_files(value) -> bool:
         if path.startswith(("/", "~")) or DRIVE_RE.match(path):
             return False
         parts = path.split("/")
-        if any(part in ("", "..") for part in parts):
+        # F5: "." segment aliases the repo root / same file; reject any.
+        if any(part in ("", ".", "..") for part in parts):
             return False
+        canonical.append("/".join(parts))
+    # F5: duplicate entries after canonicalisation are rejected.
+    if len(set(canonical)) != len(canonical):
+        return False
     return True
 
 
@@ -63,6 +75,7 @@ class Gate:
         self.seen = set()
         self.claimed = set()
         self.completed = set()
+        self.claim_identity = {}  # event_id -> (head, role) at claim (F6)
 
     def _reject(self, errors, trace):
         return {"ok": False, "errors": errors, "trace": trace,
@@ -138,9 +151,23 @@ class Gate:
         if event_id is not None and kind is not None:
             if event_id in self.completed:
                 e.append("event_already_completed")
+            elif kind == "claim" and event_id in self.claimed:
+                # F6: second claim while the event is open.
+                e.append("event_already_claimed")
             elif kind in ("heartbeat", "done", "verdict") \
                     and event_id not in self.claimed:
                 e.append(f"{kind}_without_claim")
+            elif kind in ("heartbeat", "done", "verdict"):
+                # F6: head+role must match the claim for this event_id.
+                claimed_head, claimed_role = self.claim_identity.get(
+                    event_id, (None, None))
+                if head is not None and claimed_head is not None \
+                        and head != claimed_head:
+                    e.append("head_mismatch_claim")
+                if isinstance(role, str) and role in ROLES \
+                        and claimed_role is not None \
+                        and role != claimed_role:
+                    e.append("role_mismatch_claim")
 
         key = (event_id, comment_id if _is_int(comment_id) else None,
                head, kind)
@@ -160,6 +187,7 @@ class Gate:
         self.seen.add(key)
         if kind == "claim":
             self.claimed.add(event_id)
+            self.claim_identity[event_id] = (head, role)
         complete = kind in ("done", "verdict")
         if complete:
             self.completed.add(event_id)

@@ -109,5 +109,69 @@ class T(unittest.TestCase):
             self.assertRejected(g.process(done(**kw)))
 
 
+
+
+class F5F6(unittest.TestCase):
+    def assertRejected(self, result):
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["errors"])
+        self.assertFalse(result["renew"])
+        self.assertFalse(result["complete"])
+
+    def test_f5_dot_segment_aliases_rejected_zero_mutation(self):
+        for bad in (["."], ["./tools/x.py"], ["tools/./x.py"], ["tools/."],
+                    ["x.py/."], ["././x.py"], ["tools/././x.py"],
+                    ["a/b/./c.py"], ["tools/x.py", "./tools/x.py"],
+                    ["tools/x.py", "tools/./x.py"]):
+            g = Gate()
+            self.assertRejected(g.process(base(target_files=bad)))
+            # zero mutation: a valid claim for same event still succeeds
+            self.assertTrue(g.process(base())["ok"], bad)
+
+    def test_f5_duplicate_after_canonical_rejected(self):
+        for bad in (["tools/x.py", "tools/x.py"],
+                    ["a.py", "b.py", "a.py"]):
+            g = Gate()
+            self.assertRejected(g.process(base(target_files=bad)))
+            self.assertTrue(g.process(base())["ok"], bad)
+        # distinct files still pass
+        self.assertTrue(Gate().process(
+            base(target_files=["tools/x.py", "tools/y.py"]))["ok"])
+
+    def test_f6_head_role_mismatch_rejected_zero_mutation(self):
+        for kw in ({"head": "b" * 40}, {"role": "qa"},
+                   {"head": "b" * 40, "role": "qa"}):
+            for kind in ("heartbeat", "done", "verdict"):
+                g = Gate()
+                self.assertTrue(g.process(base())["ok"])
+                payload = done(**kw) if kind == "done" else base(
+                    kind=kind, comment_id=2, exact_head="b" * 40
+                    if kw.get("head") else "a" * 40, **kw)
+                self.assertRejected(g.process(payload))
+                # zero mutation: correct heartbeat still renews
+                self.assertTrue(g.process(
+                    base(kind="heartbeat", comment_id=9))["renew"])
+
+    def test_f6_double_claim_while_open_rejected(self):
+        g = Gate()
+        self.assertTrue(g.process(base())["ok"])
+        for kw in ({"comment_id": 2},
+                   {"comment_id": 2, "head": "b" * 40},
+                   {"comment_id": 2, "role": "qa"},
+                   {"comment_id": 2, "target_files": ["tools/y.py"]}):
+            self.assertRejected(g.process(base(**kw)))
+        # original lifecycle still completes exactly once
+        self.assertTrue(g.process(done())["complete"])
+
+    def test_f6_malformed_types_no_traceback(self):
+        g = Gate()
+        self.assertTrue(g.process(base())["ok"])
+        for kw in ({"head": ["a"]}, {"head": {"x": 1}}, {"role": ["qa"]},
+                   {"role": None}, {"target_files": [["."]]},
+                   {"target_files": [".", None]}):
+            self.assertRejected(g.process(
+                base(kind="heartbeat", comment_id=7, **kw)))
+
+
 if __name__ == "__main__":
     unittest.main()
