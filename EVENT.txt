@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-freeze-trial-manifest-pilot20-20261226-1730
-at=2026-12-26T18:14:05+07:00
+event_id=content-prep-pr266-sync-canary-sentinel-20261226-1823
+at=2026-12-26T18:35:52+07:00
