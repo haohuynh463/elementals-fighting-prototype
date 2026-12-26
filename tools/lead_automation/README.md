@@ -808,3 +808,4 @@ containers) fails closed with a `persisted_state_malformed` alert,
 `docs/agents/alert-enforcement.md`.
 Tests: `test_alert_enforcement.py`, run by the lead-automation CI workflow
 with `alert_enforcement.py --dry-run`.
+Adapter payload-path gate: see docs/agents/adapter-payload-path-lifecycle-trace-gate.md
