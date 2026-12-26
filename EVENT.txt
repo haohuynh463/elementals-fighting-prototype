@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=141
-event_id=content-curriculum-exam-20261226-0626
-at=2026-12-26T06:44:28+07:00
+event_id=content-idle-with-backlog-gate-20261226-0655
+at=2026-12-26T07:05:26+07:00
