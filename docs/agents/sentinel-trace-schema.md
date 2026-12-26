@@ -1,6 +1,7 @@
 # Sentinel trace schema + acceptance fixtures (Issue #259)
 
-Event: `content-sentinel-trace-schema-fixtures-20261227-0215`.
+Event: `content-sentinel-trace-schema-fixtures-20261227-0215`;
+QA FAIL fix `content-fix-pr276-qa-fail-20261227-0305` (8101963643).
 Owner of this slice: Character/Content (schema, fixtures, sink proposal).
 Owner of the canonical Sentinel helper + watchdog: Dev-Platform, after
 PR #271. Independent QA verdict on the exact head before Lead merge.
@@ -27,11 +28,19 @@ Conditional nulls on EXIT: `event_id` + `wake_source="sentinel"` only when
 `exit_reason="event"` (any other wake_source on a real event is a trace
 fault); `error_code` only when `exit_reason` is `error`/`duplicate`.
 Timestamps are strict UTC ISO-8601 with `Z`; naive/offset forms reject.
-`poll_count` must be feasible for the elapsed duration and poll interval;
-a `timeout` exit before `max_runtime - interval` rejects. No
-secret/credential fields anywhere; `last_seen_token` is only a
-distinguishing token (digits) or `sha256:<hex>`. Unknown or extra fields
-reject (fail-closed), booleans are not ints, huge ints reject safely.
+Every shared field on EXIT must match its START exactly
+(`exit_start_field_mismatch:<field>`, checked even when the record has
+other errors), and one `sentinel_version` holds for the whole chain.
+`poll_count` must be feasible on both sides for the elapsed duration
+and poll interval (floor(duration/interval) - 1 .. + 2, one poll of
+phase tolerance); a `timeout` exit before `max_runtime - interval`
+rejects. `last_seen_seq` is bounded (<= 2^53-1) and never regresses
+across START/EXIT or between runs; `gap_explanation`, when present,
+must be a non-empty string at any gap size. No secret/credential
+fields anywhere; `last_seen_token` is only a distinguishing token
+(digits) or `sha256:<hex>`. Unknown or extra fields reject
+(fail-closed), booleans are not ints, huge ints and wrong-typed
+inputs reject as faults, never as exceptions.
 
 Chain rules: one `chain_id`/`role`/`sentinel_hash` per chain (optional
 `expected_hash` pin), unique `(run_id, record_type)`, `previous_run_id`
@@ -78,11 +87,17 @@ machine enforcement from this PR alone.
 ## Fallback-reduction gate (strict)
 
 Cron/hook fallback for a role may be reduced only when, over the pilot
-window: 100% of START records have their EXIT accounted, zero
-unexplained missing records, p95 `gap_seconds` <= 60s, and no
-unexplained gap > 180s. A 95%-valid trace rate is too loose and fails
-`fallback_reduction_gate`. The 180s figure is the alarm grace, not the
-gate.
+window: at least 4 consecutive accounted real runs, 100% of START
+records have their EXIT accounted, zero unexplained missing records,
+p95 `gap_seconds` <= 60s, and no unexplained gap > 180s. `now` is a
+mandatory gate input (`gate_requires_now`): freshness is part of the
+gate, a stale chain or a caller forgetting `now` fails closed, and
+`now` before the last record rejects. A 95%-valid trace rate is too
+loose and fails `fallback_reduction_gate`. The CLI mirrors the gate
+verdict exactly: `ok` is `gate.pass` and the exit code is 0 only when
+the gate passes (2 otherwise), so a watchdog reading only the exit
+code never sees an unaccounted trace as success. The 180s figure is
+the alarm grace, not the gate.
 
 ## Pilot + pickup latency
 
@@ -95,8 +110,11 @@ event exit 02:13:07+07 (seq 1646, token 27546, 39 polls).
 Pickup latency is measured per `wake_source` from
 `assign_created_at`/`sentinel_exit_at`/`ack_at`/`claim_at`, reported as
 n/median/p95. A sample whose wake_source contradicts its evidence
-(e.g. cron with a sentinel exit) is excluded from statistics and
-recorded as a trace fault; a duplicate wake after the first CLAIM is
-`duplicate_no_claim`, counted but never averaged. Reference sample:
+(e.g. cron with a sentinel exit, or an `ack_at` before
+`sentinel_exit_at`) is excluded from statistics and recorded as a
+trace fault; a duplicate wake after the first CLAIM is
+`duplicate_no_claim`, counted but never averaged, and only counted
+when it carries a valid `event_id` and monotonic timestamps.
+Wrong-typed sample containers/fields are faults, never exceptions. Reference sample:
 ASSIGN 02:10:59+07 → Sentinel exit 02:13:07+07 → CLAIM 02:14:29+07
 (210s, wake_source=sentinel).

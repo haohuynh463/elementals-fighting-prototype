@@ -833,8 +833,13 @@ section); regression: `TakeoverDuplicateFencePoisonTest` in
 record contract for machine-generated Sentinel traces (gap_seconds on
 the next START, chain_start_reason on chain start, no secret fields,
 token only distinguishing/hash), with chain validation, the strict
-fallback-reduction gate (100% START/EXIT accounted, p95 gap <= 60s, no
-unexplained gap > 180s) and per-wake_source pickup-latency stats.
+fallback-reduction gate (min 4 consecutive accounted runs, mandatory
+`now` freshness, 100% START/EXIT accounted, p95 gap <= 60s, no
+unexplained gap > 180s; CLI exit 0 only when the gate passes) and
+per-wake_source pickup-latency stats (ack before Sentinel exit and
+malformed duplicate samples are faults, never stats). EXIT shared
+fields must match START exactly and `poll_count` is bounded on both
+sides (QA FAIL 8101963643 fix).
 Acceptance fixtures: `test_sentinel_trace_schema.py`. Shared-sink /
 watchdog / alarm proposal and pilot rules:
 `docs/agents/sentinel-trace-schema.md`. Canonical emitter + watchdog

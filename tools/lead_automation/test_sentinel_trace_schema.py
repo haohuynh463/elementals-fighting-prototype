@@ -2,6 +2,11 @@
 """Acceptance fixtures for sentinel_trace_schema (Issue #259)."""
 
 import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from sentinel_trace_schema import (
@@ -75,10 +80,10 @@ def valid_chain():
                  wake_source="sentinel"),
         start("run-003", "run-002", "2026-12-26T19:14:00Z", 53),
         exit_rec("run-003", "run-002", "2026-12-26T19:14:00Z",
-                 "2026-12-26T19:39:00Z"),
+                 "2026-12-26T19:39:00Z", last_seen_seq=1646),
         start("run-004", "run-003", "2026-12-26T19:39:30Z", 30),
         exit_rec("run-004", "run-003", "2026-12-26T19:39:30Z",
-                 "2026-12-26T20:04:30Z"),
+                 "2026-12-26T20:04:30Z", last_seen_seq=1646),
     ]
 
 
@@ -87,7 +92,8 @@ class ValidChainTest(unittest.TestCase):
         self.assertEqual(validate_chain(valid_chain()), [])
 
     def test_gate_passes_strict(self):
-        gate = fallback_reduction_gate(valid_chain())
+        gate = fallback_reduction_gate(valid_chain(),
+                                       now="2026-12-26T20:05:00Z")
         self.assertTrue(gate["pass"], gate)
         self.assertEqual(gate["accounted_percent"], 100.0)
         self.assertLessEqual(gate["gap_p95_seconds"], 60)
@@ -242,6 +248,106 @@ class PickupLatencyTest(unittest.TestCase):
         result = pickup_latency(samples)
         self.assertIn("wrong_wake_source", result["faults"])
         self.assertEqual(result["stats"], {})
+
+
+class QaFail20261227Test(unittest.TestCase):
+    """Fault injection for QA FAIL 8101963643, one case per finding."""
+
+    def test_exit_shared_fields_must_match_start(self):
+        for field, value in (("poll_interval_seconds", 15),
+                             ("max_runtime_seconds", 1510),
+                             ("sentinel_version", "other-v9"),
+                             ("role", "qa"),
+                             ("chain_id", "chain-other-20261227")):
+            chain = valid_chain()
+            chain[1][field] = value
+            errors = validate_chain(chain)
+            self.assertTrue(
+                any(f"exit_start_field_mismatch:{field}" in e
+                    or "mismatch" in e for e in errors),
+                (field, errors))
+
+    def test_poll_count_lower_bound(self):
+        chain = valid_chain()
+        chain[1]["poll_count"] = 1
+        self.assertIn("poll_count_infeasible", validate_chain(chain))
+
+    def test_gate_min_pilot_runs_and_now_required(self):
+        gate = fallback_reduction_gate(valid_chain()[:2],
+                                       now="2026-12-26T19:00:30Z")
+        self.assertFalse(gate["pass"])
+        self.assertIn("gate_min_pilot_runs", gate["errors"])
+        gate = fallback_reduction_gate(valid_chain())
+        self.assertFalse(gate["pass"])
+        self.assertIn("gate_requires_now", gate["errors"])
+        stale = fallback_reduction_gate(valid_chain(),
+                                        now="2026-12-26T21:00:00Z")
+        self.assertFalse(stale["pass"])
+
+    def test_gate_and_pickup_wrong_type_no_crash(self):
+        self.assertFalse(fallback_reduction_gate(None)["pass"])
+        self.assertFalse(fallback_reduction_gate("x", now=1)["pass"])
+        result = pickup_latency(None)
+        self.assertEqual(result["faults"], ["samples_not_list"])
+        self.assertEqual(pickup_latency([None, 3])["stats"], {})
+
+    def test_huge_seq_gap_explanation_type_seq_regression(self):
+        chain = valid_chain()
+        chain[1]["last_seen_seq"] = 10 ** 100
+        self.assertTrue(any("bad_last_seen_seq" in e
+                            for e in validate_chain(chain)))
+        chain = valid_chain()
+        chain[2]["gap_explanation"] = 123
+        self.assertTrue(any("bad_gap_explanation" in e
+                            for e in validate_chain(chain)))
+        chain = valid_chain()
+        chain[5]["last_seen_seq"] = 1000
+        self.assertIn("seq_regression", validate_chain(chain))
+        chain = valid_chain()
+        chain[0]["role"] = ["content"]
+        self.assertTrue(validate_chain(chain))
+
+    def test_ack_before_sentinel_exit_is_fault(self):
+        result = pickup_latency([{
+            "event_id": "e-ack", "wake_source": "sentinel",
+            "assign_created_at": "2026-12-26T19:10:59Z",
+            "sentinel_exit_at": "2026-12-26T19:13:07Z",
+            "ack_at": "2026-12-26T19:11:30Z",
+            "claim_at": "2026-12-26T19:14:29Z"}])
+        self.assertIn("ack_before_sentinel_exit", result["faults"])
+        self.assertEqual(result["stats"], {})
+
+    def test_duplicate_requires_event_id_and_timestamps(self):
+        result = pickup_latency([{"wake_source": "duplicate_no_claim"}])
+        self.assertEqual(result["duplicate_no_claim"], 0)
+        self.assertTrue(result["faults"])
+
+    def test_cli_exit_nonzero_when_gate_fails(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        payloads = [
+            {"records": valid_chain()[:-1]},  # missing EXIT, no now
+            {"records": valid_chain(),
+             "now": "2026-12-26T20:05:00Z"},  # pass -> exit 0
+        ]
+        codes = []
+        for payload in payloads:
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as handle:
+                json.dump(payload, handle)
+                path = handle.name
+            try:
+                proc = subprocess.run(
+                    [sys.executable,
+                     os.path.join(here, "sentinel_trace_schema.py"), path],
+                    capture_output=True, text=True, timeout=30)
+                codes.append((proc.returncode, json.loads(proc.stdout)))
+            finally:
+                os.unlink(path)
+        self.assertNotEqual(codes[0][0], 0)
+        self.assertFalse(codes[0][1]["ok"])
+        self.assertFalse(codes[0][1]["gate"]["pass"])
+        self.assertEqual(codes[1][0], 0)
+        self.assertTrue(codes[1][1]["ok"])
 
 
 if __name__ == "__main__":
