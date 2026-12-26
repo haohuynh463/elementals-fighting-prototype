@@ -662,6 +662,439 @@ def dry_run_replay() -> dict:
     }
 
 
+# --- Idle-with-backlog gate (Issue #141, 2026-12-26) -------------------
+# Incident: the whole team sat idle 03:40-06:26+07 on 2026-12-26 after
+# the helper v1.4.4 sync while infrastructure backlog remained; the
+# ready queue was empty, Lead checks recorded "no change", and the
+# watchdog had no armed expectation to warn on.  evaluate() above only
+# alerts on an explicitly ready queue item, so "everyone idle + backlog
+# exists but nothing surfaced ready" read as healthy silence.
+#
+# This gate is the coordinator state machine for that case.  It is pure
+# and deterministic like the rest of the module: it never assigns work
+# and never writes to GitHub.  For each role it tracks idle_since
+# (caller-persisted state), classifies backlog items as ready /
+# blocked_by-unsatisfied / awaiting-human / duplicate-active, and once
+# a role has been idle at least IDLE_WITH_BACKLOG_THRESHOLD_SECONDS
+# with ready backlog it emits exactly one action per idle episode
+# (auto-assign candidate via the canonical path, or alert Lead with
+# evidence) whose deadline is one poll cycle out.  Idle with no ready
+# backlog is legitimate silence only with a recorded reason and a
+# next_review_at -- never open-ended silence.
+#
+# Threshold choice: 900s.  The worker cron fallback polls every 15
+# minutes (900s) and the hook every 60s, so 900s is one full cron
+# cycle: a role idle that long has already missed a whole pickup
+# window, and the gate still fires at most one poll cycle later
+# (<=60s on the hook, <=900s on cron-only), i.e. by 03:55+hook in the
+# 03:40 incident instead of 06:26.  A larger threshold is refused
+# (fail closed) so the gate cannot be quietly configured back into
+# the incident; a smaller one is allowed for tests/replay.
+
+IDLE_WITH_BACKLOG_THRESHOLD_SECONDS = 900
+IDLE_WITH_BACKLOG_MAX_THRESHOLD_SECONDS = 900
+_BACKLOG_READY_STATUSES = {"approved", "pending", "queued", "ready"}
+_HUMAN_WAIT_VALUES = {"hao", "human", "user", "owner", "lead-owner",
+                      "awaiting-human", "awaiting_hao", "cho-hao"}
+
+
+def _awaiting_human(item: dict) -> bool:
+    """True only on explicit evidence the item waits on a human
+    decision (e.g. PR #200 awaiting Hao); never inferred from prose."""
+    for field in ("awaiting_human", "awaiting_hao", "waiting_human"):
+        if item.get(field) is True:
+            return True
+    for field in ("waiting_for", "awaiting", "decision_needed_from"):
+        value = item.get(field)
+        if isinstance(value, str) and \
+                value.strip().lower() in _HUMAN_WAIT_VALUES:
+            return True
+    return False
+
+
+def _target_files_of(item: dict) -> list:
+    files = item.get("target_files")
+    if isinstance(files, (list, tuple)):
+        return sorted({str(f).strip() for f in files
+                       if isinstance(f, str) and f.strip()})
+    return []
+
+
+def classify_backlog_item(item, by_key, known_keys, active) -> dict:
+    """One backlog item -> {classification, reason, ...}.  Pure.
+
+    active: {event_ids, work_keys, target_files} already claimed by
+    live assignments.  Duplicate-active wins over ready: work whose
+    event_id/work_key/target_files is already active is never
+    re-surfaced for assignment."""
+    if not isinstance(item, dict):
+        return {"classification": "invalid", "reason": "item_not_object",
+                "work_key": None, "role": None}
+    work_key = item.get("work_key")
+    work_key = work_key.strip() if isinstance(work_key, str) \
+        and work_key.strip() else None
+    role = normalize_role(_item_owner(item)) or None
+    base = {"work_key": work_key, "event_id": item.get("event_id"),
+            "role": role, "status": _item_status(item) or None,
+            "target_files": _target_files_of(item)}
+    if item.get("target_files") is not None and not isinstance(
+            item.get("target_files"), (list, tuple)):
+        return {**base, "classification": "invalid",
+                "reason": "target_files_not_list"}
+    event_id = item.get("event_id")
+    if (isinstance(event_id, str) and event_id.strip()
+            and event_id.strip() in active["event_ids"]):
+        return {**base, "classification": "duplicate_active",
+                "reason": "event_id_already_active"}
+    if work_key and work_key in active["work_keys"]:
+        return {**base, "classification": "duplicate_active",
+                "reason": "work_key_already_active"}
+    overlap = sorted(set(base["target_files"])
+                     & active["target_files"])
+    if overlap:
+        return {**base, "classification": "duplicate_active",
+                "reason": "target_files_already_active",
+                "overlap_files": overlap}
+    if _awaiting_human(item):
+        return {**base, "classification": "awaiting_human",
+                "reason": "waiting_for_human_decision"}
+    status = _item_status(item)
+    if status in TERMINAL_QUEUE_STATUSES:
+        return {**base, "classification": "terminal",
+                "reason": "status_terminal"}
+    if status in ACTIVE_STATES:
+        return {**base, "classification": "duplicate_active",
+                "reason": "status_active:%s" % status}
+    blocked_by = item.get("blocked_by")
+    if blocked_by is not None and not isinstance(blocked_by, list):
+        return {**base, "classification": "invalid",
+                "reason": "blocked_by_not_list"}
+    unsatisfied = [
+        _blocker_key(entry) for entry in (blocked_by or [])
+        if not _blocker_satisfied(entry, by_key, known_keys)]
+    if unsatisfied:
+        return {**base, "classification": "blocked",
+                "reason": "blocked_by_unsatisfied",
+                "unsatisfied_blocked_by": unsatisfied}
+    if status in _BACKLOG_READY_STATUSES or (
+            not status and item.get("ready") is True):
+        if role not in ("lead", "gameplay", "presentation",
+                        "platform", "qa", "content"):
+            return {**base, "classification": "invalid",
+                    "reason": "ready_role_unassigned_or_unknown"}
+        return {**base, "classification": "ready",
+                "reason": "backlog_ready_blocked_by_satisfied"}
+    return {**base, "classification": "not_ready",
+            "reason": "status_not_ready:%s" % (status or "missing")}
+
+
+def _active_assignment_index(snapshot: dict) -> dict:
+    index = {"event_ids": set(), "work_keys": set(),
+             "target_files": set()}
+    entries = []
+    for key in ("active_assignments", "expectations"):
+        raw = snapshot.get(key)
+        if isinstance(raw, list):
+            entries.extend(e for e in raw if isinstance(e, dict))
+    for entry in entries:
+        state = normalize_state(entry.get("state")
+                                or entry.get("status") or "working")
+        if state not in EXPECTATION_ACTIVE_STATES:
+            continue
+        for field, bucket in (("event_id", "event_ids"),
+                              ("work_key", "work_keys")):
+            value = entry.get(field)
+            if isinstance(value, str) and value.strip():
+                index[bucket].add(value.strip())
+        index["target_files"].update(_target_files_of(entry))
+    return index
+
+
+def evaluate_idle_with_backlog(snapshot: dict,
+                               state: dict | None = None,
+                               now=None,
+                               threshold_seconds=
+                               IDLE_WITH_BACKLOG_THRESHOLD_SECONDS,
+                               poll_interval_seconds: int = 60) -> dict:
+    """One coordinator poll of the idle-with-backlog gate.  Pure.
+
+    snapshot: {status_seq, roles: {role: state | {state, idle_since}},
+               queue/backlog: [item, ...],
+               active_assignments/expectations: [...]}
+    state:    {idle_since: {role: iso}, alerted: [dedupe_key, ...],
+               status_seq_watermark: int} -- caller persists the
+               returned state; idle_since is seeded on first sight of
+               an idle role and cleared when the role is active or
+               unknown, so an idle episode is measured, not guessed.
+    Returns {valid, errors, actions, observations, audit,
+             classifications, state, stale, overhead_ms}.  An action
+    is a decision for Lead/the canonical assign path, never an
+    assignment itself, and carries deadline = now + one poll cycle.
+    Malformed now/threshold/poll interval fails closed: no action is
+    computed against a guessed clock or an over-large threshold."""
+    started = time.perf_counter()
+    errors: list[dict] = []
+    now_dt = (datetime.datetime.now(datetime.timezone.utc)
+              if now is None else _parse_timestamp(now))
+    if now_dt is None:
+        errors.append({"code": "invalid_now", "field": "now"})
+    for name, value, maximum in (
+            ("threshold_seconds", threshold_seconds,
+             IDLE_WITH_BACKLOG_MAX_THRESHOLD_SECONDS),
+            ("poll_interval_seconds", poll_interval_seconds, 900)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or value != value or value in (float("inf"),
+                                               float("-inf")) \
+                or value <= 0 or (maximum is not None
+                                  and value > maximum):
+            errors.append({"code": "invalid_%s" % name, "field": name})
+    state = json.loads(json.dumps(state or {}))
+    if not isinstance(state, dict):
+        state = {}
+        errors.append({"code": "invalid_state", "field": "state"})
+    _is = state.get("idle_since")
+    if _is is not None and not isinstance(_is, dict):
+        errors.append({"code": "invalid_state_idle_since",
+                       "field": "state.idle_since"}); _is = {}
+    idle_since_state = dict(_is or {})
+    for _k, _v in list(idle_since_state.items()):
+        if _parse_timestamp(_v) is None:
+            errors.append({"code": "invalid_state_idle_since_value",
+                           "field": "state.idle_since"})
+    _al = state.get("alerted")
+    if _al is not None and not isinstance(_al, (list, tuple, set)):
+        errors.append({"code": "invalid_state_alerted",
+                       "field": "state.alerted"}); _al = []
+    alerted = {str(x) for x in (_al or [])}
+    _wm = state.get("status_seq_watermark", 0)
+    if isinstance(_wm, bool) or not isinstance(_wm, (int, float)):
+        errors.append({"code": "invalid_state_watermark",
+                       "field": "state.status_seq_watermark"}); _wm = 0
+    watermark = int(_wm)
+    if not isinstance(snapshot, dict):
+        snapshot = {}; errors.append(
+            {"code": "invalid_snapshot", "field": "snapshot"})
+    status_seq = snapshot.get("status_seq", 0)
+    status_seq = int(status_seq) if isinstance(
+        status_seq, (int, float)) and not isinstance(
+        status_seq, bool) else 0
+
+    def finish(actions, observations, classifications, stale=False):
+        return {
+            "valid": not errors, "errors": errors,
+            "actions": actions, "observations": observations,
+            "audit": actions + observations,
+            "classifications": classifications,
+            "state": {
+                "idle_since": dict(sorted(idle_since_state.items())),
+                "alerted": sorted(alerted),
+                "status_seq_watermark": max(watermark, status_seq),
+            },
+            "stale": stale,
+            "threshold_seconds": threshold_seconds,
+            "overhead_ms": round(
+                (time.perf_counter() - started) * 1000, 3),
+        }
+
+    if errors:
+        return finish([], [{"result": "invalid_input_fail_closed",
+                            "errors": [e["code"] for e in errors]}], [])
+    if status_seq < watermark:
+        return finish([], [{"result": "stale_status_seq",
+                            "status_seq": status_seq,
+                            "status_seq_watermark": watermark}],
+                      [], stale=True)
+
+    roles_raw = snapshot.get("roles") or {}
+    if not isinstance(roles_raw, dict):
+        errors.append({"code": "malformed_roles", "field": "roles"})
+        return finish([], [{"result": "invalid_input_fail_closed",
+                            "errors": ["malformed_roles"]}], [])
+    roles = {}
+    for raw_role, raw_state in roles_raw.items():
+        role = normalize_role(raw_role)
+        if not role:
+            continue
+        if isinstance(raw_state, dict):
+            roles[role] = (normalize_state(raw_state.get("state")),
+                           _parse_timestamp(raw_state.get("idle_since")))
+        else:
+            roles[role] = (normalize_state(raw_state), None)
+
+    backlog = snapshot.get("backlog")
+    if backlog is None:
+        backlog = snapshot.get("queue") or []
+    if not isinstance(backlog, list):
+        errors.append({"code": "malformed_backlog", "field": "backlog"})
+        return finish([], [{"result": "invalid_input_fail_closed",
+                            "errors": ["malformed_backlog"]}], [])
+    by_key, known_keys = _canonical_by_key(backlog)
+    active = _active_assignment_index(snapshot)
+    classifications = []
+    ready_by_role: dict[str, list] = {}
+    seen_ready_keys = set()
+    for item in sorted(
+            (i for i in backlog if isinstance(i, dict)),
+            key=lambda i: (normalize_role(_item_owner(i)),
+                           str(i.get("work_key") or ""))):
+        entry = classify_backlog_item(item, by_key, known_keys, active)
+        if entry["classification"] == "ready":
+            ident = entry["work_key"] or entry["event_id"]
+            if ident is not None and ident in seen_ready_keys:
+                entry = {**entry, "classification": "duplicate_active",
+                         "reason": "duplicate_ready_backlog_item"}
+            else:
+                if ident is not None:
+                    seen_ready_keys.add(ident)
+                ready_by_role.setdefault(entry["role"], []).append(entry)
+        classifications.append(entry)
+    for item in backlog:
+        if not isinstance(item, dict):
+            classifications.append(classify_backlog_item(
+                item, by_key, known_keys, active))
+
+    actions, observations = [], []
+    for role in sorted(roles):
+        role_state, reported_idle_since = roles[role]
+        if role_state not in IDLE_STATES:
+            idle_since_state.pop(role, None)
+            observations.append({
+                "role": role, "role_state": role_state or None,
+                "result": "role_active" if role_state in ACTIVE_STATES
+                else "unknown_role_state"})
+            continue
+        tracked = _parse_timestamp(idle_since_state.get(role))
+        candidates = [t for t in (reported_idle_since, tracked)
+                      if t is not None and t <= now_dt]
+        idle_since = min(candidates) if candidates else now_dt
+        idle_since_state[role] = idle_since.isoformat()
+        idle_seconds = int((now_dt - idle_since).total_seconds())
+        ready_items = ready_by_role.get(role) or []
+        role_classifications = [c for c in classifications
+                                if c["role"] == role]
+        base = {"role": role, "role_state": role_state,
+                "idle_since": idle_since.isoformat(),
+                "idle_seconds": idle_seconds,
+                "threshold_seconds": threshold_seconds,
+                "status_seq": status_seq}
+        if ready_items and idle_seconds >= threshold_seconds:
+            item = ready_items[0]
+            dedupe = ("idle-with-backlog:%s:%s:%s"
+                      % (role, item["work_key"] or item["event_id"],
+                         idle_since.isoformat()))
+            if dedupe in alerted:
+                observations.append({**base, "result": "already_alerted",
+                                     "dedupe_key": dedupe,
+                                     "work_key": item["work_key"]})
+                continue
+            alerted.add(dedupe)
+            deadline = now_dt + datetime.timedelta(
+                seconds=poll_interval_seconds)
+            actions.append({
+                "kind": "idle_with_backlog_alert",
+                **base,
+                "work_key": item["work_key"],
+                "event_id": item["event_id"],
+                "target_files": item["target_files"],
+                "ready_backlog_count": len(ready_items),
+                "dedupe_key": dedupe,
+                "deadline": deadline.isoformat(),
+                "next_review_at": deadline.isoformat(),
+                "recommended_action":
+                    "lead_auto_assign_via_canonical_path_or_alert_lead",
+                "evidence": {
+                    "idle_since": idle_since.isoformat(),
+                    "idle_seconds": idle_seconds,
+                    "backlog_classification": item["classification"],
+                    "blocked_by_satisfied": True,
+                },
+            })
+            observations.append({**base, "result": "action",
+                                 "dedupe_key": dedupe,
+                                 "work_key": item["work_key"]})
+        elif ready_items:
+            review = idle_since + datetime.timedelta(
+                seconds=threshold_seconds)
+            observations.append({
+                **base, "result": "idle_below_threshold",
+                "work_key": ready_items[0]["work_key"],
+                "next_review_at": review.isoformat()})
+        else:
+            reasons = sorted({c["classification"]
+                              for c in role_classifications})
+            review = now_dt + datetime.timedelta(
+                seconds=poll_interval_seconds)
+            threshold_at = idle_since + datetime.timedelta(
+                seconds=threshold_seconds)
+            if threshold_at > now_dt:
+                review = min(review, threshold_at)
+            observations.append({
+                **base, "result": "legitimate_silence_no_ready_backlog",
+                "backlog_reasons": reasons or ["no_backlog"],
+                "next_review_at": review.isoformat()})
+    return finish(actions, observations, classifications)
+
+
+def replay_idle_with_backlog_incident() -> dict:
+    """Fault-injection replay of 2026-12-26 03:40-06:26+07.
+
+    Five roles idle from 03:40 with ready backlog must produce an
+    action at the 900s threshold (03:55), not at 06:26; backlog that
+    is entirely blocked/awaiting-human and duplicate-active work must
+    produce none.  Writes nothing; actions are decisions."""
+    roles = {role: {"state": "idle",
+                    "idle_since": "2026-12-26T03:40:00+07:00"}
+             for role in ("gameplay", "presentation", "platform",
+                          "qa", "content")}
+    backlog = [{
+        "role": role, "status": "approved",
+        "work_key": "%s:backlog-next:v1" % role,
+        "event_id": "%s-backlog-next-20261226" % role,
+        "blocked_by": [], "target_files": ["tools/%s_next.py" % role],
+        "deadline": "2026-12-26T12:00:00+07:00",
+        "evidence_gate": "qa-verdict-exact-head",
+    } for role in roles]
+    snapshot = {"status_seq": 1115, "roles": roles, "backlog": backlog,
+                "active_assignments": []}
+    before = evaluate_idle_with_backlog(
+        snapshot, {}, now="2026-12-26T03:54:59+07:00")
+    at_threshold = evaluate_idle_with_backlog(
+        snapshot, before["state"], now="2026-12-26T03:55:00+07:00")
+    repeat = evaluate_idle_with_backlog(
+        snapshot, at_threshold["state"],
+        now="2026-12-26T06:26:00+07:00")
+    negative = evaluate_idle_with_backlog(
+        {"status_seq": 1116, "roles": roles,
+         "backlog": [
+             {"role": "content", "status": "approved",
+              "work_key": "content:blocked-next:v1", "blocked_by":
+              ["content:missing-prereq:v1"]},
+             {"role": "platform", "status": "approved",
+              "work_key": "platform:pr200-merge:v1", "blocked_by": [],
+              "awaiting_human": True}],
+         "active_assignments": []},
+        {}, now="2026-12-26T06:26:00+07:00")
+    duplicate = evaluate_idle_with_backlog(
+        {"status_seq": 1117, "roles": roles, "backlog": backlog,
+         "active_assignments": [{
+             "role": "content", "state": "working",
+             "event_id": "content-backlog-next-20261226",
+             "work_key": "content:backlog-next:v1",
+             "target_files": ["tools/content_next.py"]}]},
+        {}, now="2026-12-26T06:26:00+07:00")
+    return {
+        "threshold_seconds": IDLE_WITH_BACKLOG_THRESHOLD_SECONDS,
+        "before_threshold_actions": before["actions"],
+        "at_threshold_actions": at_threshold["actions"],
+        "repeat_actions": repeat["actions"],
+        "negative_actions": negative["actions"],
+        "negative_observations": negative["observations"],
+        "duplicate_classifications": [
+            c for c in duplicate["classifications"]
+            if c["classification"] == "duplicate_active"],
+    }
+
+
 # --- Deployed-hook adapter (Issue #141, Lead work order 8014165873) ---
 # The Lead hook deployed copy calls:
 #   idle_guard.py --status-file F --queue F --expectations F --state F
@@ -955,6 +1388,11 @@ def main() -> int:
                    help="adapter: expectations registry JSON file")
     p.add_argument("--now", type=float,
                    help="adapter: epoch seconds override (replay/tests)")
+    p.add_argument("--idle-backlog",
+                   help="idle-with-backlog gate: JSON file "
+                        "{snapshot, state, now, threshold_seconds, "
+                        "poll_interval_seconds}; exit 2 invalid, "
+                        "10 action, 0 otherwise")
     p.add_argument("--reconcile",
                    help="approved-plan reconciliation: JSON file "
                         "{queue, approved, now, state} or a queue "
@@ -969,6 +1407,29 @@ def main() -> int:
             dry_run=args.dry_run, now=args.now)
         print(json.dumps(payload, ensure_ascii=False))
         return code
+
+    if args.idle_backlog:
+        try:
+            payload = json.loads(
+                Path(args.idle_backlog).read_text(encoding="utf-8"))
+            result = evaluate_idle_with_backlog(
+                payload.get("snapshot") or {},
+                state=payload.get("state"),
+                now=payload.get("now"),
+                threshold_seconds=payload.get(
+                    "threshold_seconds",
+                    IDLE_WITH_BACKLOG_THRESHOLD_SECONDS),
+                poll_interval_seconds=payload.get(
+                    "poll_interval_seconds", 60))
+        except Exception:
+            result = {"valid": False,
+                      "errors": [{"code": "malformed_input",
+                                  "field": "idle_backlog"}],
+                      "actions": [], "observations": []}
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if not result["valid"]:
+            return 2
+        return 10 if result["actions"] else 0
 
     if args.reconcile:
         try:

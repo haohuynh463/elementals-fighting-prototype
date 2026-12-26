@@ -372,11 +372,145 @@ def _fetch_and_sync(local_dir, role, fetch, check_only, include_watchdog):
     return report
 
 
+def _manifest_entries(manifest):
+    """Normalize canonical/deployed-sync manifest entries or fail closed."""
+    raw = manifest.get("entries") or manifest.get("files")
+    if not isinstance(raw, list) or not raw:
+        raise BootstrapBlocked("manifest_malformed:no entries/files list")
+    entries = []
+    for entry in raw:
+        try:
+            repo_path = entry["repo_path"]
+            sha = entry["sha256"]
+            assert isinstance(repo_path, str) and repo_path
+            assert isinstance(sha, str) and len(sha) == 64
+            int(sha, 16)
+        except Exception as exc:
+            raise BootstrapBlocked(f"manifest_malformed:{exc}") from exc
+        roles = entry.get("roles")
+        if roles is None:
+            roles = ["lead"] if entry.get("lead_only") else list(ROLES)
+        entries.append({
+            "repo_path": repo_path,
+            "local_name": entry.get("local_name")
+            or os.path.basename(repo_path),
+            "sha256": sha,
+            "bytes": entry.get("bytes"),
+            "group": entry.get("group"),
+            "roles": list(roles),
+        })
+    return entries
+
+
+def dry_run(manifest, canonical_root, deployed_dirs):
+    """Exact-bytes dry-run: verify manifest vs canonical, compare deployed.
+
+    Reads only: no fetch, no lock/state/audit, no card, no overwrite.
+    A manifest checksum that does not match the canonical bytes, or a
+    missing canonical file, fails closed (BootstrapBlocked) before any
+    per-role verdict, so a stale manifest can never bless a partial
+    sync. Per-role drift/missing/not-accessible is reported, not
+    repaired; ``result`` is ``verified`` only when every supplied
+    deployed directory matches every entry for its role.
+    """
+    started = time.monotonic()
+    entries = _manifest_entries(manifest)
+    canonical = {}
+    bytes_checked = 0
+    for entry in entries:
+        path = os.path.join(canonical_root, entry["repo_path"])
+        if not os.path.isfile(path):
+            raise BootstrapBlocked(
+                f"canonical_missing:{entry['repo_path']}; dry-run "
+                "refused, nothing written")
+        with open(path, "rb") as fh:
+            data = fh.read()
+        actual = sha256_hex(data)
+        bytes_checked += len(data)
+        if actual != entry["sha256"]:
+            raise BootstrapBlocked(
+                f"manifest_checksum_mismatch:{entry['repo_path']}:"
+                f"manifest {entry['sha256']} != canonical {actual}; "
+                "stale manifest refused fail-closed, nothing written")
+        if entry["bytes"] is not None and entry["bytes"] != len(data):
+            raise BootstrapBlocked(
+                f"manifest_bytes_mismatch:{entry['repo_path']}:"
+                f"manifest {entry['bytes']} != canonical {len(data)}; "
+                "nothing written")
+        canonical[entry["repo_path"]] = actual
+    roles_report = {}
+    all_match = True
+    for role in sorted(deployed_dirs):
+        if role not in ROLES:
+            raise BootstrapBlocked(f"unknown_role:{role}")
+        local_dir = deployed_dirs[role]
+        items = []
+        if not local_dir or not os.path.isdir(local_dir):
+            roles_report[role] = {
+                "local_dir": local_dir, "status": "not_accessible",
+                "files": []}
+            all_match = False
+            continue
+        for entry in entries:
+            if role not in entry["roles"]:
+                continue
+            local_sha = _local_sha(local_dir, entry["local_name"])
+            if local_sha is None:
+                status = "missing"
+            elif local_sha == entry["sha256"]:
+                status = "match"
+            else:
+                status = "drift"
+            if status != "match":
+                all_match = False
+            items.append({
+                "repo_path": entry["repo_path"],
+                "local_name": entry["local_name"],
+                "group": entry["group"],
+                "expected_sha256": entry["sha256"],
+                "deployed_sha256": local_sha,
+                "status": status})
+        roles_report[role] = {
+            "local_dir": os.path.abspath(local_dir),
+            "status": ("match" if items and all(
+                i["status"] == "match" for i in items) else "drift"),
+            "files": items}
+    return {
+        "result": "verified" if all_match and roles_report else "drift",
+        "mode": "dry_run",
+        "main_sha": manifest.get("main_sha"),
+        "version": manifest.get("version"),
+        "event_id": manifest.get("event_id"),
+        "canonical_files": len(canonical),
+        "roles": roles_report,
+        "writes": 0,
+        "network_requests": 0,
+        "card_count": 0,
+        "overhead": {
+            "latency_ms": round((time.monotonic() - started) * 1000, 3),
+            "requests": 0,
+            "bytes_checked": bytes_checked,
+            "token_proxy": 0},
+    }
+
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--role", required=True, choices=ROLES)
-    parser.add_argument("--local-dir", required=True,
+    parser.add_argument("--role", choices=ROLES)
+    parser.add_argument("--local-dir",
                         help="deployed helper directory for this role")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="exact-bytes manifest dry-run: reads only, "
+                             "no fetch/write/card; exit 2 on drift")
+    parser.add_argument("--manifest-file",
+                        help="deployed-sync manifest JSON (dry-run)")
+    parser.add_argument("--canonical-root",
+                        help="checkout root holding canonical bytes "
+                             "(dry-run)")
+    parser.add_argument("--deployed-dir", action="append", default=[],
+                        metavar="ROLE=PATH",
+                        help="deployed dir per role (dry-run, repeat)")
     parser.add_argument("--check-only", action="store_true",
                         help="verify only; mismatch exits 2, writes nothing")
     parser.add_argument("--include-watchdog", action="store_true",
@@ -391,6 +525,41 @@ def main(argv=None):
                         default=DEFAULT_CARD_BUDGET,
                         help="max approval cards per sync batch (default 1)")
     args = parser.parse_args(argv)
+    if args.dry_run:
+        try:
+            if not args.manifest_file or not args.canonical_root:
+                raise BootstrapBlocked(
+                    "dry_run_requires:--manifest-file and "
+                    "--canonical-root")
+            with open(args.manifest_file, encoding="utf-8") as fh:
+                manifest = json.load(fh)
+            deployed = {}
+            for item in args.deployed_dir:
+                role, sep, path = item.partition("=")
+                if not sep or not role:
+                    raise BootstrapBlocked(
+                        f"dry_run_bad_deployed_dir:{item}")
+                deployed[role] = path
+            if args.role and args.local_dir:
+                deployed.setdefault(args.role, args.local_dir)
+            if not deployed:
+                raise BootstrapBlocked(
+                    "dry_run_requires:--deployed-dir ROLE=PATH")
+            report = dry_run(manifest, args.canonical_root, deployed)
+        except BootstrapBlocked as exc:
+            print(json.dumps({"result": "blocked", "mode": "dry_run",
+                              "reason": str(exc)}, ensure_ascii=False))
+            return 2
+        except Exception as exc:  # malformed manifest file: fail closed
+            print(json.dumps({"result": "blocked", "mode": "dry_run",
+                              "reason": f"manifest_malformed:{exc}"},
+                             ensure_ascii=False))
+            return 2
+        print(json.dumps(report, ensure_ascii=False))
+        return 0 if report["result"] == "verified" else 2
+    if not args.role or not args.local_dir:
+        parser.error("--role and --local-dir are required unless "
+                     "--dry-run")
     try:
         report = sync(args.local_dir, args.role, check_only=args.check_only,
                       include_watchdog=True if args.include_watchdog else None,
