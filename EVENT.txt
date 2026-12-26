@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=141
-event_id=platform-continuation-endofrun-gate-20261226-0626
-at=2026-12-26T07:01:26+07:00
+event_id=platform-official-percent-f1-20261226-0705
+at=2026-12-26T07:06:40+07:00
