@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-wake-trial-measurement-validator-20261226-0815
-at=2026-12-26T08:18:12+07:00
+at=2026-12-26T08:24:54+07:00
