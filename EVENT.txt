@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=259
 event_id=gameplay-sentinel-canonical-sync-canary-20261226-2021
-at=2026-12-26T20:21:34+07:00
+at=2026-12-26T20:23:53+07:00
