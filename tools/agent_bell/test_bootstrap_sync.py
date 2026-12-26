@@ -247,6 +247,125 @@ class ApprovalCardGuardTest(unittest.TestCase):
         events = [e["event"] for e in self.audit_events()]
         self.assertEqual(events.count("card_consumed"), 1)
 
+class DryRunTest(unittest.TestCase):
+    """Exact-bytes deployed-sync dry-run (event 20261226-0725).
+
+    Fault injection: 1-byte drift, missing deployed file, stale
+    manifest checksum and missing canonical file must all fail
+    closed with zero writes (no lock/state/audit, no overwrite).
+    """
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.deployed = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.root, "tools/agent_bell"))
+        os.makedirs(os.path.join(self.root, "tools/lead_automation"))
+        self._write(self.root, "tools/agent_bell/agent_bell.py", HELPER)
+        self._write(self.root, "tools/lead_automation/watchdog.py",
+                    WATCHDOG)
+        self.manifest = {
+            "main_sha": "752928cd6e239acf6878cff06bc1e93666429ebd",
+            "event_id": "presentation-deployed-sync-checksum-20261226-0725",
+            "entries": [
+                {"repo_path": "tools/agent_bell/agent_bell.py",
+                 "local_name": "agent_bell.py", "sha256": sha(HELPER),
+                 "bytes": len(HELPER), "group": "helper",
+                 "roles": ["presentation", "lead"]},
+                {"repo_path": "tools/lead_automation/watchdog.py",
+                 "local_name": "watchdog.py", "sha256": sha(WATCHDOG),
+                 "bytes": len(WATCHDOG), "group": "watchdog",
+                 "roles": ["lead"]},
+            ]}
+
+    def _write(self, base, name, data):
+        path = os.path.join(base, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data)
+
+    def _assert_no_writes(self):
+        for name in (bs.LOCK_NAME, bs.STATE_NAME, bs.AUDIT_NAME):
+            self.assertFalse(
+                os.path.exists(os.path.join(self.deployed, name)), name)
+
+    def test_dry_run_match_verified_no_write_no_card(self):
+        self._write(self.deployed, "agent_bell.py", HELPER)
+        report = bs.dry_run(self.manifest, self.root,
+                            {"presentation": self.deployed})
+        self.assertEqual(report["result"], "verified")
+        self.assertEqual(report["writes"], 0)
+        self.assertEqual(report["network_requests"], 0)
+        self.assertEqual(report["card_count"], 0)
+        self.assertEqual(
+            report["roles"]["presentation"]["files"][0]["status"],
+            "match")
+        self._assert_no_writes()
+
+    def test_dry_run_one_byte_drift_reported_not_overwritten(self):
+        drifted = HELPER[:-2] + b"X\n"
+        self._write(self.deployed, "agent_bell.py", drifted)
+        report = bs.dry_run(self.manifest, self.root,
+                            {"presentation": self.deployed})
+        self.assertEqual(report["result"], "drift")
+        item = report["roles"]["presentation"]["files"][0]
+        self.assertEqual(item["status"], "drift")
+        self.assertEqual(item["deployed_sha256"], sha(drifted))
+        with open(os.path.join(self.deployed, "agent_bell.py"),
+                  "rb") as fh:
+            self.assertEqual(fh.read(), drifted)
+        self._assert_no_writes()
+
+    def test_dry_run_missing_deployed_file(self):
+        report = bs.dry_run(self.manifest, self.root,
+                            {"presentation": self.deployed})
+        self.assertEqual(report["result"], "drift")
+        self.assertEqual(
+            report["roles"]["presentation"]["files"][0]["status"],
+            "missing")
+        self._assert_no_writes()
+
+    def test_dry_run_stale_manifest_checksum_fails_closed(self):
+        self._write(self.deployed, "agent_bell.py", HELPER)
+        stale = json.loads(json.dumps(self.manifest))
+        stale["entries"][0]["sha256"] = sha(b"# old canonical\n")
+        with self.assertRaises(bs.BootstrapBlocked) as ctx:
+            bs.dry_run(stale, self.root,
+                       {"presentation": self.deployed})
+        self.assertIn("manifest_checksum_mismatch", str(ctx.exception))
+        self._assert_no_writes()
+
+    def test_dry_run_missing_canonical_fails_closed(self):
+        os.unlink(os.path.join(
+            self.root, "tools/lead_automation/watchdog.py"))
+        with self.assertRaises(bs.BootstrapBlocked) as ctx:
+            bs.dry_run(self.manifest, self.root,
+                       {"lead": self.deployed})
+        self.assertIn("canonical_missing", str(ctx.exception))
+        self._assert_no_writes()
+
+    def test_dry_run_not_accessible_role_never_verified(self):
+        report = bs.dry_run(
+            self.manifest, self.root,
+            {"qa": os.path.join(self.deployed, "no-such-dir")})
+        self.assertEqual(report["result"], "drift")
+        self.assertEqual(report["roles"]["qa"]["status"],
+                         "not_accessible")
+
+    def test_canonical_manifest_hashes_match_repo_bytes(self):
+        # A stale CANONICAL_MANIFEST (e.g. bootstrap_sync changed but
+        # its sha256 not refreshed) must fail here, not at sync time
+        # on every role's machine.
+        here = os.path.dirname(os.path.abspath(__file__))
+        repo_root = os.path.dirname(os.path.dirname(here))
+        with open(os.path.join(here, "CANONICAL_MANIFEST.json"),
+                  encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        for entry in manifest["files"]:
+            with open(os.path.join(repo_root, entry["repo_path"]),
+                      "rb") as fh:
+                self.assertEqual(sha(fh.read()), entry["sha256"],
+                                 entry["repo_path"])
+
 
 if __name__ == "__main__":
     unittest.main()

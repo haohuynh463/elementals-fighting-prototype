@@ -1,5 +1,5 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "issue": 141,
   "files": [
     {
@@ -15,17 +15,17 @@
     {
       "repo_path": "tools/agent_bell/README.md",
       "local_name": "README.md",
-      "sha256": "e3bc6b5cc43e9081eb31b83b1eafb96f01f75243558e987a3be7401484bb960b"
+      "sha256": "255f6d4a833e6023a0d78aefff65610484214b5f8452669a0f92364488e64293"
     },
     {
       "repo_path": "tools/agent_bell/bootstrap_sync.py",
       "local_name": "bootstrap_sync.py",
-      "sha256": "abac3f3eed945b834e08afa1db4dcb61044725e4820d8f8c72f2180624040fe0"
+      "sha256": "7f19826c595aed9cabe17d0bd7d86327f2a0e128aa9e8df4596f3367245c4562"
     },
     {
       "repo_path": "tools/agent_bell/test_bootstrap_sync.py",
       "local_name": "test_bootstrap_sync.py",
-      "sha256": "e604c98f239206c773130ea8d5db51491447af55f44526e0c0eadf0b01577b23"
+      "sha256": "cffa4f0695c5f20ca93363d642347099bede30f1d900fb0aacd29a0a4dcdf1cf"
     },
     {
       "repo_path": "tools/lead_automation/watchdog.py",

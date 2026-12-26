@@ -3,15 +3,15 @@
   "computed": {
     "denominator_weight": 100,
     "items_blocked": 1,
-    "items_fail": 9,
+    "items_fail": 7,
     "items_pass": 3,
     "items_total": 15,
-    "items_unknown": 2,
+    "items_unknown": 4,
     "numerator_weight": 14,
     "percent": 14.0
   },
   "denominator_rule": "Weights in this version sum to the fixed denominator 100. Changing any weight, adding or removing an item, or changing a gate requires a new checklist_version, a recorded reason, and an independent QA verdict; the percent must never be nudged inside a version.",
-  "event_id": "presentation-infra-progress-exact-20261225-2220",
+  "event_id": "presentation-refresh-pr239-f1merged-20261226-0800",
   "formula": "percent = 100 * sum(weight_i * pass_i) / sum(weight_i); pass_i is 1 only when status is pass, otherwise 0",
   "issue": 141,
   "items": [
@@ -19,14 +19,15 @@
       "blocked_by": [],
       "description": "Every assignment is ACK/CLAIMed promptly and heartbeat/DONE/BLOCKED traces stay within the heartbeat threshold on the production path",
       "evidence": [
-        "Issue #141 comment 8070273997: Lead PING 2026-12-25T22:47:06+07:00, Dev-Presentation silent about 21 minutes after CLAIM 8069776688, beyond the 5-minute heartbeat threshold plus 60-second grace",
-        "Issue #141 comment 8070370760: recovery HEARTBEAT 2026-12-25T22:52:03+07:00"
+        "Issue #141 comment 8080814234: Dev-Presentation CLAIM event presentation-refresh-pr239-f1merged-20261226-0800 at 2026-12-26T08:03:07+07:00, pickup 156 seconds from ASSIGN 8080758569 at 08:00:31+07:00, beyond the 60-second pickup target",
+        "Issue #141 comment 8079726960: Lead PING pickup-late for event presentation-official-percent-f2-refresh-20261226-0655; CLAIM 8079727909 pickup_seconds 686, beyond the 60-second pickup target",
+        "Issue #141 comment 8079356826: Dev-Platform takeover HEARTBEAT after CLAIM 8078995142 silent over 900 seconds (stale over 300 seconds)"
       ],
       "gate": "No silent interval beyond heartbeat threshold plus grace for a claimed event in the verification window",
       "group": "handoff-ack-claim-heartbeat-done",
       "id": "INFRA-01",
       "owner": "Dev-Presentation",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 8
     },
@@ -34,15 +35,15 @@
       "blocked_by": [],
       "description": "CLAIM/HEARTBEAT/DONE structured schema, target_files, ttl_deadline and LATE_PICKUP_REPORT are enforced before posting",
       "evidence": [
-        "Issue #141 comment 8070370760: helper v1.4.2 fields_validated=true for HEARTBEAT event presentation-infra-progress-exact-20261225-2220",
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json item fault-injection-helper (Dev-Platform DONE 8070647427): helper v1.4.2 heartbeat enforcement fault injection exit2 no-post on the deployed production path (PR #205 head a98ba99, DONE 8057791242)",
-        "Version counted pass here is deployed helper v1.4.2 only; main helper v1.4.4 (PR #224, main 69569cc) is not yet deployed/synced and is not counted here - that sync gap is fail in INFRA-06/INFRA-09"
+        "Issue #141 comment 8075360884: Dev-Presentation DONE helper v1.4.4 deployed sync, 5/5 sha256 verified, fault-injection empty heartbeat and one-line DONE rejected exit2 with nothing posted",
+        "Issue #141 comment 8080814234: CLAIM event presentation-refresh-pr239-f1merged-20261226-0800 via agent_bell v1.4.4 fields_validated=true, target_files and ttl_deadline and LATE_PICKUP_REPORT enforced before posting (first attempt rejected missing_field:late_pickup_report, nothing posted)",
+        "PR #237 merged main 25e0721ddde14f8574adf99302532f9e06b71bd7, QA PASS verdict 8080635846 exact-head e5f78fcda4a442362576cea336e9ee6d1c045ff6: F1 validator fail-closed on qa_verdict exact_head mismatch"
       ],
       "gate": "Helper rejects schema-incomplete CLAIM/HEARTBEAT/DONE and validates structured fields on the production path",
       "group": "handoff-ack-claim-heartbeat-done",
       "id": "INFRA-02",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "pass",
       "weight": 5
     },
@@ -50,14 +51,15 @@
       "blocked_by": [],
       "description": "Duplicate CLAIM/PR prevention, lease fencing and takeover after lease expiry work without false positives or duplicate writes",
       "evidence": [
-        "Issue #141 comment 8069824227: helper dedupe false positive adopted infra CLAIM 8069776688 for the learning-gate event and posted no learning CLAIM; manual Composio CLAIM was required",
-        "STATUS #15 updated 2026-12-25T22:47:43+07:00: exception process-fail-pilot-fail-breaker-gate remains open"
+        "PR #235 semantic duplicate guard merged main 752928cd6e239acf6878cff06bc1e93666429ebd; Lead comment 8080356109: deployed Lead automation synced exact-bytes, isolated fault-injection replay of duplicate assign rejected duplicate_existing=true with zero writes",
+        "Issue #141 comment 8080573116: Lead records QA A5 duplicate CLAIM 8080356779/8080361808 and duplicate DONE 8080378653/8080381779 in the verification window, so the no-duplicate gate is still not met",
+        "STATUS #15 seq=1149 updated 2026-12-26T08:00:35+07:00: exception process-fail-pilot-fail-breaker-gate remains open"
       ],
       "gate": "No duplicate CLAIM/PR and no false-positive dedupe adoption in the verification window; stale fence is rejected",
       "group": "duplicate-fence-takeover",
       "id": "INFRA-03",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 8
     },
@@ -65,13 +67,14 @@
       "blocked_by": [],
       "description": "Lifecycle trace and observability reconstruct assignment, claim, heartbeat, PR, verdict and merge for every event without silent_unknown gaps",
       "evidence": [
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): lifecycle-wiring-live-path fail - PR #215/#216 merged and deployed sync DONE 8066633389, but agent_helper.py at main cff6ffd contains 0 calls to lifecycle_gate/validate_payload_fields, so adapter payload-path cutover is not live on every deployed worker path"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427): lifecycle-wiring-live-path fail, adapter payload-path cutover not live on every deployed worker path",
+        "PR #236 stale-claim/end-of-run gate QA PASS verdict 8080378243 exact-head ddf951f61d82bca89a9ae7db37f807974ba795d0 and merged main 7d2710d28fcf22a4d5efa09626b641ff683f2c56 (Lead 8080573116), but PR #238 heartbeat-bypass validator DONE 8080375484 head 4e3b1225bd2c0f083fa3a4bc241709e3cdd91deb still awaits QA verdict (ASSIGN 8080748087) and ingest wiring, so the complete trace gate is not met"
       ],
       "gate": "Platform evidence table shows a complete trace for the current events, including bell commits and comment ids",
       "group": "lifecycle-trace-observability",
       "id": "INFRA-04",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 6
     },
@@ -79,29 +82,33 @@
       "blocked_by": [],
       "description": "Incident and prevention gates stop recurrence: process FAIL is closed by evidence, not by correction alone",
       "evidence": [
-        "STATUS #15 updated 2026-12-25T22:47:43+07:00: exception process-fail-pilot-fail-breaker-gate on every worker line",
-        "Issue #141 comment 8070273997: silent heartbeat recurrence after the incident gates were merged"
+        "STATUS #15 seq=1149 updated 2026-12-26T08:00:35+07:00: exception process-fail-pilot-fail-breaker-gate on the Dev-Presentation line, main 25e0721ddde14f8574adf99302532f9e06b71bd7",
+        "Issue #141 comment 8080814234: pickup 156 seconds recurrence for event presentation-refresh-pr239-f1merged-20261226-0800 after the incident gates were merged"
       ],
       "gate": "No open process FAIL for the infrastructure gate and no recurrence of the gated failure class",
       "group": "incident-prevention-gate",
       "id": "INFRA-05",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 6
     },
     {
-      "blocked_by": [],
+      "blocked_by": [
+        "per-role-deployed-checksum-and-lead-prompt-registry-evidence"
+      ],
       "description": "Helper, bootstrap and prompt registry are the deployed versions for every role, verified by checksum",
       "evidence": [
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): helper-canonical fail - main 69569cc helper v1.4.4 (PR #224) but deployed local helper still v1.4.2; helper-other-roles-sync unknown - only Dev-Platform sync-verified, other roles not recorded from their own accounts"
+        "Issue #141 comment 8075360884: Dev-Presentation helper v1.4.4 deployed sync DONE, 5/5 sha256 verified on the Dev-Presentation account",
+        "Issue #141 comment 8080585284: Dev-Presentation DONE PR #241 deployed-sync manifest 18 entries + dry-run fail-closed, other roles not_accessible from this account, awaiting QA verdict exact-head 6cefbc0c4413d63e057f202b5ec4666fd7661ce0 and Lead merge",
+        "Per-role deployed checksum evidence for every worker plus Lead/prompt registry evidence are not recorded in this snapshot, so status is unknown (counts 0), not pass"
       ],
       "gate": "Deployed helper/bootstrap/prompt versions match main with checksum evidence for all roles",
       "group": "helper-bootstrap-prompt-registry",
       "id": "INFRA-06",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
-      "status": "fail",
+      "review_at": "2026-12-27T09:00:00+07:00",
+      "status": "unknown",
       "weight": 6
     },
     {
@@ -110,13 +117,14 @@
       ],
       "description": "Queue, idle-guard and coordinator keep exactly one owner per event and never lose queued work",
       "evidence": [
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): coordinator blocked - CG-5 PR #186 and PoC3 PR #194 awaiting QA re-verdict, auto-escalate PR #198 shadow/local only, no production coordinator cutover evidence"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427): coordinator blocked, no production coordinator cutover evidence",
+        "STATUS #15 seq=1149 updated 2026-12-26T08:00:35+07:00: no coordinator production cutover recorded; queue assignments still Lead-issued per worker line"
       ],
       "gate": "Production-path evidence that queue/idle-guard/coordinator state matches STATUS and Issue traces for current events",
       "group": "queue-idle-guard-coordinator-watchdog",
       "id": "INFRA-07",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "blocked",
       "weight": 6
     },
@@ -124,43 +132,48 @@
       "blocked_by": [],
       "description": "Watchdog detects silent claimed work and pings the owner without transferring ownership",
       "evidence": [
-        "Issue #141 comments 8070268239, 8070273997, 8070279919, 8070285351: Lead watchdog PINGs 2026-12-25T22:46:48+07:00 to 22:47:39+07:00 for Character/Content, Dev-Presentation, QA and Dev-Platform, scope and deadlines unchanged"
+        "Issue #141 comments 8070268239, 8070273997, 8070279919, 8070285351: Lead watchdog PINGs 2026-12-25T22:46:48+07:00 to 22:47:39+07:00 for Character/Content, Dev-Presentation, QA and Dev-Platform, scope and deadlines unchanged",
+        "Issue #141 comment 8079726960: Lead PING pickup-late for Dev-Presentation event presentation-official-percent-f2-refresh-20261226-0655 before CLAIM 8079727909, checkpoint and deadline unchanged"
       ],
       "gate": "Watchdog ping is posted for silent claimed events with event_id, checkpoint and deadline unchanged",
       "group": "queue-idle-guard-coordinator-watchdog",
       "id": "INFRA-08",
       "owner": "Lead",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "pass",
       "weight": 5
     },
     {
-      "blocked_by": [],
+      "blocked_by": [
+        "per-role-deployed-checksum-evidence-fresh-main"
+      ],
       "description": "Deployed sync is exactly the version on main for every role, proven by checksum or dry-run evidence",
       "evidence": [
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): deployed helper v1.4.2 does not match main 69569cc v1.4.4; per-role deployed checksum evidence missing for Gameplay/Presentation/QA/Character-Content/Lead"
+        "Issue #141 comment 8080585284: Dev-Presentation DONE PR #241 manifest 18 entries + dry-run writes0/network0/cards0, presentation drift recorded, gameplay/platform/qa/content not_accessible, awaiting QA verdict and Lead merge; real sync is one Lead batch after merge",
+        "Per-role deployed checksum/dry-run evidence matching fresh main 25e0721ddde14f8574adf99302532f9e06b71bd7 is not recorded for every role in this snapshot, so status is unknown (counts 0), not pass"
       ],
-      "gate": "Per-role deployed checksum/dry-run evidence matches main 69569cc",
+      "gate": "Per-role deployed checksum/dry-run evidence matches fresh main 25e0721ddde14f8574adf99302532f9e06b71bd7",
       "group": "sync-deployed",
       "id": "INFRA-09",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
-      "status": "fail",
+      "review_at": "2026-12-27T09:00:00+07:00",
+      "status": "unknown",
       "weight": 8
     },
     {
       "blocked_by": [
-        "takeover-resume-live-fault-injection-evidence"
+        "takeover-resume-live-fault-injection-qa-verdict"
       ],
       "description": "Fault injection on the production path covers dead CLAIM, empty heartbeat, duplicate, takeover and stale fence",
       "evidence": [
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): fault-injection-lifecycle pass for dead CLAIM/empty heartbeat/DONE-missing-fields/duplicate-claim/end-without-terminal (DONE 8066633389) and helper enforcement pass on deployed v1.4.2, but takeover/resume live fault injection not evidenced and v1.4.4 production fault injection pending deployed sync"
+        "PR #236 stale-gate QA PASS verdict 8080378243 exact-head ddf951f61d82bca89a9ae7db37f807974ba795d0, merged main 7d2710d28fcf22a4d5efa09626b641ff683f2c56: SG-1..SG-13 fault-injection covered",
+        "Issue #141 comment 8080375484: Dev-Gameplay DONE PR #238 heartbeat-bypass validator 19/19 fault-injection tests, head 4e3b1225bd2c0f083fa3a4bc241709e3cdd91deb awaiting QA verdict (ASSIGN 8080748087) plus watchdog ingest wiring and deployed sync, so production-path fault injection is not yet QA-verdicted"
       ],
       "gate": "Fault-injection results on the production path, not only unit tests, are supplied with pointers",
       "group": "fault-injection-production-path",
       "id": "INFRA-10",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "unknown",
       "weight": 8
     },
@@ -168,14 +181,14 @@
       "blocked_by": [],
       "description": "Breaker and wake path deliver assignments within the pickup target without breaker-gate exceptions",
       "evidence": [
-        "STATUS #15 updated 2026-12-25T22:47:43+07:00: exception process-fail-pilot-fail-breaker-gate remains open",
-        "Issue #141 comment 8069824227: learning-gate pickup_seconds 780; comment 8069936136: Platform pickup_seconds 426, both beyond the 60-second target"
+        "STATUS #15 seq=1149 updated 2026-12-26T08:00:35+07:00: exception process-fail-pilot-fail-breaker-gate remains open",
+        "Issue #141 comment 8080814234: CLAIM pickup 156 seconds for event presentation-refresh-pr239-f1merged-20261226-0800, beyond the 60-second target"
       ],
       "gate": "No breaker-gate exception open and pickup within target in the verification window",
       "group": "breaker-wake",
       "id": "INFRA-11",
       "owner": "Dev-Platform",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 6
     },
@@ -184,13 +197,13 @@
       "description": "Trial with unknown assignments meets the pickup and Lead-response targets",
       "evidence": [
         "STATUS #15 trial result: trial 20/20 completed but pickup median 415.5 seconds and Lead response median 255 seconds; under-one-minute target not met",
-        "STATUS #15 updated 2026-12-25T22:47:43+07:00: pilot FAIL remains in the exception gate"
+        "Issue #141 ASSIGN 8080758569: Dev-Presentation refresh PR #239; CLAIM 8080814234 pickup 156 seconds, trial target not met in this window"
       ],
       "gate": "Trial manifest and results show pickup and response within the under-one-minute target",
       "group": "trial-unknown",
       "id": "INFRA-12",
       "owner": "QA",
-      "review_at": "2026-12-26T02:00:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 8
     },
@@ -198,13 +211,14 @@
       "blocked_by": [],
       "description": "Pilot of at least 20 production assignments meets pickup, duplicate, recovery and overhead criteria",
       "evidence": [
-        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427, CI 5/5 exact-head): pilot-20 fail - 0/20 consecutive production assignments meet pickup/heartbeat/duplicate/overhead criteria; this event pickup 426s plus silence 22:30-22:57+07:00"
+        "PR #229 head 12c610aff09820982df83e023b67bdfe8c96967f docs/agents/infra-progress-evidence-platform.json (Dev-Platform DONE 8070647427): pilot-20 fail, 0/20 consecutive production assignments meet pickup/heartbeat/duplicate/overhead criteria",
+        "STATUS #15 seq=1149 updated 2026-12-26T08:00:35+07:00: exception process-fail-pilot-fail-breaker-gate remains open; no pilot-20 pass recorded"
       ],
       "gate": "Pilot metrics for at least 20 production assignments pass the current infrastructure gate",
       "group": "pilot-20-overhead",
       "id": "INFRA-13",
       "owner": "QA",
-      "review_at": "2026-12-26T02:00:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "fail",
       "weight": 10
     },
@@ -212,42 +226,42 @@
       "blocked_by": [],
       "description": "Canonical docs and roadmap are merged on main and kept in sync by the docs-sync gate",
       "evidence": [
-        "PR #222 merged head c148c255316ba0f046bea2b5b11d9c01ac90f204, merge_commit fa9308ff130f099ea216f23a6781e9445658e064, CI 5/5 success exact-head including docs-sync; earlier head b46848ba005b1d60acd9af5309bdb88ce6585cdf received QA FAIL and is not counted as merged evidence (QA FAIL comment 8071178145 on PR #228)",
-        "PR #226 merged before main 172bc7c3ffa4e730d0d024e1fdd462c787d15a3b (STATUS #15 updated 2026-12-26T00:04:09+07:00)"
+        "PR #237 merged main 25e0721ddde14f8574adf99302532f9e06b71bd7, QA PASS verdict 8080635846 exact-head e5f78fcda4a442362576cea336e9ee6d1c045ff6, CI 5/5 success exact-head including docs-sync (Lead 8080748087)",
+        "PR #236 merged main 7d2710d28fcf22a4d5efa09626b641ff683f2c56, QA PASS verdict 8080378243 exact-head ddf951f61d82bca89a9ae7db37f807974ba795d0, CI latest-per-name 6/6 success including docs-sync (Lead 8080573116)"
       ],
       "gate": "Canonical infrastructure docs are on main and docs-sync CI passes on the merged heads",
       "group": "docs-roadmap-canonical-sync",
       "id": "INFRA-14",
       "owner": "Dev-Presentation",
-      "review_at": "2026-12-26T00:30:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "pass",
       "weight": 4
     },
     {
       "blocked_by": [
-        "qa-pass-exact-head-for-this-checklist"
+        "qa-pass-exact-head-for-this-checklist-pr239-refresh"
       ],
       "description": "Independent QA verdict on the exact head is required and obtained before merge or official percent claims",
       "evidence": [
-        "Issue #141 ASSIGN 8069741851 and QA CLAIM 8069814048: independent QA verification assigned and claimed; official_percent in this file is null until QA PASS",
-        "PR #228 comment 8071178145: QA FAIL exact-head ea40d8c7a76f79e32f380eeaccf1904411233088 proves the independent exact-head verdict mechanism operated, but the gate as written requires QA PASS for this checklist, so status is unknown (counts 0) until re-verdict PASS on the fixed head; the mechanism is not self-counted as pass"
+        "Issue #141 comment 8080644779: QA DONE PR #237 PASS closes F1 only; publishing official_percent needs this refreshed PR #239 snapshot plus QA re-verdict plus Lead merge, official_percent stays null",
+        "QA PASS verdict 8080635846 (PR #237 F1) proves the independent exact-head mechanism, but this refreshed checklist snapshot itself has no QA PASS exact-head yet, so status is unknown (counts 0)"
       ],
       "gate": "QA verdicts are independent, exact-head, and no official percent is claimed before QA PASS for this checklist",
       "group": "qa-independent-verdict",
       "id": "INFRA-15",
       "owner": "QA",
-      "review_at": "2026-12-26T02:00:00+07:00",
+      "review_at": "2026-12-27T09:00:00+07:00",
       "status": "unknown",
       "weight": 6
     }
   ],
-  "main_sha": "172bc7c3ffa4e730d0d024e1fdd462c787d15a3b",
+  "main_sha": "25e0721ddde14f8574adf99302532f9e06b71bd7",
   "official_percent": null,
   "pass_rule": "pass requires production-grade evidence for the gate as written: merged code alone is not pass when the gate requires deployed sync, a production-path fault injection, trial, or pilot evidence. fail means positive evidence the gate is not met. unknown means the required evidence has not been supplied or verified yet and counts as 0. blocked means a named dependency prevents verification and counts as 0.",
   "qa_verdict": null,
   "rounding": "percent reported to 2 decimal places; numerator and denominator are integers and are the source of truth",
   "schema_version": 1,
   "scope": "AI-team infrastructure only; Red Metal, game, animation and content work are excluded",
-  "status": "draft-qa-fail-fix-awaiting-reverdict",
-  "verified_at": "2026-12-26T00:13:00+07:00"
+  "status": "draft-awaiting-qa-reverdict-pr239-refresh",
+  "verified_at": "2026-12-26T08:06:11+07:00"
 }

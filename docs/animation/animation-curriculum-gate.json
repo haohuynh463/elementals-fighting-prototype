@@ -116,15 +116,26 @@
    "owner": "Character/Content",
    "qa_owner": "QA",
    "deadline": "2026-12-26T04:00:00+07:00",
-   "read_receipt": null,
-   "retest_path": null,
-   "retest_sha256": null,
-   "qa_verdict": {
-    "comment_id": null,
-    "exact_head": null,
-    "result": "pending"
+   "read_receipt": {
+    "read_at": "2026-12-26T06:38:37+07:00",
+    "source": "git-main",
+    "sha256_verified": true,
+    "doc_version": "1.1.1",
+    "doc_sha256": "e5a7f85374cb26cf24a59c146c71a4e22e056efe69084bc35acd5780c5472124",
+    "main_sha": "c774e139c9aabf6caf13eb067b16766c920bfe04"
    },
-   "gate_state": "locked"
+   "retest_path": "docs/animation/learning-receipts/content-curriculum-exam-20261226.md",
+   "retest_sha256": "831a6fca3a1e34e97678dbfb50b79cfe2f70fb63913113b332822e442614bdd2",
+   "qa_verdict": {
+    "comment_id": 8079501280,
+    "exact_head": "e4e80124e0341eab650262f1bae7d540b9bb7514",
+    "result": "pass",
+    "comment_url": "https://github.com/haohuynh463/elementals-fighting-prototype/pull/233#issuecomment-8079501280",
+    "pr": 233
+   },
+   "gate_state": "unlocked",
+   "unlock_event_id": "content-manifest-unlock-design-sheet-prep-20261226-0835",
+   "unlock_note": "QA PASS 12/12 chuong + overall PR #233 exact-head e4e80124 comment 8079501280; exam md la retest anatomy/pose/pixel/onion-skin + design-sheet/splash ke hoach; validator exit 0 kiem chung trong PR unlock nay. Art chinh thuc/merge PR #200 van cho QA visual gate + Hao duyet preview."
   }
  ]
 }
