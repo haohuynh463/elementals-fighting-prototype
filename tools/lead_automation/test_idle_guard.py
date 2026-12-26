@@ -987,5 +987,163 @@ class ApprovedPlanReconciliationTest(unittest.TestCase):
             self.assertNotIn(marker, source)
 
 
+class IdleWithBacklogGateTest(unittest.TestCase):
+    """Issue #141 2026-12-26: idle team + backlog must not read as
+    healthy silence (03:40-06:26 incident)."""
+
+    ROLES = ("gameplay", "presentation", "platform", "qa", "content")
+
+    def backlog(self, role="content", **overrides):
+        item = {"role": role, "status": "approved",
+                "work_key": "%s:backlog-next:v1" % role,
+                "event_id": "%s-backlog-next-20261226" % role,
+                "blocked_by": [],
+                "target_files": ["tools/%s_next.py" % role],
+                "deadline": "2026-12-26T12:00:00+07:00",
+                "evidence_gate": "qa-verdict-exact-head"}
+        item.update(overrides)
+        return item
+
+    def snap(self, backlog, roles=None, **overrides):
+        base = {"status_seq": 1115,
+                "roles": roles or {r: {"state": "idle", "idle_since":
+                                       "2026-12-26T03:40:00+07:00"}
+                                   for r in self.ROLES},
+                "backlog": backlog, "active_assignments": []}
+        base.update(overrides)
+        return base
+
+    def test_replay_0340_fires_at_threshold_not_0626(self):
+        replay = idle_guard.replay_idle_with_backlog_incident()
+        self.assertEqual(replay["threshold_seconds"], 900)
+        self.assertEqual(replay["before_threshold_actions"], [])
+        self.assertEqual(len(replay["at_threshold_actions"]), 5)
+        for action in replay["at_threshold_actions"]:
+            self.assertEqual(action["idle_seconds"], 900)
+            self.assertEqual(action["kind"], "idle_with_backlog_alert")
+            self.assertTrue(action["deadline"])
+            self.assertTrue(action["next_review_at"])
+        self.assertEqual(replay["repeat_actions"], [])
+        self.assertEqual(replay["negative_actions"], [])
+        self.assertEqual(len(replay["duplicate_classifications"]), 1)
+
+    def test_idle_below_threshold_waits_with_review_time(self):
+        result = idle_guard.evaluate_idle_with_backlog(
+            self.snap([self.backlog()]), {},
+            now="2026-12-26T03:50:00+07:00")
+        self.assertEqual(result["actions"], [])
+        obs = [o for o in result["observations"]
+               if o["role"] == "content"][0]
+        self.assertEqual(obs["result"], "idle_below_threshold")
+        self.assertTrue(obs["next_review_at"].endswith("+00:00"))
+
+    def test_blocked_and_awaiting_human_are_legitimate_silence(self):
+        result = idle_guard.evaluate_idle_with_backlog(
+            self.snap([
+                self.backlog(blocked_by=["content:missing:v1"]),
+                self.backlog(role="platform", awaiting_human=True)]),
+            {}, now="2026-12-26T06:26:00+07:00")
+        self.assertEqual(result["actions"], [])
+        by_role = {o["role"]: o for o in result["observations"]}
+        self.assertEqual(
+            by_role["content"]["result"],
+            "legitimate_silence_no_ready_backlog")
+        self.assertIn("blocked",
+                      by_role["content"]["backlog_reasons"])
+        self.assertIn("awaiting_human",
+                      by_role["platform"]["backlog_reasons"])
+        for obs in result["observations"]:
+            if obs["result"].startswith("legitimate_silence"):
+                self.assertTrue(obs["next_review_at"])
+
+    def test_duplicate_active_event_work_and_files_rejected(self):
+        for active in (
+                {"event_id": "content-backlog-next-20261226"},
+                {"work_key": "content:backlog-next:v1"},
+                {"target_files": ["tools/content_next.py"]}):
+            with self.subTest(active=active):
+                result = idle_guard.evaluate_idle_with_backlog(
+                    self.snap([self.backlog()],
+                              active_assignments=[
+                                  {"role": "content",
+                                   "state": "working", **active}]),
+                    {}, now="2026-12-26T06:26:00+07:00")
+                self.assertEqual(result["actions"], [])
+                self.assertEqual(
+                    result["classifications"][0]["classification"],
+                    "duplicate_active")
+
+    def test_idle_since_tracked_in_state_and_cleared_when_active(self):
+        roles = {"content": "idle"}
+        first = idle_guard.evaluate_idle_with_backlog(
+            self.snap([self.backlog()], roles=roles), {},
+            now="2026-12-26T03:40:00+07:00")
+        self.assertEqual(first["actions"], [])
+        self.assertIn("content", first["state"]["idle_since"])
+        second = idle_guard.evaluate_idle_with_backlog(
+            self.snap([self.backlog()], roles=roles),
+            first["state"], now="2026-12-26T03:55:00+07:00")
+        self.assertEqual(len(second["actions"]), 1)
+        active = idle_guard.evaluate_idle_with_backlog(
+            self.snap([self.backlog()],
+                      roles={"content": "working"}),
+            second["state"], now="2026-12-26T04:00:00+07:00")
+        self.assertEqual(active["actions"], [])
+        self.assertNotIn("content", active["state"]["idle_since"])
+
+    def test_invalid_threshold_and_now_fail_closed(self):
+        for kwargs in ({"threshold_seconds": 901},
+                       {"threshold_seconds": True},
+                       {"threshold_seconds": 0},
+                       {"poll_interval_seconds": float("nan")},
+                       {"now": "not-a-time"}):
+            with self.subTest(kwargs=kwargs):
+                now = kwargs.pop("now", "2026-12-26T06:26:00+07:00")
+                result = idle_guard.evaluate_idle_with_backlog(
+                    self.snap([self.backlog()]), {}, now=now, **kwargs)
+                self.assertFalse(result["valid"])
+                self.assertEqual(result["actions"], [])
+
+    def test_stale_seq_and_producer_idle_backlog_surface(self):
+        stale = idle_guard.evaluate_idle_with_backlog(
+            self.snap([self.backlog()]),
+            {"status_seq_watermark": 2000},
+            now="2026-12-26T06:26:00+07:00")
+        self.assertTrue(stale["stale"])
+        self.assertEqual(stale["actions"], [])
+        status = ("agent-status: seq=1115\n"
+                  "Character/Content: state:idle; assigned:#141\n")
+        payload = queue_producer.produce_queue(
+            status, [], [self.backlog()])
+        idle_backlog = payload["surface"]["idle_backlog"]
+        self.assertEqual(idle_backlog["idle_roles"], ["content"])
+        self.assertEqual(idle_backlog["ready_by_role"]["content"], 1)
+        self.assertEqual(payload["queue"][0]["blocked_by"], [])
+        self.assertFalse(payload["queue"][0]["awaiting_human"])
+
+    def test_idle_backlog_cli_exit_codes_and_overhead(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.json"
+            path.write_text(json.dumps({
+                "snapshot": self.snap([self.backlog()]),
+                "now": "2026-12-26T03:55:00+07:00"}),
+                encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, idle_guard.__file__,
+                 "--idle-backlog", str(path)],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 10, proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(len(payload["actions"]), 1)
+            self.assertGreaterEqual(payload["overhead_ms"], 0)
+            self.assertLess(payload["overhead_ms"], 50)
+            path.write_text("{not json", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, idle_guard.__file__,
+                 "--idle-backlog", str(path)],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
