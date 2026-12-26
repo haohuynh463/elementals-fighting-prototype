@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=141
 event_id=gameplay-heartbeat-bypass-gate-20261226-0658
-at=2026-12-26T07:04:31+07:00
+at=2026-12-26T07:40:32+07:00
