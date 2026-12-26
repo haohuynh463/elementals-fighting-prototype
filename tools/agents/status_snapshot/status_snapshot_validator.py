@@ -8,6 +8,7 @@ Space / progress report relies on before reading team state:
 * header fields ``updated`` / ``main`` / ``open_PRS`` / ``agent-status``
   seq are present and well formed;
 * exactly the five worker roles appear, once each (Lead is not a worker);
+  any other role-like header line (unknown or wrong-case role) fails;
 * an assigned-like role carries ``assigned:#N``, ``event_id``,
   ``work_key`` and valid ``checkpoint``/``deadline`` timestamps;
 * an ``idle``/``done`` role carries no active event;
@@ -50,7 +51,10 @@ KNOWN_STATES = ACTIVE_STATES | INACTIVE_STATES
 NONE_VALUES = {"", "none", "null", "-"}
 MAIN_RE = re.compile(r"^[0-9a-f]{7,40}$")
 ASSIGNED_RE = re.compile(r"^#[1-9][0-9]*$")
-SEQ_RE = re.compile(r"seq=([0-9]+)")
+SEQ_TOKEN_RE = re.compile(r"seq=([0-9]{1,18})")
+ROLE_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9/_-]*)\s*:\s*(.*)$")
+ROLE_FIELD_MARKERS = ("state:", "assigned:", "event_id:", "work_key:")
+MAX_OPEN_PRS_DIGITS = 9
 
 
 def parse_timestamp(value):
@@ -93,6 +97,31 @@ def parse_role_fields(rest):
     return fields, errors
 
 
+def _is_unknown_role_line(line):
+    """True for a role-like header line outside the canonical roles.
+
+    A line is role-like when its name is followed by role fields
+    (``state:``/``assigned:``/``event_id:``/``work_key:``). Canonical
+    worker roles and ``Lead`` are handled by the caller; anything else
+    (unknown role, wrong-case role) must fail closed instead of being
+    silently treated as a plain header field.
+    """
+    match = ROLE_LINE_RE.match(line)
+    if match is None:
+        return False
+    name, rest = match.group(1), match.group(2)
+    if name in WORKER_ROLES or name == "Lead":
+        return False
+    return any(marker in rest for marker in ROLE_FIELD_MARKERS)
+
+
+def _bounded_int(value):
+    """argparse type: bounded decimal int, no huge-int crash."""
+    if not re.fullmatch(r"-?[0-9]{1,18}", value or ""):
+        raise argparse.ArgumentTypeError("invalid bounded integer: %r" % value)
+    return int(value)
+
+
 def validate(text, expected_seq=None, max_age_seconds=None, now=None):
     errors = []
 
@@ -107,6 +136,7 @@ def validate(text, expected_seq=None, max_age_seconds=None, now=None):
     header = {}
     role_lines = {}
     lead_lines = []
+    seen_events = {}
     for line in lines:
         if not line.strip():
             continue
@@ -121,6 +151,21 @@ def validate(text, expected_seq=None, max_age_seconds=None, now=None):
             )
         elif line.startswith("Lead:"):
             lead_lines.append(line[len("Lead:") :].strip())
+        elif _is_unknown_role_line(line):
+            name, _, rest = line.partition(":")
+            name = name.strip()
+            fail("unknown_role", name)
+            fields, _ = parse_role_fields(rest.strip())
+            event_id = fields.get("event_id", "")
+            if event_id and event_id.lower() not in NONE_VALUES:
+                if event_id in seen_events:
+                    fail(
+                        "duplicate_event_id",
+                        "%s shared by %s and %s"
+                        % (event_id, seen_events[event_id], name),
+                    )
+                else:
+                    seen_events[event_id] = name
         elif ":" in line:
             key, _, value = line.partition(":")
             key = key.strip()
@@ -156,25 +201,31 @@ def validate(text, expected_seq=None, max_age_seconds=None, now=None):
 
     open_prs_raw = header.get("open_PRS", "")
     open_prs = None
-    if re.fullmatch(r"[0-9]+", open_prs_raw):
+    if re.fullmatch(r"[0-9]{1,%d}" % MAX_OPEN_PRS_DIGITS, open_prs_raw):
         open_prs = int(open_prs_raw)
     else:
         fail("invalid_open_prs", open_prs_raw or "missing")
 
     seq = None
     agent_status = header.get("agent-status", "")
-    seq_match = SEQ_RE.search(agent_status)
-    if seq_match is None:
+    seq_tokens = [t for t in agent_status.split() if "seq=" in t]
+    if not seq_tokens or seq_tokens == ["seq="]:
         fail("missing_seq", agent_status or "missing agent-status")
+    elif len(seq_tokens) > 1 or agent_status.count("seq=") > 1:
+        fail("invalid_seq", "duplicate seq token: %s" % agent_status[:120])
     else:
-        seq = int(seq_match.group(1))
-        if seq <= 0:
-            fail("invalid_seq", str(seq))
-        elif expected_seq is not None and seq < expected_seq:
-            fail(
-                "seq_regressed",
-                "seq=%d expected_seq>=%d" % (seq, expected_seq),
-            )
+        seq_match = SEQ_TOKEN_RE.fullmatch(seq_tokens[0])
+        if seq_match is None:
+            fail("invalid_seq", seq_tokens[0][:120])
+        else:
+            seq = int(seq_match.group(1))
+            if seq <= 0:
+                fail("invalid_seq", str(seq))
+            elif expected_seq is not None and seq < expected_seq:
+                fail(
+                    "seq_regressed",
+                    "seq=%d expected_seq>=%d" % (seq, expected_seq),
+                )
 
     # --- Lead is not a worker ------------------------------------------
     if len(lead_lines) > 1:
@@ -191,7 +242,6 @@ def validate(text, expected_seq=None, max_age_seconds=None, now=None):
 
     # --- worker roles ----------------------------------------------------
     roles = {}
-    seen_events = {}
     for role in WORKER_ROLES:
         occurrences = role_lines.get(role, [])
         if not occurrences:
@@ -266,18 +316,19 @@ def validate(text, expected_seq=None, max_age_seconds=None, now=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--file", help="snapshot text file (default: stdin)")
-    parser.add_argument("--expected-seq", type=int, default=None)
-    parser.add_argument("--max-age-seconds", type=int, default=None)
+    parser.add_argument("--expected-seq", type=_bounded_int, default=None)
+    parser.add_argument("--max-age-seconds", type=_bounded_int, default=None)
     parser.add_argument("--now", default=None, help="ISO timestamp override")
     args = parser.parse_args(argv)
 
     try:
         if args.file:
-            with open(args.file, "r", encoding="utf-8") as handle:
-                text = handle.read()
+            with open(args.file, "rb") as handle:
+                raw = handle.read()
         else:
-            text = sys.stdin.read()
-    except OSError as exc:
+            raw = sys.stdin.buffer.read()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
         print(json.dumps({"status": "fail_closed", "errors": [
             {"code": "unreadable_snapshot", "detail": str(exc)}]}))
         return 2

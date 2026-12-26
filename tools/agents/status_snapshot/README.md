@@ -11,6 +11,9 @@ python3 tools/agents/status_snapshot/test_status_snapshot_validator.py
 
 Exit code `0` with a one-line JSON `status: pass` report when the
 snapshot satisfies the contract; otherwise exit != 0 with
-`status: fail_closed` and machine-readable error codes. Full rules,
+`status: fail_closed` and machine-readable error codes. The `seq=`
+token is strict (exactly one positive-integer token), unknown or
+wrong-case role lines fail closed, and non-UTF8 or huge-number
+snapshots return one-line JSON instead of a traceback. Full rules,
 enforcement point, owner and expiry/review live in
 `docs/agents/status-snapshot-validator.md`.

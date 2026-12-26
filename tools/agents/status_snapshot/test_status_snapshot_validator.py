@@ -168,6 +168,68 @@ class StatusSnapshotValidatorTest(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_seq_token_strict_fails(self):
+        for bad in ("seq=1177.9", "seq=1177abc", "seq=1177 seq=1"):
+            text = VALID.replace("seq=1177", bad)
+            self.assertIn("invalid_seq", codes(text), bad)
+
+    def test_unknown_and_lowercase_role_fail(self):
+        unknown = VALID.replace(
+            "Lead:",
+            "Dev-Foo: state:assigned; assigned:#141; "
+            "event_id:qa-w-20261226-0900; work_key:foo:x:v1\nLead:",
+        )
+        found = codes(unknown)
+        self.assertIn("unknown_role", found)
+        self.assertIn("duplicate_event_id", found)
+        lower = VALID.replace(
+            "Lead:",
+            "qa: state:assigned; assigned:#999; event_id:other; "
+            "work_key:qa:other:v1\nLead:",
+        )
+        self.assertIn("unknown_role", codes(lower))
+
+    def test_huge_numbers_fail_closed(self):
+        huge = "9" * 5000
+        self.assertIn(
+            "invalid_seq", codes(VALID.replace("seq=1177", "seq=" + huge))
+        )
+        self.assertIn(
+            "invalid_open_prs",
+            codes(VALID.replace("open_PRS: 9", "open_PRS: " + huge)),
+        )
+
+    def test_cli_non_utf8_and_huge_fail_closed_json(self):
+        script = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "status_snapshot_validator.py",
+        )
+        cases = [
+            b"\xff\xfe not utf-8",
+            VALID.replace("seq=1177", "seq=" + "9" * 5000).encode(),
+            VALID.replace("open_PRS: 9", "open_PRS: " + "9" * 5000).encode(),
+        ]
+        for raw in cases:
+            with tempfile.NamedTemporaryFile(
+                "wb", suffix=".md", delete=False
+            ) as handle:
+                handle.write(raw)
+                path = handle.name
+            try:
+                run = subprocess.run(
+                    [sys.executable, script, "--file", path,
+                     "--now", "2026-12-26T09:05:00+07:00"],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stderr, "")
+                self.assertEqual(len(run.stdout.strip().splitlines()), 1)
+                self.assertEqual(
+                    json.loads(run.stdout)["status"], "fail_closed"
+                )
+            finally:
+                os.unlink(path)
+
 
 if __name__ == "__main__":
     unittest.main()

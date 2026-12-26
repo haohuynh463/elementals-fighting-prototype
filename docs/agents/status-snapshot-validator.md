@@ -35,13 +35,18 @@ Chỉ khối header trước mục `##` đầu tiên của thân STATUS được
 
 - Header: `updated:` ISO có múi giờ, không ở tương lai, không cũ hơn
   ngưỡng được cấp; `main:` hex 7–40 ký tự; `open_PRS:` số nguyên
-  không âm (chuỗi/float/bool đều fail); `agent-status:` chứa
-  `seq=<số nguyên dương>` không lùi so với `--expected-seq`.
+  không âm (chuỗi/float/bool/số khổng lồ đều fail); `agent-status:`
+  chứa đúng một token `seq=<số nguyên dương>` strict (float/hậu tố/
+  token `seq=` trùng/số khổng lồ đều fail-closed `invalid_seq`),
+  không lùi so với `--expected-seq`.
 - Đúng 5 vai worker, mỗi vai một dòng: Dev-Gameplay,
   Dev-Presentation, Dev-Platform, QA, Character/Content. Thiếu vai
   (`missing_role`) hoặc trùng dòng vai (`duplicate_role`) đều fail.
   Dòng `Lead:` được phép tồn tại một lần nhưng không được mang
   assignment đang active (`lead_as_worker`): Lead không phải worker.
+  Mọi dòng dạng vai khác trong header (vai lạ như `Dev-Foo:` hoặc sai
+  hoa/thường như `qa:`) đều fail-closed `unknown_role`, và `event_id`
+  của dòng đó vẫn bị đối chiếu trùng (`duplicate_event_id`).
 - Vai ở trạng thái active (`assigned`, `pickup-late`, `claimed`,
   `working`, `long-running`, `blocked`, `needs-help`) phải có
   `assigned:#N`, `event_id`, `work_key`, `checkpoint`/`deadline` ISO
@@ -50,14 +55,18 @@ Chỉ khối header trước mục `##` đầu tiên của thân STATUS được
   đang active.
 - Hai vai không được trùng `event_id` (`duplicate_event_id`).
 - Trường thiếu/hỏng/trùng trong dòng vai hoặc header đều fail-closed
-  kèm mã lỗi; validator không suy diễn giá trị mặc định.
+  kèm mã lỗi; validator không suy diễn giá trị mặc định. Snapshot
+  non-UTF8 hoặc số khổng lồ ở `seq=`/`open_PRS:` cũng ra một dòng
+  JSON `fail_closed` exit khác 0, không traceback.
 
 Fault-injection tương ứng nằm ở
 `tools/agents/status_snapshot/test_status_snapshot_validator.py`:
 thiếu vai, trùng vai, Lead làm worker, trùng `event_id`, seq lùi,
 `updated` stale/naive/future, assigned thiếu `event_id`/`work_key`,
 idle còn event active, `open_PRS` sai kiểu, `main` sai định dạng,
-checkpoint sau deadline, snapshot rỗng/hỏng và exit code CLI.
+checkpoint sau deadline, snapshot rỗng/hỏng, seq token không strict
+(float/hậu tố/trùng), vai lạ/vai thường-thấp, non-UTF8 và số khổng lồ
+ở `seq=`/`open_PRS:`, cùng exit code CLI.
 
 ## Enforcement / owner / expiry
 
