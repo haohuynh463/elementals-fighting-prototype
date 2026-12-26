@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-sentinel-canonical-sync-canary-20261226-2020
-at=2026-12-26T20:23:45+07:00
+event_id=presentation-update-pr243-main-20261226-2033
+at=2026-12-26T20:37:50+07:00
