@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-fix-pr261-wiring-20261226-1645
-at=2026-12-26T17:01:17+07:00
+event_id=presentation-fix-pr260-duplicate-workkey-terminal-seq-20261226-1719
+at=2026-12-26T17:21:59+07:00
