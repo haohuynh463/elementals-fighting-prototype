@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-fix-pr243-alias-lifecycle-continuity-20261226-1402
-at=2026-12-26T14:16:55+07:00
+at=2026-12-26T14:28:33+07:00
