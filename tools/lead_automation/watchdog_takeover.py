@@ -62,6 +62,19 @@ when the PR comment source was not read for a tick
 runs no ping/escalate/takeover ladder -- unread PR traces must never
 be reported as worker silence.
 
+Takeover/duplicate fence (Issue #259, event
+gameplay-fault-injection-takeover-duplicate-20261226-2137): the
+duplicate-fence winner slots are only claimed by traces carrying the
+coordinator's current fence (and, for CLAIM/DONE, the assignment
+owner). A stale/future-fence or wrong-owner CLAIM/DONE arriving after
+a takeover is rejected at the source and never poisons the winner
+slot, so the replacement run's CLAIM/DONE still wins; a verdict whose
+fence is stale, future, or missing after a takeover (missing counts
+as the legacy fence 1) is likewise rejected and never becomes
+``verdict_official``. Malformed records (non-integer fence, non-finite
+or boolean ``at``, unhashable/wrong-typed ids) are rejected
+fail-closed as ``reject_malformed_record`` instead of crashing ingest.
+
 Stale-hook gate (Issue #259, PR #261): when the tick is given a
 hook/watchdog snapshot (``stale_hook_snapshot`` / CLI
 ``--stale-hook-snapshot``), ``tools/agents/stale_hook_audit`` classifies
@@ -80,6 +93,7 @@ the action records the hook/Lead acts on (ping/escalate/takeover).
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -349,6 +363,33 @@ class WatchdogTakeover:
                 entry["work_key"] = record["work_key"]
             return None
         if kind == "verdict":
+            # Fence fail-closed: a verdict from a taken-over (stale
+            # fence), not-yet-issued (future fence) or fence-less
+            # (legacy fence 1) run must not become official after a
+            # takeover moved the coordinator to a newer fence.
+            tracked = self.coordinator.tracked.get(record["event_id"])
+            if tracked is not None:
+                fence = record.get("fence", 1)
+                if fence != tracked.fence:
+                    if fence < tracked.fence:
+                        tracked.stale_fence_rejections += 1
+                    self.counters["records_rejected"] += 1
+                    return {"accepted": False,
+                            "action": "reject_stale_fence"
+                            if fence < tracked.fence
+                            else "reject_unknown_fence",
+                            "event_id": record["event_id"],
+                            "kind": kind, "source": source,
+                            "comment_id": record.get("comment_id"),
+                            "fence": fence,
+                            "current_fence": tracked.fence,
+                            "expectation_complete":
+                                entry["expectation_complete"],
+                            "reason": "verdict_fence_missing"
+                            if "fence" not in record
+                            else "verdict_fence_stale"
+                            if fence < tracked.fence
+                            else "verdict_fence_future"}
             # Fail-closed (QA FAIL PR #219, comment 8066063684): when
             # the assignment carries an expected work_key/head, a
             # verdict missing that field is rejected exactly like a
@@ -408,6 +449,52 @@ class WatchdogTakeover:
                     "reason": "official_verdict_winner"}
         if kind in ("claim", "done") \
                 and record.get("comment_id") is not None:
+            # Only a trace carrying the current fence (and the
+            # assignment owner) may claim the winner slot. Checking
+            # here, before the slot is set, stops a stale/future-fence
+            # or wrong-owner trace after a takeover from poisoning
+            # the slot and turning the replacement run's legitimate
+            # CLAIM/DONE into duplicate_non_official. An unknown event
+            # likewise sets no winner; the coordinator rejects it.
+            tracked = self.coordinator.tracked.get(record["event_id"])
+            if tracked is None:
+                return None
+            fence = record.get("fence", 0)
+            if fence != tracked.fence:
+                if fence < tracked.fence:
+                    tracked.stale_fence_rejections += 1
+                self.counters["records_rejected"] += 1
+                return {"accepted": False,
+                        "action": "reject_stale_fence"
+                        if fence < tracked.fence
+                        else "reject_unknown_fence",
+                        "event_id": record["event_id"], "kind": kind,
+                        "source": source,
+                        "comment_id": record.get("comment_id"),
+                        "fence": fence,
+                        "current_fence": tracked.fence,
+                        "state": tracked.assignment.state,
+                        "expectation_complete":
+                            entry["expectation_complete"],
+                        "reason":
+                            "stale_fence_run_already_taken_over"
+                            if fence < tracked.fence
+                            else "fence_ahead_of_coordinator"}
+            owner = record.get("owner")
+            if owner is not None and owner != tracked.owner:
+                self.counters["records_rejected"] += 1
+                return {"accepted": False,
+                        "action": "reject_owner_mismatch",
+                        "event_id": record["event_id"], "kind": kind,
+                        "source": source,
+                        "comment_id": record.get("comment_id"),
+                        "fence": fence,
+                        "current_fence": tracked.fence,
+                        "state": tracked.assignment.state,
+                        "expectation_complete":
+                            entry["expectation_complete"],
+                        "reason":
+                            f"owner {owner!r} != {tracked.owner!r}"}
             slot = "claim_winner" if kind == "claim" else "done_winner"
             winner = entry[slot]
             if winner is not None \
@@ -443,16 +530,54 @@ class WatchdogTakeover:
         Required fields: trace_id, event_id, kind, at (epoch seconds).
         ``assign`` also needs owner; worker traces need fence.
         """
+        if not isinstance(record, dict):
+            self.counters["records_rejected"] += 1
+            return {"accepted": False, "action": "reject_malformed_record",
+                    "event_id": None, "kind": None,
+                    "reason": "record_not_a_dict"}
         trace_id = record.get("trace_id")
         event_id = record.get("event_id")
         kind = record.get("kind")
         at = record.get("at")
-        if not trace_id or not event_id or kind not in RECORD_KINDS \
-                or not isinstance(at, (int, float)):
+        # Fail-closed on malformed field types instead of crashing
+        # ingest (unhashable ids, int(None/list/NaN/Inf) fence, ...)
+        # or accepting a boolean/NaN/Inf timestamp that would poison
+        # winner/ladder comparisons. A malformed record is not marked
+        # processed, so a corrected re-delivery can still land.
+        malformed = None
+        if not isinstance(trace_id, (str, int)) \
+                or isinstance(trace_id, bool) or not trace_id:
+            malformed = "trace_id_missing_or_not_a_scalar"
+        elif not isinstance(event_id, str) or not event_id:
+            malformed = "event_id_missing_or_not_a_string"
+        elif kind not in RECORD_KINDS:
+            malformed = "kind_missing_or_unknown"
+        elif isinstance(at, bool) \
+                or not isinstance(at, (int, float)) \
+                or not math.isfinite(at):
+            malformed = "at_missing_or_not_finite"
+        elif "fence" in record and (
+                isinstance(record["fence"], bool)
+                or not isinstance(record["fence"], int)
+                or record["fence"] < 0
+                or (kind == "assign" and record["fence"] < 1)):
+            malformed = "fence_not_a_non_negative_integer"
+        elif record.get("comment_id") is not None and (
+                isinstance(record["comment_id"], bool)
+                or not isinstance(record["comment_id"], (str, int))):
+            malformed = "comment_id_not_a_scalar"
+        elif any(record.get(field) is not None
+                 and not isinstance(record[field], str)
+                 for field in ("owner", "source", "head", "work_key",
+                               "result")):
+            malformed = "owner/source/head/work_key/result_not_a_string"
+        if malformed is not None:
             self.counters["records_rejected"] += 1
             return {"accepted": False, "action": "reject_malformed_record",
-                    "event_id": event_id, "kind": kind,
-                    "reason": "missing trace_id/event_id/kind/at"}
+                    "event_id": event_id
+                    if isinstance(event_id, str) else None,
+                    "kind": kind if isinstance(kind, str) else None,
+                    "reason": malformed}
         comment_id = record.get("comment_id")
         if comment_id is not None \
                 and comment_id in self.processed_comment_ids:

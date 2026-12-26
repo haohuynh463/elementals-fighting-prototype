@@ -601,6 +601,129 @@ class TraceIngestDuplicateFenceTest(unittest.TestCase):
                       [row["action"] for row in degraded["timeline"]])
 
 
+class TakeoverDuplicateFencePoisonTest(unittest.TestCase):
+    """Issue #259 fault-injection takeover/duplicate (2026-12-26):
+    stale/future-fence or wrong-owner CLAIM/DONE must not poison the
+    duplicate-fence winner slot, a stale/missing/future-fence verdict
+    must not become official after takeover, and malformed records
+    must fail closed instead of crashing ingest."""
+
+    def _comment(self, cid, first, at, extra=""):
+        return {"id": cid, "created_at": at,
+                "body": f"{first}\n\nevent_id: {EVENT}\n{extra}"}
+
+    def _taken_over(self, claim_first=True):
+        adapter = WatchdogTakeover(deadlines=D)
+        adapter.ingest({"trace_id": "a1", "event_id": EVENT,
+                        "kind": "assign", "at": 0.0,
+                        "owner": "Dev-Gameplay", "fence": 1,
+                        "head": "abc1234",
+                        "work_key": "gameplay:trace-ingest:test"})
+        if claim_first:
+            adapter.ingest({"trace_id": "c1", "event_id": EVENT,
+                            "kind": "claim", "at": 30.0,
+                            "owner": "Dev-Gameplay", "fence": 1})
+            base = 30.0 + D.heartbeat_s + 1
+        else:
+            base = D.ack_s + 1
+        for now in (base, base + D.ping_interval_s,
+                    base + 2 * D.ping_interval_s):
+            adapter.tick(now, status_updated_at=now)
+        self.assertEqual(adapter.coordinator.tracked[EVENT].fence, 2)
+        return adapter
+
+    def test_stale_done_comment_does_not_poison_winner(self):
+        adapter = self._taken_over()
+        stale = adapter.ingest_comment(self._comment(
+            101, "[Dev-Gameplay] DONE", 2200.0, "fence: 1"), "issue")
+        self.assertEqual(stale["action"], ACT_REJECT_STALE_FENCE)
+        self.assertIsNone(adapter.trace_events[EVENT]["done_winner"])
+        claim = adapter.ingest_comment(self._comment(
+            102, "[Dev-Gameplay] CLAIM", 2210.0, "fence: 2"), "issue")
+        done = adapter.ingest_comment(self._comment(
+            103, "[Dev-Gameplay] DONE", 2220.0, "fence: 2"), "issue")
+        self.assertTrue(claim["accepted"])
+        self.assertTrue(done["accepted"])
+        self.assertEqual(
+            adapter.trace_events[EVENT]["done_winner"]["comment_id"],
+            103)
+        self.assertEqual(
+            adapter.coordinator.tracked[EVENT].assignment.state, DONE)
+
+    def test_stale_and_future_claim_comment_do_not_poison_winner(self):
+        for cid, fence, action in ((201, 1, ACT_REJECT_STALE_FENCE),
+                                   (202, 99, "reject_unknown_fence")):
+            adapter = self._taken_over(claim_first=False)
+            bad = adapter.ingest_comment(self._comment(
+                cid, "[Dev-Gameplay] CLAIM", 1300.0,
+                f"fence: {fence}"), "issue")
+            self.assertEqual(bad["action"], action)
+            self.assertIsNone(
+                adapter.trace_events[EVENT]["claim_winner"])
+            good = adapter.ingest_comment(self._comment(
+                cid + 10, "[Dev-Gameplay] CLAIM", 1310.0, "fence: 2"),
+                "issue")
+            self.assertTrue(good["accepted"])
+
+    def test_wrong_owner_claim_comment_does_not_poison_winner(self):
+        adapter = self._taken_over(claim_first=False)
+        bad = adapter.ingest_comment(self._comment(
+            301, "[QA] CLAIM", 1300.0, "fence: 2"), "pr")
+        self.assertEqual(bad["action"], "reject_owner_mismatch")
+        self.assertIsNone(adapter.trace_events[EVENT]["claim_winner"])
+        good = adapter.ingest_comment(self._comment(
+            302, "[Dev-Gameplay] CLAIM", 1310.0, "fence: 2"), "issue")
+        self.assertTrue(good["accepted"])
+
+    def test_verdict_fence_checked_after_takeover(self):
+        cases = (("fence: 1", "verdict_fence_stale"),
+                 ("", "verdict_fence_stale"),
+                 ("fence: 99", "verdict_fence_future"))
+        for extra, reason in cases:
+            adapter = self._taken_over()
+            body_extra = ("work_key: gameplay:trace-ingest:test\n"
+                          + extra).strip()
+            verdict = adapter.ingest_comment(self._comment(
+                401, "[QA] PASS — exact-head `abc1234`", 2200.0,
+                body_extra), "pr")
+            self.assertFalse(verdict["accepted"], extra)
+            self.assertEqual(verdict["reason"], reason, extra)
+            entry = adapter.trace_events[EVENT]
+            self.assertIsNone(entry["verdict_winner"])
+            self.assertFalse(entry["expectation_complete"])
+            good = adapter.ingest_comment(self._comment(
+                402, "[QA] PASS — exact-head `abc1234`", 2210.0,
+                "work_key: gameplay:trace-ingest:test\nfence: 2"),
+                "pr")
+            self.assertEqual(good["action"], ACT_VERDICT_OFFICIAL)
+            self.assertTrue(good["expectation_complete"])
+
+    def test_malformed_records_rejected_fail_closed(self):
+        import math
+        adapter = self._taken_over()
+        base = {"trace_id": "m1", "event_id": EVENT, "kind": "claim",
+                "at": 2200.0, "owner": "Dev-Gameplay", "fence": 2}
+        patches = ({"fence": None}, {"fence": "2"}, {"fence": [2]},
+                   {"fence": {}}, {"fence": math.nan},
+                   {"fence": math.inf}, {"fence": True},
+                   {"fence": 1.9}, {"fence": -1},
+                   {"at": True}, {"at": math.nan}, {"at": math.inf},
+                   {"trace_id": [1]}, {"comment_id": [1]},
+                   {"event_id": [1]}, {"owner": [1]},
+                   {"head": 123}, {"kind": "explode"})
+        for patch in patches:
+            record = dict(base, **patch)
+            result = adapter.ingest(record)  # must not raise
+            self.assertFalse(result["accepted"], patch)
+            self.assertEqual(result["action"],
+                             "reject_malformed_record", patch)
+        self.assertEqual(adapter.ingest("not-a-dict")["action"],
+                         "reject_malformed_record")
+        # Malformed records are not marked processed: the corrected
+        # record with the same trace_id still lands.
+        self.assertTrue(adapter.ingest(base)["accepted"])
+
+
 def _stale_hook_snapshot(**hook_overrides):
     sha = "a" * 40
     snapshot = {
