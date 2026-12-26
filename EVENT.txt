@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=259
 event_id=platform-reconcile-loop-event-bell-20261227-0218
-at=2026-12-27T02:49:50+07:00
+at=2026-12-27T03:26:15+07:00
