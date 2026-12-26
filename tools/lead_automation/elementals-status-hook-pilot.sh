@@ -178,9 +178,14 @@ if [ -f "$watchdog_script" ]; then
     watchdog_payload="$(python3 "$watchdog_script" check --bells "$event_state" "${watchdog_observation_args[@]}" 2>/dev/null)" || watchdog_rc=$?
   fi
   if ! printf '%s' "$watchdog_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+    # Fail closed (G2): invalid watchdog output never resets the
+    # exit code to 0, or a corrupt-state/alert failure would be
+    # swallowed silently instead of waking Lead below.
     watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_invalid_output"}'
-    watchdog_rc=0
+    [ "$watchdog_rc" = "0" ] && watchdog_rc=2
   fi
+else
+  watchdog_rc=2
 fi
 payload="$(jq -cn --argjson observed "$payload" --argjson watchdog "$watchdog_payload" '$observed + {watchdog:$watchdog}')"
 log "watchdog_observed" "$watchdog_payload"
@@ -190,6 +195,9 @@ if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
 fi
 if [ "$watchdog_rc" = "10" ]; then
   wake "watchdog_silent" "$payload"; exit 0
+fi
+if [ "$watchdog_rc" != "0" ]; then
+  wake "watchdog_error" "$payload"; exit 0
 fi
 
 state_file="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/duplicate-hook-shared-state.txt"

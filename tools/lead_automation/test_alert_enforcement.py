@@ -6,8 +6,11 @@ ack_rearmed, boundary input fail-closed, trace-ingest before the
 alert decision, pending-alert queue, stale classifier, fencing
 generation, and ping/decision event reuse not resetting last_trace.
 """
+import contextlib
+import io
 import json
 import math
+import tempfile
 import subprocess
 import unittest
 from pathlib import Path
@@ -17,7 +20,7 @@ from tools.lead_automation.alert_enforcement import (
     decide_alert, dry_run, enqueue_pending_alert, run_cli)
 from tools.lead_automation import lead_automation as la
 from tools.lead_automation.watchdog import (
-    evaluate_with_expectations, trace_from_comment)
+    cmd_check, evaluate_with_expectations, trace_from_comment)
 
 NOW = 1_800_000_000
 
@@ -355,6 +358,171 @@ class WatchdogWiringTest(unittest.TestCase):
             comment_id="c9", created_at=NOW)
         self.assertEqual(trace["fence"], 2)
         self.assertEqual(trace["generation"], 2)
+
+
+    def test_g1_candidate_never_borrowed_across_generations(self):
+        # QA FAIL 8091414494 G1: poll fence=1 candidate, then the
+        # first poll of fence=2 (same event/kind/deadline) must be
+        # its own candidate_first_confirmation, never an alert.
+        for first_gen, second_gen in ((1, 2), (2, 10), (10, 1)):
+            with self.subTest(first=first_gen, second=second_gen):
+                alerts, obs, state, _ = evaluate_with_expectations(
+                    [exp(fence=first_gen)], {}, {}, NOW,
+                    checked_at_epoch=NOW, seq=9, current_seq=9)
+                self.assertEqual(alerts, [])
+                self.assertEqual(obs[-1]["result"],
+                                 "candidate_first_confirmation")
+                self.assertEqual(
+                    list(state["candidates"]),
+                    [f"e1:heartbeat:f{first_gen}"])
+                record = state["candidates"][
+                    f"e1:heartbeat:f{first_gen}"]
+                self.assertEqual(record["generation"], first_gen)
+                self.assertEqual(record["deadline"], NOW - 300)
+                alerts, obs, state, _ = evaluate_with_expectations(
+                    [exp(fence=second_gen)], state, {}, NOW + 60,
+                    checked_at_epoch=NOW + 60, seq=9, current_seq=9)
+                self.assertEqual(alerts, [])
+                self.assertEqual(obs[-1]["result"],
+                                 "candidate_first_confirmation")
+                self.assertEqual(obs[-1]["generation"], second_gen)
+                # Second poll of the same generation alerts.
+                alerts, obs, state, _ = evaluate_with_expectations(
+                    [exp(fence=second_gen)], state, {}, NOW + 120,
+                    checked_at_epoch=NOW + 120, seq=9, current_seq=9)
+                self.assertEqual(len(alerts), 1)
+                self.assertEqual(
+                    obs[-1]["result"], "alert_second_confirmation")
+                self.assertTrue(
+                    alerts[0]["alert_key"].endswith(
+                        f":f{second_gen}"))
+        # Legacy pre-G1 candidate (no generation) is discarded,
+        # never borrowed by any generation.
+        legacy = {"candidates": {"e1:heartbeat": {
+            "deadline": NOW - 300, "first_seen_epoch": NOW - 60}}}
+        alerts, obs, state, _ = evaluate_with_expectations(
+            [exp(fence=1)], legacy, {}, NOW,
+            checked_at_epoch=NOW, seq=9, current_seq=9)
+        self.assertEqual(alerts, [])
+        self.assertIn("candidate_legacy_discarded",
+                      [o.get("result") for o in obs])
+        self.assertEqual(obs[-1]["result"],
+                         "candidate_first_confirmation")
+        self.assertEqual(list(state["candidates"]),
+                         ["e1:heartbeat:f1"])
+        # Malformed fence never defaults to generation 1, creates
+        # or uses a candidate, or suppresses anything.
+        for bad_fence in ("junk", 0, -1, 1.5, True, [2], {"f": 2},
+                          10 ** 20):
+            alerts, obs, state, _ = evaluate_with_expectations(
+                [exp(fence=bad_fence)], {}, {}, NOW,
+                checked_at_epoch=NOW, seq=9, current_seq=9)
+            self.assertEqual(alerts, [], bad_fence)
+            self.assertEqual(obs[-1]["result"],
+                             "expectation_malformed", bad_fence)
+            self.assertNotIn("candidates", state)
+
+    def test_g2_corrupt_persisted_state_fails_closed(self):
+        # QA FAIL 8091414494 G2 shapes plus boundary variants: no
+        # traceback, no silent no-alert pass, state untouched.
+        corrupt_states = [
+            {"alerted": [{"x": 1}]},
+            {"alerted": [123]},
+            {"alerted": "junk"},
+            {"alerted": ["e1:heartbeat:1:f2", "e1:heartbeat:1:f2"]},
+            {"candidates": {"e1:heartbeat": "junk"}},
+            {"candidates": "junk"},
+            {"candidates": {"e1:heartbeat:f2": {
+                "deadline": "junk", "first_seen_epoch": NOW,
+                "generation": 2}}},
+            {"candidates": {"e1:heartbeat:f2": {
+                "deadline": NOW - 300, "first_seen_epoch": NOW,
+                "generation": 1}}},
+            {"candidates": {"e1:heartbeat:f2": {
+                "deadline": NOW - 300, "first_seen_epoch": NOW,
+                "generation": 2, "unknown": 1}}},
+            {"pending_alerts": "junk"},
+            {"pending_alerts": [{"alert_key": 123}]},
+            {"traces": []},
+            {"late_trace_alerts": {"e1:heartbeat": "junk"}},
+            {"alerted": [float("nan")]},
+            {"candidates": {"e1:heartbeat:f2": {
+                "deadline": 10 ** 20, "first_seen_epoch": NOW,
+                "generation": 2}}},
+            {"alerted": ["bad\ud800key"]},
+            {"alerted": ["bad\x01key"]},
+        ]
+        deep = {"u": 1}
+        for _ in range(25):
+            deep = {"nested": deep}
+        corrupt_states.append(deep)
+        for corrupt in corrupt_states:
+            with self.subTest(corrupt=str(corrupt)[:60]):
+                alerts, obs, state, _ = evaluate_with_expectations(
+                    [exp()], corrupt, {}, NOW,
+                    checked_at_epoch=NOW, seq=9, current_seq=9)
+                self.assertEqual(
+                    obs[0]["result"], "persisted_state_malformed")
+                self.assertTrue(obs[0]["errors"])
+                self.assertEqual(len(alerts), 1)
+                self.assertTrue(alerts[0]["report_to_hao"])
+                self.assertTrue(alerts[0]["actionable"])
+                self.assertFalse(alerts[0]["ack_rearmed"])
+                self.assertIs(state, corrupt)
+        # Valid state keeps the exact prior behaviour.
+        alerts, obs, state, _ = evaluate_with_expectations(
+            [exp()], {"alerted": [], "candidates": {}}, {}, NOW,
+            checked_at_epoch=NOW, seq=9, current_seq=9)
+        self.assertEqual(alerts, [])
+        self.assertEqual(obs[-1]["result"],
+                         "candidate_first_confirmation")
+
+    def test_g2_cmd_check_malformed_state_rc10_not_overwritten(self):
+        class Args:
+            pass
+        for state_text in (
+                '{"alerted": [{"x": 1}]}',
+                '{"candidates": "junk"}',
+                '{"alerted": [], "alerted": []}',
+                '{"alerted": [NaN]}',
+                'not json'):
+            with self.subTest(state_text=state_text):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "expectations.json").write_text(
+                        json.dumps({"expectations": [exp()]}))
+                    (root / "state.json").write_text(state_text)
+                    args = Args()
+                    args.expectations = str(root / "expectations.json")
+                    args.state = str(root / "state.json")
+                    args.now_epoch = NOW
+                    args.bells = ""
+                    args.dry_run = False
+                    args.traces_file = None
+                    args.checked_at_epoch = NOW
+                    args.seq = 9
+                    args.current_seq = 9
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        rc = cmd_check(args)
+                    self.assertEqual(rc, 10)
+                    payload = json.loads(out.getvalue())
+                    self.assertEqual(
+                        payload["observations"][0]["result"],
+                        "persisted_state_malformed")
+                    self.assertTrue(
+                        payload["alerts"][0]["report_to_hao"])
+                    # Invalid state never overwrites the file.
+                    self.assertEqual(
+                        (root / "state.json").read_text(), state_text)
+        # Hook never resets watchdog_rc to 0 on invalid output and
+        # wakes Lead on any non-zero watchdog exit.
+        hook = (Path(__file__).with_name(
+            "elementals-status-hook-pilot.sh")).read_text()
+        self.assertNotIn("watchdog_rc=0\n  fi", hook)
+        self.assertIn('[ "$watchdog_rc" = "0" ] && watchdog_rc=2',
+                      hook)
+        self.assertIn('wake "watchdog_error"', hook)
 
 
 class UpsertReuseTest(unittest.TestCase):
