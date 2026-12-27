@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-qa-prep-pr299-overlap-20261227-2043
-at=2026-12-27T20:52:49+07:00
+event_id=content-supervisor-sync-ea51c72-20261227-2121
+at=2026-12-27T21:23:17+07:00
