@@ -59,8 +59,15 @@ not recover, `writes` is reported as `"unknown"`, never 0.
   helper does not guess: the pointer is a required argument, and a
   missing/ambiguous assignment header fails closed.
 - Dedupe scoped to comments since the assignment timestamp, bounded at
-  5 pages x 20 comments; exceeding the scope fails closed instead of
-  silently truncating dedupe evidence.
+  100 comments, paged at the verified-safe per_page=5 (per_page=20 with
+  large bodies was truncated by Composio in the live canary, DONE
+  8125305549). A truncated page restarts the whole scan at a smaller
+  page size (5 -> 2 -> 1); truncation even at per_page=1 fails closed
+  as `truncated_response:*`, never masked as an unparsable response
+  and never deduped on cut data. Comment ids must strictly increase
+  across pages; a duplicate/out-of-order id (pagination shifted) or
+  exceeding the 100-comment scope fails closed instead of silently
+  truncating dedupe evidence.
 - ASSIGN parsing accepts inline `target_files: [...]`, prose
   `target_files: a.py, b.py` and bullet path lists. Real Lead ASSIGNs
   may carry no target_files line at all (e.g. read-only QA verdict
@@ -71,11 +78,17 @@ not recover, `writes` is reported as `"unknown"`, never 0.
   `work_key` wins when present, otherwise `assignment_key` is the work
   key, validated exactly like `work_key`; with neither line the caller
   supplies `--work-key` from the pointer/STATUS, and without it the
-  helper fails closed (`missing:work_key`). `--expect-fence` from the
+  helper fails closed (`missing:work_key`). The exact head may arrive
+  as `head:` or as `main:` (real sync ASSIGNs such as 8125223889 and
+  8125424350 carry `main:` only): exactly one of the two lines is
+  accepted and strict-validated as a 40-hex head; both, neither, a
+  duplicate, or a malformed value fails closed. `--expect-fence` from the
   pointer/STATUS rejects a stale-fence assignment before any write.
 - Truncated Composio payloads (`data_preview` / `remote_file_info`
-  anywhere in the response) and malformed comment lists fail closed;
-  dedupe never runs on cut data.
+  anywhere in the response envelope, including at the result/response
+  level where it replaces `data`) and malformed comment lists fail
+  closed with a clear `truncated_response:*` reason; dedupe never
+  runs on cut data.
 - Strict-validate before any write: role, issue, event_id, work_key,
   fence, head, checkpoint/deadline/assign timestamps, target_files.
   Missing/extra/wrong-type/bool-as-int/float/NaN/Infinity/huge/negative
@@ -156,7 +169,15 @@ two later QA-FAIL blockers: real ASSIGN with `assignment_key` and no
 duplicate-key and `--work-key` fallback validation), fetch/dedupe
 timeout before create returning one strict-JSON line, writes=0, exit 2,
 and malformed create id plus recheck error (all three error kinds)
-reporting `recheck_failed` with writes=`"unknown"`, never 0.
+reporting `recheck_failed` with writes=`"unknown"`, never 0; plus the
+two live-canary defects from DONE 8125305549: real ASSIGN with `main:`
+instead of `head:` (fixture 8125424350, both/neither/duplicate/
+malformed fail closed, full flow claims once), and dedupe truncation
+(small-page full coverage over an 18-comment tail, 100-comment scope
+bound, truncated page restarting at per_page 2 then 1, truncation at
+per_page=1 failing closed clearly, pagination-inconsistent ids
+failing closed, envelope-level `data_preview` reported as
+`truncated_response`, never masked as unparsable).
 
 ## Residuals
 

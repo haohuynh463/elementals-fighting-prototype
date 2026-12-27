@@ -20,7 +20,7 @@ restart/rearm:
 2. Same-event replay: a transition back to a key already emitted at a
    seq >= the current seq is replay and is suppressed silently. The same
    token re-issued with an advancing seq (after zero or another token)
-   is a new assignment and wakes immediately, even inside SUPPRESS_S;
+   is a new assignment and wakes immediately, even inside HISTORY_S;
    token identity is (role, token, seq), not token alone. An explicit
    rearm marker (sentinel-<role>.rearm containing the key, or
    --rearm-key) also forces the next sighting of that key to wake;
@@ -29,8 +29,18 @@ restart/rearm:
    role's token is a no-op sighting, never an empty-token event, and
    does not advance max_seq (it carries no token information, so a
    later valid token at a lower seq is not stale).
-   Lead keys carry no seq, so lead keeps the SUPPRESS_S window; a
-   wall-clock jump backwards never extends suppression.
+   Emitted-token history (recent_events: key -> {at, seq}) is durable
+   in the state file across restart and retained HISTORY_S seconds /
+   HISTORY_MAX entries, longer than the measured 13-18 minute Atom
+   flap. It is never pruned by a token transition: pruning it after
+   600s made a replayed old token look never-emitted, so the stale
+   seq-regression guard mistook it for a legitimate seq reset and
+   re-woke (observed p=27741 s2034 -> p=27740 s2030 -> p=27741
+   s2035). A regressed-seq sighting of a key still in history is
+   replay (metric suppressed_replay), never a reset candidate; only
+   a key absent from history can confirm a seq reset. Lead keys
+   carry no seq, so lead suppression uses the same HISTORY_S window;
+   a wall-clock jump backwards never extends suppression.
 3. Corrupt state fails closed exit 5 and writes sentinel-<role>.error.json
    trace; the supervisor must surface BLOCKED, not restart-loop silently.
 """
@@ -43,7 +53,8 @@ BASE = "https://github.com/haohuynh463/elementals-fighting-prototype/commits"
 ROLE_TOKEN = {"lead": "l", "gameplay": "g", "presentation": "p",
               "platform": "t", "qa": "q", "content": "c", "flex": "f"}
 WORKERS = ["gameplay", "presentation", "platform", "qa", "content", "flex"]
-SUPPRESS_S = 600  # same-event flap suppress window (seconds)
+HISTORY_S = 3600  # emitted-token history retention (seconds); > flap span
+HISTORY_MAX = 64  # emitted-token history size cap (newest entries kept)
 
 HOOK_NAME = {r: f"elementals-{r}-signal" for r in WORKERS}
 def allowed_atom_urls(role):
@@ -78,8 +89,9 @@ def _validate_state(data):
     if not isinstance(data, dict):
         raise InvalidState("state is not an object")
     seen = data.get("seen", [])
-    if not isinstance(seen, list) or not all(isinstance(k, str) for k in seen):
-        raise InvalidState("seen must be list[str]")
+    if not isinstance(seen, list) or len(seen) > 4096 \
+            or not all(isinstance(k, str) for k in seen):
+        raise InvalidState("seen must be list[str] (<=4096)")
     etags = data.get("etags", {})
     if not isinstance(etags, dict) or not all(
             isinstance(k, str) and isinstance(v, str) for k, v in etags.items()):
@@ -117,9 +129,9 @@ def _validate_state(data):
                      or (isinstance(v.get("seq"), int)
                          and not isinstance(v.get("seq"), bool)
                          and v.get("seq") >= 0)))
-    if not isinstance(recent, dict) or not all(
+    if not isinstance(recent, dict) or len(recent) > 4096 or not all(
             isinstance(k, str) and _recent_ok(v) for k, v in recent.items()):
-        raise InvalidState("recent_events must be dict[str, {at, seq}]")
+        raise InvalidState("recent_events must be dict[str, {at, seq}] (<=4096)")
     pending = data.get("pending_reset")
     if pending is not None and not (
             isinstance(pending, dict) and isinstance(pending.get("key"), str)
@@ -149,7 +161,7 @@ class State:
     def seen(self, key):
         return key in self.data["seen"]
     def mark(self, key):
-        self.data["seen"] = (self.data["seen"] + [key])[-200:]
+        self.data["seen"] = (self.data["seen"] + [key])[-HISTORY_MAX:]
     def prune_role(self, role, keep=None):
         # A token leaving its value ends that generation: drop the role's
         # seen entries so a later re-issue of the same token wakes again.
@@ -207,9 +219,31 @@ def snapshot(role, state, fetcher=fetch):
                      "missing_token": True}
     return f"{role}|{token}", {"seq": seq, "token": token, "title": title}
 
+def _prune_history(state, wall):
+    """Bound emitted-token history by age (HISTORY_S) and count.
+
+    Entries from the future (wall clock jumped backwards) are kept:
+    dropping them would re-open the replay they suppress, and the
+    age check in _is_replay already refuses to extend suppression
+    on negative age for lead. Returns the pruned dict.
+    """
+    now = wall()
+    items = []
+    for k, v in state.data.get("recent_events", {}).items():
+        at = v.get("at") if isinstance(v, dict) else v
+        if now - at < HISTORY_S:
+            items.append((at, k, v if isinstance(v, dict)
+                          else {"at": at, "seq": None}))
+    items.sort(key=lambda x: x[0])
+    state.data["recent_events"] = {k: v for _at, k, v in items[-HISTORY_MAX:]}
+    return state.data["recent_events"]
+
+def _in_history(state, key, wall):
+    return key in _prune_history(state, wall)
+
 def _is_replay(state, key, seq, wall):
     """True if key was already emitted and this sighting is not newer."""
-    v = state.data.get("recent_events", {}).get(key)
+    v = _prune_history(state, wall).get(key)
     if v is None:
         return False
     if seq is not None:
@@ -218,9 +252,9 @@ def _is_replay(state, key, seq, wall):
         return emit_seq is not None and seq <= emit_seq
     at = v.get("at") if isinstance(v, dict) else v
     age = wall() - at
-    # Lead (no seq): suppress inside window; clock skew backwards
-    # (age < 0) must not extend suppression, so it wakes instead.
-    return 0 <= age < SUPPRESS_S
+    # Lead (no seq): suppress inside the history window; clock skew
+    # backwards (age < 0) must not extend suppression, so it wakes.
+    return 0 <= age < HISTORY_S
 
 def _reset_confirmed(state, key, seq):
     """Two consecutive polls of a new token at regressed seq = seq reset."""
@@ -318,8 +352,7 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
             elif seq is not None and max_seq is not None and seq < max_seq \
                     and not _rearm_armed(state_dir, role, key) and not (
                     key != baseline and key.rsplit("|", 1)[-1] not in ("", "0")
-                    and key not in state.data.get("recent_events", {})
-                    and not state.seen(key)
+                    and not _in_history(state, key, wall)
                     and _reset_confirmed(state, key, seq)):
                 # Stale Atom replay (seq regressed): ignore entirely so it
                 # cannot prune seen / reset baseline / re-emit an event.
@@ -336,6 +369,12 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                     state.data["pending_reset"] = None
                 m = state.data.setdefault("metrics", {})
                 m["suppressed_stale"] = m.get("suppressed_stale", 0) + 1
+                if _in_history(state, key, wall):
+                    # Regressed sighting of an already-emitted token:
+                    # Atom flap replay, counted separately so duplicate
+                    # wake reduction is measurable before/after.
+                    m["suppressed_replay"] = \
+                        m.get("suppressed_replay", 0) + 1
                 state.save()
             elif baseline is None:
                 if seq is not None:
@@ -356,17 +395,19 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
             elif key != baseline and _is_replay(state, key, seq, wall) \
                     and not _consume_rearm(state_dir, role, key):
                 # Same event replayed (seq not advancing past its emit
-                # seq; lead: inside SUPPRESS_S): follow silently, never
+                # seq; lead: inside HISTORY_S): follow silently, never
                 # exit. Same token with advancing seq is a re-assign and
                 # wakes below; an explicit rearm marker also wakes.
+                # History/seen are kept: this sighting must not erase
+                # the evidence that suppresses the next flap replay.
                 if seq is not None:
                     state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
-                state.prune_role(role)
                 state.mark(key)
                 baseline = key
                 state.data["baseline"] = key
                 m = state.data.setdefault("metrics", {})
                 m["suppressed_duplicates"] = m.get("suppressed_duplicates", 0) + 1
+                m["suppressed_replay"] = m.get("suppressed_replay", 0) + 1
                 state.save()
             elif key != baseline:
                 _consume_rearm(state_dir, role, key)
@@ -374,18 +415,17 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                     state.data["max_seq"] = max(seq, state.data.get("max_seq") or seq)
                 # Transition to a different value is a new generation,
                 # even if this token was seen before an intermediate
-                # zero/other value (or in a legacy state file). Replay
-                # suppression is key == baseline, handled below.
-                state.prune_role(role)
+                # zero/other value (or in a legacy state file), as long
+                # as its seq advances past the emit seq in history
+                # (_is_replay above). History itself is only pruned by
+                # age/count, never by transitions, so a later flap
+                # replay of an older token stays recognisable.
                 state.mark(key)
                 state.data["baseline"] = key
-                recent = {}
-                for k, v in state.data.get("recent_events", {}).items():
-                    at = v.get("at") if isinstance(v, dict) else v
-                    if 0 <= wall() - at < SUPPRESS_S:
-                        recent[k] = v if isinstance(v, dict) else {"at": at, "seq": None}
+                recent = _prune_history(state, wall)
                 recent[key] = {"at": wall(), "seq": seq}
-                state.data["recent_events"] = recent
+                state.data["recent_events"] = dict(
+                    list(recent.items())[-HISTORY_MAX:])
                 state.data["pending_reset"] = None
                 m = state.data.get("metrics", {})
                 m.update({"polls": polls, "last_event_at": now_iso()})
