@@ -55,6 +55,7 @@ ROLES = {
     "presentation": "Dev-Presentation",
     "qa": "QA",
     "content": "Character/Content",
+    "flex": "Flex",
 }
 
 KINDS = ("claim", "heartbeat", "blocked", "done")

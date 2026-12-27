@@ -151,3 +151,11 @@ backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
 ack/consume, rotation, concurrent append 8×25, concurrent check đúng
 1 restart). Chưa nhân rộng toàn đội trước QA verdict exact-head + Lead
 merge; bản local pilot giữ rollback tới khi Lead ACCEPT.
+
+## Flex + exact Atom allowlist (Issue #259)
+
+`--role flex` watches agent-status token `f` (Content1 `c` unchanged),
+bell `agent-events-flex`, hook `elementals-flex-signal`. Only exact Atom
+URLs (`agent-status.atom`, own `agent-events-<role>.atom`; Lead: all role
+bells) are allowed — query/userinfo/subdomain/redirect mutations deny
+(`is_allowed_atom_url`). No shell/browser fallback.
