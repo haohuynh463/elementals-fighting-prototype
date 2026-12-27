@@ -3,10 +3,10 @@
 Issue #259, event `platform-reconcile-loop-event-bell-20261227-0218`.
 Code: `tools/lead_automation/reconcile_loop.py` ·
 Caller production: `tools/lead_automation/reconcile_caller.py` ·
-Test: `tools/lead_automation/test_reconcile_loop.py` +
-`tools/lead_automation/test_reconcile_caller.py`
-(`python3 tools/lead_automation/test_reconcile_loop.py`,
-`python3 tools/lead_automation/test_reconcile_caller.py`).
+Adapter fetcher/executor: `tools/lead_automation/reconcile_adapter.py` ·
+Test: `tools/lead_automation/test_reconcile_loop.py` (39) +
+`tools/lead_automation/test_reconcile_caller.py` (15) +
+`tools/lead_automation/test_reconcile_adapter.py` (6).
 
 ## Nguyên tắc
 
@@ -139,10 +139,48 @@ crash sau khi CLI in action thì lượt sau phát lại action chưa chạy
 suppress ở lượt sau. Watchdog muốn execute+persist nguyên tử trong
 một lượt thì dùng `run_once`.
 
+## Fetcher/executor adapter thật
+
+`reconcile_adapter.py` (event
+`platform-reconcile-fetcher-executor-main406c5a8-20261227-1012`)
+đóng residual QA PASS PR #279 (8110465962) + postmerge
+(8110608467):
+
+- **Fetcher** qua Composio MCP (kênh Lead runtime đã xác nhận):
+  STATUS #15, đuôi comments Issue #259 (trang nhỏ 5, cửa sổ mặc
+  định 100 comment mới nhất; payload `data_preview` bị cắt thì từ
+  chối, không quyết định trên dữ liệu partial), PR đang mở +
+  check-runs của PR nhắc `event_id` đang assigned. Assignment lấy
+  từ dòng vai trò STATUS (`state:assigned`/`working`, gồm
+  `Character/Content`); `assigned_at` lấy từ expectation registry
+  nếu có, không thì từ comment ASSIGN của Lead trong cửa sổ
+  comment — thiếu cả hai thì pass partial/`fetch_blocked`, không
+  đoán `assigned_at` từ `updated` của STATUS.
+- **Fail-closed siết chặt**: `comments`/`assignments`/`prs` phải
+  là list hiện diện (`None`/vắng mặt không phải rỗng/ok),
+  `traces=None` chặn (vắng mặt thì suy từ comments), record
+  `fetch` vắng mặt/`None` chặn — không còn mặc định absent/ok.
+  README caller test count sửa 12 -> 15 theo suite thật.
+- **Executor canonical**: `fetch_blocked` là bookkeeping, không
+  post comment (không spam #259 khi fetch hỏng); action còn lại
+  post một comment Lead trên #259 mang marker
+  `reconcile-action-key: <key>`, quét đuôi comment tươi trước khi
+  post nên crash sau post/trước persist ledger retry thành
+  no-op post, không trùng/không mất; bell canonical (callable
+  Lead runtime) chạy sau comment, bell lỗi thì key chưa vào
+  ledger và retry chạy lại bell trong khi marker chặn comment
+  thứ hai. CLI adapter giữ emit-only mặc định +
+  `--confirm-executed`; `--execute` là một lượt
+  execute-then-persist qua `run_once`; `--dry-run` không persist.
+- Fault-injection adapter phủ: map STATUS/registry/PR-CI,
+  transport failure partial fail-closed, thiếu `assigned_at`
+  partial, executor marker dedupe, `fetch_blocked` không post,
+  crash sau post (bell lỗi) retry không duplicate/không mất.
+
 ## Residual
 
-Caller đã wiring ở mức module + CLI boundary; việc gắn fetcher/
-executor thật vào vòng watchdog đang chạy của Lead (lịch chạy, đường
-post canonical) cần QA verdict exact-head của PR này rồi Lead bật
-trong runtime của Lead. Chưa tuyên bố production-closed,
-`official_percent` vẫn null/NOT_PUBLISHABLE, không merge PR #200.
+Adapter đã wiring ở mức module + CLI; việc gắn vào vòng watchdog
+đang chạy của Lead (lịch chạy, bật `--execute`, bell runtime) cần
+QA verdict exact-head của PR này rồi Lead bật trong runtime của
+Lead. Chưa tuyên bố production-closed, `official_percent` vẫn
+null/NOT_PUBLISHABLE, không merge PR #200.

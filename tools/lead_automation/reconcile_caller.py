@@ -133,11 +133,15 @@ def build_snapshot(fetched, now, last_status_seq):
     """Turn one fresh fetch into a reconcile snapshot.
 
     Returns ``(snapshot, seq)``.  Fail-closed validation (QA FAIL
-    PR #279 exact-head ``c034c95``): ``status_body`` must be a string
-    carrying ``agent-status seq=`` and ``comments``/``assignments``/
-    ``prs`` must be lists; a fetch failure, a non-object fetcher
-    result, a missing/unparseable seq, or a seq regression marks the
-    pass fetch-blocked.  On any blocked pass the returned seq is the
+    PR #279 exact-head ``c034c95``; residual QA PASS/postmerge
+    8110465962/8110608467): ``status_body`` must be a string
+    carrying ``agent-status seq=``; ``comments``/``assignments``/
+    ``prs`` must be present lists (``None`` or absent is *not*
+    "empty/ok"), ``traces`` when present must be a list (``None``
+    blocks; absent derives from ``comments``), and the ``fetch``
+    record must be present (absent is *not* ok).  A fetch failure,
+    a non-object fetcher result, a missing/unparseable seq, or a
+    seq regression marks the pass fetch-blocked.  On any blocked pass the returned seq is the
     previously persisted ``last_status_seq`` unchanged -- a bad fetch
     never lowers, clears, or advances the stale-replay guard, so a
     later stale replay is still blocked instead of completing.
@@ -152,13 +156,23 @@ def build_snapshot(fetched, now, last_status_seq):
         errors.append("status-body-not-string")
     elif seq is None:
         errors.append("status-seq-missing")
-    for field in ("comments", "assignments", "prs", "traces"):
-        if field in fetched and fetched[field] is not None and not isinstance(
-                fetched[field], list):
+    for field in ("comments", "assignments", "prs"):
+        if field not in fetched:
+            errors.append("%s-missing" % field)
+        elif fetched[field] is None:
+            errors.append("%s-none" % field)
+        elif not isinstance(fetched[field], list):
             errors.append("%s-not-list" % field)
-    fetch = fetched.get("fetch")
-    if fetch is None:
-        fetch = {"ok": True, "partial": False}
+    if "traces" in fetched:
+        if fetched["traces"] is None:
+            errors.append("traces-none")
+        elif not isinstance(fetched["traces"], list):
+            errors.append("traces-not-list")
+    if "fetch" not in fetched or fetched["fetch"] is None:
+        errors.append("fetch-missing")
+        fetch = {"ok": False, "partial": False}
+    else:
+        fetch = fetched["fetch"]
     if not isinstance(fetch, dict):
         errors.append("fetch-record-not-object")
         fetch = {"ok": False, "partial": False}
@@ -189,10 +203,10 @@ def build_snapshot(fetched, now, last_status_seq):
         "status_roles": parse_status_lines(body),
         "assignments": fetched.get("assignments")
         if isinstance(fetched.get("assignments"), list) else [],
-        "traces": fetched.get("traces")
+        "traces": fetched["traces"]
         if isinstance(fetched.get("traces"), list)
-        else parse_traces(fetched.get("comments", []))
-        if fetched.get("traces") is None else [],
+        else parse_traces(fetched.get("comments"))
+        if "traces" not in fetched else [],
         "prs": fetched.get("prs")
         if isinstance(fetched.get("prs"), list) else [],
     }
