@@ -32,7 +32,13 @@ python3 tools/agents/flex_rollout/test_pin_sync.py
 Exit: `0` inventory nhất quán (xem `sync_ready`), `2` validation
 error (duplicate JSON key, thiếu/thừa field, sai type, checksum/
 bytes lệch, file thiếu), `3` `--require-ready` mà pin còn pending.
-`plan_sync` reject assignment sai role/token/bell/fence/target
+Pending list đã dedupe (registry + prompt file cùng báo
+`prompt_version` pending chỉ liệt kê một lần); manifest stale
+bytes/sha256 so với exact bytes (lớp lỗi 16858 != 16114 ở
+BLOCKED 8126652599, đã refresh bởi owner Gameplay PR #305 merge
+main `25518ee`, manifest 12/12 khớp) bị reject exit 2, không
+bao giờ `sync_ready` từ manifest stale. `plan_sync` reject
+assignment sai role/token/bell/fence/target
 (target tuyệt đối/`..`/backslash/drive/`.`/`~`/segment rỗng, và
 khi truyền `root=` thì symlink/resolved-path ngoài root) và mọi
 kế hoạch sync/canary khi pin pending hoặc `approved_commit`
