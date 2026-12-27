@@ -67,6 +67,18 @@ class FakeTransport:
             self.requests += 1
             if self.post_behavior == "card":
                 raise pickup.CardStop("userConfirmationRequired")
+            if self.post_behavior == "card_after_post":
+                self.writes += 1
+                self._next_id += 1
+                self.comments.append({"id": self._next_id, "body": body})
+                raise pickup.CardStop("userConfirmationRequired")
+            if self.post_behavior == "fail_after_post":
+                self.writes += 1
+                self._next_id += 1
+                self.comments.append({"id": self._next_id, "body": body})
+                raise pickup.FailClosed("composio_not_successful")
+            if self.post_behavior == "fail_no_post":
+                raise pickup.FailClosed("composio_not_successful")
             self.writes += 1
             self._next_id += 1
             comment = {"id": self._next_id, "body": body}
@@ -79,14 +91,14 @@ class FakeTransport:
 
 
 def run_flow(transport, pickup_s=70, dry_run=False, lock_path=None,
-             event=EVENT, role="presentation"):
+             event=EVENT, role="presentation", **extra):
     now = ASSIGN_AT + timedelta(seconds=pickup_s)
     wake = ASSIGN_AT + timedelta(seconds=23)
     return pickup.claim_flow(
         transport, role, 259, event, 8117521268, wake_at=wake,
         wake_source="watchdog sentinel p=27714", current_step="implement",
         dry_run=dry_run, lock_path=lock_path, now_fn=lambda: now,
-        helper_started_at=wake + timedelta(seconds=2))
+        helper_started_at=wake + timedelta(seconds=2), **extra)
 
 
 class ClaimFlowTests(unittest.TestCase):
@@ -160,10 +172,14 @@ class ClaimFlowTests(unittest.TestCase):
         self.assertEqual(result["result"], "claimed")
         self.assertEqual(transport.writes, 1)
 
-    def test_card_stop_zero_write(self):
+    def test_card_stop_rechecks_writes_unknown(self):
         transport = FakeTransport(post_behavior="card")
-        with self.assertRaises(pickup.CardStop):
-            run_flow(transport)
+        result = run_flow(transport)
+        self.assertEqual(result["result"], "card_stop")
+        self.assertEqual(result["writes"], "unknown")
+        self.assertEqual(
+            result["on_confirmation_required"],
+            "stop_no_retry_other_route")
         self.assertEqual(transport.writes, 0)
 
     def test_wrong_role_event_fail_closed(self):
@@ -257,6 +273,179 @@ class ValidateAssignmentTests(unittest.TestCase):
         for bad in ([], [True], [float("nan")], [-1], [10**9], ["70"]):
             with self.assertRaises(pickup.FailClosed):
                 pickup.summarize_pickups(bad)
+
+# Real Lead ASSIGN without any target_files line (comment 8121475941,
+# QA verdict PR #300): R2 fixture, verbatim header/prose structure.
+REAL_ASSIGN_NO_TARGETS = """[Lead] ACCEPT + ASSIGN QA verdict PR #300 exact-head — Issue #259
+
+event_id: qa-verdict-pr300-20261227-2030
+role: QA
+checkpoint: 2026-12-27T21:35:00+07:00
+deadline: 2026-12-27T22:35:00+07:00
+work_key: qa:verdict:pr300:975d912d
+head: 975d912d5a448ea24dcce5780cadea68b490c33f
+
+ASSIGN QA: verdict doc lap exact-head PR #300, read-only, khong sua
+code/docs, khong merge PR #300/#200, official_percent null.
+
+fence: 1
+assignment_key: qa:259:verdict:pr300
+"""
+PR300_TARGETS = ["docs/agents/pickup-helper-pilot.md",
+                 "tools/agents/pickup_helper/README.md",
+                 "tools/agents/pickup_helper/pickup.py",
+                 "tools/agents/pickup_helper/test_pickup.py"]
+
+
+class QaFailFixTests(unittest.TestCase):
+    def test_r2_real_assign_without_targets_needs_fallback(self):
+        with self.assertRaises(pickup.FailClosed):
+            pickup.parse_assign_body(
+                REAL_ASSIGN_NO_TARGETS, 259, 8121475941,
+                "2026-12-27T13:30:05Z")
+        parsed = pickup.parse_assign_body(
+            REAL_ASSIGN_NO_TARGETS, 259, 8121475941,
+            "2026-12-27T13:30:05Z", target_files_fallback=PR300_TARGETS)
+        self.assertEqual(parsed["target_files"], PR300_TARGETS)
+        assignment = pickup.validate_assignment(
+            parsed, expect_role="qa",
+            expect_event="qa-verdict-pr300-20261227-2030",
+            expect_issue=259, expect_fence=1)
+        self.assertEqual(assignment["fence"], 1)
+
+    def test_r2_prose_target_files_line(self):
+        body = ASSIGN_BODY.replace(
+            "ASSIGN dung 4 target_files moi:\n"
+            "- docs/agents/pickup-helper-pilot.md\n"
+            "- tools/agents/pickup_helper/README.md\n"
+            "- tools/agents/pickup_helper/pickup.py\n"
+            "- tools/agents/pickup_helper/test_pickup.py\n",
+            "target_files: docs/agents/pickup-helper-pilot.md, "
+            "tools/agents/pickup_helper/pickup.py\n")
+        parsed = pickup.parse_assign_body(
+            body, 259, 8117521268, "2026-12-27T10:00:48Z")
+        self.assertEqual(parsed["target_files"], [
+            "docs/agents/pickup-helper-pilot.md",
+            "tools/agents/pickup_helper/pickup.py"])
+
+    def test_r1_quoted_fenced_done_quoting_not_claim(self):
+        quoted = {"id": 1, "body":
+                  f"> [Dev-Presentation] CLAIM\n> event_id: {EVENT}\n"}
+        fenced = {"id": 2, "body":
+                  f"```\n[Dev-Presentation] CLAIM\n"
+                  f"event_id: {EVENT}\n```\n"}
+        done = {"id": 3, "body":
+                f"[Dev-Presentation] DONE — Issue #259\n"
+                f"event_id: {EVENT}\n"
+                f"CLAIM truoc do: [Dev-Presentation] CLAIM "
+                f"event_id: {EVENT}\n"}
+        substring = {"id": 4, "body":
+                     f"note [Dev-Presentation] CLAIM event_id: {EVENT}"}
+        for comment in (quoted, fenced, done, substring):
+            self.assertIsNone(pickup.find_existing_claim(
+                [comment], "presentation", EVENT), comment["id"])
+            transport = FakeTransport(comments=[comment])
+            result = run_flow(transport)
+            self.assertEqual(result["result"], "claimed", comment["id"])
+            self.assertEqual(transport.writes, 1)
+
+    def test_r1_structured_claim_still_dedupes(self):
+        existing = {"id": 9, "body":
+                    f"[Dev-Presentation] CLAIM — Issue #259\n\n"
+                    f"event_id: {EVENT}\nfence: 1\n"}
+        self.assertEqual(pickup.find_existing_claim(
+            [existing], "presentation", EVENT, fence=1)["id"], 9)
+        self.assertIsNone(pickup.find_existing_claim(
+            [existing], "presentation", EVENT, fence=2))
+
+    def test_r3_expect_fence_rejects_stale(self):
+        transport = FakeTransport()
+        with self.assertRaises(pickup.FailClosed) as ctx:
+            run_flow(transport, expect_fence=2)
+        self.assertIn("stale_fence", ctx.exception.reason)
+        self.assertEqual(transport.writes, 0)
+        result = run_flow(FakeTransport(), expect_fence=1)
+        self.assertEqual(result["result"], "claimed")
+        for bad in (True, 1.0, "1", 0, 10**9):
+            with self.assertRaises(pickup.FailClosed):
+                run_flow(FakeTransport(), expect_fence=bad)
+
+    def test_r4_default_lock_concurrent_one_write(self):
+        transport = FakeTransport()
+        results, errors = [], []
+
+        def worker():
+            try:
+                results.append(run_flow(transport))
+            except pickup.FailClosed as exc:
+                errors.append(exc.reason)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(transport.writes, 1)
+        claimed = [r for r in results if r["result"] == "claimed"]
+        self.assertEqual(len(claimed), 1)
+        for result in results:
+            self.assertIn(result["result"],
+                          ("claimed", "already_claimed"))
+
+    def test_r4_lock_unavailable_fail_closed(self):
+        transport = FakeTransport()
+        with self.assertRaises(pickup.FailClosed):
+            run_flow(transport, lock_path="/nonexistent-dir-xyz/x.lock")
+        self.assertEqual(transport.writes, 0)
+        self.assertEqual(transport.requests, 0)
+
+    def test_r5_error_after_create_recovers(self):
+        for behavior in ("card_after_post", "fail_after_post"):
+            transport = FakeTransport(post_behavior=behavior)
+            result = run_flow(transport)
+            self.assertEqual(result["result"], "claimed_recovered",
+                             behavior)
+            self.assertEqual(result["writes"], 1)
+            self.assertEqual(transport.writes, 1)
+
+    def test_r5_error_no_post_writes_unknown(self):
+        transport = FakeTransport(post_behavior="fail_no_post")
+        result = run_flow(transport)
+        self.assertEqual(result["result"], "fail_closed_after_create")
+        self.assertEqual(result["writes"], "unknown")
+        self.assertEqual(transport.writes, 0)
+
+    def test_truncation_markers_fail_closed(self):
+        transport = pickup.ComposioTransport("o", "r")
+        import json as _json
+
+        def fake_run(payload):
+            class Proc:
+                returncode = 0
+                stderr = ""
+                stdout = _json.dumps({"content": [{"text": _json.dumps({
+                    "successful": True,
+                    "data": {"results": [{"response": {
+                        "successful": True, "data": payload}}]}})}]})
+            return lambda *a, **k: Proc()
+
+        original = pickup.subprocess.run
+        try:
+            for payload in ({"data_preview": "[]"},
+                            {"comments": [], "remote_file_info": {}},
+                            {"nested": [{"data_preview": 1}]}):
+                pickup.subprocess.run = fake_run(payload)
+                with self.assertRaises(pickup.FailClosed) as ctx:
+                    transport.list_comments_since(259, "x", 5, 1)
+                self.assertIn("truncated_response", ctx.exception.reason)
+            pickup.subprocess.run = fake_run({"comments": "nope"})
+            with self.assertRaises(pickup.FailClosed):
+                transport.list_comments_since(259, "x", 5, 1)
+            pickup.subprocess.run = fake_run({"comments": []})
+            self.assertEqual(
+                transport.list_comments_since(259, "x", 5, 1), [])
+        finally:
+            pickup.subprocess.run = original
 
 
 if __name__ == "__main__":

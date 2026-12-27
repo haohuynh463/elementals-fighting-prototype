@@ -39,12 +39,14 @@ python3 tools/agents/pickup_helper/pickup.py claim \
     --role presentation --issue 259 \
     --event-id <event> --assign-comment-id <id> \
     [--wake-at <iso8601-with-tz>] [--wake-source <text>] \
-    [--current-step <text>] [--lock-path <path>] [--dry-run]
+    [--current-step <text>] [--expect-fence <int>] \
+    [--target-files <path,path,...>] [--lock-path <path>] [--dry-run]
 ```
 
 Output is one strict-JSON line. Exit codes: 0 claimed / already_claimed /
-dry_run / claimed_recovered / unknown_outcome_no_retry, 2 fail_closed,
-3 card_stop.
+dry_run / claimed_recovered / unknown_outcome_no_retry, 2 fail_closed
+(including fail_closed_after_create), 3 card_stop. After a create error
+that did not recover, `writes` is reported as `"unknown"`, never 0.
 
 ## How it cuts the segment
 
@@ -56,6 +58,16 @@ dry_run / claimed_recovered / unknown_outcome_no_retry, 2 fail_closed,
 - Dedupe scoped to comments since the assignment timestamp, bounded at
   5 pages x 20 comments; exceeding the scope fails closed instead of
   silently truncating dedupe evidence.
+- ASSIGN parsing accepts inline `target_files: [...]`, prose
+  `target_files: a.py, b.py` and bullet path lists. Real Lead ASSIGNs
+  may carry no target_files line at all (e.g. read-only QA verdict
+  assign 8121475941): the caller then supplies the canonical list from
+  the pointer/STATUS via `--target-files`; without it the helper still
+  fails closed (`missing:target_files`). `--expect-fence` from the
+  pointer/STATUS rejects a stale-fence assignment before any write.
+- Truncated Composio payloads (`data_preview` / `remote_file_info`
+  anywhere in the response) and malformed comment lists fail closed;
+  dedupe never runs on cut data.
 - Strict-validate before any write: role, issue, event_id, work_key,
   fence, head, checkpoint/deadline/assign timestamps, target_files.
   Missing/extra/wrong-type/bool-as-int/float/NaN/Infinity/huge/negative
@@ -63,11 +75,18 @@ dry_run / claimed_recovered / unknown_outcome_no_retry, 2 fail_closed,
   fence/empty, duplicate, absolute or dotdot target paths all fail
   closed with zero writes and no raw exception or coercion.
 - Idempotent: existing CLAIM for the same role/event returns
-  `already_claimed`, zero writes. A cross-process file lock (when
-  `--lock-path` is given) plus the canonical recheck means concurrent
-  runs post at most one CLAIM. Unknown post outcome (timeout, bad
-  response) rechecks GitHub before any retry and never reposts blindly.
-  GitHub is the source of truth; this pilot keeps no local ledger.
+  `already_claimed`, zero writes. Dedupe is structured-marker only: the
+  first non-empty line outside quotes/code fences must be the canonical
+  `[Label] CLAIM` header with a bare `event_id:` line; quoted, fenced or
+  DONE-quoting-CLAIM text never matches (no substring matching).
+  A cross-process file lock is mandatory and on by default, keyed by
+  role/issue/event (`--lock-path` only overrides the location); failing
+  to lock fails closed before any fetch/write, and concurrent runs post
+  at most one CLAIM. Any error after create (timeout, bad response,
+  FailClosed, confirmation card) rechecks GitHub before reporting:
+  recovered CLAIM returns `claimed_recovered` writes=1, otherwise
+  writes=`"unknown"`; it never reposts blindly. GitHub is the source of
+  truth; this pilot keeps no local ledger.
 - Template CLAIM is rendered from validated fields only, including
   role/event_id/work_key/fence/assign_comment/target_files/ttl_deadline/
   checkpoint/deadline/wake_source/assign_at/pickup_seconds/current_step.
@@ -109,13 +128,17 @@ QA PASS/merge/sync on the next real assignment.
 
 `tools/agents/pickup_helper/test_pickup.py` covers: happy path with late
 report, pickup boundaries 59/60/61, dry-run zero-write, existing CLAIM,
-concurrent duplicate (4 threads, one CLAIM), timeout after post
-recovered without duplicate, bad post response recheck, card stop
-zero-write, wrong role/event, missing/ambiguous assignment fields,
-10-sample baseline replay, and strict-validation classes (missing/extra
-keys, bool/float/NaN/Infinity/huge fence, naive/out-of-order timestamps,
-malformed target_files, bad head/event/issue). Every failure case is
-zero-write except a verified successful post.
+concurrent duplicate (4 threads, one CLAIM, default lock), timeout after
+post recovered without duplicate, bad post response recheck, card stop
+recheck with writes unknown, wrong role/event, missing/ambiguous
+assignment fields, 10-sample baseline replay, strict-validation classes
+(missing/extra keys, bool/float/NaN/Infinity/huge fence, naive/out-of-order
+timestamps, malformed target_files, bad head/event/issue), and the six
+QA-FAIL merge blockers: real ASSIGN without target_files (fixture
+8121475941) plus prose target_files, quoted/fenced/DONE-quoting dedupe
+false positives, default lock + lock-unavailable fail-closed, truncation
+markers fail-closed, `--expect-fence` stale rejection, and
+FailClosed/CardStop after create recovered or writes unknown.
 
 ## Residuals
 

@@ -7,7 +7,8 @@ Canonical interface (frozen in docs/agents/pickup-helper-pilot.md):
         --role presentation --issue 259 \
         --event-id <event> --assign-comment-id <id> \
         [--wake-at <iso8601-with-tz>] [--wake-source <text>] \
-        [--current-step <text>] [--dry-run]
+        [--current-step <text>] [--expect-fence <int>] \
+        [--target-files <path,path,...>] [--dry-run]
 
 Design rules:
 - Fetch exactly the assignment comment by pointer id (one request), never
@@ -41,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -132,7 +134,7 @@ def validate_target_files(value):
 
 
 def validate_assignment(obj, expect_role=None, expect_event=None,
-                        expect_issue=None):
+                        expect_issue=None, expect_fence=None):
     """Strict-validate an assignment dict. Raises FailClosed, zero writes."""
     if not isinstance(obj, dict):
         raise FailClosed("wrong_type:assignment")
@@ -158,6 +160,11 @@ def validate_assignment(obj, expect_role=None, expect_event=None,
     if not WORK_KEY_RE.match(work_key):
         raise FailClosed("bad_work_key")
     fence = _strict_int(obj["fence"], 1, MAX_FENCE, "fence")
+    if expect_fence is not None:
+        expected = _strict_int(expect_fence, 1, MAX_FENCE, "expect_fence")
+        if fence != expected:
+            raise FailClosed(
+                f"stale_fence:assign={fence},expected={expected}")
     head = _strict_str(obj["head"], "head", 40)
     if not HEAD_RE.match(head):
         raise FailClosed("bad_head")
@@ -185,12 +192,14 @@ _FIELD_RE = {
 }
 _ROLE_LINE_RE = re.compile(r"^role:\s*(.+?)\s*$", re.MULTILINE)
 _TARGET_LINE_RE = re.compile(r"^target_files:\s*\[(.*)\]\s*$", re.MULTILINE)
+_TARGET_PROSE_RE = re.compile(r"^target_files:\s*(\S.*)$", re.MULTILINE)
 _BULLET_PATH_RE = re.compile(r"^- ((?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+)\s*$",
                              re.MULTILINE)
 _LABEL_TO_ROLE = {label: role for role, label in ROLE_LABELS.items()}
 
 
-def parse_assign_body(body, issue, assign_comment_id, assign_at_iso):
+def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
+                      target_files_fallback=None):
     """Parse a Lead ASSIGN comment body into an assignment dict.
 
     Only the frozen header fields plus target_files (inline list or the
@@ -223,12 +232,30 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso):
     elif len(inline) > 1:
         raise FailClosed("assign_field_count:target_files")
     else:
+        prose = [m.strip() for m in _TARGET_PROSE_RE.findall(body)
+                 if not m.strip().startswith("[")]
+        paths = []
+        for line in prose:
+            for token in re.split(r"[,\s]+", line):
+                token = token.strip("`'\"")
+                if "/" in token and "." in token.rsplit("/", 1)[-1]:
+                    paths.append(token)
+        if paths:
+            target_files = paths
+    if not target_files:
         bullets = _BULLET_PATH_RE.findall(body)
         # Keep only paths that look like files (have an extension).
         target_files = [p for p in bullets
                         if "." in p.rsplit("/", 1)[-1]]
     if not target_files:
-        raise FailClosed("missing:target_files")
+        # Real Lead ASSIGNs (e.g. read-only QA verdict 8121475941) may
+        # carry no target_files line at all. The caller may then supply
+        # the canonical list from the pointer/STATUS via
+        # --target-files; without it this still fails closed.
+        if target_files_fallback:
+            target_files = list(target_files_fallback)
+        else:
+            raise FailClosed("missing:target_files")
     return {
         "role": role, "issue": issue, "event_id": fields["event_id"],
         "work_key": fields["work_key"], "fence": fence,
@@ -239,12 +266,60 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso):
     }
 
 
-def find_existing_claim(comments, role, event_id):
+def _strip_quoted_and_fenced(body):
+    """Drop fenced code blocks and blockquote lines (R1)."""
+    kept, fence = [], None
+    for line in body.splitlines():
+        stripped = line.lstrip()
+        marker = None
+        for token in ("```", "~~~"):
+            if stripped.startswith(token):
+                marker = token
+                break
+        if fence is not None:
+            if marker == fence:
+                fence = None
+            continue
+        if marker is not None:
+            fence = marker
+            continue
+        if stripped.startswith(">"):
+            continue
+        kept.append(line)
+    return kept
+
+
+def find_existing_claim(comments, role, event_id, fence=None):
+    """Structured-marker dedupe only (R1).
+
+    A comment counts as an existing CLAIM only when its first non-empty
+    line (outside quotes/code fences) is the canonical
+    ``[Label] CLAIM`` header and a later bare line is exactly
+    ``event_id: <event>``. Quoted, fenced or DONE-quoting-CLAIM text
+    never matches, and there is no substring matching.
+    """
     label = ROLE_LABELS[role]
+    header_re = re.compile(rf"^\[{re.escape(label)}\] CLAIM\b")
+    event_re = re.compile(rf"^event_id:\s*{re.escape(event_id)}\s*$")
+    fence_re = re.compile(r"^fence:\s*(\d+)\s*$")
     for comment in comments:
-        body = comment.get("body") or ""
-        if f"[{label}] CLAIM" in body and f"event_id: {event_id}" in body:
-            return comment
+        if not isinstance(comment, dict):
+            continue
+        body = comment.get("body")
+        if not isinstance(body, str) or not body:
+            continue
+        lines = _strip_quoted_and_fenced(body)
+        first = next((ln.strip() for ln in lines if ln.strip()), "")
+        if not header_re.match(first):
+            continue
+        if not any(event_re.match(ln.strip()) for ln in lines[1:]):
+            continue
+        if fence is not None:
+            fences = [int(m.group(1)) for ln in lines
+                      if (m := fence_re.match(ln.strip()))]
+            if fences and fence not in fences:
+                continue
+        return comment
     return None
 
 
@@ -378,9 +453,27 @@ class ComposioTransport:
             result = data["data"]["results"][0]["response"]
             if not result.get("successful"):
                 raise FailClosed("github_tool_not_successful")
-            return result.get("data") or {}
+            payload = result.get("data")
+        except FailClosed:
+            raise
         except (ValueError, KeyError, IndexError, TypeError):
             raise FailClosed("composio_unparsable_response")
+        # Truncated previews must never feed dedupe/validation: a
+        # data_preview or remote_file_info marker anywhere in the
+        # payload fails closed instead of parsing partial data.
+        stack = [payload]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                for key in ("data_preview", "remote_file_info"):
+                    if key in node:
+                        raise FailClosed(f"truncated_response:{key}")
+                stack.extend(node.values())
+            elif isinstance(node, list):
+                stack.extend(node)
+        if not isinstance(payload, dict):
+            raise FailClosed("composio_unparsable_response")
+        return payload
 
     def get_comment(self, comment_id):
         return self._call("GITHUB_GET_AN_ISSUE_COMMENT", {
@@ -392,8 +485,11 @@ class ComposioTransport:
             "owner": self.owner, "repo": self.repo, "issue_number": issue,
             "since": since_iso, "per_page": per_page, "page": page,
             "sort": "created", "direction": "asc"})
-        comments = data.get("comments", [])
-        return comments if isinstance(comments, list) else []
+        comments = data.get("comments")
+        if not isinstance(comments, list) or not all(
+                isinstance(c, dict) for c in comments):
+            raise FailClosed("malformed_comment_list")
+        return comments
 
     def create_comment(self, issue, body):
         return self._call("GITHUB_CREATE_AN_ISSUE_COMMENT", {
@@ -417,10 +513,34 @@ def _dedupe_scan(transport, assignment, metrics):
     raise FailClosed("dedupe_scope_exceeded")
 
 
+def default_lock_path(role, issue, event_id):
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"{role}-{issue}-{event_id}")
+    return os.path.join(tempfile.gettempdir(),
+                        f"pickup-claim-{safe}.lock")
+
+
+def _acquire_lock(path, timeout_s=30.0):
+    try:
+        fh = open(path, "a+")
+    except OSError:
+        raise FailClosed("lock_unavailable")
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except OSError:
+            if time.monotonic() >= deadline:
+                fh.close()
+                raise FailClosed("concurrent_claim_in_progress")
+            time.sleep(0.02)
+
+
 def claim_flow(transport, role, issue, event_id, assign_comment_id,
                wake_at=None, wake_source="unknown", current_step="",
                dry_run=False, lock_path=None, now_fn=None,
-               helper_started_at=None):
+               helper_started_at=None, expect_fence=None,
+               target_files_fallback=None):
     """Run one claim. Returns a result dict; raises FailClosed/CardStop."""
     now_fn = now_fn or (lambda: datetime.now(timezone.utc))
     started = time.monotonic()
@@ -429,26 +549,26 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
                 "fetch_assignment": None, "dedupe": None,
                 "validate_render": None, "post_claim": None, "bell": None}
     lock_fh = None
-    if lock_path and not dry_run:
-        lock_fh = open(lock_path, "a+")
-        try:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            lock_fh.close()
-            raise FailClosed("concurrent_claim_in_progress")
+    if not dry_run:
+        # Lock is mandatory and on by default (R4): keyed by
+        # role/issue/event so concurrent runs post at most one CLAIM.
+        # Failing to lock fails closed before any fetch/write.
+        lock_fh = _acquire_lock(
+            lock_path or default_lock_path(role, issue, event_id))
     try:
         t0 = time.monotonic()
         raw = transport.get_comment(assign_comment_id)
         segments["fetch_assignment"] = time.monotonic() - t0
         if not isinstance(raw, dict) or raw.get("id") != assign_comment_id:
             raise FailClosed("assign_pointer_mismatch")
-        parsed = parse_assign_body(raw.get("body"), issue,
-                                   assign_comment_id,
-                                   raw.get("created_at"))
+        parsed = parse_assign_body(
+            raw.get("body"), issue, assign_comment_id,
+            raw.get("created_at"),
+            target_files_fallback=target_files_fallback)
         t0 = time.monotonic()
         assignment = validate_assignment(
             parsed, expect_role=role, expect_event=event_id,
-            expect_issue=issue)
+            expect_issue=issue, expect_fence=expect_fence)
         if wake_at is not None:
             segments["assign_to_wake"] = (
                 wake_at - assignment["assign_at"]).total_seconds()
@@ -460,7 +580,8 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
         t0 = time.monotonic()
         comments = _dedupe_scan(transport, assignment, metrics)
         segments["dedupe"] = time.monotonic() - t0
-        existing = find_existing_claim(comments, role, event_id)
+        existing = find_existing_claim(
+            comments, role, event_id, fence=assignment["fence"])
         now = now_fn()
         pickup_seconds = int(round(
             (now - assignment["assign_at"]).total_seconds()))
@@ -490,24 +611,44 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
         t0 = time.monotonic()
         try:
             created = transport.create_comment(issue, body)
-        except UnknownOutcome:
-            # Recheck canonical state before any retry; never repost blind.
-            comments = _dedupe_scan(transport, assignment, metrics)
-            existing = find_existing_claim(comments, role, event_id)
+        except (UnknownOutcome, FailClosed, CardStop) as exc:
+            # Any error after create may still have landed (R5):
+            # recheck canonical state and report writes truthfully.
+            # Never repost blindly.
+            try:
+                comments = _dedupe_scan(transport, assignment, metrics)
+                existing = find_existing_claim(
+                    comments, role, event_id, fence=assignment["fence"])
+            except Exception:
+                existing = None
+                recheck_failed = True
+            else:
+                recheck_failed = False
             if existing is not None:
                 return {**base, "result": "claimed_recovered",
-                        "claim_comment_id": existing.get("id"), "writes": 1}
+                        "claim_comment_id": existing.get("id"), "writes": 1,
+                        "recovered_after": type(exc).__name__}
+            if isinstance(exc, CardStop):
+                return {**base, "result": "card_stop", "writes": "unknown",
+                        "on_confirmation_required":
+                            "stop_no_retry_other_route",
+                        "recheck_failed": recheck_failed}
+            if isinstance(exc, FailClosed):
+                return {**base, "result": "fail_closed_after_create",
+                        "reason": exc.reason, "writes": "unknown",
+                        "recheck_failed": recheck_failed}
             return {**base, "result": "unknown_outcome_no_retry",
-                    "writes": 0}
+                    "writes": "unknown", "recheck_failed": recheck_failed}
         segments["post_claim"] = time.monotonic() - t0
         base["segments"]["post_claim"] = round(segments["post_claim"], 3)
         claim_id = created.get("id") if isinstance(created, dict) else None
         if not isinstance(claim_id, int) or isinstance(claim_id, bool):
             comments = _dedupe_scan(transport, assignment, metrics)
-            existing = find_existing_claim(comments, role, event_id)
+            existing = find_existing_claim(
+            comments, role, event_id, fence=assignment["fence"])
             if existing is None:
                 return {**base, "result": "unknown_outcome_no_retry",
-                        "writes": 0}
+                        "writes": "unknown"}
             claim_id = existing.get("id")
         return {**base, "result": "claimed", "claim_comment_id": claim_id,
                 "writes": 1,
@@ -532,6 +673,11 @@ def main(argv=None):
     claim.add_argument("--wake-source", default="unknown")
     claim.add_argument("--current-step", default="")
     claim.add_argument("--lock-path", default=None)
+    claim.add_argument("--expect-fence", default=None, type=int)
+    claim.add_argument("--target-files", default=None,
+                       help="comma-separated canonical target_files from "
+                            "pointer/STATUS when the ASSIGN body has "
+                            "no target_files line")
     claim.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     helper_started_at = datetime.now(timezone.utc)
@@ -545,8 +691,16 @@ def main(argv=None):
             args.assign_comment_id, wake_at=wake_at,
             wake_source=args.wake_source, current_step=args.current_step,
             dry_run=args.dry_run, lock_path=args.lock_path,
-            helper_started_at=helper_started_at)
+            helper_started_at=helper_started_at,
+            expect_fence=args.expect_fence,
+            target_files_fallback=(
+                [p.strip() for p in args.target_files.split(",")
+                 if p.strip()] if args.target_files else None))
         print(json.dumps(result, allow_nan=False, sort_keys=True))
+        if result.get("result") == "card_stop":
+            return 3
+        if result.get("result") == "fail_closed_after_create":
+            return 2
         return 0
     except CardStop:
         print(json.dumps({
