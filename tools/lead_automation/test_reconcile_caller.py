@@ -11,6 +11,11 @@ adds: a bad fetch must never clear/lower ``last_status_seq`` (stale
 replay after fetch failure/missing-seq/non-object must stay
 fetch_blocked), and the CLI emit boundary must not persist emitted
 actions before an executor runs (crash re-emits, confirm suppresses).
+QA PASS/postmerge residual (8110465962/8110608467) adds: ``None`` or
+absent comments/assignments/prs/traces and an absent fetch record
+are fetch_blocked, never absent/ok by default.  QA FAIL PR #281
+``bb1cea9`` F2 adds: a comment record that is not an object or
+whose body is not a string fails closed at the caller boundary.
 """
 
 import json
@@ -247,6 +252,60 @@ class TestReconcileCaller(unittest.TestCase):
         self.assertEqual(third["metrics"]["duplicate_suppressed"], 1)
         self.assertEqual(load_state(self.ledger)["last_status_seq"],
                          1733)
+
+
+    def test_none_or_missing_fields_fetch_blocked_never_ok(self):
+        # Residual 8110465962/8110608467: each None/absent field
+        # alone must block the pass (no ping/complete), keep the
+        # persisted seq, and a later stale replay stays blocked.
+        def without(field):
+            data = fetched([CLAIM, DONE])
+            data.pop(field, None)
+            return data
+
+        bad_passes = {}
+        for field in ("comments", "assignments", "prs", "traces",
+                      "fetch"):
+            bad_passes[field + "-none"] = dict(
+                fetched([CLAIM, DONE]), **{field: None})
+            bad_passes[field + "-missing"] = without(field)
+        # traces absent is the one documented derivation (from
+        # comments); it must still complete normally.
+        ok = self.run_pass(without("traces"))
+        self.assertEqual(self.kinds(ok), ["complete"])
+        del bad_passes["traces-missing"]
+        for name, bad in bad_passes.items():
+            with self.subTest(bad_pass=name):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                self.executed.clear()
+                self.run_pass(fetched(seq=1733))
+                blocked = self.run_pass(bad)
+                self.assertEqual(self.kinds(blocked), ["fetch_blocked"])
+                self.assertEqual(
+                    load_state(self.ledger)["last_status_seq"], 1733)
+                replay = self.run_pass(
+                    fetched([CLAIM, DONE], seq=1700))
+                self.assertEqual(self.kinds(replay), ["fetch_blocked"])
+                self.assertEqual(
+                    load_state(self.ledger)["last_status_seq"], 1733)
+
+    def test_malformed_comment_record_fetch_blocked(self):
+        for bad in ({"id": 21, "created_at": NOW, "body": 123},
+                    {"id": 21, "created_at": NOW, "body": None},
+                    {"id": 21, "created_at": NOW, "body": ["x"]},
+                    "not-a-comment-record"):
+            with self.subTest(bad=bad):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                self.executed.clear()
+                result = self.run_pass(fetched([CLAIM, bad]))
+                self.assertEqual(self.kinds(result), ["fetch_blocked"])
+                # Valid comments alone still process normally after.
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                ok = self.run_pass(fetched([CLAIM, DONE]))
+                self.assertEqual(self.kinds(ok), ["complete"])
 
 
 if __name__ == "__main__":
