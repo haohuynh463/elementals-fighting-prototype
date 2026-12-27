@@ -171,6 +171,30 @@ class PinSyncTest(unittest.TestCase):
         self.assertEqual(plan["writes"], 0)
         self.assertEqual(snapshot(self.root), before)
 
+    def test_step1_pinned_but_rollout_pending_not_ready(self):
+        # Step1 exact pin (Issue #259 event
+        # platform-flex-exact-pin-step1-20261228-0148): prompt and
+        # registry pinned, rollout_pin versions match, but status /
+        # approved_commit stay pending until step2 records the
+        # step1 merge SHA. Gate must stay not-ready, plan rejected.
+        def mutate(registry):
+            registry["rollout_pin"]["status"] = "not-rolled-out"
+            registry["rollout_pin"]["approved_commit"] = None
+        self.rewrite_registry(mutate, ready=True)
+        before = snapshot(self.root)
+        state = pin_sync.check(self.root)
+        self.assertEqual(state["flex_pin_status"], "pinned")
+        self.assertFalse(state["sync_ready"])
+        self.assertEqual(state["pending"], [
+            "rollout_pin.status=not-rolled-out",
+            "rollout_pin.approved_commit=null",
+        ])
+        plan = pin_sync.plan_sync(state, dict(ASSIGNMENT),
+                                  root=self.root)
+        self.assertEqual(plan["decision"], "reject")
+        self.assertEqual(plan["writes"], 0)
+        self.assertEqual(snapshot(self.root), before)
+
     def test_ready_plan_accepted(self):
         build(self.root, ready=True)
         state = pin_sync.check(self.root)

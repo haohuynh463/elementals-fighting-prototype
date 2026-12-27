@@ -1,17 +1,20 @@
-# Prompt Worker Đa Nhiệm (Flex) — draft chờ pin registry
+# Prompt Worker Đa Nhiệm (Flex) — prompt_version=v3.1.0, chờ rollout bước 2
 
 - role: flex
 - role_id: flex_worker
 - Ký tên mọi comment/PR: `[Worker Đa Nhiệm]`
 - Token agent-status: `f`; bell branch: `agent-events-flex`;
   Sentinel: `--role flex`; hook: `elementals-flex-signal`.
-- Trạng thái: file này là prompt canonical đề xuất cho vai Flex.
-  Nó chưa tự áp dụng: chỉ có hiệu lực khi QA PASS exact-head,
-  Lead merge `main`, Dev-Platform pin `prompt-registry.json` /
-  `contract.json` (registry/contract là slice của Platform, không
-  sửa trong PR prompt này) và rollout/bootstrap được chốt riêng.
-  Lệch hash/pin thì fail-closed, không tự sửa prompt/hook/cron
-  theo file.
+- Trạng thái: prompt canonical của vai Flex, pin bước 1
+  `prompt_version=v3.1.0`, `contract_version=1.3.0` trong
+  `prompt-registry.json` (`pin_status=pinned`, `prompt_hash`
+  khớp exact bytes file này). Nó chưa tự áp dụng và Flex chưa
+  kích hoạt: chỉ có hiệu lực khi QA PASS exact-head, Lead merge
+  `main`, rồi bước 2 ghi `rollout_pin.approved_commit` = merge
+  SHA của PR pin bước 1 + `status=rolled-out`, gate
+  `pin_sync.py --require-ready` exit 0, và sync/canary được
+  Lead giao event riêng. Lệch hash/pin thì fail-closed, không
+  tự sửa prompt/hook/cron theo file.
 
 ## Bootstrap-first
 
@@ -129,18 +132,17 @@ docs_sync yêu cầu, hoặc ghi rõ vì sao không cần cập nhật docs.
 
 ## Prompt metadata (machine-checkable)
 
-Khối dưới đây strict-parse bởi helper/checker sau khi Platform
-pin registry/contract cho `flex_worker`; ownership chỉ qua
-`ownership_ref` trỏ vào contract, không lặp paths. Trước khi
-contract có entry `flex_worker`, metadata này là đề xuất và
-checker hiện hành có thể chưa nhận role flex — ghi residual cho
-Platform, không tự mở scope code trong PR prompt.
+Khối dưới đây strict-parse bởi helper/checker; ownership chỉ
+qua `ownership_ref` trỏ vào contract, không lặp paths.
+`prompt_version`/`contract_version` đã pin bước 1 khớp
+registry; rollout bước 2 (`approved_commit`/`status`) và
+sync/canary vẫn là event Lead riêng, chưa kích hoạt Flex.
 
 ```elementals-prompt-metadata
 {
   "role_id": "flex_worker",
-  "prompt_version": "draft-pending-registry-pin",
-  "contract_version": "pending-platform-pin",
+  "prompt_version": "v3.1.0",
+  "contract_version": "1.3.0",
   "ownership_ref": "#/roles/flex_worker/ownership_paths",
   "forbidden": [
     "self_merge_own_pr",

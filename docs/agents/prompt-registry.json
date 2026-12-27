@@ -50,11 +50,11 @@
     },
     "flex_worker": {
       "name": "Flex",
-      "prompt_version": "draft-pending-registry-pin",
+      "prompt_version": "v3.1.0",
       "prompt_file": "docs/agents/prompts/flex-worker.md",
-      "prompt_hash": "sha256:f41a5173e53d33540555a7b70d50fa424262964c735a30354e3e4b869b90dd43",
-      "pin_status": "pinned_exact_bytes_pending_rollout_metadata",
-      "bootstrap": "Bạn là Flex (Elementals). Pin: prompt_version=draft-pending-registry-pin prompt_hash=sha256:f41a5173e53d33540555a7b70d50fa424262964c735a30354e3e4b869b90dd43 contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118 helper_version=1.2.0. Pin pending rollout/metadata: start/payload flex_worker fail-closed, chưa canonical/ready/canary; không tự sửa prompt/hook/cron."
+      "prompt_hash": "sha256:fe0746af1610d60d2590cd6a2bfead9d3dff6e57c602d73e45d5506b08cd9455",
+      "pin_status": "pinned",
+      "bootstrap": "Bạn là Flex (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:fe0746af1610d60d2590cd6a2bfead9d3dff6e57c602d73e45d5506b08cd9455 contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118 helper_version=1.2.0. Pin bước 1 đã chốt exact bytes; rollout_pin chưa rolled-out/approved_commit=null nên start/sync/canary Flex fail-closed tới bước 2; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
     }
   },
   "changelog": [
@@ -75,18 +75,24 @@
       "date": "2026-12-21",
       "issue": 112,
       "summary": "Prompt v3.1.0 with elementals-prompt-metadata block per role (ownership_ref into contract, forbidden/startup_steps/escalation), helper/registry/contract 1.2.0, work-order schema pilot binding; rollout_pin stays not-rolled-out, merged files do not auto-apply to workers."
-    }    ,
+    },
     {
       "version": "1.3.0",
       "date": "2026-12-27",
       "issue": 259,
       "summary": "Flex worker role_id flex_worker registered; exact prompt bytes pinned from main 696f245 (PR #294 merged) prompt_version=draft-pending-registry-pin prompt_hash=sha256:f41a5173e53d33540555a7b70d50fa424262964c735a30354e3e4b869b90dd43 pin_status=pinned_exact_bytes_pending_rollout_metadata (start fail-closed, not ready/canary); registry pins contract 1.3.0 hash 9e7a82f2; lightweight ACK/CLAIM + anti-card route allowlist advisory until QA PASS/merge/sync/canary."
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-12-28",
+      "issue": 259,
+      "summary": "Flex exact pin step1 (event platform-flex-exact-pin-step1-20261228-0148): flex_worker prompt_version=v3.1.0 contract_version=1.3.0 pin_status=pinned prompt_hash=sha256:fe0746af1610d60d2590cd6a2bfead9d3dff6e57c602d73e45d5506b08cd9455 bootstrap re-pinned exact bytes; rollout_pin registry_version=1.3.0 helper_version=1.2.0 contract_hash unchanged, status=not-rolled-out approved_commit=null pending step2 (merge SHA + rolled-out + require-ready exit0 before sync/canary); registry_version stays 1.3.0, Flex not activated."
     }
   ],
   "rollback": "Revert bằng PR khôi phục registry_version/helper_version/contract 1.1.0, prompt v3.0.0 prompt_hash/bootstrap pin của bản trước; helper verify (kèm --expect-* pin của bản khôi phục) phải PASS trước khi worker dùng lại. Không sửa trực tiếp main; rollback PR cần QA exact-head + Lead merge.",
   "rollout_pin": {
     "status": "not-rolled-out",
-    "registry_version": "1.2.0",
+    "registry_version": "1.3.0",
     "helper_version": "1.2.0",
     "contract_hash": "sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118",
     "approved_commit": null,
