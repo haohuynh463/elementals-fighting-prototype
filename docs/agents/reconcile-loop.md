@@ -5,8 +5,8 @@ Code: `tools/lead_automation/reconcile_loop.py` ·
 Caller production: `tools/lead_automation/reconcile_caller.py` ·
 Adapter fetcher/executor: `tools/lead_automation/reconcile_adapter.py` ·
 Test: `tools/lead_automation/test_reconcile_loop.py` (39) +
-`tools/lead_automation/test_reconcile_caller.py` (15) +
-`tools/lead_automation/test_reconcile_adapter.py` (6).
+`tools/lead_automation/test_reconcile_caller.py` (16) +
+`tools/lead_automation/test_reconcile_adapter.py` (9).
 
 ## Nguyên tắc
 
@@ -176,6 +176,18 @@ một lượt thì dùng `run_once`.
   transport failure partial fail-closed, thiếu `assigned_at`
   partial, executor marker dedupe, `fetch_blocked` không post,
   crash sau post (bell lỗi) retry không duplicate/không mất.
+- **Malformed fail-closed (QA FAIL PR #281 `bb1cea9` F1-F3)**:
+  PR record `head` không phải object / `head.sha` không phải
+  string / `title`/`body` không phải string-or-None, registry
+  record/field sai type, và comment đuôi không phải object hoặc
+  `body` không phải string (int/dict/list/None) đều làm fetch
+  partial -> `fetch_blocked` kèm evidence trước executor, không
+  exception thoát `run_once`/fetcher; caller cũng chặn comment
+  record/body sai type ở ranh giới snapshot. Executor chỉ tính
+  đã post khi response create-comment có comment `id` kiểm
+  chứng được (int dương, hoặc nested `comment`/`data` cùng quy
+  tắc); `[]`/`{}`/thiếu id/id sai type thì raise, key không vào
+  ledger, retry response hợp lệ post đúng một lần.
 
 ## Residual
 

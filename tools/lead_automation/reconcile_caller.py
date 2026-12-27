@@ -139,7 +139,11 @@ def build_snapshot(fetched, now, last_status_seq):
     ``prs`` must be present lists (``None`` or absent is *not*
     "empty/ok"), ``traces`` when present must be a list (``None``
     blocks; absent derives from ``comments``), and the ``fetch``
-    record must be present (absent is *not* ok).  A fetch failure,
+    record must be present (absent is *not* ok), and every comment
+    record must be an object with a string ``body`` (int/dict/
+    list/None body is malformed state, QA FAIL PR #281 F2 -- it
+    must fail closed here, not slip through ``ok`` and crash or
+    silently vanish in trace parsing).  A fetch failure,
     a non-object fetcher result, a missing/unparseable seq, or a
     seq regression marks the pass fetch-blocked.  On any blocked pass the returned seq is the
     previously persisted ``last_status_seq`` unchanged -- a bad fetch
@@ -163,6 +167,16 @@ def build_snapshot(fetched, now, last_status_seq):
             errors.append("%s-none" % field)
         elif not isinstance(fetched[field], list):
             errors.append("%s-not-list" % field)
+    if isinstance(fetched.get("comments"), list):
+        for comment in fetched["comments"]:
+            if not isinstance(comment, dict):
+                errors.append("comment-record-not-object:%s"
+                              % type(comment).__name__)
+                break
+            if not isinstance(comment.get("body"), str):
+                errors.append("comment-body-not-string:%s"
+                              % type(comment.get("body")).__name__)
+                break
     if "traces" in fetched:
         if fetched["traces"] is None:
             errors.append("traces-none")

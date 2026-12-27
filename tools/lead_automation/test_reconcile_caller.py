@@ -13,7 +13,9 @@ fetch_blocked), and the CLI emit boundary must not persist emitted
 actions before an executor runs (crash re-emits, confirm suppresses).
 QA PASS/postmerge residual (8110465962/8110608467) adds: ``None`` or
 absent comments/assignments/prs/traces and an absent fetch record
-are fetch_blocked, never absent/ok by default.
+are fetch_blocked, never absent/ok by default.  QA FAIL PR #281
+``bb1cea9`` F2 adds: a comment record that is not an object or
+whose body is not a string fails closed at the caller boundary.
 """
 
 import json
@@ -287,6 +289,23 @@ class TestReconcileCaller(unittest.TestCase):
                 self.assertEqual(self.kinds(replay), ["fetch_blocked"])
                 self.assertEqual(
                     load_state(self.ledger)["last_status_seq"], 1733)
+
+    def test_malformed_comment_record_fetch_blocked(self):
+        for bad in ({"id": 21, "created_at": NOW, "body": 123},
+                    {"id": 21, "created_at": NOW, "body": None},
+                    {"id": 21, "created_at": NOW, "body": ["x"]},
+                    "not-a-comment-record"):
+            with self.subTest(bad=bad):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                self.executed.clear()
+                result = self.run_pass(fetched([CLAIM, bad]))
+                self.assertEqual(self.kinds(result), ["fetch_blocked"])
+                # Valid comments alone still process normally after.
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                ok = self.run_pass(fetched([CLAIM, DONE]))
+                self.assertEqual(self.kinds(ok), ["complete"])
 
 
 if __name__ == "__main__":

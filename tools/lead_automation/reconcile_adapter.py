@@ -35,6 +35,16 @@ Fail-closed rules:
   ASSIGN comment for that ``event_id`` inside the fetched comment
   window.  If neither is available the pass is partial: guessing
   ``assigned_at`` would corrupt ACK/heartbeat discipline.
+- Wrong-type records are malformed state, never coerced and never
+  an exception escaping the pass (QA FAIL PR #281 ``bb1cea9``
+  F1/F2): a PR record whose ``head`` is not an object, whose
+  ``head.sha`` is not a non-empty string, or whose
+  ``title``/``body`` is not string-or-None, a registry record that
+  is not an object, and a tail comment that is not an object or
+  whose ``body`` is not a string (int/dict/list/None included)
+  all make the fetch partial -> ``fetch_blocked`` with evidence,
+  before any executor runs.  Valid comments stay in the returned
+  tail; the malformed pass decides nothing from them.
 - Comment pagination uses small pages (default 5) because large
   Composio responses return truncated previews; a preview is
   refused, never deduped/decided on.  The tail window (default
@@ -57,6 +67,17 @@ Executor contract (:class:`CanonicalExecutor`):
   runtime) runs after the comment; if it raises, the caller does
   not persist the key and the retry re-runs the bell while the
   marker suppresses a second comment.
+- A create-comment response only counts as posted when it carries
+  a verifiable comment id (F3): a dict with ``id`` a positive
+  ``int`` (bool excluded), or the documented nested shapes
+  ``{"comment": {"id": ...}}`` / ``{"data": {"id": ...}}`` with
+  the same id rule.  ``[]``/``{}``/missing id/wrong-type id raise
+  :class:`AdapterError` before anything is recorded as posted and
+  before the bell, so the caller does not persist the action key
+  into the ledger and a retry with a valid response posts exactly
+  once.  Marker dedupe itself only reads dict comments with a
+  string ``body``; malformed tail entries are ignored there (the
+  fetcher already fails such a pass closed) instead of crashing.
 - The CLI boundary stays emit-only by default (see
   ``reconcile_caller``): it prints actions and persists only the
   monotonic STATUS seq; ``--confirm-executed <key>`` records keys
@@ -172,7 +193,8 @@ def _assign_times(comments):
         if not isinstance(body, str) or "ASSIGN" not in body:
             continue
         match = re.search(r"event_id[:` ]+\s*`?([A-Za-z0-9._-]+)", body)
-        if match and comment.get("created_at"):
+        if match and isinstance(comment.get("created_at"), str) \
+                and comment["created_at"]:
             times.setdefault(match.group(1), comment["created_at"])
     return times
 
@@ -184,7 +206,12 @@ def assignments_from_status(status_body, comments, registry=None):
     cannot be mapped completely (missing fields or no trustworthy
     ``assigned_at``) is an error, never a guessed record.
     """
-    registry = registry or {}
+    if registry is None:
+        registry = {}
+    if not isinstance(registry, dict):
+        return [], ["registry-not-object:%s" % type(registry).__name__]
+    if not isinstance(comments, (list, tuple)):
+        return [], ["comments-not-list:%s" % type(comments).__name__]
     assign_times = _assign_times(comments)
     assignments, errors = [], []
     for role, fields in sorted(parse_status_lines(status_body).items()):
@@ -194,7 +221,30 @@ def assignments_from_status(status_body, comments, registry=None):
         if not event_id:
             errors.append("assignment-missing-event_id:%s" % role)
             continue
-        record = dict(registry.get(event_id) or {})
+        raw_record = registry.get(event_id)
+        if raw_record is None:
+            raw_record = {}
+        if not isinstance(raw_record, dict):
+            errors.append("assignment-registry-malformed:%s:%s"
+                          % (event_id, type(raw_record).__name__))
+            continue
+        record = dict(raw_record)
+        bad_fields = [f for f in ("event_id", "role", "work_key",
+                                  "assigned_at", "checkpoint",
+                                  "deadline")
+                      if f in record and record[f] is not None
+                      and not isinstance(record[f], str)]
+        if bad_fields:
+            errors.append("assignment-registry-field-malformed:%s:%s"
+                          % (event_id, ",".join(bad_fields)))
+            continue
+        if "fence" in record and (
+                isinstance(record["fence"], bool)
+                or not isinstance(record["fence"], int)
+                or record["fence"] < 1):
+            errors.append("assignment-registry-field-malformed:%s:fence"
+                          % event_id)
+            continue
         record.setdefault("event_id", event_id)
         record.setdefault("role", role)
         for field in ("work_key", "checkpoint", "deadline"):
@@ -217,12 +267,22 @@ def assignments_from_status(status_body, comments, registry=None):
 
 
 def _ci_state(check_runs):
+    if not isinstance(check_runs, (list, tuple)):
+        raise AdapterError("check-runs payload malformed: %s"
+                           % type(check_runs).__name__)
     if not check_runs:
         return "pending"
     states = []
     for run in check_runs:
         if not isinstance(run, dict):
-            return "pending"
+            raise AdapterError("check-run record malformed: %s"
+                               % type(run).__name__)
+        for field in ("status", "conclusion"):
+            if run.get(field) is not None and not isinstance(
+                    run.get(field), str):
+                raise AdapterError(
+                    "check-run %s malformed: %s"
+                    % (field, type(run.get(field)).__name__))
         if run.get("status") != "completed":
             states.append("pending")
         elif run.get("conclusion") == "success":
@@ -271,9 +331,26 @@ class GitHubFetcher:
             comments = list(batch) + comments
             page -= 1
         comments = comments[-want:]
-        ids = [c.get("id") for c in comments if isinstance(c, dict)]
-        if len(ids) != want or any(not isinstance(i, int) for i in ids):
+        if len(comments) != want:
             raise AdapterError("comments tail incomplete/malformed")
+        for comment in comments:
+            if not isinstance(comment, dict):
+                raise AdapterError(
+                    "comment record malformed: %s"
+                    % type(comment).__name__)
+            cid = comment.get("id")
+            if isinstance(cid, bool) or not isinstance(cid, int):
+                raise AdapterError(
+                    "comment id malformed: %s" % type(cid).__name__)
+            if not isinstance(comment.get("body"), str):
+                raise AdapterError(
+                    "comment body malformed: id=%s type=%s"
+                    % (cid, type(comment.get("body")).__name__))
+            created = comment.get("created_at")
+            if created is not None and not isinstance(created, str):
+                raise AdapterError(
+                    "comment created_at malformed: id=%s type=%s"
+                    % (cid, type(created).__name__))
         return comments
 
     def _prs(self, event_ids):
@@ -292,15 +369,33 @@ class GitHubFetcher:
         records = []
         for pr in prs:
             if not isinstance(pr, dict):
-                raise AdapterError("PR record malformed")
+                raise AdapterError("PR record malformed: %s"
+                                   % type(pr).__name__)
+            for field in ("title", "body"):
+                if pr.get(field) is not None and not isinstance(
+                        pr.get(field), str):
+                    raise AdapterError(
+                        "PR %s %s malformed: %s"
+                        % (pr.get("number"), field,
+                           type(pr.get(field)).__name__))
+            head = pr.get("head")
+            if not isinstance(head, dict):
+                raise AdapterError(
+                    "PR %s head malformed: %s"
+                    % (pr.get("number"), type(head).__name__))
+            head_sha = head.get("sha")
+            if not isinstance(head_sha, str) or not head_sha:
+                raise AdapterError(
+                    "PR %s head sha malformed: %s"
+                    % (pr.get("number"), type(head_sha).__name__))
+            number = pr.get("number")
+            if isinstance(number, bool) or not isinstance(number, int):
+                raise AdapterError(
+                    "PR number malformed: %s" % type(number).__name__)
             text = "%s\n%s" % (pr.get("title") or "", pr.get("body") or "")
             matched = [e for e in event_ids if e in text]
             if not matched:
                 continue
-            head_sha = (pr.get("head") or {}).get("sha")
-            if not head_sha:
-                raise AdapterError("PR %s missing head sha"
-                                   % pr.get("number"))
             data = self._call("GITHUB_LIST_CHECK_RUNS_FOR_A_REF",
                               ref=head_sha, per_page=30, page=1)
             runs = _items(data, "check_runs", "items")
@@ -331,6 +426,11 @@ class GitHubFetcher:
             prs = self._prs([a["event_id"] for a in assignments])
         except AdapterError as exc:
             errors.append(str(exc))
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            # Malformed transport payloads fail closed with evidence;
+            # they never escape run_once/fetcher as a traceback.
+            errors.append("fetch-malformed:%s:%s"
+                          % (type(exc).__name__, exc))
         return {
             "status_body": status_body,
             "comments": comments,
@@ -363,7 +463,11 @@ class CanonicalExecutor:
     def __init__(self, transport, comments=(), bell=None,
                  owner=OWNER, repo=REPO):
         self.transport = transport
-        self.comments = list(comments or ())
+        if comments is None:
+            comments = ()
+        self.comments = (list(comments)
+                         if isinstance(comments, (list, tuple))
+                         else comments)
         self.bell = bell
         self.owner = owner
         self.repo = repo
@@ -372,23 +476,55 @@ class CanonicalExecutor:
     def _already_posted(self, key):
         needle = "%s %s" % (MARKER, key)
         return any(isinstance(c, dict)
-                   and needle in (c.get("body") or "")
+                   and isinstance(c.get("body"), str)
+                   and needle in c["body"]
                    for c in self.comments)
+
+    @staticmethod
+    def _verifiable_comment_id(data):
+        """Comment id from a create-comment response, or None.
+
+        Accepted shapes (documented contract): ``{"id": int}``,
+        ``{"comment": {"id": int}}``, ``{"data": {"id": int}}``;
+        the id must be a positive int (bool excluded).  Anything
+        else -- list, empty dict, missing/wrong-type id -- is not
+        evidence that a comment was created.
+        """
+        candidates = [data]
+        if isinstance(data, dict):
+            for key in ("comment", "data"):
+                if isinstance(data.get(key), dict):
+                    candidates.append(data[key])
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            cid = candidate.get("id")
+            if (isinstance(cid, int) and not isinstance(cid, bool)
+                    and cid > 0):
+                return cid
+        return None
 
     def __call__(self, action):
         if action["kind"] == "fetch_blocked":
             return {"skipped": "fetch_blocked-bookkeeping",
                     "key": action["key"]}
+        if not isinstance(self.comments, list):
+            raise AdapterError(
+                "executor comments malformed: %s"
+                % type(self.comments).__name__)
         if not self._already_posted(action["key"]):
+            body = render_action_comment(action)
             data = self.transport(
                 "GITHUB_CREATE_AN_ISSUE_COMMENT",
                 {"owner": self.owner, "repo": self.repo,
-                 "issue_number": WORK_ISSUE,
-                 "body": render_action_comment(action)})
-            comment = data if isinstance(data, dict) else {}
-            self.comments.append(
-                {"id": comment.get("id"),
-                 "body": render_action_comment(action)})
+                 "issue_number": WORK_ISSUE, "body": body})
+            comment_id = self._verifiable_comment_id(data)
+            if comment_id is None:
+                raise AdapterError(
+                    "create-comment response has no verifiable "
+                    "comment id: %s; not posted, key not persisted, "
+                    "retryable" % type(data).__name__)
+            self.comments.append({"id": comment_id, "body": body})
             self.posted.append(action["key"])
         if self.bell is not None:
             self.bell(action)
