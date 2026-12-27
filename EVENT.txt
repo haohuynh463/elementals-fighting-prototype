@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=259
-event_id=gameplay-sentinel-liveness-ledger-pilot-20261227-1652
-at=2026-12-27T17:10:51+07:00
+event_id=gameplay-qa-prep-pr297-postmerge-20261227-1717
+at=2026-12-27T17:19:18+07:00
