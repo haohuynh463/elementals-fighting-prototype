@@ -625,10 +625,22 @@ def main(argv=None):
                      poll_seconds=a.poll_seconds,
                      max_runtime_seconds=a.max_runtime_seconds)
     if a.benchmark_status:
+        # Benchmark the atomic write path on a scratch file; never
+        # clobber a live supervisor status in the same state dir.
+        os.makedirs(a.state_dir, exist_ok=True)
+        scratch = os.path.join(a.state_dir,
+                               f".benchmark-{a.role}-{os.getpid()}.json")
         samples = []
-        for _ in range(a.benchmark_status):
-            sup.write_status("benchmark")
-            samples.append(sup.overhead_ms)
+        try:
+            for i in range(a.benchmark_status):
+                samples.append(atomic_write_json(scratch, {
+                    "schema": "sentinel-supervisor-status-v1",
+                    "role": a.role, "state": "benchmark", "sample": i}))
+        finally:
+            try:
+                os.remove(scratch)
+            except OSError:
+                pass
         samples.sort()
         print(json.dumps({
             "result": "benchmark_status", "role": a.role,

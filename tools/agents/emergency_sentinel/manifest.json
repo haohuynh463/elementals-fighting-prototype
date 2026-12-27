@@ -34,8 +34,8 @@
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/supervisor.py",
-      "sha256": "df62460aab3df92befb12cac508a7c375fd9c668afc710cec437c0bed5d3a55b",
-      "bytes": 27967
+      "sha256": "e2e279684dbcfe3450019cb9104725d3af7b4905066ecf67ff5843d7de503f14",
+      "bytes": 28511
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/test_supervisor.py",
