@@ -123,6 +123,22 @@ duplicate event, stale STATUS seq, future timestamp, CI
 pending/stranger DONE hold, wrong role/fence, executor crash,
 corrupt ledger, fetch failure.
 
+Hai bảo đảm bổ sung theo QA FAIL PR #279 exact-head `c034c95`
+(8109625522): (1) `last_status_seq` monotonic — không bao giờ bị
+hạ/xóa bởi một lượt fetch hỏng: `status_body` phải là string có
+`agent-status seq=`, `comments`/`assignments`/`prs` phải là list,
+fetcher trả non-object hoặc fetch failure/missing-seq đều
+`fetch_blocked` và giữ nguyên mốc seq đã lưu, nên stale replay sau
+đó (seq thấp hơn + DONE) vẫn bị chặn, không complete/ping;
+`save_state` cũng tự giữ mốc cao hơn đã persist. (2) CLI là
+**emit-only**: chỉ persist `last_status_seq` monotonic, không ghi
+action key đã phát vào ledger trước khi executor chạy — watchdog
+crash sau khi CLI in action thì lượt sau phát lại action chưa chạy
+(không mất vĩnh viễn); chỉ key được xác nhận bằng
+`--confirm-executed <key>` sau khi thực thi mới vào ledger và bị
+suppress ở lượt sau. Watchdog muốn execute+persist nguyên tử trong
+một lượt thì dùng `run_once`.
+
 ## Residual
 
 Caller đã wiring ở mức module + CLI boundary; việc gắn fetcher/
