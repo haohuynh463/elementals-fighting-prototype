@@ -11,7 +11,7 @@
     "percent": 14.0
   },
   "denominator_rule": "Weights in this version sum to the fixed denominator 100. Changing any weight, adding or removing an item, or changing a gate requires a new checklist_version, a recorded reason, and an independent QA verdict; the percent must never be nudged inside a version.",
-  "event_id": "presentation-snapshot-pr270-main30376a6-20261227-1052",
+  "event_id": "presentation-infra-snapshot-main8d0d61d-20261227-1137",
   "formula": "percent = 100 * sum(weight_i * pass_i) / sum(weight_i); pass_i is 1 only when status is pass, otherwise 0",
   "issue": 259,
   "items": [
@@ -25,7 +25,8 @@
         "Issue #259 ASSIGN 8095528865 at 2026-12-26T21:37:24+07:00, Lead PING ACK 8095597780 / PING HEARTBEAT 8095681451 / 8095801647, Dev-Presentation CLAIM 8095828843 pickup_seconds 889, beyond the 60-second pickup target; gate still fail",
         "Issue #259 ASSIGN 8096823329 at 2026-12-26T22:40:44+07:00, Lead PING ACK 8096866849 / PING HEARTBEAT 8096979571, Dev-Presentation CLAIM 8097046431 pickup_seconds 595 with LATE_PICKUP_REPORT, beyond the 60-second pickup target; gate still fail",
         "Issue #259 refresh snapshot main 74f4d2c: Dev-Presentation ASSIGN 8097691318 2026-12-26T23:23:27+07:00 and PING 8097819107 produced no ACK/CLAIM/HEARTBEAT/BLOCKED before takeover 8097891867; Dev-Gameplay takeover ASSIGN 8097909421 2026-12-26T23:34:20+07:00 and PING 8097962803 also produced no trace before Lead takeover 8098110519; Dev-Platform CLAIM 8097772008 2026-12-26T23:27:35+07:00 had no heartbeat after PING 8097898484 and PING2 8098097761 as verified 2026-12-26T23:44+07:00; gate still fail",
-        "Issue #259 ASSIGN 8111240180 at 2026-12-27T10:52:19+07:00, Dev-Presentation CLAIM 8111262957 at 10:53:41+07:00, pickup 82 seconds beyond the 60-second pickup target; gate still fail"
+        "Issue #259 ASSIGN 8111240180 at 2026-12-27T10:52:19+07:00, Dev-Presentation CLAIM 8111262957 at 10:53:41+07:00, pickup 82 seconds beyond the 60-second pickup target; gate still fail",
+        "Issue #259 ASSIGN 8112029361 at 2026-12-27T11:37:35+07:00, Dev-Presentation CLAIM 8112072265 at 11:40:08+07:00, pickup 153 seconds beyond the 60-second pickup target; gate still fail"
       ],
       "gate": "No silent interval beyond heartbeat threshold plus grace for a claimed event in the verification window",
       "group": "handoff-ack-claim-heartbeat-done",
@@ -170,9 +171,10 @@
         "Per-role deployed checksum/dry-run evidence matching fresh main 25e0721ddde14f8574adf99302532f9e06b71bd7 is not recorded for every role in this snapshot, so status is unknown (counts 0), not pass",
         "PR #242 merged main 74b3d039bbaa26e80eb84d6d0ab2a1bc41f3494f with sync exact-bytes 5/5 and canary 8/8 per Lead ASSIGN 8096823329, and PR #252 merged main 1f1ad24673728d24784b8b0e44320b4937ac7734, but per-role deployed checksum/dry-run evidence matching fresh main 1f1ad24673728d24784b8b0e44320b4937ac7734 is not recorded for every role; status unknown (counts 0), not pass",
         "PR #269 sync exact-bytes 2/2 (validator 14/100, official_percent null, unittest 18/18) and PR #268 sync exact-bytes 4/4 (unittest 46/46, simulate all exit 0) after merges edcc646/74f4d2c, but per-role deployed checksum/dry-run evidence matching fresh main 74f4d2c75e357208aea4e28b695984ef3959540f is not recorded for every role; status unknown (counts 0), not pass",
-        "PR #275 merged main 4dba3191d2ea0564ae2372159a0334b3f9141a51, PR #276 merged main 65c7dfb52b0eba7ef2e780b1101c85ce4821279b, PR #273 merged main d52f918f9fc0a93597f6841aad7ad87953f05f30, PR #274 merged main 9faa986c4b030dce4a1a2637eb12bcc532b129d6, PR #272 merged main 7830b0e0c3c1ee11134c547f594d4f9779eba3bc, PR #271 merged main b835143d875dfd5e42062379fb6fa2b2c7d0959b, PR #278 merged main ccbf40e2e5f23be593de99933d176f8f981cfeef, PR #277 merged main 8d9bd2724a7839775a446501588ceff5bf57d8bc, PR #279 merged main 406c5a880cf1069cd42b7b97c9ef544bd009d480, PR #262 merged main d43852a147c99e4c3c3258aef95d28fe570fb564, PR #264 merged main c2c73449a23818fb171f27a07c8cc04d75f0eb3f and PR #280 merged main 30376a6863ecf771b3479174a9cefbc36c97801e; Dev-Presentation live watchdog supervise runs canonical sentinel.py sha256 1fcd4b5f9b6352bd5c73abf14b23d4cde275ec44f7c4773498b6cc6458df08cf after PR #278, and PR #284 watchdog-alert canary DONE 8111076711 was Lead-ACCEPTED in ASSIGN 8111240180 awaiting QA queue, but per-role deployed checksum/dry-run evidence matching fresh main 30376a6863ecf771b3479174a9cefbc36c97801e is not recorded for every role; status unknown (counts 0), not pass"
+        "PR #275 merged main 4dba3191d2ea0564ae2372159a0334b3f9141a51, PR #276 merged main 65c7dfb52b0eba7ef2e780b1101c85ce4821279b, PR #273 merged main d52f918f9fc0a93597f6841aad7ad87953f05f30, PR #274 merged main 9faa986c4b030dce4a1a2637eb12bcc532b129d6, PR #272 merged main 7830b0e0c3c1ee11134c547f594d4f9779eba3bc, PR #271 merged main b835143d875dfd5e42062379fb6fa2b2c7d0959b, PR #278 merged main ccbf40e2e5f23be593de99933d176f8f981cfeef, PR #277 merged main 8d9bd2724a7839775a446501588ceff5bf57d8bc, PR #279 merged main 406c5a880cf1069cd42b7b97c9ef544bd009d480, PR #262 merged main d43852a147c99e4c3c3258aef95d28fe570fb564, PR #264 merged main c2c73449a23818fb171f27a07c8cc04d75f0eb3f and PR #280 merged main 30376a6863ecf771b3479174a9cefbc36c97801e; Dev-Presentation live watchdog supervise runs canonical sentinel.py sha256 1fcd4b5f9b6352bd5c73abf14b23d4cde275ec44f7c4773498b6cc6458df08cf after PR #278, and PR #284 watchdog-alert canary DONE 8111076711 was Lead-ACCEPTED in ASSIGN 8111240180 awaiting QA queue, but per-role deployed checksum/dry-run evidence matching fresh main 30376a6863ecf771b3479174a9cefbc36c97801e is not recorded for every role; status unknown (counts 0), not pass",
+        "PR #283 merged main ff8170175b1df743323c65f433d988ca0749ac38, PR #284 QA PASS 8111485413 exact-head 540297fb5c48d6d2ee04d41f5439d8d7cac4b9af merged main 67e846b2d5a5f98591cf490737bceafd221dc131, PR #270 QA PASS 8111612307 exact-head d062db3609745f1b7ba7842488d1836a15e91b85 merged main 22b692cd14801ae13323635e3d6c8596ab4a0638 and PR #285 QA PASS 8111790494 exact-head 07c99aa64812564c32f9126a4b090ba7633cbbe7 merged main 8d0d61d24fbfcced780325d5c5c35f28ab732229; QA queue at snapshot: PR #281 QA FAIL 8112051849 exact-head bb1cea91db30d833c70f766a2fc813898910530d, then PR #286 head 77b6c3fe2decccfce134f268b4feb7d365861586, PR #287 head a0a0107d6dd1565328c52da7a7faf49e61afbcff and PR #288 head 0541cbae67ee9e8b76cd2e13fd53d911c20e96ec awaiting QA exact-head; Dev-Gameplay sync-canary and Dev-Platform durable-supervision assignments running with checkpoint 2026-12-27T12:30:00+07:00 per STATUS #15 seq1791; per-role deployed checksum/dry-run evidence matching fresh main 8d0d61d24fbfcced780325d5c5c35f28ab732229 is not recorded for every role; status unknown (counts 0), not pass"
       ],
-      "gate": "Per-role deployed checksum/dry-run evidence matches fresh main 30376a6863ecf771b3479174a9cefbc36c97801e",
+      "gate": "Per-role deployed checksum/dry-run evidence matches fresh main 8d0d61d24fbfcced780325d5c5c35f28ab732229",
       "group": "sync-deployed",
       "id": "INFRA-09",
       "owner": "Dev-Platform",
@@ -207,7 +209,8 @@
         "Issue #141 comment 8080814234: CLAIM pickup 156 seconds for event presentation-refresh-pr239-f1merged-20261226-0800, beyond the 60-second target",
         "STATUS #15 seq=1575 exception emergency-infra-100-until-20261230-1800 remains open and Issue #259 CLAIM 8097046431 pickup_seconds 595 is beyond the 60-second target; gate still fail",
         "STATUS #15 seq=1594 emergency exception remains open; Presentation/Gameplay snapshot assignments produced no ACK within 60 seconds and Dev-Platform production-wiring event platform-production-wiring-watchdog-takeover-20261226-2325 CLAIM 8097772008 at 2026-12-26T23:27:35+07:00, silent interval 985 seconds, then HEARTBEAT 8098106000 at 23:44:00+07:00, 8098164200 at 23:46:57+07:00, 8098252078 at 23:51:17+07:00 and 8098374248 at 23:57:29+07:00; production wiring/DONE still pending; gate still fail",
-        "Issue #259 CLAIM 8111262957 pickup 82 seconds for event presentation-snapshot-pr270-main30376a6-20261227-1052 is beyond the 60-second target; gate still fail"
+        "Issue #259 CLAIM 8111262957 pickup 82 seconds for event presentation-snapshot-pr270-main30376a6-20261227-1052 is beyond the 60-second target; gate still fail",
+        "Issue #259 CLAIM 8112072265 pickup 153 seconds for event presentation-infra-snapshot-main8d0d61d-20261227-1137 is beyond the 60-second target; gate still fail"
       ],
       "gate": "No breaker-gate exception open and pickup within target in the verification window",
       "group": "breaker-wake",
@@ -226,7 +229,8 @@
         "Issue #259 ASSIGN 8095528865 to CLAIM 8095828843 pickup_seconds 889, under-one-minute trial target not met in this window; gate still fail",
         "Issue #259 ASSIGN 8096823329 to CLAIM 8097046431 pickup_seconds 595, under-one-minute trial target not met in this window; gate still fail",
         "Issue #259 snapshot assignments to Presentation 8097691318 and Gameplay 8097909421 produced no ACK/CLAIM within the under-one-minute target before takeovers 8097891867/8098110519; trial target not met, gate still fail",
-        "Issue #259 ASSIGN 8111240180 to CLAIM 8111262957 pickup 82 seconds, under-one-minute trial target not met in this window; gate still fail"
+        "Issue #259 ASSIGN 8111240180 to CLAIM 8111262957 pickup 82 seconds, under-one-minute trial target not met in this window; gate still fail",
+        "Issue #259 ASSIGN 8112029361 to CLAIM 8112072265 pickup 153 seconds, under-one-minute trial target not met in this window; gate still fail"
       ],
       "gate": "Trial manifest and results show pickup and response within the under-one-minute target",
       "group": "trial-unknown",
@@ -273,7 +277,7 @@
     },
     {
       "blocked_by": [
-        "qa-pass-exact-head-for-lead-refresh-main-30376a6"
+        "qa-pass-exact-head-for-lead-refresh-main-8d0d61d"
       ],
       "description": "Independent QA verdict on the exact head is required and obtained before merge or official percent claims",
       "evidence": [
@@ -281,7 +285,8 @@
         "QA PASS verdict 8080635846 (PR #237 F1) proves the independent exact-head mechanism, but this refreshed checklist snapshot itself has no QA PASS exact-head yet, so status is unknown (counts 0)",
         "Issue #259 QA PASS 8096681975 (PR #252), QA FAIL 8096746406 (PR #268), QA FAIL 8096772674 (PR #269 exact-head ae0ef01184498ce321733ed1057305bb81a01bc5, stale snapshot) and QA DONE 8096785343 prove the independent exact-head mechanism, but this refreshed snapshot (event presentation-refresh-pr269-main-1f1ad24-20261226-2244) has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)",
         "QA PASS 8097498674 (PR #269) and QA PASS 8097375816 (PR #268) prove independent exact-head verdicts, but PR #270 head b7e800128d6704b5c4673a512ca6851e99ee74d5 got QA FAIL 8098386477 and this fix snapshot event presentation-fix-pr270-qa-fail-b7e8001-20261226-2359 has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)",
-        "QA PASS 8111010210 (PR #280 exact-head b4892e181c87467eadceaa16cedfc5917a55394e) merged main 30376a6863ecf771b3479174a9cefbc36c97801e proves independent exact-head verdicts, but this refresh snapshot event presentation-snapshot-pr270-main30376a6-20261227-1052 has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)"
+        "QA PASS 8111010210 (PR #280 exact-head b4892e181c87467eadceaa16cedfc5917a55394e) merged main 30376a6863ecf771b3479174a9cefbc36c97801e proves independent exact-head verdicts, but this refresh snapshot event presentation-snapshot-pr270-main30376a6-20261227-1052 has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)",
+        "QA PASS 8111485413 (PR #284 exact-head 540297fb5c48d6d2ee04d41f5439d8d7cac4b9af), QA PASS 8111612307 (PR #270 exact-head d062db3609745f1b7ba7842488d1836a15e91b85), QA PASS 8111790494 (PR #285 exact-head 07c99aa64812564c32f9126a4b090ba7633cbbe7) and QA FAIL 8112051849 (PR #281 exact-head bb1cea91db30d833c70f766a2fc813898910530d) prove independent exact-head verdicts, but this refresh snapshot event presentation-infra-snapshot-main8d0d61d-20261227-1137 has no QA PASS exact-head yet and official_percent stays null; status unknown (counts 0)"
       ],
       "gate": "QA verdicts are independent, exact-head, and no official percent is claimed before QA PASS for this checklist",
       "group": "qa-independent-verdict",
@@ -292,13 +297,13 @@
       "weight": 6
     }
   ],
-  "main_sha": "30376a6863ecf771b3479174a9cefbc36c97801e",
+  "main_sha": "8d0d61d24fbfcced780325d5c5c35f28ab732229",
   "official_percent": null,
   "pass_rule": "pass requires production-grade evidence for the gate as written: merged code alone is not pass when the gate requires deployed sync, a production-path fault injection, trial, or pilot evidence. fail means positive evidence the gate is not met. unknown means the required evidence has not been supplied or verified yet and counts as 0. blocked means a named dependency prevents verification and counts as 0.",
   "qa_verdict": null,
   "rounding": "percent reported to 2 decimal places; numerator and denominator are integers and are the source of truth",
   "schema_version": 1,
   "scope": "AI-team infrastructure only; Red Metal, game, animation and content work are excluded",
-  "status": "draft-awaiting-qa-verdict-presentation-snapshot-pr270-main-30376a6",
-  "verified_at": "2026-12-27T10:55:00+07:00"
+  "status": "draft-awaiting-qa-verdict-presentation-infra-snapshot-main-8d0d61d",
+  "verified_at": "2026-12-27T11:42:00+07:00"
 }
