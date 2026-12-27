@@ -5,7 +5,7 @@ Code: `tools/lead_automation/reconcile_loop.py` ·
 Caller production: `tools/lead_automation/reconcile_caller.py` ·
 Adapter fetcher/executor: `tools/lead_automation/reconcile_adapter.py` ·
 Test: `tools/lead_automation/test_reconcile_loop.py` (39) +
-`tools/lead_automation/test_reconcile_caller.py` (16) +
+`tools/lead_automation/test_reconcile_caller.py` (20) +
 `tools/lead_automation/test_reconcile_adapter.py` (9).
 
 ## Nguyên tắc
@@ -138,6 +138,42 @@ crash sau khi CLI in action thì lượt sau phát lại action chưa chạy
 `--confirm-executed <key>` sau khi thực thi mới vào ledger và bị
 suppress ở lượt sau. Watchdog muốn execute+persist nguyên tử trong
 một lượt thì dùng `run_once`.
+
+**Serialization/concurrent contract** (canary defect `8116052133`,
+UNBLOCK `8116135239`; QA FAIL PR #298 `8117168740`): `run_once` giữ
+flock liên tiến trình trên `<ledger>.lock` quanh **toàn bộ** lượt
+fetch/reconcile/execute/save và đọc lại state+ledger bên trong
+lock, nên chuông concurrent (Sentinel + hook 60s + cron) serialize:
+lượt chờ thấy ledger của lượt thắng và không execute trùng. Lock
+lỗi/timeout (mặc định 30 giây, `lock_timeout_s`) fail-closed
+`CallerError`, executed=0, không post thật; `lock_timeout_s` phải
+là int/float hữu hạn trong `[0, 3600]` giây hoặc đúng `-1`
+(sentinel: một lần thử non-blocking, như `0`) — string/`None`/bool/
+NaN/Infinity/âm khác/huge đều `CallerError` trước khi chạy. CLI
+`--confirm-executed`/emit dùng cùng lock; confirm key rỗng/
+whitespace bị reject zero-write. `save_state` công khai tự giữ
+cùng pass lock khi ghi (đường `run_once`/CLI đã giữ lock dùng bản
+unlocked nội bộ, không tự deadlock), ghi tmp duy nhất theo
+process/thread + fsync + atomic replace, ledger monotonic không
+mất key khi save concurrent trực tiếp. Trước khi ghi,
+`save_state` strict-validate: ledger phải là iterable string
+không rỗng (reject str/bytes/dict/int/`None`/phần tử wrong-type/
+rỗng/whitespace), `last_status_seq` phải `None` hoặc int thật
+trong `[0, 2^63-1]` (reject bool/float/str/âm/NaN/Infinity/huge);
+malformed -> `CallerError` zero-write, state cũ giữ nguyên exact
+bytes và vẫn `load_state` được, không tự đầu độc state. CLI
+`--dry-run` tuyệt đối zero-write (không lock/state/ledger/tmp) và
+tổ hợp `--dry-run --confirm-executed` bị reject zero-write.
+Regression: 4 thread (lặp 5 vòng) và 4 process cùng
+state/ledger/tail executed đúng 1, crash=0; lock timeout/malformed
+fail-closed; 8 thread × 20 key save concurrent đủ 160/160 key và
+8/8 key seq khác nhau (seq cuối = max) qua nhiều vòng, tmp thừa=0;
+dry-run/malformed-save/confirm-rỗng zero-write. Residual còn lại: crash
+sau khi executor đã post nhưng trước khi ledger save vẫn có thể
+phát lại action ở lượt sau — marker-dedupe của executor canonical
+là lớp phòng thủ thứ hai ở ranh giới đó, chưa tuyên bố
+production-closed cho tới QA verdict exact-head + merge + sync
+deployed + re-canary từng vai.
 
 ## Fetcher/executor adapter thật
 
