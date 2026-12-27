@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=259
-event_id=qa-packet-pr298-postmerge295-20261227-1822
-at=2026-12-27T18:29:27+07:00
+event_id=qa-packet-pr299-refresh-20261227-1840
+at=2026-12-27T18:43:02+07:00
