@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=pr
 issue=259
 event_id=platform-reconcile-fetcher-executor-main406c5a8-20261227-1012
-at=2026-12-27T10:14:22+07:00
+at=2026-12-27T10:25:11+07:00
