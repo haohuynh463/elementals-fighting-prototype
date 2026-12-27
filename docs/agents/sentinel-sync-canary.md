@@ -1,0 +1,41 @@
+# Sentinel sync canary — anti-flap + trace (Issue #259)
+
+Event: `gameplay-sync-canary-antiflap-trace-mainff81701-20261227-1106`
+(Dev-Gameplay, ASSIGN 8111433050, base main
+`ff8170175b1df743323c65f433d988ca0749ac38`). Đây là phía sync/canary
+sau khi PR #275 (Sentinel anti-flap) và PR #276 (trace
+schema/fixtures) đã merge: chứng minh bản canonical đang sync đúng
+bytes và hành vi anti-flap/trace fail-closed giữ nguyên, trước khi
+Lead quyết định wiring production cho toàn đội.
+
+Code: `tools/agents/sentinel_sync_canary/build_canary.py`
+(`verify_exact_bytes`, `run_scenarios`, `run_trace_canary`,
+`run_canary`, CLI exit 0/2 một dòng JSON) +
+`test_build_canary.py` (9 test). Chi tiết cách chạy và danh sách
+scenario/mutation ở `tools/agents/sentinel_sync_canary/README.md`.
+
+## Acceptance map
+
+| Yêu cầu ASSIGN | Bằng chứng canary |
+|---|---|
+| Exact-bytes/checksum/manifest canonical | 10 file (6 manifest + manifest + 3 trace) khớp bytes/sha256; drift fail-closed |
+| Replay/refire cùng role+token+seq sau CLAIM | scenario `replay_refire_after_claim`, wake đúng 1 |
+| Hạ-qua-trung-gian rồi tăng trong cooldown | `dip_then_rise_in_cooldown`, wake đúng 1 |
+| Token đổi/về zero | `token_change_zero_reissue`, cấp lại sau zero/token khác wake lại |
+| Trace malformed từng mục fail-closed | 23/23 mutation bị reject bằng error code |
+| `duplicate_wake=0`, `missed=0` | tổng cả 7 scenario đều 0 |
+| Đo pickup/overhead | `detection_polls` + `overhead_ms` mỗi scenario; `--pickup-seconds` cho mẫu thật |
+| Residual nếu chưa production wiring | ghi rõ dưới đây và trong JSON `residual` |
+
+Bổ sung ngoài acceptance tối thiểu: stale replay token khác, seq
+reset hợp lệ hai poll, title thiếu token là no-op, rearm tường minh
+bắn đúng một lần — các ca biên của chính anti-flap PR #275.
+
+## Residual / chưa tuyên bố
+
+- Chưa wiring canary vào sync/CI của mọi role; chưa có live trace
+  sink/emitter. Canary là advisory cho tới khi Lead giao wiring.
+- Pin trace-schema trong `build_canary.py` phải cập nhật cùng PR khi
+  canonical trace đổi, giống manifest của emergency_sentinel.
+- Không tự merge/self-verdict; QA verdict exact-head trước merge.
+  `official_percent` null/NOT_PUBLISHABLE; không merge PR #200.
