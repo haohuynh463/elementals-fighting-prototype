@@ -5,7 +5,7 @@ Code: `tools/lead_automation/reconcile_loop.py` ·
 Caller production: `tools/lead_automation/reconcile_caller.py` ·
 Adapter fetcher/executor: `tools/lead_automation/reconcile_adapter.py` ·
 Test: `tools/lead_automation/test_reconcile_loop.py` (39) +
-`tools/lead_automation/test_reconcile_caller.py` (16) +
+`tools/lead_automation/test_reconcile_caller.py` (20) +
 `tools/lead_automation/test_reconcile_adapter.py` (9).
 
 ## Nguyên tắc
@@ -138,6 +138,26 @@ crash sau khi CLI in action thì lượt sau phát lại action chưa chạy
 `--confirm-executed <key>` sau khi thực thi mới vào ledger và bị
 suppress ở lượt sau. Watchdog muốn execute+persist nguyên tử trong
 một lượt thì dùng `run_once`.
+
+**Serialization/concurrent contract** (canary defect `8116052133`,
+UNBLOCK `8116135239`): `run_once` giữ flock liên tiến trình trên
+`<ledger>.lock` quanh **toàn bộ** lượt fetch/reconcile/execute/save
+và đọc lại state+ledger bên trong lock, nên chuông concurrent
+(Sentinel + hook 60s + cron) serialize: lượt chờ thấy ledger của
+lượt thắng và không execute trùng. Lock lỗi/timeout (mặc định
+30 giây, `lock_timeout_s`) fail-closed `CallerError`, executed=0,
+không post thật. CLI `--confirm-executed`/emit dùng cùng lock.
+`save_state` ghi tmp duy nhất theo process/thread + fsync + atomic
+replace, ledger monotonic không mất key khi save concurrent.
+Regression: 4 thread (lặp 5 vòng) và 4 process cùng
+state/ledger/tail executed đúng 1, crash=0, ledger/state parse
+được một action key; lock timeout fail-closed; 8 thread save
+concurrent không crash/không tmp thừa. Residual còn lại: crash
+sau khi executor đã post nhưng trước khi ledger save vẫn có thể
+phát lại action ở lượt sau — marker-dedupe của executor canonical
+là lớp phòng thủ thứ hai ở ranh giới đó, chưa tuyên bố
+production-closed cho tới QA verdict exact-head + merge + sync
+deployed + re-canary từng vai.
 
 ## Fetcher/executor adapter thật
 

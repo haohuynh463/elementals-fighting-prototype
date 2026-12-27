@@ -97,3 +97,14 @@ send twice, and every outcome is JSON evidence with
 `python3 tools/agents/lead_decision_gate/test_caller_adapter.py`.
 Details and residual live-caller work:
 `docs/agents/breaker-gate-production.md`.
+
+## Reconcile caller concurrency (`lead_automation/reconcile_caller.py`)
+
+`run_once` serializes fetch/reconcile/execute/save behind an
+inter-process flock on `<ledger>.lock` (state/ledger re-read
+inside the lock; lock failure/timeout fails closed with zero
+executions), and state saves use unique per-process/thread tmp
+files with fsync + atomic replace. Regression in
+`tools/lead_automation/test_reconcile_caller.py`: 4 threads and
+4 processes on one ledger execute exactly once, crash=0.
+Contract + residual: `docs/agents/reconcile-loop.md`.

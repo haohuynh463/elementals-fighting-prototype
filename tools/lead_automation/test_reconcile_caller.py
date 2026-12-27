@@ -16,6 +16,10 @@ absent comments/assignments/prs/traces and an absent fetch record
 are fetch_blocked, never absent/ok by default.  QA FAIL PR #281
 ``bb1cea9`` F2 adds: a comment record that is not an object or
 whose body is not a string fails closed at the caller boundary.
+Canary defect 8116052133 / UNBLOCK 8116135239 adds the concurrent
+boundary: 4 threads and 4 processes on one ledger execute exactly
+once with zero crashes, lock timeout fails closed, and concurrent
+state saves use unique tmp files.
 """
 
 import json
@@ -23,11 +27,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from reconcile_caller import CallerError, load_state, run_once
+from reconcile_caller import (CallerError, load_state, run_once,
+                              save_state)
 
 ASSIGN = {
     "event_id": "platform-wire-reconcile-caller-main8d9bd27-20261227-0800",
@@ -306,6 +313,114 @@ class TestReconcileCaller(unittest.TestCase):
                     os.remove(self.ledger)
                 ok = self.run_pass(fetched([CLAIM, DONE]))
                 self.assertEqual(self.kinds(ok), ["complete"])
+
+    # -- Concurrent boundary (canary defect 8116052133) ----------
+    def test_concurrent_threads_execute_exactly_once(self):
+        # 4 threads, same ledger/state/tail, repeated rounds to
+        # catch the old race (executed 3-4x + tmp replace crash).
+        for round_no in range(5):
+            with self.subTest(round=round_no):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                executed, errors = [], []
+                barrier = threading.Barrier(4)
+
+                def worker():
+                    try:
+                        barrier.wait(timeout=10)
+                        run_once(lambda: fetched(),
+                                 executed.append, self.ledger,
+                                 clock=lambda: NOW)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(repr(exc))
+
+                threads = [threading.Thread(target=worker)
+                           for _ in range(4)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=30)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(executed), 1)
+                self.assertEqual(executed[0]["kind"], "ping_ack")
+                state = load_state(self.ledger)
+                self.assertEqual(len(state["ledger"]), 1)
+                self.assertEqual(state["last_status_seq"], 1733)
+
+    def test_concurrent_processes_execute_exactly_once(self):
+        # 4 processes, same ledger/state/tail: flock must
+        # serialize across processes, not only threads.
+        fetched_path = os.path.join(self.dir, "fetched.json")
+        with open(fetched_path, "w", encoding="utf-8") as fh:
+            json.dump(fetched(), fh)
+        executed_log = os.path.join(self.dir, "executed.log")
+        code = (
+            "import json, os, sys\n"
+            "sys.path.insert(0, %r)\n"
+            "from reconcile_caller import run_once\n"
+            "data = json.load(open(%r))\n"
+            "def executor(action):\n"
+            "    fd = os.open(%r, os.O_APPEND | os.O_CREAT"
+            " | os.O_WRONLY)\n"
+            "    os.write(fd, (action['key'] + '\\n').encode())\n"
+            "    os.close(fd)\n"
+            "run_once(lambda: data, executor, %r,"
+            " clock=lambda: %r)\n"
+            % (os.path.dirname(os.path.abspath(__file__)),
+               fetched_path, executed_log, self.ledger, NOW))
+        procs = [subprocess.Popen([sys.executable, "-c", code],
+                                  stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
+                 for _ in range(4)]
+        for proc in procs:
+            _out, err = proc.communicate(timeout=60)
+            self.assertEqual(proc.returncode, 0, err)
+        with open(executed_log, encoding="utf-8") as fh:
+            keys = [line.strip() for line in fh if line.strip()]
+        self.assertEqual(len(keys), 1)
+        state = load_state(self.ledger)
+        self.assertEqual(state["ledger"], set(keys))
+
+    def test_lock_timeout_fail_closed_executes_nothing(self):
+        # Hold the pass lock externally; a pass with a short
+        # timeout must raise CallerError and execute zero actions.
+        import fcntl
+        lock_path = self.ledger + ".lock"
+        with open(lock_path, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            with self.assertRaises(CallerError):
+                run_once(lambda: fetched(), self.executed.append,
+                         self.ledger, clock=lambda: NOW,
+                         lock_timeout_s=0.2)
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        self.assertEqual(self.executed, [])
+
+    def test_concurrent_save_state_unique_tmp_no_crash(self):
+        errors = []
+        barrier = threading.Barrier(8)
+
+        def saver(n):
+            try:
+                barrier.wait(timeout=10)
+                for i in range(20):
+                    save_state(self.ledger,
+                               {"key-%d-%d" % (n, i)}, 1733)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=saver, args=(n,))
+                   for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        self.assertEqual(errors, [])
+        state = load_state(self.ledger)  # parses, never half-file
+        self.assertEqual(state["last_status_seq"], 1733)
+        self.assertTrue(state["ledger"])
+        leftovers = [n for n in os.listdir(self.dir)
+                     if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
 
 
 if __name__ == "__main__":
