@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=259
 event_id=platform-sentinel-durable-supervision-main67e846b-20261227-1120
-at=2026-12-27T11:57:00+07:00
+at=2026-12-27T12:08:11+07:00
