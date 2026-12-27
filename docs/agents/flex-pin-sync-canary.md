@@ -8,21 +8,29 @@ trên main `25518ee` (PR #305 merge, QA PASS 8126877789);
 bước 1 exact-pin event
 `platform-flex-exact-pin-step1-20261228-0148` trên main
 `e15cb5b` (Lead ASSIGN 8127824800): flex v3.1.0/contract 1.3.0,
-registry `pin_status=pinned`, rollout chưa rolled-out.
-Flex **chưa** canonical/ready/canary. Tài liệu này ghi inventory
+registry `pin_status=pinned`, rollout chưa rolled-out;
+bước 2 event `platform-flex-exact-pin-step2-20261228-0350`
+(Lead ASSIGN 8130160918): QA PASS exact-head PR #308
+`60dda72` (comment 8130100788), Lead squash-merge main
+`cf08a3ec146cc51f2075add8886bcf109c58b15d`, ghi
+`rollout_pin.status=rolled-out` +
+`approved_commit=cf08a3ec146cc51f2075add8886bcf109c58b15d`.
+Flex **chưa** sync/canary/kích hoạt: chỉ sau QA PASS
+exact-head PR bước 2 + Lead merge mới sync/canary theo
+kế hoạch dưới đây. Tài liệu này ghi inventory
 canonical, chỗ pin còn pending, và cổng kiểm tra
 `tools/agents/flex_rollout/pin_sync.py` (zero-write, fail-closed).
 Pin thật, sync exact-bytes và canary là các event Lead riêng sau
 QA PASS exact-head + Lead merge; không tự verdict/merge, không ghi
 secret/token.
 
-## Inventory canonical (base main `e15cb5b`, giá trị bước 1)
+## Inventory canonical (base main `cf08a3e`, giá trị bước 2)
 
 SHA-256 tính từ exact bytes fetch qua Composio trên main
-`e15cb5b00cc49dea194d06d31db8e2e523ab0dc7` cho base, và exact
-bytes bước 1 trong PR này cho flex prompt/registry; git blob SHA
-recomputed khớp API (base) / công thức blob (bước 1). Bốn file
-canonical còn lại blob không đổi so với main `25518ee`. Manifest emergency-sentinel hiện pin **12 file**
+`cf08a3ec146cc51f2075add8886bcf109c58b15d` cho base, và exact
+bytes bước 2 trong PR này cho registry; git blob SHA
+recomputed khớp API (base) / công thức blob (bước 2). Các file
+canonical còn lại blob không đổi so với bước 1/main `cf08a3e`. Manifest emergency-sentinel hiện pin **12 file**
 (sentinel/test_sentinel/README, emergency-sentinel.md,
 watchdog/test_watchdog, supervisor/test_supervisor,
 sentinel_liveness ledger/test_ledger/README,
@@ -36,7 +44,7 @@ contract checker) khi chạy trên checkout/CI.
 | Path | Bytes | Blob | SHA-256 |
 |---|---:|---|---|
 | `docs/agents/prompts/flex-worker.md` | 8443 | `3b16530b1ac20fe95b4a1508ae67bb6cf535d279` | `6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5` |
-| `docs/agents/prompt-registry.json` | 8644 | `131281541315c9a3e05b90425a0100f2db38d812` | `d44f51a46ba28ac201873a00072690edf156cef6aa6046208a7fb5671e4587ea` |
+| `docs/agents/prompt-registry.json` | 9378 | `02268500247a7ca843c50b415d16c6a5cadb9ca4` | `c23f5c395dfd48765b2233cc64bd8115ba52d1f3499a95e2440c3f9c776010cd` |
 | `docs/agents/contract.json` | 29507 | `f71700a123e0007cb0c3ad9d2fa39601a265e9a4` | `0e044598baa444f08068b4b43060e320e0eada888ab9425f6d14f7352f821454` (file bytes); registry `contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118` (canonical hash, đã verify khớp) |
 | `tools/agents/emergency_sentinel/manifest.json` | 2319 | `9b8b53f4301bd2e02b4ef3a088bb1546a940c4a8` | `9424c7d762c9053f2461498143fcc04976516be96830b43c3b152bef8d1d4d63` |
 | `docs/agents/canonical-helper.md` | 8485 | `ec83d3c07ef5a3c5378d12547d5c5ccd796e71bc` | `47266f451a9d5fce6c459993f03d46e9a72ff4eb8a245834cd5cece3bcca3242` |
@@ -45,10 +53,11 @@ contract checker) khi chạy trên checkout/CI.
 Registry: `registry_version=1.3.0` (giữ nguyên, contract không
 đổi), `helper_version=1.2.0`, `contract_version=1.3.0`, 7 roles
 gồm `flex_worker` (`prompt_version=v3.1.0`, `pin_status=pinned`).
-`flex_worker.prompt_hash` khớp exact bytes flex prompt bước 1 ở
+`flex_worker.prompt_hash` khớp exact bytes flex prompt ở
 trên (hash LF-normalized theo `hash_algorithm` trong registry),
 bootstrap khớp prompt_version/prompt_hash/contract_hash/
-helper_version.
+helper_version và ghi rollout bước 2
+`status=rolled-out`/`approved_commit=cf08a3e...`.
 Manifest emergency-sentinel pin 12 file kèm sha256/bytes;
 `pin_sync.py` verify từng entry với bytes thật (12/12 khớp trên
 main `25518ee`, gồm `emergency_sentinel/README.md` 19116 bytes
@@ -61,11 +70,14 @@ bytes + watchdog dedupe), QA PASS exact-head `f0834ea`
 8126877789, Lead merge main `25518ee`; manifest blob không đổi
 trên base `e15cb5b`. Gate sau bước 1: `--json` exit 0 inventory
 nhất quán, `sync_ready=false`, `--require-ready` exit 3 — chỉ
-còn hai blocker rollout bước 2 dưới đây. Không mở PR manifest
-trùng; regression stale bytes/sha256 nằm trong
-`test_pin_sync.py`.
+còn hai blocker rollout bước 2. Bước 2 gỡ đúng hai blocker đó
+(`status=rolled-out`, `approved_commit` = merge SHA bước 1)
+nên gate trên exact bytes bước 2 phải cho `sync_ready=true`,
+`pending=[]`, `--require-ready` exit 0 (QA/CI verify exact-head
+PR bước 2). Không mở PR manifest trùng; regression stale
+bytes/sha256 nằm trong `test_pin_sync.py`.
 
-## Pin còn pending ở đâu (sau bước 1)
+## Pin còn pending ở đâu (sau bước 2)
 
 - `flex-worker.md`: `prompt_version=v3.1.0`,
   `contract_version=1.3.0`. Token `f`, bell
@@ -74,23 +86,19 @@ trùng; regression stale bytes/sha256 nằm trong
 - `prompt-registry.json` `flex_worker`:
   `pin_status=pinned`, `prompt_version=v3.1.0`,
   `prompt_hash=sha256:6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5` re-pin exact bytes bước 1,
-  bootstrap khớp.
+  bootstrap khớp và ghi rollout bước 2.
 - `rollout_pin`: `registry_version=1.3.0` (khớp registry),
   `helper_version=1.2.0`, `contract_hash` giữ
   `sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118`,
-  nhưng `status=not-rolled-out`, `approved_commit=null` —
-  trung thực cho tới bước 2.
+  `status=rolled-out`,
+  `approved_commit=cf08a3ec146cc51f2075add8886bcf109c58b15d`
+  (merge SHA PR #308 bước 1 sau QA PASS exact-head `60dda72`).
 
-Chừng nào còn hai marker rollout đó, start/payload/sync/canary
-Flex fail-closed; bước 1 không kích hoạt Flex. Pending list của
-gate sau bước 1 (đã dedupe, mỗi blocker một lần, đúng hai mục):
-`rollout_pin.status=not-rolled-out`,
-`rollout_pin.approved_commit=null`.
-
-Bước 2 (event Lead riêng, sau QA PASS exact-head + Lead merge PR
-bước 1): ghi `approved_commit` = merge SHA của PR bước 1 +
-`status=rolled-out`, gate `--require-ready` exit 0 mới
-sync/canary. Không ghi `approved_commit` đoán trước trong bước 1.
+Không còn marker rollout pending: pending list của gate trên
+exact bytes bước 2 là `[]`, `sync_ready=true`,
+`--require-ready` exit 0. Dù vậy bước 2 **không** tự sync/
+canary/kích hoạt Flex: sync/canary chỉ sau QA PASS exact-head
+PR bước 2 + Lead merge, theo event/kế hoạch Lead riêng.
 
 ## Cổng `pin_sync.py`
 
@@ -125,11 +133,14 @@ python3 tools/agents/flex_rollout/test_pin_sync.py
   reject. State malformed (không phải object, `sync_ready`
   không phải bool thật, `rollout_pin` không phải object/thiếu
   `approved_commit`) ném `PinError`.
-- Regression: `test_pin_sync.py` 26 test fixture fault-injection
+- Regression: `test_pin_sync.py` 27 test fixture fault-injection
   phủ 7 nhóm QA FAIL trên, pending dedupe, manifest stale
-  bytes/sha256 reject và trạng thái trung gian bước 1
+  bytes/sha256 reject, trạng thái trung gian bước 1
   (pinned v3.1.0 nhưng not-rolled-out/approved_commit=null ->
-  đúng hai pending, plan reject zero-write), giữ zero-write.
+  đúng hai pending, plan reject zero-write) và trạng thái
+  bước 2 (rolled-out + approved_commit khớp -> pending rỗng,
+  `sync_ready=true`, `--require-ready` exit 0, plan accept),
+  giữ zero-write.
 - Tool không ghi gì cả (dry-run zero-write theo thiết kế); exit
   `0` inventory nhất quán, `2` validation error, `3`
   `--require-ready` mà pin còn pending.
@@ -139,9 +150,11 @@ python3 tools/agents/flex_rollout/test_pin_sync.py
 1. PR bước 1 exact-pin (flex prompt v3.1.0/contract 1.3.0 +
    registry pinned/re-pin `prompt_hash`/bootstrap, rollout
    registry/helper/contract khớp nhưng not-rolled-out/null) →
-   QA PASS exact-head → Lead merge; bước 2 ghi
-   `approved_commit` = merge SHA bước 1 + `status=rolled-out`,
-   `rollout_pin` hết pending, `--require-ready` exit 0.
+   QA PASS exact-head PR #308 `60dda72` → Lead merge main
+   `cf08a3e`; PR bước 2 ghi `approved_commit=cf08a3e...` +
+   `status=rolled-out`, `rollout_pin` hết pending,
+   `--require-ready` exit 0 → QA PASS exact-head PR bước 2 →
+   Lead merge mới sang sync/canary.
 2. Sync exact-bytes từ `approved_commit` từng vai, verify
    sha256/manifest trước khi kích hoạt; Flex cuối cùng: token `f`,
    bell `agent-events-flex`, hook `elementals-flex-signal`,
