@@ -15,7 +15,7 @@ visible to the watchdog/PING path.
 ```json
 {
   "contract_id": "heartbeat-owner",
-  "contract_version": "1.0.0-pilot",
+  "contract_version": "1.1.0-pilot",
   "thresholds_seconds": {
     "duplicate_loser_silent_max_age": 240,
     "stale_heartbeat_age": 300,
@@ -53,7 +53,10 @@ visible to the watchdog/PING path.
 ## State machine
 
 `assigned -> claimed -> working -> done | blocked`, with `superseded` entered
-only when Lead issues a takeover with a new fence. `done`, `blocked`, and
+only when Lead issues a takeover with a new fence. No owner exists in
+`assigned` (before the winning CLAIM), so a heartbeat in `assigned` is
+`reject_zero_write`; only `claimed`/`working` may write a heartbeat.
+`done`, `blocked`, and
 `superseded` are terminal for heartbeat purposes: a heartbeat for a terminal
 event, or for an old fence after a takeover, stops immediately and writes
 nothing. A heartbeat never extends the progress deadline by itself; only new
@@ -103,16 +106,40 @@ stale timer or extend a deadline indefinitely.
 
 The following are rejected before any write, with no partial state change:
 
-- malformed JSON, wrong types (for example a string or boolean where an
-  integer age/fence is required), or unknown fields that change meaning:
+- strict schema first, before any other rule and without raising: the input
+  must be an object with exactly the 20 required fields
+  (`actor_role`, `assigned_role`, `actor_is_owner`, `event_id`,
+  `assigned_event_id`, `fence`, `current_fence`, `state`,
+  `seconds_since_last_heartbeat`, `progress_fingerprint`,
+  `last_fingerprint`, `evidence`, `next_step`, `has_checkpoint`,
+  `cycles_without_progress`, `idempotency_seen`,
+  `timestamp_offset_seconds`, `target_files_match`, `takeover_authorized`,
+  `malformed`). A non-object input, any missing field (including
+  `malformed`/`takeover_authorized`), or any extra/unknown field (including
+  `admin_override`) is `reject_fail_closed`, write=false;
+- exact types, never coerced: role/event/state strings must be non-empty
+  `str`; `evidence`/`next_step`/`progress_fingerprint` must be `str`
+  (empty/whitespace is `no_empty_heartbeat`, any other type such as
+  `123`/`None`/`True`/list/dict is `reject_fail_closed`, never `str(...)`);
+  `actor_is_owner`/`has_checkpoint`/`idempotency_seen`/
+  `target_files_match`/`takeover_authorized` must be real `bool` (the
+  strings `"false"`/`"true"`, `0`/`1` and `None` are rejected, so they
+  cannot bypass owner/wrong-target/takeover checks);
+- numeric domains, finite `int` only (`bool` is not `int`; float, string,
+  `None`, NaN, Infinity and huge values are rejected):
+  `fence`/`current_fence` in [1, 1000000000],
+  `seconds_since_last_heartbeat` in [0, 31536000],
+  `cycles_without_progress` in [0, 1000000],
+  `timestamp_offset_seconds` in [-86400, 86400]. Fence 0/-1, negative age
+  or negative cycles are `reject_fail_closed`;
+- a non-null `malformed` flag or an unknown `state`:
   `reject_fail_closed`;
 - unknown role, unknown event, wrong role for the event, wrong/old fence,
-  or target files that do not match the assignment: `reject_zero_write`;
+  target files that do not match the assignment, or a heartbeat while
+  `assigned`: `reject_zero_write`;
 - a timestamp more than 60 seconds in the future (clock skew beyond
   tolerance): `reject_fail_closed`. Skew within 60 seconds is tolerated and
-  must not make a fresh heartbeat look stale;
-- negative heartbeat age or negative no-progress cycles:
-  `reject_fail_closed`.
+  must not make a fresh heartbeat look stale.
 
 Boundary rule: age exactly 240 seconds is still fresh for a
 duplicate-loser (silent); 241 seconds is the first surrogate-eligible age.
@@ -125,8 +152,14 @@ Age exactly 300 seconds is stale for escalation/takeover eligibility;
 set for this contract, and `tools/agents/heartbeat_owner/test_fixtures.py`
 validates the fixture schema, category coverage, unique case ids, and the
 expected action/write decision for every case against a reference decision
-function that mirrors the rules above. The reference function in the test is
-a pilot oracle, not production wiring.
+function that mirrors the rules above. The set is 116 cases in 13 categories
+covering all 10 actions, including a `strict_validation` category with a
+missing-field case for every required field, extra-field, wrong-type
+string/bool, numeric-seam (fence 0/-1, huge, float/string/bool) and
+`assigned`-state cases; NaN/Infinity seams, which strict JSON cannot
+represent, are covered by unit tests in the same file. The reference
+function in the test is a pilot oracle, not production wiring; a production
+helper must apply the same strict validation.
 
 ## Residuals
 

@@ -102,15 +102,18 @@ Details and residual live-caller work:
 
 Pilot contract + fixtures only (Issue #259): contract
 `docs/agents/heartbeat-owner-contract.md`, fixtures
-`tools/agents/heartbeat_owner/fixtures.json` (44 cases, 12 categories,
+`tools/agents/heartbeat_owner/fixtures.json` (116 cases, 13 categories,
 10 actions). Owner/duplicate-loser boundaries: duplicate-loser silent
 at heartbeat age `<= 240` seconds, surrogate only with real new
 progress, stale at `>= 300` seconds, escalate after 2 no-progress
 cycles; unchanged `progress_fingerprint` must not produce an empty
 heartbeat. Required heartbeat fields, idempotency
-`event_id + progress_fingerprint + window`, and fail-closed
-malformed/unknown role/event/fence/timestamp handling are defined in
-the contract. This does not wire any production helper/hook/cron/
+`event_id + progress_fingerprint + window`, and fail-closed handling are
+defined in the contract: exact 20-field input (missing/extra rejected),
+exact string/bool/int types with no coercion, numeric domains
+(fence >= 1, finite age/cycles/timestamp offset), `assigned` never
+writes (only `claimed`/`working`), and unknown role/event/fence/target
+is zero-write. This does not wire any production helper/hook/cron/
 Sentinel path: Dev-Platform owns helper/wiring, QA verdicts the exact
 head independently before any final pilot, and each role still needs
 its own sync/canary. `official_percent` stays null.
