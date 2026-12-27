@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-fix-pr292-postmerge-20261227-1706
-at=2026-12-27T17:15:38+07:00
+at=2026-12-27T17:32:16+07:00
