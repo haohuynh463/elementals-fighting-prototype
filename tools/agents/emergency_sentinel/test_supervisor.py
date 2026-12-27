@@ -104,9 +104,17 @@ class SupervisorTest(unittest.TestCase):
             return [json.loads(line) for line in f if line.strip()]
 
     def write_status(self, **over):
+        # Full frozen writer contract (write_status emits exactly
+        # STATUS_FIELDS); strict validation rejects partial status.
         status = {"schema": "sentinel-supervisor-status-v1",
                   "role": "platform", "pid": 99999999, "child_pid": None,
-                  "state": "running",
+                  "started_at": "2026-12-27T16:00:00+07:00",
+                  "heartbeat_at": "2026-12-27T16:00:00+07:00",
+                  "heartbeat_count": 1, "last_poll_at": None,
+                  "state": "running", "restart_count": 0,
+                  "crash_restart_count": 0, "last_error": None,
+                  "last_exit_code": None, "overhead_ms": 1.0,
+                  "overhead_max_ms": 1.0,
                   "baseline": sup_mod.baseline_info("platform|111", 10)}
         status.update(over)
         with open(os.path.join(
@@ -387,6 +395,51 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(payload["key"], "platform|222")
         self.assertEqual(self.runs(), 0)  # child never started/absorbed
 
+    def test_pending_event_corrupt_state_fail_closed_not_absorbed(self):
+        # QA FAIL PR #292 0cf8eff: prev baseline qa|111, sentinel
+        # baseline advanced to qa|222 during downtime. state=running
+        # emits the pending event; garbage/missing/empty state must
+        # fail closed corrupt_supervisor_status exit 5, never
+        # proceed and silently absorb qa|222.
+        for name, mutate in (
+                ("garbage", lambda st: st.update(state="garbage")),
+                ("empty", lambda st: st.update(state="")),
+                ("missing", lambda st: st.pop("state"))):
+            with self.subTest(case=name):
+                state_dir = os.path.join(self.dir, name)
+                os.makedirs(state_dir)
+                status = {"schema": "sentinel-supervisor-status-v1",
+                          "role": "qa", "pid": 99999999,
+                          "child_pid": None,
+                          "started_at": "2026-12-27T16:00:00+07:00",
+                          "heartbeat_at": "2026-12-27T16:00:00+07:00",
+                          "heartbeat_count": 1, "last_poll_at": None,
+                          "state": "running", "restart_count": 0,
+                          "crash_restart_count": 0, "last_error": None,
+                          "last_exit_code": None, "overhead_ms": 1.0,
+                          "overhead_max_ms": 1.0,
+                          "baseline": sup_mod.baseline_info("qa|111", 10)}
+                mutate(status)
+                with open(os.path.join(
+                        state_dir, "supervisor-qa.status.json"), "w") as f:
+                    json.dump(status, f)
+                with open(os.path.join(
+                        state_dir, "sentinel-qa.json"), "w") as f:
+                    json.dump({"seen": ["qa|222"], "etags": {},
+                               "baseline": "qa|222", "metrics": {},
+                               "heads": {}, "status_title": "",
+                               "max_seq": 11, "recent_events": {},
+                               "pending_reset": None}, f)
+                sup = sup_mod.Supervisor(
+                    "qa", state_dir, heartbeat_s=0.05,
+                    child_cmd=self.child_cmd(["crash"]))
+                code, payload = sup.run()
+                self.assertEqual((code, payload["result"],
+                                  payload["reason"]),
+                                 (5, "fail_closed",
+                                  "corrupt_supervisor_status"))
+                self.assertEqual(self.runs(), 0)  # never proceeded
+
     def test_full_wipe_unknown_baseline_wakes_on_first_nonzero(self):
         sup = self.make(["baseline_event"], extra=(self.dir, "222"))
         code, payload = sup.run()
@@ -427,8 +480,13 @@ class SupervisorTest(unittest.TestCase):
         path = os.path.join(self.dir, "supervisor-platform.status.json")
         base = {"schema": "sentinel-supervisor-status-v1",
                 "role": "platform", "pid": 99999999, "child_pid": None,
-                "state": "running",
+                "started_at": "2026-12-27T16:00:00+07:00",
                 "heartbeat_at": "2026-12-27T16:00:00+07:00",
+                "heartbeat_count": 1, "last_poll_at": None,
+                "state": "running", "restart_count": 0,
+                "crash_restart_count": 0, "last_error": None,
+                "last_exit_code": None, "overhead_ms": 1.0,
+                "overhead_max_ms": 1.0,
                 "baseline": sup_mod.baseline_info("platform|111", 10)}
         def raw(**over):
             status = dict(base); status.update(over)
@@ -463,6 +521,45 @@ class SupervisorTest(unittest.TestCase):
             "unknown_field": raw(unexpected_field=1),
             "overhead_infinity_raw": raw(overhead_ms=1).replace(
                 '"overhead_ms": 1', '"overhead_ms": Infinity'),
+            # QA FAIL PR #292 0cf8eff: state presence + enum.
+            "state_garbage": raw(state="garbage"),
+            "state_empty": raw(state=""),
+            "state_missing": json.dumps(
+                {k: v for k, v in base.items() if k != "state"}),
+            "state_recovering_not_writer_enum": raw(state="recovering"),
+            # Writer-always fields: presence is part of the contract.
+            "schema_missing": json.dumps(
+                {k: v for k, v in base.items() if k != "schema"}),
+            "schema_wrong": raw(schema="sentinel-supervisor-status-v2"),
+            "started_at_missing": json.dumps(
+                {k: v for k, v in base.items() if k != "started_at"}),
+            "heartbeat_at_missing": json.dumps(
+                {k: v for k, v in base.items() if k != "heartbeat_at"}),
+            "baseline_missing": json.dumps(
+                {k: v for k, v in base.items() if k != "baseline"}),
+            "baseline_none": raw(baseline=None),
+            "baseline_field_missing": raw(baseline={
+                "key": "platform|111", "seq": 10,
+                "token_present": True}),
+            # Strict timestamps: tz-aware ISO, bounded.
+            "heartbeat_date_only": raw(heartbeat_at="2026-12-27"),
+            "heartbeat_naive": raw(
+                heartbeat_at="2026-12-27T16:00:00"),
+            "heartbeat_far_future": raw(
+                heartbeat_at="9999-12-31T00:00:00+07:00"),
+            "started_at_date_only": raw(started_at="2026-12-27"),
+            "started_at_naive": raw(started_at="2026-12-27T16:00:00"),
+            "started_at_far_future": raw(
+                started_at="9999-12-31T00:00:00+07:00"),
+            "last_poll_at_naive": raw(
+                last_poll_at="2026-12-27T16:00:00"),
+            # Duplicate JSON keys reject, even when the second value
+            # would shadow a corrupt first value into validity.
+            "duplicate_pid_key": raw().replace(
+                '"pid": 99999999',
+                '"pid": 99999999999999999999, "pid": 999999'),
+            "duplicate_baseline_seq_key": raw().replace(
+                '"seq": 10', '"seq": 99999999999999999999, "seq": 10'),
         }
         for name, text in cases.items():
             with self.subTest(case=name):

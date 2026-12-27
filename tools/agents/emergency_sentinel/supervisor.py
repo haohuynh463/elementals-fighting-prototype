@@ -65,6 +65,18 @@ STATUS_FIELDS = {"schema", "role", "pid", "child_pid", "started_at",
                  "crash_restart_count", "last_error", "last_exit_code",
                  "overhead_ms", "overhead_max_ms"}
 BASELINE_FIELDS = {"key", "seq", "token_present", "key_sha256_12"}
+STATUS_SCHEMA = "sentinel-supervisor-status-v1"
+# Every state write_status() can emit; anything else (garbage, empty,
+# missing) is corrupt, never a valid status that absorbs a pending
+# event (QA FAIL PR #292 exact-head 0cf8eff, Issue #259).
+STATUS_STATES = {"starting", "running", "restarting", "event",
+                 "fail_closed", "stopped", "stopped_max_cycles"}
+# Writer timestamps are now_iso() (tz-aware, seconds). Accept only
+# tz-aware ISO datetimes in a sane window: date-only, naive and
+# far-future (e.g. 9999-12-31) values are corrupt. One day of future
+# clock skew is tolerated; the floor rejects epoch/placeholder dates.
+TIMESTAMP_MIN = datetime(2020, 1, 1, tzinfo=timezone.utc)
+TIMESTAMP_FUTURE_SKEW = timedelta(days=1)
 
 
 def now_iso():
@@ -98,10 +110,22 @@ def _reject_constant(value):
     raise ValueError(f"non-strict JSON constant: {value}")
 
 
+def _no_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key}")
+        obj[key] = value
+    return obj
+
+
 def read_json(path):
-    """Strict JSON: NaN/Infinity/-Infinity are corrupt, never echoed."""
+    """Strict JSON: NaN/Infinity/-Infinity and duplicate keys (at any
+    nesting level, e.g. a huge pid shadowed by a valid second pid)
+    are corrupt, never echoed."""
     with open(path) as f:
-        return json.load(f, parse_constant=_reject_constant)
+        return json.load(f, parse_constant=_reject_constant,
+                         object_pairs_hook=_no_duplicate_keys)
 
 
 def valid_pid(value):
@@ -114,42 +138,57 @@ def valid_nonneg_int(value, maximum=MAX_SEQ):
             and 0 <= value <= maximum)
 
 
-def valid_iso_or_none(value):
-    if value is None:
-        return True
-    if not isinstance(value, str) or not value:
+def valid_timestamp(value):
+    """Tz-aware ISO datetime within sane bounds; date-only, naive,
+    space-separated and far-future values are corrupt."""
+    if not isinstance(value, str) or "T" not in value:
         return False
     try:
-        datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")
+                                        if value.endswith("Z") else value)
     except ValueError:
         return False
-    return True
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return False
+    return (TIMESTAMP_MIN <= parsed
+            <= datetime.now(timezone.utc) + TIMESTAMP_FUTURE_SKEW)
+
+
+def valid_iso_or_none(value):
+    return value is None or valid_timestamp(value)
 
 
 def valid_status(status, role):
     """Strict-validate a supervisor status dict before use or echo."""
     if not isinstance(status, dict) or status.get("role") != role:
         return False
-    if set(status) - STATUS_FIELDS:
+    # Frozen writer contract: write_status() always emits exactly
+    # STATUS_FIELDS, so a missing field (schema/state/started_at/
+    # heartbeat_at/baseline included) is corrupt, not a partial
+    # status to proceed on.
+    if set(status) != STATUS_FIELDS:
         return False
-    if status.get("schema") not in (None, "sentinel-supervisor-status-v1"):
+    if status.get("schema") != STATUS_SCHEMA:
+        return False
+    if status.get("state") not in STATUS_STATES:
         return False
     if not valid_pid(status.get("pid")):
         return False
     child_pid = status.get("child_pid")
     if child_pid is not None and not valid_pid(child_pid):
         return False
-    for field in ("started_at", "heartbeat_at", "last_poll_at"):
-        if field in status and not valid_iso_or_none(status[field]):
+    for field in ("started_at", "heartbeat_at"):
+        if not valid_timestamp(status[field]):
             return False
+    if not valid_iso_or_none(status["last_poll_at"]):
+        return False
     for field in ("heartbeat_count", "restart_count",
                   "crash_restart_count"):
-        if field in status and not valid_nonneg_int(status[field]):
+        if not valid_nonneg_int(status[field]):
             return False
-    for field in ("state", "last_error"):
-        if status.get(field) is not None \
-                and not isinstance(status[field], str):
-            return False
+    if status.get("last_error") is not None \
+            and not isinstance(status["last_error"], str):
+        return False
     exit_code = status.get("last_exit_code")
     if exit_code is not None and not (
             isinstance(exit_code, int)
@@ -164,22 +203,20 @@ def valid_status(status, role):
                 and math.isfinite(value) and value >= 0):
             return False
     baseline = status.get("baseline")
-    if baseline is not None:
-        if not isinstance(baseline, dict) \
-                or set(baseline) - BASELINE_FIELDS:
-            return False
-        if baseline.get("key") is not None \
-                and not isinstance(baseline["key"], str):
-            return False
-        seq = baseline.get("seq")
-        if seq is not None and not valid_nonneg_int(seq):
-            return False
-        if "token_present" in baseline and not isinstance(
-                baseline["token_present"], bool):
-            return False
-        if baseline.get("key_sha256_12") is not None and not isinstance(
-                baseline["key_sha256_12"], str):
-            return False
+    if not isinstance(baseline, dict) \
+            or set(baseline) != BASELINE_FIELDS:
+        return False
+    if baseline.get("key") is not None \
+            and not isinstance(baseline["key"], str):
+        return False
+    seq = baseline.get("seq")
+    if seq is not None and not valid_nonneg_int(seq):
+        return False
+    if not isinstance(baseline["token_present"], bool):
+        return False
+    if baseline.get("key_sha256_12") is not None and not isinstance(
+            baseline["key_sha256_12"], str):
+        return False
     return True
 
 
@@ -519,7 +556,7 @@ class Supervisor:
         if (isinstance(prev_key, str) and prev_key
                 and isinstance(key, str) and key != prev_key
                 and key.rsplit("|", 1)[-1] not in ("", "0")
-                and prev.get("state") in ("running", "recovering", "starting")):
+                and prev.get("state") in ("running", "restarting", "starting")):
             self.trace("recovery", "pending_event_from_downtime")
             self.write_status("event")
             return 0, {"result": "event", "role": self.role,

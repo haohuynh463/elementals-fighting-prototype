@@ -174,9 +174,14 @@ python3 supervisor.py --role <role> --state-dir ~/.elementals-sentinel
 python3 supervisor.py --role <role> --check-status
 # exit 0 running, 3 missing/stale-dead, 5 corrupt/stranger PID.
 # Status corrupt (pid bool/float/string/huge-int, heartbeat_at sai
-# kiểu/NaN, baseline seq âm/sai kiểu/Infinity, trường lạ): exit 5,
-# đúng một dòng strict JSON (allow_nan=False), không traceback,
-# không echo giá trị corrupt nguyên văn.
+# kiểu/NaN, baseline seq âm/sai kiểu/Infinity, trường lạ/thiếu trường
+# writer luôn ghi như schema/state/started_at/heartbeat_at/baseline,
+# state ngoài enum starting/running/restarting/event/fail_closed/
+# stopped/stopped_max_cycles, timestamp date-only/naive/far-future
+# không timezone, duplicate JSON key): exit 5, đúng một dòng strict
+# JSON (allow_nan=False), không traceback, không echo giá trị corrupt
+# nguyên văn. Pending event lúc downtime với state corrupt fail-closed
+# corrupt_supervisor_status, không proceed nuốt event.
 
 # Đo overhead ghi status:
 python3 supervisor.py --role <role> --state-dir <tmp> --benchmark-status 50
@@ -250,3 +255,11 @@ status/event. Rollback: `systemctl --user disable --now
 elementals-sentinel-<role>.service`, xoá unit, `daemon-reload`, trở
 lại watchdog/hook/cron; giữ nguyên state dir (baseline/seen) để không
 replay assignment cũ, chỉ xoá state khi Lead chỉ định và ghi trace.
+
+## Flex + exact Atom allowlist (Issue #259)
+
+`--role flex` watches agent-status token `f` (Content1 `c` unchanged),
+bell `agent-events-flex`, hook `elementals-flex-signal`. Only exact Atom
+URLs (`agent-status.atom`, own `agent-events-<role>.atom`; Lead: all role
+bells) are allowed — query/userinfo/subdomain/redirect mutations deny
+(`is_allowed_atom_url`). No shell/browser fallback.

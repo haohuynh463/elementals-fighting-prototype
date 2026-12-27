@@ -40,3 +40,8 @@ BLOCKED, 4 transient lock/hook continues. Events are JSONL under flock
 + fsync with uuid `event_id`, explicit ack/consume, unacked re-wake,
 1 MiB rotation keep 3; raw child stdout is log-only. No team-wide
 rollout before QA verdict exact-head and Lead merge.
+
+Flex (Issue #259): Sentinel `--role flex`, token `f`, bell
+`agent-events-flex`, hook `elementals-flex-signal`; exact Atom allowlist
+only, anti-card policy in `docs/agents/contract.json`
+(`anti_card_route_allowlist`), advisory until QA PASS/merge/sync/canary.
