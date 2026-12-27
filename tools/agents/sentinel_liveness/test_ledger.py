@@ -584,6 +584,138 @@ class TestProcessIdentity(unittest.TestCase):
         self.assertFalse(ledger.default_probe(proc.pid, identity))
 
 
+class TestUnhashableTypeSeams(LedgerTestCase):
+    """QA FAIL PR #299: unhashable/wrong-type field values (list/dict)
+    must fail closed with LedgerError / ledger_corrupt / one-line CLI
+    JSON exit 2 -- never a raw TypeError or traceback."""
+
+    def run_cli(self, *args):
+        here = os.path.dirname(os.path.abspath(__file__))
+        return subprocess.run(
+            [sys.executable, os.path.join(here, "ledger.py")] + list(args),
+            capture_output=True, text=True, timeout=30)
+
+    def test_event_type_unhashable_validate_and_parse(self):
+        for bad in (["started"], {"x": 1}, 1, None, True, 1.0):
+            with self.subTest(event_type=repr(bad)):
+                with self.assertRaises(LedgerError):
+                    ledger.validate_record(started(event_type=bad))
+                line = json.dumps(started(event_type=bad))
+                with self.assertRaises(LedgerError):
+                    ledger.parse_record_line(line)
+                with self.assertRaises(LedgerError):
+                    ledger.parse_record_line(line.encode("utf-8"))
+
+    def test_every_field_list_and_dict_rejected(self):
+        builders = [started, heartbeat, exited, acked, restarted]
+        for build in builders:
+            for field in list(build().keys()):
+                for bad in (["x"], {"x": 1}):
+                    record = build()
+                    record[field] = bad
+                    with self.subTest(event=build()["event_type"],
+                                      field=field, bad=type(bad).__name__):
+                        with self.assertRaises(LedgerError):
+                            ledger.validate_record(record)
+
+    def test_role_and_exit_reason_unhashable(self):
+        for bad in (["gameplay"], {"x": 1}):
+            with self.assertRaises(LedgerError):
+                ledger.validate_record(started(role=bad))
+            with self.assertRaises(LedgerError):
+                ledger.validate_record(exited(reason="event",
+                                              exit_reason=bad))
+
+    def test_parse_line_wrong_type(self):
+        for bad in (123, ["{}"], {"a": 1}, None, True):
+            with self.subTest(line=repr(bad)):
+                with self.assertRaises(LedgerError):
+                    ledger.parse_record_line(bad)
+
+    def test_corrupt_event_type_ledger_fail_closed_everywhere(self):
+        for bad in (["started"], {"x": 1}):
+            with self.subTest(event_type=repr(bad)):
+                raw = (json.dumps(started(event_type=bad)) + "\n"
+                       ).encode("utf-8")
+                with open(self.path, "wb") as handle:
+                    handle.write(raw)
+                with self.assertRaises(LedgerCorrupt):
+                    ledger.read_ledger(self.path)
+                with self.assertRaises(LedgerCorrupt):
+                    ledger.validate_chain([started(event_type=bad)])
+                d = ledger.assess_liveness(
+                    self.path, "2026-12-27T16:00:50+07:00",
+                    probe=alive_probe)
+                self.assertFalse(d["live"])
+                self.assertEqual(d["reason"], "ledger_corrupt")
+                # Append onto the corrupt ledger: LedgerError, zero-write.
+                with self.assertRaises(LedgerError):
+                    ledger.append_record(self.path, heartbeat())
+                with open(self.path, "rb") as handle:
+                    self.assertEqual(handle.read(), raw)
+                # CLI assess: one strict-JSON line, exit 2, no traceback.
+                result = self.run_cli(
+                    "assess", "--path", self.path,
+                    "--now", "2026-12-27T16:00:50+07:00")
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stderr, "")
+                lines = result.stdout.strip().splitlines()
+                self.assertEqual(len(lines), 1)
+                decision = json.loads(lines[0])
+                self.assertFalse(decision["live"])
+                self.assertEqual(decision["reason"], "ledger_corrupt")
+                # CLI validate: same fail-closed shape.
+                result = self.run_cli("validate", "--path", self.path)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(json.loads(result.stdout)["ok"])
+
+    def test_append_unhashable_record_zero_write(self):
+        self.append_all([started()])
+        with open(self.path, "rb") as handle:
+            before = handle.read()
+        for bad in (["heartbeat"], {"x": 1}):
+            with self.assertRaises(LedgerError):
+                ledger.append_record(self.path,
+                                     heartbeat(event_type=bad))
+        with open(self.path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
+
+    def test_cli_validate_missing_or_empty_fail_closed(self):
+        result = self.run_cli("validate", "--path", self.path)
+        self.assertEqual(result.returncode, 2)
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"], "no_ledger")
+        open(self.path, "wb").close()
+        result = self.run_cli("validate", "--path", self.path)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(json.loads(result.stdout)["ok"])
+
+    def test_argument_type_seams_fail_closed(self):
+        for bad_path in (["x"], {"x": 1}, None, 123, ""):
+            with self.subTest(path=repr(bad_path)):
+                with self.assertRaises(LedgerError):
+                    ledger.read_ledger(bad_path)
+                with self.assertRaises(LedgerError):
+                    ledger.append_record(bad_path, started())
+                d = ledger.assess_liveness(
+                    bad_path, "2026-12-27T16:00:50+07:00",
+                    probe=alive_probe)
+                self.assertFalse(d["live"])
+        for bad in (["error"], {"x": 1}, None, "exploded"):
+            with self.assertRaises(LedgerError):
+                ledger.required_backoff_seconds(bad, 1)
+        for bad_count in (["1"], {"x": 1}, True, 0, -1, 1.0):
+            with self.assertRaises(LedgerError):
+                ledger.required_backoff_seconds("error", bad_count)
+        with self.assertRaises(LedgerError):
+            ledger.format_timestamp("2026-12-27T16:00:00+07:00")
+        with self.assertRaises(LedgerError):
+            ledger.format_timestamp(["2026-12-27"])
+
+
+
 class TestCli(LedgerTestCase):
     def run_cli(self, *args):
         here = os.path.dirname(os.path.abspath(__file__))

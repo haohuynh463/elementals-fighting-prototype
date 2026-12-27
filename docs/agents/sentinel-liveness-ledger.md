@@ -77,6 +77,16 @@ Không coercion ở bất kỳ seam nào:
   `gap_seconds` 0..2592000, `backoff_seconds` 0..3600.
 - JSON line: duplicate key, hằng `NaN`/`Infinity`, dòng trống, không
   phải UTF-8, dòng quá dài đều corrupt/invalid.
+- Mọi field phải đúng type trước mọi lookup: giá trị list/dict
+  (unhashable, vd `event_type: ["started"]` hoặc `{"x": 1}`) ở bất kỳ
+  field nào — kể cả `event_type`/`role`/`exit_reason` — đều
+  `invalid_record`/`ledger_corrupt` fail-closed, không bao giờ raw
+  `TypeError`/traceback; `assess_liveness` trả decision not-live
+  `ledger_corrupt`, CLI in đúng một dòng strict JSON exit 2, append
+  vào ledger corrupt hoặc record sai type đều zero-write. CLI
+  `validate` trên ledger thiếu/rỗng cũng fail-closed
+  (`ok=false, error=no_ledger`, exit 2), không đọc thành bằng chứng
+  liveness.
 - Thứ tự thời gian: primary timestamp không giảm dọc chain;
   `exit_at >= started_at`; timeout exit không trước
   `max_runtime_seconds - poll_seconds`; heartbeat `seq` không giảm.
@@ -153,7 +163,7 @@ thì không tự sửa/xóa ledger. Hook wake thành công không đổi decisio
 thành live — chỉ record `started`/`restarted` + heartbeat tươi +
 identity sống trong ledger mới chứng minh được.
 
-## Fault-injection đã phủ (33 test)
+## Fault-injection đã phủ (41 test)
 
 Kill child, timeout restart (+ timeout exit quá sớm bị reject), event
 exit + restart + ack, VM restart gap 3600 giây chưa ack, corrupt giữa
@@ -164,7 +174,10 @@ dưới mức yêu cầu, rotation tại biên + retention, rotation giữa run 
 từ chối, rotation không xóa bằng chứng chưa ack, concurrent append
 16 heartbeat không rách dòng, malformed record mọi seam (missing/
 extra/secret field, bool/float/NaN/Infinity/huge/âm, naive timestamp,
-gap mismatch, same-identity restart, duplicate JSON key...), process
+gap mismatch, same-identity restart, duplicate JSON key, list/dict
+unhashable ở mọi field của cả 5 event type + corrupt-ledger
+assess/CLI/append zero-write + validate missing/empty fail-closed),
+process
 identity thật trên `/proc` (spawn, kill, probe), CLI một dòng strict
 JSON exit 0/2.
 

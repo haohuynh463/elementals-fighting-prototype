@@ -17,8 +17,10 @@ python3 tools/agents/sentinel_liveness/ledger.py assess \
 ```
 
 CLI in đúng một dòng strict JSON; `assess` exit `0` khi live, `2` khi
-not-live/corrupt (kể cả `--now` naive — fail-closed, không traceback
-ra stdout).
+not-live/corrupt (kể cả `--now` naive — fail-closed, không traceback).
+`validate` exit `0` chỉ khi ledger tồn tại, non-empty và chain valid;
+ledger thiếu/rỗng/corrupt (kể cả field list/dict unhashable như
+`event_type: ["started"]`) đều một dòng JSON `ok=false` exit `2`.
 
 ## API chính (`ledger.py`)
 
@@ -43,11 +45,13 @@ ra stdout).
 
 ## Test
 
-33 test fault-injection trong `test_ledger.py`: kill child, timeout
+41 test fault-injection trong `test_ledger.py`: kill child, timeout
 restart, event exit + restart + ack, VM restart gap, corrupt/truncated
 ledger, duplicate supervisor (đua 8 tiến trình), heartbeat stale/hung,
 PID reuse, restart loop/backoff, rotation/size cap/retention,
-concurrent append, malformed record mọi seam, process identity thật,
+concurrent append, malformed record mọi seam (gồm list/dict
+unhashable mọi field + CLI/append fail-closed zero-write), process
+identity thật,
 CLI một dòng JSON.
 
 ## Residual

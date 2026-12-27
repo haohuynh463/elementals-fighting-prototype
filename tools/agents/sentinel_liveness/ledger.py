@@ -121,6 +121,8 @@ def parse_timestamp(value, field="timestamp"):
 
 
 def format_timestamp(moment):
+    if not isinstance(moment, datetime):
+        raise LedgerError("invalid_record", "not a datetime")
     if moment.tzinfo is None:
         raise LedgerError("invalid_record", "naive datetime")
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -131,7 +133,7 @@ def _check_ts(record, field):
 
 
 def _check_role(record):
-    if record["role"] not in ROLES:
+    if type(record["role"]) is not str or record["role"] not in ROLES:
         raise LedgerError("invalid_record", "role unknown")
     return record["role"]
 
@@ -195,8 +197,13 @@ def validate_record(record):
     """Validate one record structurally. Returns it or raises LedgerError."""
     if type(record) is not dict:
         raise LedgerError("invalid_record", "not an object")
+    if any(type(key) is not str for key in record):
+        raise LedgerError("invalid_record", "non-string field name")
     event_type = record.get("event_type")
-    if event_type not in _FIELDS:
+    # Type-check before any dict/set lookup: an unhashable event_type
+    # (list/dict from a corrupt ledger line) must fail closed with
+    # LedgerError, never a raw TypeError.
+    if type(event_type) is not str or event_type not in _FIELDS:
         raise LedgerError("invalid_record", "event_type unknown")
     if set(record.keys()) != _FIELDS[event_type]:
         raise LedgerError(
@@ -227,7 +234,8 @@ def validate_record(record):
         if exit_at < started:
             raise LedgerError("invalid_record", "exit before start")
         _check_int(record, "exit_code", -128, 255)
-        if record["exit_reason"] not in EXIT_REASONS:
+        if type(record["exit_reason"]) is not str \
+                or record["exit_reason"] not in EXIT_REASONS:
             raise LedgerError("invalid_record", "exit_reason unknown")
         if record["exit_reason"] == "event":
             _check_str(record, "event_key", _EVENT_KEY_RE)
@@ -281,6 +289,11 @@ def required_backoff_seconds(exit_reason, restart_count):
     Clean exits (event/stopped/max_cycles) may restart immediately.
     error/killed/timeout exits back off 5, 10, 20, ... capped at 300s.
     """
+    if type(exit_reason) is not str or exit_reason not in EXIT_REASONS:
+        raise LedgerError("invalid_record", "exit_reason unknown")
+    if not _is_int(restart_count) or restart_count < 1 \
+            or restart_count > MAX_RESTART_COUNT:
+        raise LedgerError("invalid_record", "restart_count out of domain")
     if exit_reason in ("event", "stopped", "max_cycles"):
         return 0
     exponent = min(restart_count - 1, 6)
@@ -460,6 +473,14 @@ def parse_record_line(line):
             line = line.decode("utf-8")
         except UnicodeDecodeError:
             raise LedgerError("invalid_record", "line not utf-8")
+    elif type(line) is str:
+        try:
+            if len(line.encode("utf-8")) > MAX_LINE_BYTES:
+                raise LedgerError("invalid_record", "line too large")
+        except UnicodeEncodeError:
+            raise LedgerError("invalid_record", "line not utf-8")
+    else:
+        raise LedgerError("invalid_record", "line not str/bytes")
     if not line.strip():
         raise LedgerError("invalid_record", "blank line")
     try:
@@ -521,8 +542,15 @@ def _read_segment_records(segment):
     return records
 
 
+def _check_path(path):
+    if type(path) is not str or not path:
+        raise LedgerError("invalid_argument", "path not a non-empty string")
+    return path
+
+
 def read_ledger(path, retention=DEFAULT_RETENTION):
     """All records oldest->newest; raises LedgerCorrupt fail-closed."""
+    _check_path(path)
     if not _is_int(retention) or retention < 0 or retention > 64:
         raise LedgerError("invalid_argument", "retention out of domain")
     records = []
@@ -635,6 +663,7 @@ def append_record(path, record, max_bytes=DEFAULT_MAX_BYTES,
     Zero-write on any validation/chain/corruption/rotation failure.
     Returns the new total record count.
     """
+    _check_path(path)
     line = serialize_record(record)  # validate before touching the file
     if not _is_int(max_bytes) or max_bytes < 1024 \
             or max_bytes > 67108864:
@@ -757,6 +786,10 @@ def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION):
         return finish("ledger_corrupt")
     except LedgerError:
         return finish("ledger_unreadable")
+    except Exception:
+        # Fail closed: no ledger content or path shape may surface a
+        # raw exception instead of a not-live decision.
+        return finish("ledger_corrupt")
     decision["record_count"] = len(records)
     if not records:
         return finish("no_ledger")
@@ -764,6 +797,8 @@ def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION):
         summary = validate_chain(records)
     except LedgerCorrupt as exc:
         decision["valid_prefix_records"] = exc.valid_prefix_records
+        return finish("ledger_corrupt")
+    except Exception:
         return finish("ledger_corrupt")
     decision["role"] = summary["role"]
 
@@ -859,6 +894,13 @@ def main(argv=None):
             print(json.dumps(decision, sort_keys=True, allow_nan=False))
             return 0 if decision["live"] else 2
         records = read_ledger(args.path, args.retention)
+        if not records:
+            # Missing/empty ledger is not "valid": fail closed so a
+            # validate pass can never be read as liveness evidence.
+            print(json.dumps({"ok": False, "live": False,
+                              "error": "no_ledger", "records": 0},
+                             sort_keys=True, allow_nan=False))
+            return 2
         summary = validate_chain(records)
         print(json.dumps({
             "ok": True, "records": len(records),
@@ -868,6 +910,14 @@ def main(argv=None):
     except LedgerError as exc:
         print(json.dumps({"ok": False, "live": False, "error": exc.code,
                           "detail": exc.detail},
+                         sort_keys=True, allow_nan=False))
+        return 2
+    except Exception:
+        # CLI contract: exactly one strict-JSON line, exit 2, no
+        # traceback -- even for corrupt ledger content shapes the
+        # validators did not anticipate.
+        print(json.dumps({"ok": False, "live": False,
+                          "error": "ledger_corrupt"},
                          sort_keys=True, allow_nan=False))
         return 2
 
