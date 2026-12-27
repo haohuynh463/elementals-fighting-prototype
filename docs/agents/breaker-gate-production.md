@@ -140,9 +140,9 @@ additional send; every outcome is one JSON evidence dict with
 `decision`, `signal_sent`, `sender_outcome`, `gate_report`,
 `report_to_hao`/`actionable` (surfaced when queue age exceeds 60s or
 the gate requires it), `attempt_budget`, `breaker_before`/
-`breaker_after` (sender-observed when the callback returns it,
-otherwise the gate/override projection, named in
-`breaker_after_source`) and measured `overhead_ms`. A duplicate
+`breaker_after` (sender-observed only when the callback returns a
+valid canonical breaker view, otherwise the gate/override
+projection, named in `breaker_after_source`) and measured `overhead_ms`. A duplicate
 idempotency key never sends twice, including after a sender
 exception whose outcome is unknown. Lead override is honored only
 through the gate contract above; the adapter never rearms, deploys
@@ -177,7 +177,28 @@ in any of the 11 numeric seam fields likewise fail closed, and the
 echoed `gate_report` evidence sanitizes them to the string names
 `"NaN"` / `"Infinity"` / `"-Infinity"`, so the evidence is strict
 JSON (`json.dumps(evidence, allow_nan=False)` never raises);
-regression covers all 11 fields x 3 non-finite values. Sender exception with no
+regression covers all 11 fields x 3 non-finite values. Presence and
+shape are also required (event
+`presentation-fix-pr295-missing-extra-field-20261227-1627`, after QA
+found missing/extra seam fields still reaching the sender): the
+report must carry `reasons`/`observer`/`alert`/`override`/
+`override_applied`, the observer all six numeric fields, `alert` its
+`reasons`, and an override object (present or applied) its
+`attempt_budget` plus `breaker_before`/`breaker_after` views each
+with `remaining`/`github_attempts`; unknown/extra fields at report,
+observer, alert, override or breaker-view level (including an extra
+NaN or huge-int) are rejected the same way, sender 0 calls, while
+canonical optional fields (observed-age values, `alerts`,
+`approved_by`/`explicit`/`reason`, thresholds, worker) stay valid. A
+sender-returned `breaker_after` is promoted to
+`breaker_after_source: sender_observed` only after the same strict
+shape/range validation; a malformed observed view (missing/extra,
+huge-int, NaN/Infinity, string, bool/float, `{}`) keeps the
+projected evidence, adds `sender_breaker_after_malformed` to
+`alert_reasons` with `report_to_hao`/`actionable`, and the evidence
+stays strict JSON. Regression covers missing numeric 11/11, missing
+structure, extra at every level and malformed sender-observed views.
+Sender exception with no
 resend, valid Lead override with breaker
 before/after evidence, missing/wrong/stale/non-Lead override,
 override not waiving queue escalate, duplicate idempotency key,

@@ -186,7 +186,9 @@ class CallerAdapterTest(unittest.TestCase):
         def valid_report():
             return {
                 "signal_kind": "controlled", "reasons": [],
-                "observer": {"remaining": 42, "github_attempts": 12,
+                "observer": {"remaining": 42, "limit": 200,
+                             "github_attempts": 12,
+                             "github_limit": 100, "queue_depth": 1,
                              "queue_oldest_age_seconds": 30.0},
                 "alert": {"reasons": []},
                 "override": None, "override_applied": False,
@@ -414,6 +416,184 @@ class CallerAdapterTest(unittest.TestCase):
                     self.assertNotIn("NaN,", encoded.replace(
                         '"NaN"', ""))
                     self.assertIn('"%s"' % label, encoded)
+
+
+    def test_missing_and_extra_gate_report_fields_fail_closed(self):
+        # Regression (QA FAIL PR #295 exact-head ab1aab9): missing
+        # numeric/structure fields and unknown extra fields at every
+        # level still allowed and sent once. Presence is now required
+        # per context and extra fields are rejected; sender 0 calls.
+        def valid_report():
+            return {
+                "signal_kind": "controlled", "reasons": [],
+                "observer": {"remaining": 42, "limit": 200,
+                             "github_attempts": 12,
+                             "github_limit": 100, "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0},
+                "alert": {"reasons": []},
+                "override": None, "override_applied": False,
+                "report_to_hao": False, "actionable": False,
+            }
+
+        def with_override(report):
+            report.update(
+                override_applied=True,
+                override={"approved_by": "Lead", "explicit": True,
+                          "attempt_budget": 1,
+                          "breaker_before": {"remaining": 19,
+                                             "github_attempts": 12},
+                          "breaker_after": {"remaining": 18,
+                                            "github_attempts": 13},
+                          "reason": None})
+            return report
+
+        def drop(path):
+            def mutate(report):
+                obj = report
+                for key in path[:-1]:
+                    obj = obj[key]
+                del obj[path[-1]]
+            return mutate
+
+        def add(path, value):
+            def mutate(report):
+                obj = report
+                for key in path[:-1]:
+                    obj = obj[key]
+                obj[path[-1]] = value
+            return mutate
+
+        cases = []
+        # Missing numeric seam 11/11.
+        for field in ("remaining", "limit", "github_attempts",
+                      "github_limit", "queue_depth",
+                      "queue_oldest_age_seconds"):
+            cases.append(("missing observer." + field,
+                          drop(("observer", field)), False))
+        cases.append(("missing override.attempt_budget",
+                      drop(("override", "attempt_budget")), True))
+        for view in ("breaker_before", "breaker_after"):
+            for sub in ("remaining", "github_attempts"):
+                cases.append(("missing override.%s.%s" % (view, sub),
+                              drop(("override", view, sub)), True))
+        # Missing structure.
+        for field in ("observer", "alert", "reasons", "override",
+                      "override_applied"):
+            cases.append(("missing " + field, drop((field,)), False))
+        cases.append(("missing alert.reasons",
+                      drop(("alert", "reasons")), False))
+        for view in ("breaker_before", "breaker_after"):
+            cases.append(("applied missing " + view,
+                          drop(("override", view)), True))
+        cases.append(("applied override empty",
+                      lambda r: r.update(override={}), True))
+        cases.append(("applied override null",
+                      lambda r: r.update(override=None), True))
+        cases.append(("override_applied not bool",
+                      lambda r: r.update(override_applied=1), False))
+        # Extra/unknown field at every level, incl. NaN/huge-int.
+        cases.append(("extra report NaN",
+                      add(("bogus",), math.nan), False))
+        cases.append(("extra observer huge-int",
+                      add(("observer", "bogus"), 10 ** 30), False))
+        cases.append(("extra alert", add(("alert", "bogus"), 1),
+                      False))
+        cases.append(("extra override",
+                      add(("override", "bogus"), 1), True))
+        for view in ("breaker_before", "breaker_after"):
+            cases.append(("extra " + view,
+                          add(("override", view, "bogus"), 1), True))
+        cases.append(("extra thresholds",
+                      add(("thresholds",), {"bogus": 1}), False))
+        cases.append(("extra worker",
+                      add(("worker",), {"bogus": 1}), False))
+        for name, mutator, override in cases:
+            with self.subTest(case=name):
+                report = valid_report()
+                if override:
+                    with_override(report)
+                mutator(report)
+                ev, sender, _ = self.send(
+                    decide=lambda *a, r=report: ("allow", 0, r))
+                self.assertEqual(ev["decision"], "fail_closed")
+                self.assertEqual(ev["reason"], "malformed_gate_report")
+                self.assertFalse(ev["signal_sent"])
+                self.assertFalse(ev["sender_attempted"])
+                self.assertEqual(sender.calls, [])
+                json.dumps(ev, allow_nan=False)
+        # Canonical full shape (observed-age/alerts/approved_by/
+        # explicit/reason/thresholds/worker) still allows, as does a
+        # valid override seam report.
+        canonical = valid_report()
+        canonical.update(
+            decision="allow", deny_reasons=[], escalate_reasons=[],
+            breaker_breach_reasons=[], overridden_reasons=[],
+            thresholds={"remaining_deny_below": 20,
+                        "remaining_limit": 200,
+                        "github_attempts_deny_above": 80,
+                        "github_limit": 100,
+                        "queue_age_escalate_above_seconds": 60,
+                        "idle_escalate_above_seconds": 900},
+            worker={"worker_id": "Dev-Presentation",
+                    "idle_seconds": 120, "backlog_ready": True,
+                    "backlog_ready_count": 2,
+                    "observed_age_seconds": 3.0,
+                    "signal_kind": "controlled"},
+            override_ignored=False, read_only=True,
+            signal_sent=False, breaker_overridden=False)
+        canonical["observer"].update(
+            breaker_observed_age_seconds=3.0,
+            queue_observed_age_seconds=3.0, alerts=[])
+        canonical["alert"].update(report_to_hao=False,
+                                  actionable=False)
+        ev, sender, _ = self.send(
+            decide=lambda *a: ("allow", 0, canonical))
+        self.assertEqual(ev["decision"], "allow")
+        self.assertEqual(len(sender.calls), 1)
+        ev, sender, _ = self.send(
+            decide=lambda *a: ("allow", 0,
+                               with_override(valid_report())))
+        self.assertEqual(ev["decision"], "allow")
+        self.assertEqual(len(sender.calls), 1)
+        self.assertEqual(ev["breaker_after_source"],
+                         "override_projection")
+
+    def test_sender_observed_breaker_after_malformed_not_promoted(self):
+        # Residual from QA FAIL ab1aab9, now in scope: a malformed
+        # sender-observed breaker_after must not be recorded as
+        # sender_observed; projected evidence stays, strict JSON.
+        bad_views = [
+            {"remaining": 10 ** 30, "github_attempts": 13},
+            {"remaining": 201, "github_attempts": 13},
+            {"remaining": -1, "github_attempts": 13},
+            {"remaining": math.nan, "github_attempts": 13},
+            {"remaining": 40, "github_attempts": math.inf},
+            {"remaining": "41", "github_attempts": "13"},
+            {"remaining": True, "github_attempts": 13},
+            {"remaining": 40.0, "github_attempts": 13},
+            {"remaining": 40},
+            {"github_attempts": 13},
+            {"remaining": 40, "github_attempts": 13, "bogus": 1},
+            {},
+            "x",
+            None,
+        ]
+        for bad in bad_views:
+            with self.subTest(breaker_after=repr(bad)):
+                sender = Sender(result={"breaker_after": bad})
+                ev, sender, _ = self.send(sender=sender)
+                self.assertEqual(ev["decision"], "allow")
+                self.assertTrue(ev["signal_sent"])
+                self.assertEqual(len(sender.calls), 1)
+                self.assertEqual(ev["breaker_after_source"],
+                                 "projection")
+                self.assertEqual(
+                    ev["breaker_after"],
+                    {"remaining": 41, "github_attempts": 13})
+                self.assertIn("sender_breaker_after_malformed",
+                              ev["alert_reasons"])
+                self.assertTrue(ev["report_to_hao"])
+                json.dumps(ev, allow_nan=False)
 
     def test_sender_exception_no_resend_on_duplicate(self):
         sender = Sender(exc=RuntimeError("send blew up"))

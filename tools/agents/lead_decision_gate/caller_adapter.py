@@ -105,76 +105,258 @@ def _int_range_error(field, value, minimum, maximum):
     return None
 
 
-def _validate_gate_report(report):
-    """Return a detail string if a gate report subfield is malformed.
+# Canonical gate-report shape (lead_decision_gate.decide). A seam
+# report may omit optional canonical fields, but it must carry the
+# required presence below and must not invent unknown fields at any
+# level: missing/extra is malformed, never a silent allow.
+_REPORT_KEYS = frozenset((
+    "decision", "reasons", "deny_reasons", "escalate_reasons",
+    "breaker_breach_reasons", "overridden_reasons", "signal_kind",
+    "thresholds", "observer", "worker", "override",
+    "override_applied", "override_ignored", "alert",
+    "report_to_hao", "actionable", "read_only", "signal_sent",
+    "breaker_overridden"))
+_REPORT_REQUIRED = ("reasons", "observer", "alert", "override",
+                    "override_applied")
+_OBSERVER_KEYS = frozenset((
+    "remaining", "limit", "github_attempts", "github_limit",
+    "breaker_observed_age_seconds", "queue_depth",
+    "queue_oldest_age_seconds", "queue_observed_age_seconds",
+    "alerts"))
+_OBSERVER_REQUIRED = ("remaining", "limit", "github_attempts",
+                      "github_limit", "queue_depth",
+                      "queue_oldest_age_seconds")
+_ALERT_KEYS = frozenset(("report_to_hao", "actionable", "reasons"))
+_OVERRIDE_KEYS = frozenset((
+    "approved_by", "explicit", "attempt_budget", "breaker_before",
+    "breaker_after", "reason"))
+_BREAKER_VIEW_KEYS = frozenset(("remaining", "github_attempts"))
+_THRESHOLDS = {
+    "remaining_deny_below": gate.REMAINING_DENY_BELOW,
+    "remaining_limit": gate.REMAINING_LIMIT,
+    "github_attempts_deny_above": gate.GITHUB_DENY_ABOVE,
+    "github_limit": gate.GITHUB_LIMIT,
+    "queue_age_escalate_above_seconds":
+        gate.QUEUE_AGE_ESCALATE_ABOVE_SECONDS,
+    "idle_escalate_above_seconds": gate.IDLE_ESCALATE_ABOVE_SECONDS,
+}
+_WORKER_KEYS = frozenset((
+    "worker_id", "idle_seconds", "backlog_ready",
+    "backlog_ready_count", "observed_age_seconds", "signal_kind"))
 
-    The gate is a seam: a report whose subfields have the wrong type
-    or an out-of-range numeric value (huge-int, negative, over the
-    deterministic caps above) must fail closed as evidence, never
-    raise out of ``send_signal`` and never reach the sender.
-    ``override`` may be ``None`` when no override was applied (the
-    real gate shape); every other subfield the adapter reads is
-    type- and range-checked before use.
+
+def _unknown_keys(obj, allowed, path):
+    unknown = sorted(set(obj) - allowed, key=repr)
+    if unknown:
+        return "report.%s has unknown field(s): %s" % (
+            path, ", ".join(repr(k) for k in unknown))
+    return None
+
+
+def _missing_keys(obj, required, path):
+    missing = [k for k in required if k not in obj]
+    if missing:
+        return "report.%s missing field(s): %s" % (
+            path, ", ".join(missing))
+    return None
+
+
+def _age_error(field, value):
+    if type(value) not in (int, float) or isinstance(value, bool) or \
+            value < 0 or value > QUEUE_AGE_MAX_SECONDS or \
+            (type(value) is float and not math.isfinite(value)):
+        return ("report.%s must be a finite number in [0, %d]"
+                % (field, QUEUE_AGE_MAX_SECONDS))
+    return None
+
+
+def _validate_breaker_view(view, path):
+    """Detail string if a breaker view is not exactly the canonical
+    {remaining, github_attempts} strict-int range shape."""
+    if not isinstance(view, dict):
+        return "report.%s must be an object, got %s" % (
+            path, type(view).__name__)
+    error = _unknown_keys(view, _BREAKER_VIEW_KEYS, path)
+    if error is not None:
+        return error
+    error = _missing_keys(view, ("remaining", "github_attempts"), path)
+    if error is not None:
+        return error
+    for sub, maximum in (("remaining", REMAINING_MAX),
+                         ("github_attempts", GITHUB_ATTEMPTS_MAX)):
+        error = _int_range_error("%s.%s" % (path, sub), view[sub],
+                                 0, maximum)
+        if error is not None:
+            return error
+    return None
+
+
+def _validate_gate_report(report, decision=None):
+    """Return a detail string if a gate report is malformed.
+
+    The gate is a seam: required presence (reasons/observer/alert/
+    override/override_applied, the six observer numeric fields, and
+    attempt_budget + breaker views whenever an override object is
+    present or applied), canonical shape with no unknown/extra field
+    at report/observer/alert/override/breaker-view level, and the
+    type/range contract for every numeric field. Any violation fails
+    closed as evidence, never raises out of ``send_signal`` and never
+    reaches the sender. ``override`` may be ``None`` only when no
+    override was applied (the real gate shape).
     """
-    for field in ("alert", "observer"):
-        if field in report and not isinstance(report[field], dict):
-            return "report.%s must be an object, got %s" % (
-                field, type(report[field]).__name__)
-    override = report.get("override")
-    if override is not None and not isinstance(override, dict):
-        return "report.override must be an object or null, got %s" % (
-            type(override).__name__,)
-    if report.get("override_applied") and not override:
-        return "report.override_applied without override object"
-    if "reasons" in report and not _is_reason_list(report["reasons"]):
-        return "report.reasons must be a list of strings"
-    alert = report.get("alert") or {}
-    if "reasons" in alert and not _is_reason_list(alert["reasons"]):
-        return "report.alert.reasons must be a list of strings"
-    observer = report.get("observer") or {}
+    error = _unknown_keys(report, _REPORT_KEYS, "")
+    if error is not None:
+        return error.replace("report. has", "report has")
+    error = _missing_keys(report, _REPORT_REQUIRED, "")
+    if error is not None:
+        return error.replace("report. missing", "report missing")
+    if decision is not None and "decision" in report and \
+            report["decision"] != decision:
+        return "report.decision %r does not match gate decision %r" % (
+            report["decision"], decision)
+    for field in ("reasons", "deny_reasons", "escalate_reasons",
+                  "breaker_breach_reasons", "overridden_reasons"):
+        if field in report and not _is_reason_list(report[field]):
+            return "report.%s must be a list of strings" % field
+    for field in ("override_applied", "override_ignored",
+                  "report_to_hao", "actionable", "read_only",
+                  "signal_sent", "breaker_overridden"):
+        if field in report and type(report[field]) is not bool:
+            return "report.%s must be a boolean" % field
+    if "signal_kind" in report and \
+            report["signal_kind"] not in gate.SIGNAL_KINDS:
+        return "report.signal_kind must be one of %r" % (
+            gate.SIGNAL_KINDS,)
+    thresholds = report.get("thresholds")
+    if thresholds is not None:
+        if not isinstance(thresholds, dict):
+            return "report.thresholds must be an object"
+        error = _unknown_keys(thresholds, frozenset(_THRESHOLDS),
+                              "thresholds")
+        if error is not None:
+            return error
+        for field, expected in _THRESHOLDS.items():
+            if field in thresholds and (
+                    type(thresholds[field]) is not int
+                    or thresholds[field] != expected):
+                return "report.thresholds.%s must be %d" % (
+                    field, expected)
+    worker = report.get("worker")
+    if worker is not None:
+        if not isinstance(worker, dict):
+            return "report.worker must be an object"
+        error = _unknown_keys(worker, _WORKER_KEYS, "worker")
+        if error is not None:
+            return error
+        if "worker_id" in worker and worker["worker_id"] is not None \
+                and not isinstance(worker["worker_id"], str):
+            return "report.worker.worker_id must be a string or null"
+        for field in ("idle_seconds", "backlog_ready_count"):
+            if field in worker and worker[field] is not None:
+                error = _int_range_error("worker." + field,
+                                         worker[field], 0,
+                                         QUEUE_AGE_MAX_SECONDS)
+                if error is not None:
+                    return error
+        if "backlog_ready" in worker and \
+                type(worker["backlog_ready"]) is not bool:
+            return "report.worker.backlog_ready must be a boolean"
+        if "observed_age_seconds" in worker:
+            error = _age_error("worker.observed_age_seconds",
+                               worker["observed_age_seconds"])
+            if error is not None:
+                return error
+        if "signal_kind" in worker and \
+                worker["signal_kind"] not in gate.SIGNAL_KINDS:
+            return "report.worker.signal_kind must be one of %r" % (
+                gate.SIGNAL_KINDS,)
+    observer = report["observer"]
+    if not isinstance(observer, dict):
+        return "report.observer must be an object, got %s" % (
+            type(observer).__name__,)
+    error = _unknown_keys(observer, _OBSERVER_KEYS, "observer")
+    if error is not None:
+        return error
+    error = _missing_keys(observer, _OBSERVER_REQUIRED, "observer")
+    if error is not None:
+        return error
     for field, maximum in (("remaining", REMAINING_MAX),
                            ("github_attempts", GITHUB_ATTEMPTS_MAX),
                            ("queue_depth", QUEUE_DEPTH_MAX)):
-        if field in observer:
-            error = _int_range_error("observer." + field,
-                                     observer[field], 0, maximum)
-            if error is not None:
-                return error
+        error = _int_range_error("observer." + field, observer[field],
+                                 0, maximum)
+        if error is not None:
+            return error
     for field, expected in (("limit", gate.REMAINING_LIMIT),
                             ("github_limit", gate.GITHUB_LIMIT)):
-        if field in observer and (type(observer[field]) is not int
-                or observer[field] != expected):
+        if type(observer[field]) is not int or \
+                observer[field] != expected:
             return "report.observer.%s must be %d" % (field, expected)
-    if "queue_oldest_age_seconds" in observer:
-        age = observer["queue_oldest_age_seconds"]
-        if type(age) not in (int, float) or isinstance(age, bool) or \
-                age < 0 or age > QUEUE_AGE_MAX_SECONDS or \
-                (type(age) is float and not math.isfinite(age)):
-            return ("report.observer.queue_oldest_age_seconds must be "
-                    "a finite number in [0, %d]" % QUEUE_AGE_MAX_SECONDS)
-    if override:
-        if "attempt_budget" in override:
-            error = _int_range_error("override.attempt_budget",
-                                     override["attempt_budget"],
-                                     1, ATTEMPT_BUDGET_MAX)
+    for field in ("queue_oldest_age_seconds",
+                  "breaker_observed_age_seconds",
+                  "queue_observed_age_seconds"):
+        if field in observer:
+            error = _age_error("observer." + field, observer[field])
             if error is not None:
                 return error
+    if "alerts" in observer:
+        alerts = observer["alerts"]
+        if not _is_reason_list(alerts) or \
+                len(set(alerts)) != len(alerts) or \
+                not set(alerts) <= gate.KNOWN_ALERTS:
+            return "report.observer.alerts must be known alert names"
+    alert = report["alert"]
+    if not isinstance(alert, dict):
+        return "report.alert must be an object, got %s" % (
+            type(alert).__name__,)
+    error = _unknown_keys(alert, _ALERT_KEYS, "alert")
+    if error is not None:
+        return error
+    error = _missing_keys(alert, ("reasons",), "alert")
+    if error is not None:
+        return error
+    if not _is_reason_list(alert["reasons"]):
+        return "report.alert.reasons must be a list of strings"
+    for field in ("report_to_hao", "actionable"):
+        if field in alert and type(alert[field]) is not bool:
+            return "report.alert.%s must be a boolean" % field
+    override = report["override"]
+    if report["override_applied"] and not override:
+        return "report.override_applied without override object"
+    if override is not None:
+        if not isinstance(override, dict):
+            return "report.override must be an object or null, got %s" % (
+                type(override).__name__,)
+        error = _unknown_keys(override, _OVERRIDE_KEYS, "override")
+        if error is not None:
+            return error
+        error = _missing_keys(
+            override,
+            ("attempt_budget", "breaker_before", "breaker_after"),
+            "override")
+        if error is not None:
+            return error
+        if "approved_by" in override and \
+                override["approved_by"] != "Lead":
+            return "report.override.approved_by must be 'Lead'"
+        if "explicit" in override and override["explicit"] is not True:
+            return "report.override.explicit must be true"
+        if "reason" in override and override["reason"] is not None \
+                and (not isinstance(override["reason"], str)
+                     or not override["reason"].strip()):
+            return "report.override.reason must be a string or null"
+        error = _int_range_error("override.attempt_budget",
+                                 override["attempt_budget"],
+                                 1, ATTEMPT_BUDGET_MAX)
+        if error is not None:
+            return error
         for field in ("breaker_before", "breaker_after"):
-            view = override.get(field)
-            if view is None:
-                continue
-            if not isinstance(view, dict):
-                return "report.override.%s must be an object" % field
-            for sub, maximum in (("remaining", REMAINING_MAX),
-                                 ("github_attempts",
-                                  GITHUB_ATTEMPTS_MAX)):
-                if sub in view:
-                    error = _int_range_error(
-                        "override.%s.%s" % (field, sub), view[sub],
-                        0, maximum)
-                    if error is not None:
-                        return error
+            error = _validate_breaker_view(
+                override[field], "override." + field)
+            if error is not None:
+                return error
     return None
+
 
 class CallerAdapter:
     """Gate-then-send adapter with idempotency-key deduplication."""
@@ -279,7 +461,7 @@ class CallerAdapter:
             return self._fail(evidence, "malformed_gate_report",
                               "decision=%r report type=%s"
                               % (decision, type(report).__name__))
-        malformed = _validate_gate_report(report)
+        malformed = _validate_gate_report(report, decision)
         if malformed is not None:
             evidence["gate_report"] = _jsonable(report)
             return self._fail(evidence, "malformed_gate_report",
@@ -350,12 +532,26 @@ class CallerAdapter:
         evidence["signal_sent"] = True
         evidence["sender_outcome"] = "sent"
         evidence["sender_result"] = _jsonable(sender_result)
-        if isinstance(sender_result, dict) and isinstance(
-                sender_result.get("breaker_after"), dict):
-            # Caller observed the real post-send breaker state.
-            evidence["breaker_after"] = _jsonable(
-                sender_result["breaker_after"])
-            evidence["breaker_after_source"] = "sender_observed"
+        if isinstance(sender_result, dict) and \
+                "breaker_after" in sender_result:
+            # Caller observed the real post-send breaker state, but
+            # only promote it after the same strict shape/range
+            # contract as a gate breaker view. A malformed observed
+            # view (missing/extra, huge-int, NaN/Infinity, string,
+            # bool/float, {}) keeps the projected evidence and is
+            # surfaced, never recorded as sender_observed.
+            observed = sender_result["breaker_after"]
+            if _validate_breaker_view(observed,
+                                      "sender.breaker_after") is None:
+                evidence["breaker_after"] = _jsonable(observed)
+                evidence["breaker_after_source"] = "sender_observed"
+            else:
+                evidence["report_to_hao"] = True
+                evidence["actionable"] = True
+                if "sender_breaker_after_malformed" not in \
+                        evidence["alert_reasons"]:
+                    evidence["alert_reasons"].append(
+                        "sender_breaker_after_malformed")
         return evidence
 
 
