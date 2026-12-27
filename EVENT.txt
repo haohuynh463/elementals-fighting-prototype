@@ -1,5 +1,5 @@
 role=presentation
 event=claim
 issue=259
-event_id=presentation-update-pr264-main406c5a8-20261227-1012
-at=2026-12-27T10:13:33+07:00
+event_id=presentation-token-preservation-main406c5a8-20261227-1025
+at=2026-12-27T10:26:45+07:00
