@@ -12,8 +12,20 @@ Code: `tools/agents/sentinel_sync_canary/build_canary.py`
 (`verify_exact_bytes`, `run_scenarios`, `run_trace_canary`,
 `run_canary`, validate `--pickup-seconds` finite/`>= 0`/cap 86400s,
 CLI exit 0/2 một dòng strict JSON) +
-`test_build_canary.py` (13 test). Chi tiết cách chạy và danh sách
+`test_build_canary.py` (23 test). Chi tiết cách chạy và danh sách
 scenario/mutation ở `tools/agents/sentinel_sync_canary/README.md`.
+
+Fix QA FAIL exact-head `1a80c20` (verdict 8116588087, event
+`gameplay-fix-pr293-numeric-manifest-seam-20261227-1612`): pickup
+API strict fail-closed — huge int `±10**400` range-check trước
+`float()`, bare string/container/element wrong-type và
+`parse_pickup_seconds` non-string đều `MalformedPickupSeconds`,
+không lỗi lạ thoát API; manifest structural validation
+fail-closed — root/`files`/entry/field corrupt, `files` rỗng,
+path traversal/duplicate, entry ghi đè pin đều trả
+`manifest_unreadable:`/`manifest_malformed:` với `checked=[]`,
+không ném, không đọc ngoài root. Regression + adversarial tests
+cho đúng các ca QA và ca lân cận nằm trong 23 test trên.
 
 ## Acceptance map
 
@@ -26,6 +38,7 @@ scenario/mutation ở `tools/agents/sentinel_sync_canary/README.md`.
 | Trace malformed từng mục fail-closed | 23/23 mutation bị reject bằng error code |
 | `duplicate_wake=0`, `missed=0` | tổng cả 7 scenario đều 0 |
 | Đo pickup/overhead | `detection_polls` + `overhead_ms` mỗi scenario; `--pickup-seconds` cho mẫu thật, malformed (nan/inf/-5/1e400/huge-pair/token rỗng) fail-closed exit 2 strict JSON |
+| Pickup API + manifest corrupt fail-closed | huge int ±/bare string/parse non-string -> `MalformedPickupSeconds`; manifest root/entry/field corrupt/traversal/duplicate/pin-conflict -> `manifest_malformed:`/`manifest_unreadable:`, `checked=[]`, không ném |
 | Residual nếu chưa production wiring | ghi rõ dưới đây và trong JSON `residual` |
 
 Bổ sung ngoài acceptance tối thiểu: stale replay token khác, seq

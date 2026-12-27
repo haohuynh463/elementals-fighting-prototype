@@ -69,6 +69,11 @@ POLL_INTERVAL_S = 20
 # a stale/incident record, not a latency sample; capping it also keeps
 # median/p95/max overflow-safe by construction.
 MAX_PICKUP_SECONDS = 86400.0
+# A manifest byte count beyond this is corrupt, not a real repo file;
+# rejecting it structurally also keeps huge-int manifest values from
+# reaching any arithmetic or formatting path.
+MAX_MANIFEST_BYTES = (1 << 63) - 1
+_HEX_DIGITS = frozenset("0123456789abcdef")
 
 
 def repo_root(start=None):
@@ -80,24 +85,141 @@ def _sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _safe_repr(value, limit=80):
+    """repr() that cannot raise or explode on adversarial values
+    (e.g. an int with more digits than the int<->str limit)."""
+    try:
+        text = repr(value)
+    except Exception:
+        return f"<{type(value).__name__}>"
+    if len(text) > limit:
+        return text[:limit] + "..."
+    return text
+
+
+def _manifest_path_error(path):
+    """None if path is a plain relative repo path, else a reason.
+    Absolute paths, backslashes, empty/dot/dot-dot segments and NUL
+    are all corrupt: a manifest must never point outside the root."""
+    if not isinstance(path, str) or not path:
+        return "path_not_nonempty_string"
+    if "\x00" in path or "\\" in path or path.startswith("/"):
+        return "path_not_relative"
+    if len(path) >= 2 and path[1] == ":":
+        return "path_not_relative"
+    for segment in path.split("/"):
+        if segment in ("", ".", ".."):
+            return "path_traversal_or_empty_segment"
+    return None
+
+
+def _validate_manifest(manifest):
+    """Structural validation. Returns (entries, errors) where entries
+    maps repo_path -> (bytes, sha256). Any structural defect is a
+    manifest_malformed:... error and yields no entries at all, so a
+    corrupt manifest can never partially check out as ok."""
+    if not isinstance(manifest, dict):
+        return {}, [f"manifest_malformed:root_not_object:"
+                    f"{type(manifest).__name__}"]
+    if "files" not in manifest:
+        return {}, ["manifest_malformed:missing_files"]
+    files = manifest["files"]
+    if not isinstance(files, list):
+        return {}, [f"manifest_malformed:files_not_list:"
+                    f"{type(files).__name__}"]
+    if not files:
+        # An empty manifest would check only the pinned files and
+        # silently pass the canonical files it exists to cover.
+        return {}, ["manifest_malformed:files_empty"]
+    errors = []
+    entries = {}
+    for index, entry in enumerate(files):
+        if not isinstance(entry, dict):
+            errors.append(f"manifest_malformed:entry[{index}]_not_object:"
+                          f"{type(entry).__name__}")
+            continue
+        missing = [field for field in ("repo_path", "bytes", "sha256")
+                   if field not in entry]
+        if missing:
+            errors.append(f"manifest_malformed:entry[{index}]_missing:"
+                          + ",".join(missing))
+            continue
+        extra = sorted(set(entry) - {"repo_path", "bytes", "sha256"})
+        if extra:
+            errors.append(f"manifest_malformed:entry[{index}]_extra:"
+                          + ",".join(extra))
+            continue
+        path, want_bytes, want_sha = (entry["repo_path"],
+                                      entry["bytes"], entry["sha256"])
+        path_error = _manifest_path_error(path)
+        if path_error:
+            errors.append(f"manifest_malformed:entry[{index}]_{path_error}:"
+                          f"{_safe_repr(path)}")
+            continue
+        if (isinstance(want_bytes, bool)
+                or not isinstance(want_bytes, int)
+                or want_bytes < 0 or want_bytes > MAX_MANIFEST_BYTES):
+            errors.append(f"manifest_malformed:entry[{index}]_bytes:"
+                          f"{_safe_repr(want_bytes)}")
+            continue
+        if (not isinstance(want_sha, str) or len(want_sha) != 64
+                or any(c not in _HEX_DIGITS for c in want_sha)):
+            errors.append(f"manifest_malformed:entry[{index}]_sha256:"
+                          f"{_safe_repr(want_sha)}")
+            continue
+        if path in entries:
+            errors.append(f"manifest_malformed:duplicate_path:{path}")
+            continue
+        entries[path] = (want_bytes, want_sha)
+    if errors:
+        return {}, errors
+    return entries, []
+
+
 def verify_exact_bytes(root):
-    """Return (checked, errors): manifest files + pinned trace files."""
+    """Return (checked, errors): manifest files + pinned trace files.
+
+    Fail-closed: an unreadable or structurally corrupt manifest
+    returns manifest_unreadable:/manifest_malformed: errors and no
+    checked entries, never an exception, and no manifest path is
+    read unless it validated as a plain relative repo path whose
+    resolved location stays inside root."""
     errors = []
     checked = []
+    try:
+        root = os.fspath(root)
+    except Exception:
+        return checked, [f"manifest_unreadable:root_type:"
+                         f"{type(root).__name__}"]
+    if not isinstance(root, str) or not root:
+        return checked, [f"manifest_unreadable:root_type:"
+                         f"{type(root).__name__}"]
     manifest_file = os.path.join(root, MANIFEST_PATH)
     try:
         with open(manifest_file, "rb") as f:
             manifest = json.loads(f.read().decode("utf-8"))
     except Exception as e:  # unreadable manifest = fail closed
-        return checked, [f"manifest_unreadable:{e!r}"]
-    entries = {}
-    for entry in manifest.get("files", []):
-        entries[entry["repo_path"]] = (entry["bytes"], entry["sha256"])
+        return checked, [f"manifest_unreadable:{_safe_repr(e)}"]
+    entries, structural_errors = _validate_manifest(manifest)
+    if structural_errors:
+        return checked, structural_errors
     for path, pin in PINNED_TRACE_FILES.items():
+        if path in entries and entries[path] != pin:
+            # A manifest entry must not override the pin for the
+            # manifest itself or a trace file with its own values.
+            return checked, [
+                f"manifest_malformed:pin_conflict:{path}"]
         entries.setdefault(path, pin)
+    root_real = os.path.realpath(root)
     for path in sorted(entries):
         want_bytes, want_sha = entries[path]
         full = os.path.join(root, path)
+        # A symlinked component must not smuggle the read outside
+        # root even when the manifest path itself looked relative.
+        if os.path.commonpath([root_real,
+                               os.path.realpath(full)]) != root_real:
+            errors.append(f"manifest_malformed:path_outside_root:{path}")
+            continue
         try:
             with open(full, "rb") as f:
                 data = f.read()
@@ -386,37 +508,55 @@ class MalformedPickupSeconds(ValueError):
 def validate_pickup_seconds(samples):
     """Return sorted float samples, or raise MalformedPickupSeconds.
 
+    The container must be a list or tuple of samples: a bare string
+    is not iterated character by character, and bytes/dict/set/
+    generator/None containers are malformed, not silently coerced.
     Every sample must be a real number (bool is not a number here) or
     a decimal string for one, finite, >= 0 and <= MAX_PICKUP_SECONDS.
-    NaN/Infinity spellings, overflow spellings such as 1e400, negative
-    values, empty tokens, underscore numerals and non-numeric text are
-    all malformed: the canary must fail closed instead of summarising
-    them into a passing report with non-strict JSON.
+    Ints are range-checked before float() so a huge int such as
+    10**400 is malformed, never an OverflowError. NaN/Infinity
+    spellings, overflow spellings such as 1e400, negative values,
+    empty tokens, underscore numerals and non-numeric text are all
+    malformed: the canary must fail closed instead of summarising
+    them into a passing report with non-strict JSON. No exception
+    type other than MalformedPickupSeconds escapes this API.
     """
+    if not isinstance(samples, (list, tuple)):
+        raise MalformedPickupSeconds(
+            f"malformed_pickup_seconds:container:"
+            f"{type(samples).__name__}")
     values = []
-    for sample in samples or ():
+    for sample in samples:
         if isinstance(sample, bool) or sample is None:
             raise MalformedPickupSeconds(
-                f"malformed_pickup_seconds:{sample!r}")
+                f"malformed_pickup_seconds:{_safe_repr(sample)}")
         if isinstance(sample, str):
             token = sample.strip()
             if not token or "_" in token:
                 raise MalformedPickupSeconds(
-                    f"malformed_pickup_seconds:{sample!r}")
+                    f"malformed_pickup_seconds:{_safe_repr(sample)}")
             try:
                 value = float(token)
-            except ValueError:
+            except (ValueError, OverflowError):
                 raise MalformedPickupSeconds(
-                    f"malformed_pickup_seconds:{sample!r}") from None
-        elif isinstance(sample, (int, float)):
+                    f"malformed_pickup_seconds:"
+                    f"{_safe_repr(sample)}") from None
+        elif isinstance(sample, int):
+            # Range-check as int first: float(10**400) would raise
+            # OverflowError instead of the contract error.
+            if sample < 0 or sample > MAX_PICKUP_SECONDS:
+                raise MalformedPickupSeconds(
+                    f"malformed_pickup_seconds:{_safe_repr(sample)}")
             value = float(sample)
+        elif isinstance(sample, float):
+            value = sample
         else:
             raise MalformedPickupSeconds(
-                f"malformed_pickup_seconds:{sample!r}")
+                f"malformed_pickup_seconds:{_safe_repr(sample)}")
         if (not math.isfinite(value) or value < 0
                 or value > MAX_PICKUP_SECONDS):
             raise MalformedPickupSeconds(
-                f"malformed_pickup_seconds:{sample!r}")
+                f"malformed_pickup_seconds:{_safe_repr(sample)}")
         values.append(value)
     return sorted(values)
 
@@ -424,8 +564,13 @@ def validate_pickup_seconds(samples):
 def parse_pickup_seconds(raw):
     """Parse the CLI comma list; empty string means no samples, but an
     empty token inside a non-empty list (``210,,538``, trailing comma)
-    is malformed rather than silently dropped."""
-    if raw is None or raw == "":
+    is malformed rather than silently dropped. A non-string raw
+    value is malformed too, never an AttributeError."""
+    if not isinstance(raw, str):
+        raise MalformedPickupSeconds(
+            f"malformed_pickup_seconds:non_string:"
+            f"{type(raw).__name__}")
+    if raw == "":
         return []
     return validate_pickup_seconds(raw.split(","))
 
@@ -456,13 +601,25 @@ def run_canary(root=None, pickup_seconds=()):
     root = root or repo_root()
     started = time.perf_counter()
     checked, byte_errors = verify_exact_bytes(root)
-    sentinel, trace = load_canonical(root)
-    scenarios = run_scenarios(sentinel)
-    trace_result = run_trace_canary(trace)
+    # A corrupt tree (bad manifest, missing canonical modules) must
+    # report ok=false, not raise out of run_canary: the CLI contract
+    # is exit 2 with one strict-JSON line, no traceback.
+    error = None
+    scenarios = []
+    trace_result = {"ok": False, "valid_chain_errors": [],
+                    "fallback_gate_pass": False, "mutations": [],
+                    "mutations_rejected": 0, "mutations_total": 0}
+    try:
+        sentinel, trace = load_canonical(root)
+        scenarios = run_scenarios(sentinel)
+        trace_result = run_trace_canary(trace)
+    except Exception as e:
+        error = _safe_repr(e, limit=300)
     overhead_ms = round((time.perf_counter() - started) * 1000, 3)
-    ok = (not byte_errors and all(s["ok"] for s in scenarios)
+    ok = (error is None and not byte_errors
+          and all(s["ok"] for s in scenarios)
           and trace_result["ok"])
-    return {
+    result = {
         "canary": "sentinel-sync-canary",
         "ok": ok,
         "exact_bytes": {"checked": checked, "errors": byte_errors},
@@ -476,6 +633,9 @@ def run_canary(root=None, pickup_seconds=()):
                      "sink/emitter not claimed; advisory until Lead "
                      "wires this canary into sync/CI"),
     }
+    if error is not None:
+        result["error"] = error
+    return result
 
 
 def main(argv=None):
@@ -508,7 +668,8 @@ def main(argv=None):
                           allow_nan=False)
     except Exception as e:  # canary itself must fail closed, one line
         print(json.dumps({"canary": "sentinel-sync-canary", "ok": False,
-                          "error": repr(e)[:300]}, allow_nan=False))
+                          "error": _safe_repr(e, limit=300)},
+                         allow_nan=False))
         return 2
     print(line)
     return 0 if result["ok"] else 2

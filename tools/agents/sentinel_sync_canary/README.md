@@ -25,6 +25,13 @@ canary tự lỗi — fail-closed, không traceback ra stdout).
    nó, `docs/agents/sentinel-trace-schema.md`) vì manifest không phủ
    chúng. Canonical đổi mà không cập nhật manifest/pin cùng PR thì
    canary fail `drift:<path>` — đó là tín hiệu sync có chủ đích.
+   Manifest corrupt cấu trúc (root/`files`/entry sai kiểu, `files`
+   rỗng, entry thiếu/thừa trường, `bytes` bool/float/âm/huge-int,
+   `sha256` sai format, path tuyệt đối/traversal/duplicate, entry
+   ghi đè pin trace/manifest) fail-closed bằng
+   `manifest_malformed:...`/`manifest_unreadable:...` trong
+   `errors`, `checked=[]`, không ném exception và không đọc ngoài
+   root; `run_canary`/CLI vẫn exit `2` một dòng strict JSON.
 2. **Anti-flap trên canonical `sentinel.run` thật** (feed Atom giả,
    mỗi poll là một lượt supervisor re-arm, state bền qua các lượt):
    replay/refire cùng role+token+seq sau CLAIM; hạ-qua-trung-gian
@@ -49,7 +56,17 @@ canary tự lỗi — fail-closed, không traceback ra stdout).
    `>= 0` và `<= 86400` giây (cap 24 giờ; median tính overflow-safe):
    `nan`/`inf`/`-inf`/`1e400`/`-5`/huge-pair `1e308,1e308`/token rỗng
    hay text malformed đều fail-closed — exit `2`, `ok=false`, đúng một
-   dòng strict JSON (không token `NaN`/`Infinity`).
+   dòng strict JSON (không token `NaN`/`Infinity`). Tầng API cùng
+   contract: `validate_pickup_seconds`/`summarise_pickup_seconds`
+   chỉ nhận list/tuple mẫu số thật (bool không phải số) hoặc chuỗi
+   thập phân, range-check int trước `float()` nên huge int
+   `±10**400`, bare string, bytes/dict/set/generator và phần tử
+   wrong-type đều ném `MalformedPickupSeconds` (không
+   `OverflowError`/`AttributeError`/`TypeError` lạ thoát API, không
+   iterate ký tự của bare string); `parse_pickup_seconds` reject
+   non-string bằng cùng lỗi. Biên hợp lệ `0`/`86400` giữ nguyên,
+   median overflow-safe. Test: 23 test trong
+   `test_build_canary.py`.
 
 ## Residual
 
