@@ -220,6 +220,47 @@ class PinSyncTest(unittest.TestCase):
         self.assertEqual(plan["writes"], 0)
         self.assertEqual(snapshot(self.root), before)
 
+    def test_step2_rolled_out_approved_commit_ready(self):
+        # Step2 (Issue #259): step1 PR #308 QA PASS exact-head
+        # 60dda72, Lead merged main cf08a3e...; recording
+        # status=rolled-out + approved_commit=<step1 merge SHA>
+        # clears exactly the two step1 blockers. Gate is ready
+        # (--require-ready exit 0) and plan_sync accepts only an
+        # assignment naming that approved_commit; sync/canary
+        # themselves still wait for QA PASS + Lead merge of the
+        # step2 PR (process gate, not this fixture).
+        approved = "cf08a3ec146cc51f2075add8886bcf109c58b15d"
+        registry = build(self.root, ready=True)
+        flex_path = self.root / pin_sync.FLEX_PROMPT_PATH
+        flex = flex_path.read_text().replace("v1.0.0", "v3.1.0")
+        flex_path.write_text(flex)
+        prompt_hash = pin_sync.prompt_hash(flex.encode())
+        flex_role = registry["roles"]["flex_worker"]
+        flex_role["prompt_version"] = "v3.1.0"
+        flex_role["prompt_hash"] = prompt_hash
+        flex_role["pin_status"] = "pinned"
+        flex_role["bootstrap"] = (
+            f"Flex pin: prompt_version=v3.1.0 "
+            f"prompt_hash={prompt_hash} "
+            f"contract_hash={registry['contract_hash']} "
+            "helper_version=1.2.0")
+        registry["rollout_pin"]["status"] = "rolled-out"
+        registry["rollout_pin"]["registry_version"] = "1.3.0"
+        registry["rollout_pin"]["approved_commit"] = approved
+        (self.root / pin_sync.REGISTRY_PATH).write_text(
+            json.dumps(registry))
+        state = pin_sync.check(self.root)
+        self.assertEqual(state["pending"], [])
+        self.assertTrue(state["sync_ready"])
+        self.assertEqual(
+            pin_sync.main(["--root", str(self.root),
+                           "--require-ready"]), 0)
+        plan = pin_sync.plan_sync(
+            state, dict(ASSIGNMENT, approved_commit=approved),
+            root=self.root)
+        self.assertEqual(plan["decision"], "accept")
+        self.assertEqual(plan["writes"], 0)
+
     def test_ready_wrong_approved_commit_rejected(self):
         build(self.root, ready=True)
         bad = dict(ASSIGNMENT, approved_commit="b" * 40)
