@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=259
-event_id=platform-fix-pr279-qa-fail-c034c95-20261227-0920
-at=2026-12-27T09:58:36+07:00
+event_id=platform-reconcile-fetcher-executor-main406c5a8-20261227-1012
+at=2026-12-27T10:14:22+07:00
