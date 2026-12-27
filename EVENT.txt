@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-fix-pr292-guard-race-20261227-2002
-at=2026-12-27T20:15:59+07:00
+at=2026-12-27T20:56:17+07:00
