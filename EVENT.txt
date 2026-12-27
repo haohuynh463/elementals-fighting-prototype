@@ -1,5 +1,5 @@
 role=platform
-event=blocked
+event=pr
 issue=259
-event_id=platform-sentinel-supervision-proposal-20261227-0825
-at=2026-12-27T08:25:51+07:00
+event_id=platform-wire-reconcile-caller-main8d9bd27-20261227-0800
+at=2026-12-27T08:43:23+07:00
