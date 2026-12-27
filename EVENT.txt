@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-fix-pr292-guard-race-20261227-2002
-at=2026-12-27T20:56:17+07:00
+event_id=platform-fix-pr301-qa-fail-20261227-2110
+at=2026-12-27T22:20:06+07:00
