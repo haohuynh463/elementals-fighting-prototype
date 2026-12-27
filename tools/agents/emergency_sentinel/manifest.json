@@ -14,8 +14,8 @@
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/README.md",
-      "sha256": "b8c16c3b1494dcf18989f2155cff7f2b129ca81b23bcc443e277d3d07aa55130",
-      "bytes": 9481
+      "sha256": "f4ef9389021058a0ba2c169ce4120b32212e1a226499b2403fb13f1143c1af98",
+      "bytes": 16114
     },
     {
       "repo_path": "docs/agents/emergency-sentinel.md",
@@ -31,6 +31,16 @@
       "repo_path": "tools/agents/emergency_sentinel/test_watchdog.py",
       "sha256": "7d06caf74511a85d9eebcbb7120b4f6c6f66de63679cbc688759b1cfc0ec89c3",
       "bytes": 10662
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/supervisor.py",
+      "sha256": "6d2d4addc6e0526ee64efe98d375d9af78925208ad94a8ba4cd564b0e43faa1e",
+      "bytes": 35375
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/test_supervisor.py",
+      "sha256": "60d153b38ed1ec347c3c6cf225dfaaefa2bac03313c78b16fbfef7a83333b4be",
+      "bytes": 33657
     }
   ]
 }
