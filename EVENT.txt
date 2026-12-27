@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
 event_id=presentation-qa-prep-pr298-20261227-1917
-at=2026-12-27T19:19:27+07:00
+at=2026-12-27T19:21:47+07:00
