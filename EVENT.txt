@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=259
-event_id=gameplay-deadline-canonical-20270102-20261227-2120
-at=2026-12-27T22:28:53+07:00
+event_id=gameplay-restore-cron-fix-pr299-20261227-2235
+at=2026-12-27T22:35:36+07:00
