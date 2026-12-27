@@ -163,8 +163,14 @@ nó giữ sentinel sống qua wrapper/process chết, VM restart/replacement
 và crash loop có giới hạn. Hai lớp không được supervise cùng
 role/state-dir cùng lúc: supervisor thấy watchdog heartbeat còn tươi
 (<90 giây) với PID watchdog còn sống và đúng cmdline thì fail-closed
-`duplicate_watchdog_supervise_active`; sentinel flock là chốt chặn
-cuối (child thứ hai exit 4).
+`duplicate_watchdog_supervise_active`. Cmdline đọc rỗng ngay sau
+`Popen` (race vừa exec) được retry có giới hạn (20 lần x 0,05 giây);
+sau retry cmdline vẫn rỗng/chưa xác minh mà heartbeat còn tươi và
+PID còn sống thì fail-closed exit 5
+`duplicate_watchdog_identity_unverified`, không bao giờ proceed với
+identity chưa xác minh. Cmdline không rỗng và không phải
+`watchdog.py` là PID tái sử dụng/heartbeat cũ đã xác minh: proceed
+như cũ. Sentinel flock là chốt chặn cuối (child thứ hai exit 4).
 
 ```bash
 # In-turn wake model: exit 0 khi có event, model xử lý rồi chạy lại.
