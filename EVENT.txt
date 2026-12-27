@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-supervisor-sync-ea51c72-20261227-2121
-at=2026-12-27T21:23:17+07:00
+at=2026-12-27T21:27:00+07:00
