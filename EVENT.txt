@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=259
 event_id=platform-sentinel-reboot-deadman-20261227-2233
-at=2026-12-27T23:05:05+07:00
+at=2026-12-27T23:12:35+07:00
