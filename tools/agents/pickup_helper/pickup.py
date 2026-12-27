@@ -66,8 +66,11 @@ HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 MAX_FENCE = 1_000_000
 MAX_TARGETS = 50
-MAX_DEDUPE_PAGES = 5
-DEDUPE_PER_PAGE = 20
+MAX_DEDUPE_COMMENTS = 100
+# Verified-safe page size first (per_page=20 with large bodies was
+# truncated by Composio in the live canary, DONE 8125305549); on a
+# truncated page the scan restarts at a smaller size, bounded.
+DEDUPE_PAGE_SIZES = (5, 2, 1)
 PICKUP_THRESHOLD_S = 60
 
 
@@ -188,7 +191,7 @@ def validate_assignment(obj, expect_role=None, expect_event=None,
 _FIELD_RE = {
     name: re.compile(rf"^{name}:\s*(\S+)\s*$", re.MULTILINE)
     for name in ("event_id", "work_key", "assignment_key", "head",
-                 "fence", "checkpoint", "deadline")
+                 "main", "fence", "checkpoint", "deadline")
 }
 _ROLE_LINE_RE = re.compile(r"^role:\s*(.+?)\s*$", re.MULTILINE)
 _TARGET_LINE_RE = re.compile(r"^target_files:\s*\[(.*)\]\s*$", re.MULTILINE)
@@ -211,7 +214,7 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
     fields = {}
     for name, pattern in _FIELD_RE.items():
         matches = pattern.findall(body)
-        if name in ("work_key", "assignment_key"):
+        if name in ("work_key", "assignment_key", "head", "main"):
             # Current Lead ASSIGNs may carry assignment_key instead of
             # work_key (e.g. 8123160442), or both with different
             # values. At most one of each; resolved below.
@@ -227,6 +230,16 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
                 or work_key_fallback)
     if not work_key:
         raise FailClosed("missing:work_key")
+    # Exact head: exactly one of head:/main: (real sync ASSIGNs such
+    # as 8125223889 carry main: only). Both, neither, or a duplicate
+    # of either is ambiguous and fails closed; the value itself is
+    # strict-validated as a 40-hex head by validate_assignment.
+    head_values = [fields[name] for name in ("head", "main")
+                   if name in fields]
+    if len(head_values) != 1:
+        raise FailClosed(
+            f"assign_field_count:head_main={len(head_values)}")
+    fields["head"] = head_values[0]
     role_matches = _ROLE_LINE_RE.findall(body)
     if len(role_matches) != 1:
         raise FailClosed(f"assign_field_count:role={len(role_matches)}")
@@ -461,20 +474,15 @@ class ComposioTransport:
         try:
             outer = json.loads(proc.stdout)
             data = json.loads(outer["content"][0]["text"])
-            if not data.get("successful"):
-                raise FailClosed("composio_not_successful")
-            result = data["data"]["results"][0]["response"]
-            if not result.get("successful"):
-                raise FailClosed("github_tool_not_successful")
-            payload = result.get("data")
-        except FailClosed:
-            raise
         except (ValueError, KeyError, IndexError, TypeError):
             raise FailClosed("composio_unparsable_response")
-        # Truncated previews must never feed dedupe/validation: a
-        # data_preview or remote_file_info marker anywhere in the
-        # payload fails closed instead of parsing partial data.
-        stack = [payload]
+        # Truncated previews must never feed dedupe/validation, and
+        # must be reported as truncation, never masked as an
+        # unparsable response: Composio can put data_preview at the
+        # result/response level (replacing data), not only inside
+        # the payload (live canary defect, DONE 8125305549). Scan
+        # the whole parsed envelope for the marker keys first.
+        stack = [data]
         while stack:
             node = stack.pop()
             if isinstance(node, dict):
@@ -484,6 +492,18 @@ class ComposioTransport:
                 stack.extend(node.values())
             elif isinstance(node, list):
                 stack.extend(node)
+        try:
+            if not data.get("successful"):
+                raise FailClosed("composio_not_successful")
+            result = data["data"]["results"][0]["response"]
+            if not result.get("successful"):
+                raise FailClosed("github_tool_not_successful")
+            payload = result.get("data")
+        except FailClosed:
+            raise
+        except (ValueError, KeyError, IndexError, TypeError,
+                AttributeError):
+            raise FailClosed("composio_unparsable_response")
         if not isinstance(payload, dict):
             raise FailClosed("composio_unparsable_response")
         return payload
@@ -500,7 +520,11 @@ class ComposioTransport:
             "sort": "created", "direction": "asc"})
         comments = data.get("comments")
         if not isinstance(comments, list) or not all(
-                isinstance(c, dict) for c in comments):
+                isinstance(c, dict)
+                and isinstance(c.get("id"), int)
+                and not isinstance(c.get("id"), bool)
+                and isinstance(c.get("body"), str)
+                for c in comments):
             raise FailClosed("malformed_comment_list")
         return comments
 
@@ -511,19 +535,52 @@ class ComposioTransport:
 
 
 def _dedupe_scan(transport, assignment, metrics):
-    """Scoped dedupe: comments since assign_at, bounded pages."""
+    """Scoped dedupe: comments since assign_at, bounded scope.
+
+    Pages at the verified-safe size first; a truncated page restarts
+    the whole scan at a smaller page size (5 -> 2 -> 1) instead of
+    failing on a false unparsable error or deduping on cut data.
+    Truncation even at per_page=1 fails closed as
+    ``truncated_response:*``. Comment ids must strictly increase
+    across pages; a duplicate or out-of-order id means pagination
+    shifted under the scan and fails closed rather than risking a
+    missed CLAIM. Scope stays bounded at MAX_DEDUPE_COMMENTS.
+    """
     since = assignment["assign_at"].astimezone(timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
-    comments = []
-    for page in range(1, MAX_DEDUPE_PAGES + 1):
-        batch = transport.list_comments_since(
-            assignment["issue"], since, DEDUPE_PER_PAGE, page)
-        metrics["pages"] += 1
-        metrics["comments_read"] += len(batch)
-        comments.extend(batch)
-        if len(batch) < DEDUPE_PER_PAGE:
-            return comments
-    raise FailClosed("dedupe_scope_exceeded")
+    for size in DEDUPE_PAGE_SIZES:
+        comments = []
+        last_id = None
+        try:
+            max_pages = MAX_DEDUPE_COMMENTS // size + 1
+            for page in range(1, max_pages + 1):
+                batch = transport.list_comments_since(
+                    assignment["issue"], since, size, page)
+                metrics["pages"] += 1
+                metrics["comments_read"] += len(batch)
+                for comment in batch:
+                    cid = comment.get("id") if isinstance(
+                        comment, dict) else None
+                    if not isinstance(cid, int) or isinstance(cid, bool):
+                        raise FailClosed("malformed_comment_list")
+                    if last_id is not None and cid <= last_id:
+                        raise FailClosed(
+                            "dedupe_pagination_inconsistent")
+                    last_id = cid
+                comments.extend(batch)
+                if len(comments) > MAX_DEDUPE_COMMENTS:
+                    raise FailClosed("dedupe_scope_exceeded")
+                if len(batch) < size:
+                    metrics["dedupe_page_size"] = size
+                    return comments
+            raise FailClosed("dedupe_scope_exceeded")
+        except FailClosed as exc:
+            if exc.reason.startswith("truncated_response:") and \
+                    size != DEDUPE_PAGE_SIZES[-1]:
+                metrics["truncated_retries"] = \
+                    metrics.get("truncated_retries", 0) + 1
+                continue
+            raise
 
 
 def default_lock_path(role, issue, event_id):

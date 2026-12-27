@@ -334,6 +334,20 @@ assignment_key: qa:259:verdict:pr300
 # (comment 8123160442, QA verdict PR #300): verbatim body.
 REAL_ASSIGN_ASSIGNMENT_KEY = '[Lead] ACCEPT QA FAIL PR #299 + ASSIGN QA verdict PR #300 — Issue #259\n\nACCEPT [QA] FAIL 8123129416 + DONE 8123142869 (event qa-verdict-pr299-5150b286-20261227-2117): PR #299 exact-head 5150b2867da3adf472eaed5860b33deb2ef3d080 FAIL chặn merge — ledger chứa record event_type là list/dict (unhashable) làm assess_liveness/CLI/append_record raise raw TypeError thay vì fail-closed ledger_corrupt/CLI một dòng JSON exit 2/LedgerError. Không merge PR #299/PR #200. Fix thuộc Dev-Gameplay (owner PR #299): kiểm tra event_type là str trước dict lookup, rà seam unhashable tương tự, thêm regression test malformed list/dict cho validate_record/parse_record_line/read_ledger/assess_liveness/CLI/append zero-write; xếp ngay sau assignment deadline-canonical hiện tại của Dev-Gameplay, QA re-verdict exact-head mới sau fix.\n\nevent_id: qa-verdict-pr300-a250ad7-20261227-2156\nrole: QA\npr: 300\nhead: a250ad714de63670dcbb8eab972466cf8797669b\nbase: cf038ed7fbd033fc859439c8c76b2d352ba57206\ncheckpoint: 2026-12-27T22:56:00+07:00\ndeadline: 2026-12-27T23:56:00+07:00\ntarget_files: [docs/agents/pickup-helper-pilot.md, tools/agents/pickup_helper/README.md, tools/agents/pickup_helper/pickup.py, tools/agents/pickup_helper/test_pickup.py]\n\nVerdict độc lập exact-head PR #300 (pickup helper one-command CLAIM pilot, bản fix sau QA FAIL 8121594178): CLAIM một lần kèm target_files/ttl_deadline (trễ >60 giây bắt buộc LATE_PICKUP_REPORT đầy đủ), phát chuông claim; kiểm scope/head/base, exact bytes, CI exact-head, suite trên exact bytes, adversarial probe các nhóm đã FAIL (structured-marker dedupe, parser target_files, --expect-fence, lock bắt buộc fail-closed, truncation/malformed fail-closed, unknown post outcome recheck, card stop_no_retry_other_route, --dry-run zero-write). Gửi verdict PASS/FAIL + DONE full-schema (duplicate_attempts/duplicate_sources) trên #259 trước checkpoint; kẹt thì HEARTBEAT/BLOCKED kèm evidence. Không sửa code đang kiểm, không tự merge PR #300/PR #200, official_percent null/NOT_PUBLISHABLE. Lượt trùng thoát im lặng.\n\nfence: 2\nassignment_key: qa:259:verdict:pr300\n'
 
+
+# Real Lead ASSIGN with main: instead of head: (comment 8125424350,
+# fix pickup helper defects): verbatim header structure.
+REAL_ASSIGN_MAIN_ALIAS = """[Lead] ACCEPT DONE sync/canary pickup + ASSIGN Dev-Gameplay-independent Dev-Presentation fix pickup helper defects — Issue #259
+event_id: presentation-fix-pickup-helper-defects-20261227-2350
+role: Dev-Presentation
+main: 89c9c423f2cc2670b62dca96d3a63f9f4f20f181
+checkpoint: 2026-12-28T00:50:00+07:00
+deadline: 2026-12-28T01:50:00+07:00
+work_key: presentation:fix:pickup-helper:89c9c42
+target_files: [docs/agents/pickup-helper-pilot.md, tools/agents/pickup_helper/README.md, tools/agents/pickup_helper/pickup.py, tools/agents/pickup_helper/test_pickup.py]
+fence: 1
+"""
+
 PR300_TARGETS = ["docs/agents/pickup-helper-pilot.md",
                  "tools/agents/pickup_helper/README.md",
                  "tools/agents/pickup_helper/pickup.py",
@@ -567,6 +581,165 @@ class QaFailFixTests(unittest.TestCase):
                 self.assertEqual(transport.writes, 0, stage)
         finally:
             pickup.ComposioTransport = original
+
+    def test_main_alias_as_exact_head_real_assign(self):
+        parsed = pickup.parse_assign_body(
+            REAL_ASSIGN_MAIN_ALIAS, 259, 8125424350,
+            "2026-12-27T16:48:40Z")
+        self.assertEqual(
+            parsed["head"],
+            "89c9c423f2cc2670b62dca96d3a63f9f4f20f181")
+        assignment = pickup.validate_assignment(
+            parsed, expect_role="presentation",
+            expect_event="presentation-fix-pickup-helper-defects-"
+                         "20261227-2350",
+            expect_issue=259, expect_fence=1)
+        self.assertEqual(assignment["target_files"], PR300_TARGETS)
+        # Both head: and main: (same or different) is ambiguous.
+        sha = "89c9c423f2cc2670b62dca96d3a63f9f4f20f181"
+        for extra in (f"head: {sha}\n",
+                      "head: " + "a" * 40 + "\n",
+                      f"main: {sha}\n"):
+            with self.assertRaises(pickup.FailClosed) as ctx:
+                pickup.parse_assign_body(
+                    REAL_ASSIGN_MAIN_ALIAS + extra, 259, 8125424350,
+                    "2026-12-27T16:48:40Z")
+            self.assertTrue("head_main" in ctx.exception.reason
+                            or ctx.exception.reason ==
+                            "assign_field_count:main=2")
+        # Neither line, and malformed main: value, fail closed.
+        neither = REAL_ASSIGN_MAIN_ALIAS.replace(f"main: {sha}\n", "")
+        with self.assertRaises(pickup.FailClosed):
+            pickup.parse_assign_body(
+                neither, 259, 8125424350, "2026-12-27T16:48:40Z")
+        bad = REAL_ASSIGN_MAIN_ALIAS.replace(sha, "89c9c42")
+        parsed = pickup.parse_assign_body(
+            bad, 259, 8125424350, "2026-12-27T16:48:40Z")
+        with self.assertRaises(pickup.FailClosed):
+            pickup.validate_assignment(parsed)
+        # Full flow on a main:-only ASSIGN claims exactly once.
+        body = ASSIGN_BODY.replace(
+            "head: 696f245c64f7748f81273726a174c167959802b7",
+            "main: 696f245c64f7748f81273726a174c167959802b7")
+        transport = FakeTransport(body=body)
+        result = run_flow(transport)
+        self.assertEqual(result["result"], "claimed")
+        self.assertEqual(transport.writes, 1)
+        self.assertIn(
+            "head: 696f245c64f7748f81273726a174c167959802b7",
+            transport.comments[-1]["body"])
+
+    def test_dedupe_small_pages_full_coverage(self):
+        # 18 comments since assign (live tail size), existing CLAIM
+        # last: scan must page at per_page<=5 and still find it.
+        comments = [{"id": 100 + i, "body": f"note {i}"}
+                    for i in range(17)]
+        comments.append({"id": 200, "body":
+                         f"[Dev-Presentation] CLAIM\n"
+                         f"event_id: {EVENT}\nfence: 1\n"})
+        seen_sizes = []
+
+        class RecordingTransport(FakeTransport):
+            def list_comments_since(self, issue, since, per_page, page):
+                seen_sizes.append(per_page)
+                return super().list_comments_since(
+                    issue, since, per_page, page)
+
+        transport = RecordingTransport(comments=comments)
+        result = run_flow(transport)
+        self.assertEqual(result["result"], "already_claimed")
+        self.assertEqual(transport.writes, 0)
+        self.assertTrue(seen_sizes)
+        self.assertLessEqual(max(seen_sizes), 5)
+        self.assertEqual(result["metrics"]["dedupe_page_size"], 5)
+        # Scope bound preserved: >100 comments fails closed.
+        many = [{"id": 100 + i, "body": "x"} for i in range(101)]
+        transport = FakeTransport(comments=many)
+        with self.assertRaises(pickup.FailClosed) as ctx:
+            run_flow(transport)
+        self.assertEqual(ctx.exception.reason, "dedupe_scope_exceeded")
+        self.assertEqual(transport.writes, 0)
+
+    def test_dedupe_truncated_page_restarts_smaller(self):
+        class TruncatingTransport(FakeTransport):
+            def list_comments_since(self, issue, since, per_page, page):
+                if per_page > 2:
+                    raise pickup.FailClosed(
+                        "truncated_response:data_preview")
+                return super().list_comments_since(
+                    issue, since, per_page, page)
+
+        existing = {"id": 123, "body":
+                    f"[Dev-Presentation] CLAIM\nevent_id: {EVENT}\n"}
+        transport = TruncatingTransport(comments=[existing])
+        result = run_flow(transport)
+        self.assertEqual(result["result"], "already_claimed")
+        self.assertEqual(transport.writes, 0)
+        self.assertEqual(result["metrics"]["dedupe_page_size"], 2)
+        self.assertEqual(result["metrics"]["truncated_retries"], 1)
+        # Truncation even at per_page=1: clear fail-closed, no write.
+        class AlwaysTruncated(FakeTransport):
+            def list_comments_since(self, *args):
+                raise pickup.FailClosed(
+                    "truncated_response:data_preview")
+
+        transport = AlwaysTruncated()
+        with self.assertRaises(pickup.FailClosed) as ctx:
+            run_flow(transport)
+        self.assertEqual(ctx.exception.reason,
+                         "truncated_response:data_preview")
+        self.assertEqual(transport.writes, 0)
+
+    def test_dedupe_pagination_inconsistent_fail_closed(self):
+        dup = [{"id": 5, "body": "a"}, {"id": 5, "body": "b"}]
+        transport = FakeTransport(comments=dup)
+        with self.assertRaises(pickup.FailClosed) as ctx:
+            run_flow(transport)
+        self.assertEqual(ctx.exception.reason,
+                         "dedupe_pagination_inconsistent")
+        self.assertEqual(transport.writes, 0)
+        bad_id = [{"id": "x", "body": "a"}]
+        transport = FakeTransport(comments=bad_id)
+        with self.assertRaises(pickup.FailClosed):
+            run_flow(transport)
+        self.assertEqual(transport.writes, 0)
+
+    def test_truncation_at_envelope_level_not_masked(self):
+        # Composio truncation can replace data at the response level;
+        # it must surface as truncated_response, never unparsable.
+        transport = pickup.ComposioTransport("o", "r")
+        import json as _json
+
+        def fake_run(envelope):
+            class Proc:
+                returncode = 0
+                stderr = ""
+                stdout = _json.dumps(
+                    {"content": [{"text": _json.dumps(envelope)}]})
+            return lambda *a, **k: Proc()
+
+        variants = (
+            {"successful": True, "data": {"results": [
+                {"response": {"successful": True,
+                              "data_preview": "[...]"}}]}},
+            {"successful": True, "data": {"results": [
+                {"data_preview": "[...]",
+                 "response": {"successful": True,
+                              "data": {"comments": []}}}]}},
+            {"successful": True, "data_preview": "[...]",
+             "data": {"results": []}},
+        )
+        original = pickup.subprocess.run
+        try:
+            for envelope in variants:
+                pickup.subprocess.run = fake_run(envelope)
+                with self.assertRaises(pickup.FailClosed) as ctx:
+                    transport.list_comments_since(259, "x", 5, 1)
+                self.assertEqual(
+                    ctx.exception.reason,
+                    "truncated_response:data_preview")
+        finally:
+            pickup.subprocess.run = original
 
 
 if __name__ == "__main__":
