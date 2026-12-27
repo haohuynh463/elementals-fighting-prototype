@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sync-canary-watchdog-alert-caller-maindaef7f6-20261227-1338
-at=2026-12-27T13:49:06+07:00
+event_id=content-sync-canary-reconcile-caller-mainccce664-20261227-1351
+at=2026-12-27T13:57:11+07:00
