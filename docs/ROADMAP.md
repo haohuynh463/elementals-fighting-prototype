@@ -2264,3 +2264,31 @@ locked, mở game trước cổng hạ tầng) + registry mẫu đủ 6 vai.
 Validator exit khác 0 khi cổng hạ tầng chưa đạt mà đã mở game, một
 vai chưa PASS nhưng vẫn nhận việc game liên quan, hoặc bất kỳ bằng
 chứng mở khóa nào thiếu/lệch.
+
+## Deadline hạ tầng canonical — hạn cuối 02/01/2027 (Issue #259, 2026-12-27)
+
+Quyết định của Hào 21:16+07 ngày 27/12/2026 (Lead ASSIGN 8122439983):
+nới deadline hạ tầng duy nhất một lần thêm 3 ngày, từ 18:00 ngày
+30/12/2026 thành **2027-01-02T18:00:00+07:00**. Đây là hạn cuối
+cùng, không nới thêm. Tiêu chí 100% giữ nguyên; thiếu bằng chứng tại
+hạn mới thì tuyên bố FAIL, `official_percent` vẫn
+`null`/`NOT_PUBLISHABLE` tới QA chốt. Emergency mode kéo dài tới hạn
+mới hoặc cổng PASS thật, giới hạn cứng giữ nguyên. Xong sớm thì kéo
+mốc sớm, không dùng thời gian nới để mở slice mới.
+
+Mốc trung gian muộn nhất:
+
+| Mốc | Nội dung |
+|---|---|
+| 2026-12-29T12:00:00+07:00 | Critical PR #299/#300/#301 QA PASS/merge/sync/canary + Flex/Content canary |
+| 2026-12-30T18:00:00+07:00 | Freeze manifest/bắt đầu trial unknown |
+| 2026-12-31T18:00:00+07:00 | Kết luận trial/sửa lỗi |
+| 2027-01-01T18:00:00+07:00 | Kết luận pilot 20 lượt đầu |
+| 2027-01-02T18:00:00+07:00 | Pilot chạy lại nếu cần + QA chốt `official_percent` hoặc FAIL (hạn cuối cùng) |
+
+Canonical ở: `docs/agents/trial-freeze-manifest-pilot20.json` +
+`.md`, `tools/agents/README.md`,
+`tools/agents/emergency_sentinel/README.md`,
+`tools/agents/trial_freeze/trial_freeze_validator.py` (validator
+fail-closed với deadline cũ 2026-12-30/sai; test có ca deadline mới
+PASS và deadline cũ FAIL). Không đổi tiêu chí pilot/trial.

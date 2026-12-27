@@ -60,7 +60,17 @@ protocol `docs/agents/trial-freeze-manifest-pilot20.md`. Pickup and Lead
 response each `<= 60` seconds, heartbeat gaps `<= 300` seconds, 20
 consecutive clean pilot samples, sentinel off, dirty samples excluded
 with reasons and reset the streak, FAIL does not move the
-2026-12-30T18:00+07:00 deadline, `official_percent` stays null.
+2027-01-02T18:00:00+07:00 deadline (one-time extension decided by Hao
+2026-12-27 21:16+07, Lead ASSIGN 8122439983 on Issue #259; final
+deadline, no further extension), `official_percent` stays null.
+Intermediate milestones (latest): 2026-12-29T12:00+07:00 critical PR
+#299/#300/#301 QA PASS/merge/sync/canary + Flex/Content canary;
+2026-12-30T18:00+07:00 freeze manifest/start trial unknown;
+2026-12-31T18:00+07:00 trial conclusion/fixes;
+2027-01-01T18:00+07:00 first pilot-20 conclusion;
+2027-01-02T18:00+07:00 pilot rerun if needed + QA locks
+`official_percent` or FAIL. The validator rejects the old
+2026-12-30 deadline fail-closed.
 
 ```bash
 python3 tools/agents/trial_freeze/trial_freeze_validator.py \

@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 
 from trial_freeze_validator import (
-    classify_sample, evaluate_pilot, loads_strict, validate_manifest)
+    FAIL_DEADLINE, classify_sample, evaluate_pilot, loads_strict,
+    validate_manifest)
 
 MANIFEST_PATH = (Path(__file__).resolve().parents[3]
                  / "docs/agents/trial-freeze-manifest-pilot20.json")
@@ -98,9 +99,23 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("pilot_must_be_consecutive", validate_manifest(m))
 
     def test_fail_deadline_locked(self):
-        m = copy.deepcopy(MANIFEST)
-        m["fail_deadline_unchanged"] = "2026-12-31T18:00:00+07:00"
-        self.assertIn("fail_deadline_changed", validate_manifest(m))
+        # Canonical deadline: one-time extension to 2027-01-02 (final).
+        self.assertEqual(FAIL_DEADLINE, "2027-01-02T18:00:00+07:00")
+        self.assertEqual(MANIFEST["fail_deadline_unchanged"],
+                         "2027-01-02T18:00:00+07:00")
+        self.assertEqual(MANIFEST["fail_declaration"]["deadline"],
+                         "2027-01-02T18:00:00+07:00")
+        self.assertEqual(validate_manifest(copy.deepcopy(MANIFEST)), [])
+        # Old deadline and any other date fail closed in both fields.
+        for value in ("2026-12-30T18:00:00+07:00",
+                      "2026-12-31T18:00:00+07:00"):
+            m = copy.deepcopy(MANIFEST)
+            m["fail_deadline_unchanged"] = value
+            self.assertIn("fail_deadline_changed", validate_manifest(m))
+            m = copy.deepcopy(MANIFEST)
+            m["fail_declaration"]["deadline"] = value
+            self.assertIn("fail_declaration_deadline_changed",
+                          validate_manifest(m))
 
     def test_unknown_field_rejected(self):
         m = copy.deepcopy(MANIFEST); m["extra"] = 1
