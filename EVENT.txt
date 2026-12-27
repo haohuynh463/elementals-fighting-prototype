@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=259
-event_id=gameplay-sync-canary-antiflap-trace-mainff81701-20261227-1106
-at=2026-12-27T13:12:44+07:00
+event_id=gameplay-sync-canary-watchdog-alert-caller-maind23b4e6-20261227-1316
+at=2026-12-27T14:12:10+07:00
