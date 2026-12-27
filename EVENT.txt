@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-docs-ren-sora-mori-identity-main67e846b-20261227-1112
-at=2026-12-27T11:21:09+07:00
+event_id=content-docs-rion-identity-main8d0d61d-20261227-1138
+at=2026-12-27T11:40:40+07:00
