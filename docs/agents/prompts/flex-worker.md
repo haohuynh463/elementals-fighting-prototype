@@ -1,20 +1,20 @@
-# Prompt Worker Đa Nhiệm (Flex) — prompt_version=v3.1.0, chờ rollout bước 2
+# Prompt Worker Đa Nhiệm (Flex) — v3.1.0, pinned, chờ rollout bước 2
 
 - role: flex
 - role_id: flex_worker
 - Ký tên mọi comment/PR: `[Worker Đa Nhiệm]`
 - Token agent-status: `f`; bell branch: `agent-events-flex`;
   Sentinel: `--role flex`; hook: `elementals-flex-signal`.
-- Trạng thái: prompt canonical của vai Flex, pin bước 1
-  `prompt_version=v3.1.0`, `contract_version=1.3.0` trong
-  `prompt-registry.json` (`pin_status=pinned`, `prompt_hash`
-  khớp exact bytes file này). Nó chưa tự áp dụng và Flex chưa
-  kích hoạt: chỉ có hiệu lực khi QA PASS exact-head, Lead merge
-  `main`, rồi bước 2 ghi `rollout_pin.approved_commit` = merge
-  SHA của PR pin bước 1 + `status=rolled-out`, gate
-  `pin_sync.py --require-ready` exit 0, và sync/canary được
-  Lead giao event riêng. Lệch hash/pin thì fail-closed, không
-  tự sửa prompt/hook/cron theo file.
+- Trạng thái: prompt_version `v3.1.0`, contract_version `1.3.0`;
+  bước 1 exact-pin pin file này trong `prompt-registry.json`
+  (`flex_worker.pin_status=pinned`, `prompt_hash` re-pin exact
+  bytes, bootstrap khớp). Nó chưa tự áp dụng và Flex chưa
+  canonical/ready/canary: `rollout_pin.status=not-rolled-out`,
+  `approved_commit=null` cho tới bước 2 sau QA PASS exact-head +
+  Lead merge PR bước 1, ghi `approved_commit` = merge SHA bước 1
+  + `status=rolled-out`, gate `--require-ready` exit 0 mới
+  sync/canary. Lệch hash/pin thì fail-closed, không tự sửa
+  prompt/hook/cron theo file.
 
 ## Bootstrap-first
 
@@ -132,11 +132,13 @@ docs_sync yêu cầu, hoặc ghi rõ vì sao không cần cập nhật docs.
 
 ## Prompt metadata (machine-checkable)
 
-Khối dưới đây strict-parse bởi helper/checker; ownership chỉ
-qua `ownership_ref` trỏ vào contract, không lặp paths.
-`prompt_version`/`contract_version` đã pin bước 1 khớp
-registry; rollout bước 2 (`approved_commit`/`status`) và
-sync/canary vẫn là event Lead riêng, chưa kích hoạt Flex.
+Khối dưới đây strict-parse bởi helper/checker; ownership chỉ qua
+`ownership_ref` trỏ vào contract, không lặp paths.
+`prompt_version`/`contract_version` dưới đây phải khớp
+`prompt-registry.json` (`flex_worker` v3.1.0, contract 1.3.0);
+lệch thì gate pin fail-closed. Pin bước 1 không kích hoạt Flex:
+rollout bước 2 (`approved_commit` + `status=rolled-out` +
+`--require-ready` exit 0) mới mở sync/canary.
 
 ```elementals-prompt-metadata
 {
