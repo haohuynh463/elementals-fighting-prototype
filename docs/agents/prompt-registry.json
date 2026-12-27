@@ -54,7 +54,7 @@
       "prompt_file": "docs/agents/prompts/flex-worker.md",
       "prompt_hash": "sha256:6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5",
       "pin_status": "pinned",
-      "bootstrap": "Bạn là Flex (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5 contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118 helper_version=1.2.0. Chạy agent_helper.py start --role flex_worker kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; chưa rollout bước 2 (not-rolled-out, approved_commit=null) nên chưa sync/canary."
+      "bootstrap": "Bạn là Flex (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5 contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118 helper_version=1.2.0. Chạy agent_helper.py start --role flex_worker kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; rollout bước 2 status=rolled-out approved_commit=cf08a3ec146cc51f2075add8886bcf109c58b15d; chưa sync/canary trước QA PASS exact-head PR bước 2 + Lead merge."
     }
   },
   "changelog": [
@@ -80,16 +80,16 @@
       "version": "1.3.0",
       "date": "2026-12-27",
       "issue": 259,
-      "summary": "Flex worker role_id flex_worker registered; exact prompt bytes pinned from main 696f245 (PR #294 merged) prompt_version=draft-pending-registry-pin prompt_hash=sha256:f41a5173e53d33540555a7b70d50fa424262964c735a30354e3e4b869b90dd43 pin_status=pinned_exact_bytes_pending_rollout_metadata (start fail-closed, not ready/canary); registry pins contract 1.3.0 hash 9e7a82f2; lightweight ACK/CLAIM + anti-card route allowlist advisory until QA PASS/merge/sync/canary. Step1 exact-pin 2026-12-28 (Issue #259): flex_worker prompt_version=v3.1.0 contract_version=1.3.0 pin_status=pinned prompt_hash=sha256:6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5 bootstrap re-pinned to exact bytes; rollout_pin registry_version=1.3.0 helper_version=1.2.0 contract_hash unchanged, status=not-rolled-out approved_commit=null (step2 records step1 merge SHA + rolled-out before sync/canary; Flex not activated in step1)."
+      "summary": "Flex worker role_id flex_worker registered; exact prompt bytes pinned from main 696f245 (PR #294 merged) prompt_version=draft-pending-registry-pin prompt_hash=sha256:f41a5173e53d33540555a7b70d50fa424262964c735a30354e3e4b869b90dd43 pin_status=pinned_exact_bytes_pending_rollout_metadata (start fail-closed, not ready/canary); registry pins contract 1.3.0 hash 9e7a82f2; lightweight ACK/CLAIM + anti-card route allowlist advisory until QA PASS/merge/sync/canary. Step1 exact-pin 2026-12-28 (Issue #259): flex_worker prompt_version=v3.1.0 contract_version=1.3.0 pin_status=pinned prompt_hash=sha256:6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5 bootstrap re-pinned to exact bytes; rollout_pin registry_version=1.3.0 helper_version=1.2.0 contract_hash unchanged, status=not-rolled-out approved_commit=null (step2 records step1 merge SHA + rolled-out before sync/canary; Flex not activated in step1). Step2 2026-12-28 (Issue #259, event platform-flex-exact-pin-step2-20261228-0350): QA PASS exact-head PR #308 60dda72 comment 8130100788, Lead squash-merge main cf08a3ec146cc51f2075add8886bcf109c58b15d; rollout_pin status=rolled-out approved_commit=cf08a3ec146cc51f2075add8886bcf109c58b15d, registry/helper/contract pins unchanged; gate --require-ready exit 0 on step2 exact bytes; Flex not synced/canaried/activated before QA PASS exact-head step2 PR + Lead merge."
     }
   ],
   "rollback": "Revert bằng PR khôi phục registry_version/helper_version/contract 1.1.0, prompt v3.0.0 prompt_hash/bootstrap pin của bản trước; helper verify (kèm --expect-* pin của bản khôi phục) phải PASS trước khi worker dùng lại. Không sửa trực tiếp main; rollback PR cần QA exact-head + Lead merge.",
   "rollout_pin": {
-    "status": "not-rolled-out",
+    "status": "rolled-out",
     "registry_version": "1.3.0",
     "helper_version": "1.2.0",
     "contract_hash": "sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118",
-    "approved_commit": null,
-    "note": "File merged to main does not auto-apply as the active bootstrap. Rollout pins prompt_version+prompt_hash+contract_hash+helper_version (or the approved rollout commit) and start/verify fail closed on pin mismatch. Helper checksum is an accidental-drift check only, not supply-chain authentication; run the helper only from an approved/QA'd commit. Step1 exact-pin (Issue #259) pins flex_worker v3.1.0 but does not roll out: status stays not-rolled-out and approved_commit stays null until step2 records the step1 merge SHA."
+    "approved_commit": "cf08a3ec146cc51f2075add8886bcf109c58b15d",
+    "note": "File merged to main does not auto-apply as the active bootstrap. Rollout pins prompt_version+prompt_hash+contract_hash+helper_version (or the approved rollout commit) and start/verify fail closed on pin mismatch. Helper checksum is an accidental-drift check only, not supply-chain authentication; run the helper only from an approved/QA'd commit. Step1 exact-pin (Issue #259) pinned flex_worker v3.1.0 without rolling out; step2 (2026-12-28) records status=rolled-out and approved_commit=cf08a3ec146cc51f2075add8886bcf109c58b15d (step1 PR #308 merge SHA after QA PASS exact-head 60dda72). Sync/canary/activation still require QA PASS exact-head on the step2 PR plus Lead merge."
   }
 }
