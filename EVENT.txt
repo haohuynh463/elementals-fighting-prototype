@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-sync-recovery-pr303-20261228-0000
-at=2026-12-28T00:03:35+07:00
+event_id=presentation-sync-antiflap-pr306-20261228-0041
+at=2026-12-28T00:43:26+07:00
