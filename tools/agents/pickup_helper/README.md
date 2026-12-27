@@ -1,0 +1,45 @@
+# pickup_helper
+
+One-command CLAIM pickup pilot. See `docs/agents/pickup-helper-pilot.md`
+for the frozen interface, baseline measurements, fault-injection list and
+residuals.
+
+```text
+python3 tools/agents/pickup_helper/pickup.py claim \
+    --role presentation --issue 259 \
+    --event-id <event> --assign-comment-id <id> \
+    [--wake-at <iso8601-with-tz>] [--wake-source <text>] \
+    [--current-step <text>] [--expect-fence <int>] \
+    [--target-files <path,path,...>] [--work-key <key>]
+    [--lock-path <path>] [--dry-run]
+```
+
+- Fetches exactly the assignment comment by pointer id through the
+  approved Composio helper (`COMPOSIO_HELPER` env or the default local
+  helper path), strict-validates it, dedupes scoped since the assignment
+  timestamp (bounded pages), renders the canonical CLAIM template and
+  posts at most once. Existing CLAIM returns `already_claimed`.
+- Dedupe is structured-marker only (quoted/fenced/DONE-quoting CLAIM
+  text never matches). The cross-process lock is mandatory and on by
+  default, keyed by role/issue/event; lock failure fails closed.
+  `--expect-fence` rejects stale-fence assignments; `--target-files`
+  supplies the canonical list when a real ASSIGN has no target_files
+  line; `assignment_key` is accepted as the work key when no `work_key`
+  line exists, and `--work-key` supplies it when neither line exists.
+  Truncated Composio payloads fail closed. A fetch/dedupe timeout
+  before create returns one strict-JSON `unknown_outcome_no_retry`
+  line with writes=0 and exit 2, never a traceback.
+- `--dry-run` is zero-write. Confirmation cards stop the run with
+  `stop_no_retry_other_route`; no other route is tried. Any error after
+  create rechecks GitHub: recovered CLAIM or writes=`"unknown"`.
+  A malformed create response (no int id) whose recheck errors also
+  reports `recheck_failed` with writes=`"unknown"`, never 0.
+- Output is one strict-JSON line with segment timings, request/page/
+  comment/byte counts, duplicate/missed and card_count_routine.
+- Bell is not wired in the pilot (`bell: not_wired_residual`).
+
+Tests:
+
+```text
+python3 tools/agents/pickup_helper/test_pickup.py
+```

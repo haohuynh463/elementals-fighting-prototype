@@ -1,7 +1,18 @@
-# Emergency sentinel loop (tới 18:00 30/12/2026)
+# Emergency sentinel loop (tới 18:00 02/01/2027)
 
 Mục đích: cắt độ trễ giao/nhận việc trong emergency mode mà không tốn token
 poll và không thay fix wake bền (MuseKnock/Connection/hook vẫn sửa song song).
+
+Deadline hạ tầng canonical: **2027-01-02T18:00:00+07:00** — lần nới
+duy nhất (quyết định của Hào 21:16+07 ngày 27/12/2026, Lead ASSIGN
+8122439983 trên Issue #259), hạn cuối cùng, không nới thêm. Emergency
+mode kéo dài tới hạn mới hoặc cổng PASS thật, giới hạn cứng giữ nguyên.
+Mốc trung gian muộn nhất: 12:00 ngày 29/12/2026 critical PR
+#299/#300/#301 QA PASS/merge/sync/canary + Flex/Content canary; 18:00
+ngày 30/12/2026 freeze manifest/bắt đầu trial unknown; 18:00 ngày
+31/12/2026 kết luận trial/sửa lỗi; 18:00 ngày 01/01/2027 kết luận
+pilot 20 lượt đầu; 18:00 ngày 02/01/2027 pilot chạy lại nếu cần + QA
+chốt `official_percent` hoặc FAIL.
 
 ## Cách chạy (mỗi AI, trong lượt dài của chính mình)
 
@@ -151,6 +162,116 @@ backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
 ack/consume, rotation, concurrent append 8×25, concurrent check đúng
 1 restart). Chưa nhân rộng toàn đội trước QA verdict exact-head + Lead
 merge; bản local pilot giữ rollback tới khi Lead ACCEPT.
+
+## Durable supervision (`supervisor.py`, Issue #259)
+
+`watchdog.py supervise` là lớp in-turn/hook-check (heartbeat 10 giây,
+event/ack file, tối đa 1 restart trong ngân sách, event/timeout trả về
+model rearm; child bị kill/crash thì surface `child_exit`, không tự
+restart). `supervisor.py` là lớp durable/startup bổ sung, không thay
+watchdog và không sửa `sentinel.py` (anti-flap/baseline giữ nguyên):
+nó giữ sentinel sống qua wrapper/process chết, VM restart/replacement
+và crash loop có giới hạn. Hai lớp không được supervise cùng
+role/state-dir cùng lúc: supervisor thấy watchdog heartbeat còn tươi
+(<90 giây) với PID watchdog còn sống và đúng cmdline thì fail-closed
+`duplicate_watchdog_supervise_active`. Cmdline đọc rỗng ngay sau
+`Popen` (race vừa exec) được retry có giới hạn (20 lần x 0,05 giây);
+sau retry cmdline vẫn rỗng/chưa xác minh mà heartbeat còn tươi và
+PID còn sống thì fail-closed exit 5
+`duplicate_watchdog_identity_unverified`, không bao giờ proceed với
+identity chưa xác minh. Cmdline không rỗng và không phải
+`watchdog.py` là PID tái sử dụng/heartbeat cũ đã xác minh: proceed
+như cũ. Sentinel flock là chốt chặn cuối (child thứ hai exit 4).
+
+```bash
+# In-turn wake model: exit 0 khi có event, model xử lý rồi chạy lại.
+python3 supervisor.py --role <role> --state-dir ~/.elementals-sentinel
+
+# Kiểm tra liveness máy đọc được (không kill process nào):
+python3 supervisor.py --role <role> --check-status
+# exit 0 running, 3 missing/stale-dead, 5 corrupt/stranger PID.
+# Status corrupt (pid bool/float/string/huge-int, heartbeat_at sai
+# kiểu/NaN, baseline seq âm/sai kiểu/Infinity, trường lạ/thiếu trường
+# writer luôn ghi như schema/state/started_at/heartbeat_at/baseline,
+# state ngoài enum starting/running/restarting/event/fail_closed/
+# stopped/stopped_max_cycles, timestamp date-only/naive/far-future
+# không timezone, duplicate JSON key): exit 5, đúng một dòng strict
+# JSON (allow_nan=False), không traceback, không echo giá trị corrupt
+# nguyên văn. Pending event lúc downtime với state corrupt fail-closed
+# corrupt_supervisor_status, không proceed nuốt event.
+
+# Đo overhead ghi status:
+python3 supervisor.py --role <role> --state-dir <tmp> --benchmark-status 50
+```
+
+- Singleton flock `supervisor-<role>.lock` (trùng: exit 4) + PID
+  identity `supervisor-<role>.pid.json` (pid/role/started_at/cmd
+  fingerprint). PID cũ đã chết: recovery. PID còn sống nhưng cmdline
+  không phải supervisor của vai này (PID bị tái sử dụng/process lạ):
+  fail-closed exit 5, không bao giờ kill process lạ. Orphan sentinel
+  child của supervisor bị kill -9 chỉ bị terminate khi identity khớp
+  cả pid lẫn cmdline `sentinel.py` + role.
+- `supervisor-<role>.status.json` ghi atomic (tmp + fsync +
+  `os.replace`) tối đa mỗi `--heartbeat-seconds` (mặc định 30 giây):
+  `role`, `pid`, `child_pid`, `started_at`, `heartbeat_at`,
+  `last_poll_at` (mtime của sentinel state), `baseline`
+  (`key`/`seq`/`token_present`/`key_sha256_12`, token Atom công khai,
+  không chứa secret), `state`, `restart_count`,
+  `crash_restart_count`, `last_error`, `last_exit_code`,
+  `overhead_ms`/`overhead_max_ms` đo thật mỗi lần ghi.
+- Restart policy: exit 0 event dừng (hoặc `--restart-on-event` cho
+  systemd, baseline đã tiến nên không replay); exit 3 timeout rearm;
+  exit 4 duplicate và exit 5 `invalid_state` fail-closed không
+  restart; exit 5 network `error_budget`, exit code lạ và child bị
+  signal kill (kể cả kill -9) restart với exponential backoff
+  (mặc định base 2 giây, cap 60 giây) tối đa 5 crash restart trong
+  600 giây, vượt ngân sách thì fail-closed `crash_loop` exit 6.
+  Mọi start/stop/restart/recovery/fail_closed ghi trace JSONL
+  `supervisor-<role>.trace.jsonl` (role/baseline/restart_count/lý do,
+  không secret, không raw stderr của child).
+- Recovery: sentinel state bị xoá (mô phỏng VM replacement) nhưng
+  status còn baseline thì supervisor seed lại sentinel state từ
+  baseline đó trước khi start child: token đổi trong downtime wake
+  đúng 1 lần, token không đổi không replay. Baseline đã tiến trong
+  lúc không có supervisor giao event (killed giữa child event và ghi
+  status) thì pending event được emit đúng 1 lần. Mất toàn bộ runtime
+  file thì baseline seed `<role>|__recovery_unknown__`: token nonzero
+  đầu tiên wake 1 lần (missed=0; chống CLAIM trùng là việc của CLAIM
+  dedupe, không tuyên bố duplicate wake=0 trong ca mất trắng này).
+  Status/sentinel state corrupt: fail-closed exit 5, giữ nguyên file
+  hỏng làm bằng chứng, không seed đè, không restart-loop.
+- Fault-injection: `python3 -m unittest test_supervisor.py` (23 ca:
+  duplicate supervisor/watchdog, stale/stranger PID, corrupt
+  status/state, crash-loop budget, network restart, kill/kill -9
+  child, kill -9 supervisor + orphan replacement, recovery seed
+  token đổi/không đổi, pending event, mất trắng runtime, heartbeat
+  atomic/bounded, check-status, systemd unit).
+
+### Install / enable / rollback (systemd user service)
+
+Chưa deployed cho tới khi sync exact-bytes/checksum theo
+`manifest.json` + canary thật từng vai; các bước dưới là runbook,
+không phải bằng chứng đã chạy trên máy của vai nào.
+
+```bash
+mkdir -p ~/.elementals-sentinel ~/.config/systemd/user
+# Sync sentinel.py + supervisor.py canonical vào ~/.elementals-sentinel,
+# verify sha256/bytes theo manifest.json trước khi chạy.
+python3 ~/.elementals-sentinel/supervisor.py --role <role> \
+  --print-systemd-unit > ~/.config/systemd/user/elementals-sentinel-<role>.service
+systemctl --user daemon-reload
+systemctl --user enable --now elementals-sentinel-<role>.service
+python3 ~/.elementals-sentinel/supervisor.py --role <role> --check-status
+```
+
+Unit dùng `--restart-on-event` + `Restart=on-failure` +
+`StartLimitBurst=5`/`StartLimitIntervalSec=600`: event được ghi vào
+status/trace và sentinel tiếp tục poll assignment kế; systemd tự nó
+không wake model, wake vẫn qua sentinel in-turn hoặc hook/cron đọc
+status/event. Rollback: `systemctl --user disable --now
+elementals-sentinel-<role>.service`, xoá unit, `daemon-reload`, trở
+lại watchdog/hook/cron; giữ nguyên state dir (baseline/seen) để không
+replay assignment cũ, chỉ xoá state khi Lead chỉ định và ghi trace.
 
 ## Flex + exact Atom allowlist (Issue #259)
 
