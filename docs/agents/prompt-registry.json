@@ -47,6 +47,13 @@
       "prompt_file": "docs/agents/prompts/qa.md",
       "prompt_hash": "sha256:1e47c76eaf3746f9d14c74efd5d12ede52ab13b10e8b2e777fa0a0d113bfbe36",
       "bootstrap": "Bạn là QA (Elementals). Pin: prompt_version=v3.1.0 prompt_hash=sha256:1e47c76eaf3746f9d14c74efd5d12ede52ab13b10e8b2e777fa0a0d113bfbe36 contract_hash=sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0 helper_version=1.2.0. Chạy agent_helper.py start --role qa kèm event/issue/base-main/work-order + --expect-* pin; lệch fail-closed; không tự sửa prompt/hook/cron; file merge không tự áp dụng."
+    },
+    "flex_worker": {
+      "name": "Flex",
+      "prompt_version": null,
+      "prompt_file": "docs/agents/prompts/flex-worker.md",
+      "prompt_hash": null,
+      "pin_status": "pending_pr294_canonical_on_main_no_invented_hash"
     }
   },
   "changelog": [

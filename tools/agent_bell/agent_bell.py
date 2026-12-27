@@ -44,6 +44,7 @@ ROLES = {  # role -> comment signature; bell branch is agent-events-<role>
     "platform": "Dev-Platform",
     "qa": "QA",
     "content": "Character/Content",
+    "flex": "Flex",
 }
 DEFAULT_ROLE = "platform"
 # Legacy signatures recognized ONLY when deduping existing comments, so a
@@ -87,6 +88,138 @@ def now_vn():
 
 class HelperError(Exception):
     pass
+
+# ---------- A lightweight ACK/CLAIM + C anti-card route allowlist ----------
+# Issue #259 platform-lightweight-flex-anti-card: pure, fail-closed
+# preflight helpers. They perform zero network/write; callers must run
+# route_decision() before any tool/network execution and stop (no retry
+# on another route) when it denies or a confirmation card is required.
+SEGMENT_FIELDS = ("assign", "signal", "sentinel_seen", "sentinel_exit",
+                  "wake_received", "turn_started", "ack", "claim",
+                  "first_progress")
+ROUTE_POLICY = {
+    "allow": ["composio_helper:connect.composio.dev",
+              "sentinel_atom:agent-status.atom",
+              "sentinel_atom:agent-events-<role>.atom"],
+    "deny": ["browser", "web:github.com", "native_github_connector",
+             "curl", "wget", "gh", "api.github.com", "raw.githubusercontent.com"],
+    "on_confirmation_required": "stop_no_retry_other_route",
+}
+_ATOM_BASE = ("https://github.com/haohuynh463/"
+              "elementals-fighting-prototype/commits/")
+
+def _valid_target_list(value, source):
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)) or not all(
+            isinstance(x, str) and x.strip() for x in value):
+        raise HelperError(f"target_files from {source} must be list[str]")
+    return [x.strip() for x in value]
+
+def derive_target_files(assign=None, status=None, pr_files=None):
+    """Deterministic target_files: ASSIGN > STATUS > PR files.
+
+    Empty everywhere is not a rejection: it yields a read-only marker
+    with audit source so a lightweight ACK is never lost. Wrong types
+    fail closed (HelperError) before any write.
+    """
+    for source, value in (("assign", assign), ("status", status),
+                          ("pr_files", pr_files)):
+        files = _valid_target_list(value, source)
+        if files:
+            return {"target_files": files, "source": source,
+                    "read_only": False}
+    return {"target_files": [], "source": "none",
+            "read_only": True, "marker": "read-only-no-target-files"}
+
+def validate_segment_timestamps(segments):
+    """Missing segments are recorded unknown; malformed fails closed."""
+    if segments is None:
+        segments = {}
+    if not isinstance(segments, dict):
+        raise HelperError("segments must be an object")
+    out = {}
+    for field in SEGMENT_FIELDS:
+        value = segments.get(field)
+        if value is None or value == "unknown":
+            out[field] = "unknown"
+        elif isinstance(value, str):
+            try:
+                datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                raise HelperError(f"segment {field} malformed timestamp")
+            out[field] = value
+        else:
+            raise HelperError(f"segment {field} must be str or unknown")
+    for extra in ("wake_source", "clock_source"):
+        value = segments.get(extra, "unknown")
+        if not isinstance(value, str) or not value:
+            raise HelperError(f"{extra} must be non-empty str")
+        out[extra] = value
+    return out
+
+def lightweight_ack_claim(event_id, role, fence, lease_ttl,
+                          assign=None, status=None, pr_files=None,
+                          segments=None, existing_event_ids=()):
+    """Validate a lightweight ACK/CLAIM before deep read; zero-write.
+
+    Wrong role/event/fence/lease/type or a duplicate event fails closed.
+    """
+    if role not in ROLES:
+        raise HelperError(f"unknown role {role!r}")
+    if not isinstance(event_id, str) or not event_id.strip():
+        raise HelperError("event_id must be non-empty str")
+    if event_id in set(existing_event_ids or ()):
+        raise HelperError("duplicate ACK/CLAIM event_id")
+    if not isinstance(fence, int) or isinstance(fence, bool) or fence < 1:
+        raise HelperError("fence must be positive int")
+    if not isinstance(lease_ttl, str) or not lease_ttl:
+        raise HelperError("lease_ttl must be non-empty str")
+    derived = derive_target_files(assign, status, pr_files)
+    return {"event_id": event_id, "role": role, "signature": ROLES[role],
+            "bell_branch": f"agent-events-{role}", "fence": fence,
+            "lease_ttl": lease_ttl, **derived,
+            "segments": validate_segment_timestamps(segments)}
+
+def route_decision(route, url=None):
+    """Anti-card allowlist: only Composio helper + exact Sentinel Atom.
+
+    Any github.com web/API/raw URL, subdomain/userinfo/query mutation,
+    redirect target, browser/native/curl/wget/gh route is denied with
+    zero network/write. Returns a redacted route_decision evidence dict.
+    """
+    def deny(reason):
+        return {"decision": "deny", "reason": reason, "route": route,
+                "writes": 0, "network": 0,
+                "on_confirmation_required": "stop_no_retry_other_route"}
+    if route == "composio_helper":
+        if url is not None and url != "https://connect.composio.dev/mcp":
+            return deny("composio url not exact allowlist")
+        return {"decision": "allow", "reason": "composio helper allowlist",
+                "route": route}
+    if route == "sentinel_atom":
+        allowed = {_ATOM_BASE + "agent-status.atom"} | {
+            _ATOM_BASE + f"agent-events-{r}.atom" for r in ROLES}
+        if url in allowed:
+            return {"decision": "allow", "reason": "exact sentinel atom",
+                    "route": route}
+        return deny("atom url not exact allowlist")
+    return deny("route not in allowlist")
+
+def card_incident_trace(role, event_id, route, confirmation_status,
+                        wake_source="unknown", seq=None, token=None):
+    """Dedupeable card incident trace; approved card never canonicalizes
+    a denied route, and the run must stop without retrying elsewhere."""
+    if role not in ROLES:
+        raise HelperError(f"unknown role {role!r}")
+    key = f"{role}|{event_id}|{route}|{confirmation_status}"
+    return {"kind": "card_incident", "dedupe_key": key, "role": role,
+            "event_id": event_id, "route": route, "seq": seq,
+            "token": token, "wake_source": wake_source,
+            "confirmation_status": confirmation_status,
+            "report_to_hao": True, "action": "stop_no_retry_other_route",
+            "canonical": False}
+
 
 # ---------- backends ----------
 class ComposioBackend:

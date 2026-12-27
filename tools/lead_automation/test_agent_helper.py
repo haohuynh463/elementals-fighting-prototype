@@ -52,6 +52,13 @@ class TestValidRenders(unittest.TestCase):
         fields["role"] = "qa"
         self.assertIn("[QA] CLAIM",
                       ah.render_comment("claim", fields))
+        # Flex (Issue #259): own signature, Content unchanged.
+        fields["role"] = "flex"
+        self.assertIn("[Flex] CLAIM",
+                      ah.render_comment("claim", fields))
+        fields["role"] = "flexx"
+        with self.assertRaises(Exception):
+            ah.render_comment("claim", fields)
 
     def test_pr_url_accepted(self):
         fields = valid()

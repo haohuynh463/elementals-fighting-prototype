@@ -2029,6 +2029,36 @@ class TokenPreservationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             la.preserved_token_map(st_bool, "gameplay", 7)
 
+    def test_flex_token_f_parse_and_preserve(self):
+        # Flex (Issue #259): f= between c= and l=; Content c unchanged;
+        # legacy body without f= parses f=0; assign Flex preserves c
+        # and assign Content preserves f (no cross-role overwrite).
+        body = ("updated: 2026-12-27T13:00:00+07:00\n"
+                "agent-status: seq=1900 g=1 p=2 t=3 q=4 c=55 f=77 l=0\n"
+                "Flex: state:assigned; assigned:#259; "
+                "event_id:flex-evt; fence:1\n"
+                "Character/Content: state:assigned; assigned:#259; "
+                "event_id:content-evt; fence:1\n")
+        st = la.parse_status(body)
+        self.assertEqual(st["tokens"]["f"], 77)
+        self.assertEqual(st["tokens"]["c"], 55)
+        self.assertIn("flex", st["roles"])
+        legacy = la.parse_status(body.replace(" f=77", ""))
+        self.assertEqual(legacy["tokens"]["f"], 0)
+        self.assertEqual(legacy["tokens"]["c"], 55)
+        out = la.preserved_token_map(st, "flex", 99)
+        self.assertEqual((out["f"], out["c"]), (99, 55))
+        out = la.preserved_token_map(st, "content", 66)
+        self.assertEqual((out["f"], out["c"]), (77, 66))
+        legacy_map = {"seq": 10, "tokens": {"g": 0, "p": 0, "t": 0,
+                                             "q": 5, "c": 55, "l": 0}}
+        out = la.preserved_token_map(legacy_map, "flex", 99)
+        self.assertEqual((out["f"], out["c"], out["q"]), (99, 55, 5))
+        with self.assertRaises(ValueError):
+            la.preserved_token_map(
+                {"seq": 10, "tokens": dict(legacy_map["tokens"], f=True)},
+                "flex", 99)
+
     def test_a4_seq_regression_fails_closed_no_writes(self):
         data = la.load_registry()
         data["reconcile_checkpoint"] = {"max_status_seq": 1800,

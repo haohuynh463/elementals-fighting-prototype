@@ -4,7 +4,7 @@
 One long agent turn runs this via exec. Polling costs 0 model tokens: stdout
 stays empty until exit, and exit prints exactly one small JSON line.
 Worker roles watch their own token in the agent-status Atom title
-(l/g/p/t/q/c); lead watches every agent-events-<role> Atom head.
+(l/g/p/t/q/c/f); lead watches every agent-events-<role> Atom head.
 Exit codes: 0 event, 3 max-runtime no event, 4 duplicate sentinel, 5 errors.
 
 Anti-flap: the Atom feed can replay an older title (seq regression, e.g.
@@ -41,16 +41,28 @@ from datetime import datetime, timezone, timedelta
 VN = timezone(timedelta(hours=7))
 BASE = "https://github.com/haohuynh463/elementals-fighting-prototype/commits"
 ROLE_TOKEN = {"lead": "l", "gameplay": "g", "presentation": "p",
-              "platform": "t", "qa": "q", "content": "c"}
-WORKERS = ["gameplay", "presentation", "platform", "qa", "content"]
+              "platform": "t", "qa": "q", "content": "c", "flex": "f"}
+WORKERS = ["gameplay", "presentation", "platform", "qa", "content", "flex"]
 SUPPRESS_S = 600  # same-event flap suppress window (seconds)
+
+HOOK_NAME = {r: f"elementals-{r}-signal" for r in WORKERS}
+def allowed_atom_urls(role):
+    """Exact anti-card Atom allowlist for a role (zero other routes)."""
+    if role == "lead":
+        return {f"{BASE}/agent-events-{w}.atom" for w in WORKERS}
+    if role not in ROLE_TOKEN:
+        raise ValueError(f"unknown role {role!r}")
+    return {f"{BASE}/agent-status.atom", f"{BASE}/agent-events-{role}.atom"}
+def is_allowed_atom_url(role, url):
+    # Exact match only: query/userinfo/subdomain/redirect mutations deny.
+    return isinstance(url, str) and url in allowed_atom_urls(role)
 
 def now_iso():
     return datetime.now(VN).isoformat(timespec="seconds")
 
 def parse_status_title(title):
     seq = re.search(r"\bs(\d+)\b", title or "")
-    tokens = dict(re.findall(r"\b([lgptqc])=([^\s]+)", title or ""))
+    tokens = dict(re.findall(r"\b([lgptqcf])=([^\s]+)", title or ""))
     return (int(seq.group(1)) if seq else None), tokens
 
 def atom_head(body):

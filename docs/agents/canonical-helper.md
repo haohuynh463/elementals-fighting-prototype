@@ -145,3 +145,11 @@ incident đóng trước QA PASS exact-head + bằng chứng sync deployed;
 `CANONICAL_MANIFEST.json` refresh theo checksum mới của
 `bootstrap_sync.py`/`test_bootstrap_sync.py` thuộc event sync
 deployed sau merge (ngoài target_files của slice này).
+
+## Issue #259 additions
+
+Canonical helper recognizes Flex (`[Flex]`, `agent-events-flex`), provides
+lightweight ACK/CLAIM derivation + segment timestamps and the anti-card
+route allowlist preflight (`route_decision`/`card_incident_trace` in
+`tools/agent_bell/agent_bell.py`). Flex prompt pin (`flex_worker`) stays
+pending until PR #294 is canonical on main — no invented hash.
