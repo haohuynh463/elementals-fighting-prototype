@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sentinel-card-incident-20261227-1655
-at=2026-12-27T17:06:26+07:00
+event_id=content-qa-prep-pr298-postmerge-20261227-1711
+at=2026-12-27T17:19:59+07:00
