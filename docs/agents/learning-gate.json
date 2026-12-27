@@ -243,8 +243,171 @@
    "enforcement": "advisory",
    "source": "issue-141-assign-8069549907-amend-8069591470",
    "related_work_state": "blocked"
+  },
+  {
+   "role": "Worker Đa Nhiệm (Flex)",
+   "role_id": "flex_worker",
+   "skill_area": "per_area:visual|animation|vfx|gameplay|platform|qa_method",
+   "curriculum_path": null,
+   "curriculum_version": null,
+   "curriculum_sha256": null,
+   "trigger_evidence": "issue-259-assign-8112787074",
+   "owner": "Worker Đa Nhiệm (Flex)",
+   "examiner_role": "QA",
+   "examiner_designation": "qa_or_independent_role_not_the_learner",
+   "read_receipt": null,
+   "exercise_paths": [],
+   "test_path": null,
+   "test_sha256": null,
+   "tested_exact_head": null,
+   "current_event_id": "content1-flex-ownership-prompt-20261227-1150",
+   "verdict": {
+    "comment_id": null,
+    "exact_head": null,
+    "result": null
+   },
+   "gate_state": "locked",
+   "incident_id": null,
+   "detected_at": null,
+   "deadline": null,
+   "blocked_work": "official_production_per_area_until_area_gate_passed",
+   "blocked_by": [
+    "per-area-learning-gate",
+    "validator-helper-ci-flex-support-pending"
+   ],
+   "review_at": "before_first_official_production_assignment_per_area",
+   "applies_to": "flex_worker",
+   "enforcement": "advisory",
+   "source": "issue-259-assign-8112787074",
+   "related_work_state": "blocked"
   }
  ],
+ "flex_worker": {
+  "role": "Worker Đa Nhiệm (Flex)",
+  "role_id": "flex_worker",
+  "token": "f",
+  "bell_branch": "agent-events-flex",
+  "sentinel_role": "flex",
+  "hook": "elementals-flex-signal",
+  "prompt_path": "docs/agents/prompts/flex-worker.md",
+  "gate_model": "per_area",
+  "enforcement": "advisory",
+  "advisory_until": "validator/helper/CI accepts flex_worker + fault-injection + QA PASS exact-head + Lead merge main SHA + sync/checksum deployed",
+  "docs_research_canary_unlocks_production": false,
+  "forget_or_repeat_error": "stop_area_work_relearn_and_independent_retest_before_resume",
+  "areas": {
+   "visual": {
+    "gate_state": "locked",
+    "curriculum_path": null,
+    "curriculum_version": null,
+    "curriculum_sha256": null,
+    "read_receipt": null,
+    "exercise_paths": [],
+    "test_path": null,
+    "test_sha256": null,
+    "tested_exact_head": null,
+    "verdict": {
+     "comment_id": null,
+     "exact_head": null,
+     "result": null
+    },
+    "examiner_role": "QA",
+    "unlock_condition": "selected curriculum studied + read receipt + exercise/test + independent PASS verdict with comment_id and exact_head"
+   },
+   "animation": {
+    "gate_state": "locked",
+    "curriculum_path": null,
+    "curriculum_version": null,
+    "curriculum_sha256": null,
+    "read_receipt": null,
+    "exercise_paths": [],
+    "test_path": null,
+    "test_sha256": null,
+    "tested_exact_head": null,
+    "verdict": {
+     "comment_id": null,
+     "exact_head": null,
+     "result": null
+    },
+    "examiner_role": "QA",
+    "unlock_condition": "selected curriculum studied + read receipt + exercise/test + independent PASS verdict with comment_id and exact_head"
+   },
+   "vfx": {
+    "gate_state": "locked",
+    "curriculum_path": null,
+    "curriculum_version": null,
+    "curriculum_sha256": null,
+    "read_receipt": null,
+    "exercise_paths": [],
+    "test_path": null,
+    "test_sha256": null,
+    "tested_exact_head": null,
+    "verdict": {
+     "comment_id": null,
+     "exact_head": null,
+     "result": null
+    },
+    "examiner_role": "QA",
+    "unlock_condition": "selected curriculum studied + read receipt + exercise/test + independent PASS verdict with comment_id and exact_head"
+   },
+   "gameplay": {
+    "gate_state": "locked",
+    "curriculum_path": null,
+    "curriculum_version": null,
+    "curriculum_sha256": null,
+    "read_receipt": null,
+    "exercise_paths": [],
+    "test_path": null,
+    "test_sha256": null,
+    "tested_exact_head": null,
+    "verdict": {
+     "comment_id": null,
+     "exact_head": null,
+     "result": null
+    },
+    "examiner_role": "QA",
+    "unlock_condition": "selected curriculum studied + read receipt + exercise/test + independent PASS verdict with comment_id and exact_head"
+   },
+   "platform": {
+    "gate_state": "locked",
+    "curriculum_path": null,
+    "curriculum_version": null,
+    "curriculum_sha256": null,
+    "read_receipt": null,
+    "exercise_paths": [],
+    "test_path": null,
+    "test_sha256": null,
+    "tested_exact_head": null,
+    "verdict": {
+     "comment_id": null,
+     "exact_head": null,
+     "result": null
+    },
+    "examiner_role": "QA",
+    "unlock_condition": "selected curriculum studied + read receipt + exercise/test + independent PASS verdict with comment_id and exact_head"
+   },
+   "qa_method": {
+    "gate_state": "locked",
+    "curriculum_path": null,
+    "curriculum_version": null,
+    "curriculum_sha256": null,
+    "read_receipt": null,
+    "exercise_paths": [],
+    "test_path": null,
+    "test_sha256": null,
+    "tested_exact_head": null,
+    "verdict": {
+     "comment_id": null,
+     "exact_head": null,
+     "result": null
+    },
+    "examiner_role": "QA",
+    "unlock_condition": "selected curriculum studied + read receipt + exercise/test + independent PASS verdict with comment_id and exact_head"
+   }
+  },
+  "ownership_disjoint_from": "Character/Content 1 keeps design sheet/splash/animation production, identity-lock/visual gate, asset/license/credit final, claimed files/characters",
+  "source": "issue-259-assign-8112787074"
+ },
  "incidents": [],
  "incident_schema": [
   "incident_id",

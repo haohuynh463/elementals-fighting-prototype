@@ -122,3 +122,100 @@ ping/báo, ghi `classification`/`reasons` vào log/alert) là event
 riêng do Lead giao sau QA verdict exact-head + merge; tới lúc đó
 incident stale-hook vẫn mở và Lead vẫn phải đối chiếu
 `checked_at`/`status_seq` của payload với STATUS tươi bằng tay.
+
+## Wiring canary (Issue #259)
+
+`tools/agents/watchdog_alert_freshness/build_canary.py` sinh snapshot
+từ input thật: payload `pending-hao-alerts` JSON (`checked_at`,
+`status_seq`, `reason` tùy chọn, `alerts[]` với `alert_key`/`event_id`;
+field thừa được bỏ qua) cộng STATUS tươi (parse `agent-status: seq=`,
+`updated:`, mọi `event_id:<token>` thành `active_event_ids`), rồi chạy
+validator thật trên snapshot đó. Đầu ra một dòng JSON duy nhất, luôn có
+`canary: true`, `production_closed: false`, `writes: 0`; exit 0 khi
+snapshot hợp lệ (mọi phân loại), exit 2 fail-closed khi input hỏng
+hoặc snapshot inconsistent, không traceback.
+
+Fault-injection của canary (`test_build_canary.py`): actionable tươi;
+`stale_replay` do tuổi > 900 giây và do seq tụt; `superseded` khi event
+không còn active; `alert_key` trùng fail-closed (canary không tự
+dedupe, để validator từ chối); `checked_at` tương lai và seq vượt
+current là `inconsistent`; STATUS thiếu seq/active event, alerts rỗng,
+pending JSON corrupt/trùng khóa đều fail-closed.
+
+Canary chứng minh đường input chạy thật đầu-cuối, nhưng **chưa
+production-closed**: hook/watchdog production vẫn chưa gọi canary này
+trước khi ping/báo và chưa ghi `classification`/`reasons` vào
+log/alert. Tới khi wiring thật đó land kèm QA verdict exact-head,
+incident stale-hook vẫn mở.
+
+## Production caller adapter (Issue #259)
+
+`tools/agents/watchdog_alert_freshness/caller_adapter.py` là điểm
+quyết định canonical mà hook/watchdog production phải gọi **trước**
+mọi ping/escalate/báo Hào, đóng residual canary PR #284 chưa có
+caller: hook/watchdog chưa gọi classifier trước ping và chưa ghi
+`classification`/`reasons`.
+
+Đầu vào (schema rõ, một JSON object): `alert` (payload
+pending-hao-alerts: `checked_at`, `status_seq`, `reason`,
+`alerts[{alert_key,event_id}]`), `current` fetch tươi
+(`checked_at`, `status_seq`, `active_event_ids`), tùy chọn
+`expectation{event_id}`, `trace{ingest_status: ok|error|missing,
+event_id, latest_trace_at, latest_trace_kind:
+heartbeat|claim|done|none}`, `checked_at` (mặc định
+`current.checked_at`), `max_alert_age_s` (900), `max_clock_skew_s`
+(120). Khóa thừa/sai kiểu đều fail-closed.
+
+Đầu ra machine-readable: `classification` thuộc
+`fresh|stale_replay|superseded|malformed|unknown`, `reasons`,
+`report_to_hao`, `ping_required`, `dedupe_key`, `event_id`,
+`checked_at`, `status_seq`, `decisions[]` từng alert,
+`blocked`, `alert_preserved`, `production_closed: false`.
+`fresh` tương ứng `actionable` của validator; `inconsistent`/
+invalid của validator thành `malformed`.
+
+Fail-closed (không ping mù, không nuốt alert thật): payload
+thiếu/sai kiểu, trace ingest `error`/`missing`, `status_seq` lùi
+so với high-water mark trong ledger, timestamp tương lai quá
+`max_clock_skew_s`, classifier exception, ledger corrupt đều trả
+`ping_required: false`, `blocked: true`, `alert_preserved: true`
+và **không** đánh dấu đã ping trong ledger, nên lượt khỏe sau đó
+vẫn ping đúng một lần.
+
+Chống trùng/idempotent: dedupe key =
+`event_id:alert_key:status_seq:alert_checked_at`, ledger JSON
+(`--ledger`) khóa flock, ghi atomic tmp+rename+fsync. Cùng key gọi
+lại sau khi đã reserve/ping thì `duplicate_suppressed`, kể cả
+caller đồng thời. Alert từng ghi `stale_replay`/`superseded`/bị
+heartbeat thật suppress sẽ mở lại đúng một lần khi lượt sau phân
+loại `fresh` (trace/current tươi hơn). Heartbeat/claim/done thật
+tới sau alert suppress ping nhưng vẫn ghi evidence
+(`trace_at`, reasons) vào ledger. Reservation persist trước khi
+ping để chống ping đôi khi crash giữa chừng; ping xong caller gọi
+`confirm_ping`, ping lỗi gọi `release_ping` để retry một lần.
+
+Thứ tự production caller bắt buộc: fetch tươi STATUS/trace ->
+classify bằng adapter -> reserve dedupe -> ping/escalate chỉ khi
+`ping_required` -> confirm/release persist dedupe. Hook/watchdog
+mỗi vai gọi adapter này thay cho việc tự suy từ payload
+pending-hao-alerts; log/alert phải ghi `classification`,
+`reasons`, `dedupe_key`, `checked_at`, `status_seq` từ đầu ra.
+
+Fault-injection (`test_caller_adapter.py`, 17 test): fresh overdue
+ping một lần + duplicate suppressed; stale_replay/superseded không
+ping; reopen đúng một lần; malformed/wrong-type/unknown-field;
+trace ingest error/missing; ingest lag rồi heartbeat thật không
+ping trùng; heartbeat sau alert suppress kèm evidence; classifier
+crash không mất alert; clock skew tương lai; status_seq
+regression; expectation mismatch; concurrent callers chỉ một
+ping; ledger corrupt fail-closed; CLI exit 0/2 không traceback.
+Overhead đo bằng `--benchmark` (median/p95, số mẫu ghi trong
+DONE của event giao việc).
+
+Rollback: gỡ lời gọi adapter khỏi hook/watchdog (quay về canary
+chỉ phân loại, không ping tự động), giữ nguyên ledger để không
+mất dedupe history; không xóa ledger khi rollback trừ khi Lead
+quyết định reset kèm ghi lý do. Residual: adapter land chưa phải
+production-closed — còn cần QA PASS exact-head, merge main có SHA,
+sync exact-bytes/checksum tới bản deployed từng vai và canary
+chạy thật từng vai trước khi tuyên bố đóng incident stale-hook.
