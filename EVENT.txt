@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-fix-pr297-strict-validation-20261227-1643
-at=2026-12-27T16:51:24+07:00
+event_id=content-sentinel-card-incident-20261227-1655
+at=2026-12-27T17:05:28+07:00
