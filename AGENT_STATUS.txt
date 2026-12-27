@@ -1,8 +1,8 @@
-seq=2086
+seq=2087
 gameplay=27748
 presentation=27750
-platform=27738
+platform=27739
 qa=27754
 content=27742
 lead=0
-updated=2026-12-27T22:43:06+07:00
+updated=2026-12-27T22:43:38+07:00
