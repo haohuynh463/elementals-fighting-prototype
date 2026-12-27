@@ -136,3 +136,24 @@ its own sync/canary. `official_percent` stays null.
 ```bash
 python3 tools/agents/heartbeat_owner/test_fixtures.py
 ```
+
+## Reconcile caller concurrency (`lead_automation/reconcile_caller.py`)
+
+`run_once` serializes fetch/reconcile/execute/save behind an
+inter-process flock on `<ledger>.lock` (state/ledger re-read
+inside the lock; lock failure/timeout fails closed with zero
+executions), and the public `save_state` takes the same pass lock
+itself (internal unlocked save for callers already holding it),
+strict-validates ledger/seq before writing (malformed =
+`CallerError`, zero-write, existing state byte-identical), and
+uses unique per-process/thread tmp files with fsync + atomic
+replace. `lock_timeout_s` is a finite number in `[0, 3600]` or
+exactly `-1` (single non-blocking attempt, same as `0`); CLI
+`--dry-run` is zero-write and `--dry-run --confirm-executed` is
+rejected zero-write; empty/whitespace confirm keys are rejected.
+Regression in `tools/lead_automation/test_reconcile_caller.py`:
+4 threads and 4 processes on one ledger execute exactly once,
+crash=0; concurrent direct saves keep 160/160 and 8/8 keys over
+repeated rounds; dry-run/malformed-save/lock/confirm seams are
+zero-write fail-closed. Contract + residual:
+`docs/agents/reconcile-loop.md`.
