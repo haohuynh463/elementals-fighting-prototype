@@ -116,7 +116,7 @@ regression (stale replay -> `fetch_blocked`, không quyết định),
 qua đường comment/bell canonical, ledger + `last_status_seq` persist
 atomic (tmp+replace) **sau mỗi action thực thi thành công** nên crash
 giữa lượt chỉ retry phần chưa chạy, không trùng/không mất action.
-State hỏng fail-closed, không thực thi gì. CLI stdin/stdout JSON là
+State hỏng thì dừng an toàn (fail-safe), không thực thi gì. CLI stdin/stdout JSON là
 ranh giới watchdog/cron; thư viện `run_once(fetcher, executor,
 ledger_path)` là đường production. Fault-injection caller phủ:
 duplicate event, stale STATUS seq, future timestamp, CI
