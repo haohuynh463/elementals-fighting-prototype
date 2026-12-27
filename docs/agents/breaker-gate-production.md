@@ -172,7 +172,12 @@ must be strict ints in [0, 200], `attempt_budget` a strict int in
 Huge-int, negative or over-cap values return `fail_closed` /
 `malformed_gate_report`, `signal_sent: false`, sender 0 calls;
 regression fault-injection covers every numeric field plus the
-valid range boundaries. Sender exception with no
+valid range boundaries. Non-finite values (NaN/Infinity/-Infinity)
+in any of the 11 numeric seam fields likewise fail closed, and the
+echoed `gate_report` evidence sanitizes them to the string names
+`"NaN"` / `"Infinity"` / `"-Infinity"`, so the evidence is strict
+JSON (`json.dumps(evidence, allow_nan=False)` never raises);
+regression covers all 11 fields x 3 non-finite values. Sender exception with no
 resend, valid Lead override with breaker
 before/after evidence, missing/wrong/stale/non-Lead override,
 override not waiving queue escalate, duplicate idempotency key,

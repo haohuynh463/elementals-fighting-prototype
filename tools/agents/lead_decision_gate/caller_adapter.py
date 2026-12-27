@@ -60,8 +60,26 @@ QUEUE_AGE_MAX_SECONDS = 365 * 24 * 60 * 60
 
 
 def _jsonable(value):
+    """Return a strict-JSON-safe copy of an evidence echo.
+
+    Non-finite floats (NaN, Infinity, -Infinity) anywhere in the
+    echoed gate report / sender result are replaced by their string
+    names, so ``json.dumps(evidence, allow_nan=False)`` never raises
+    on a malformed seam value that was echoed for diagnosis. Values
+    that are not JSON-serializable at all collapse to a type marker.
+    """
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
     try:
-        json.dumps(value)
+        json.dumps(value, allow_nan=False)
         return value
     except (TypeError, ValueError):
         return {"repr_type": type(value).__name__}
@@ -295,9 +313,12 @@ class CallerAdapter:
                 "github_attempts": observer_view["github_attempts"],
             }
         if evidence["override_applied"] and override:
-            evidence["attempt_budget"] = override.get("attempt_budget")
-            evidence["breaker_before"] = override.get("breaker_before")
-            evidence["breaker_after"] = override.get("breaker_after")
+            evidence["attempt_budget"] = _jsonable(
+                override.get("attempt_budget"))
+            evidence["breaker_before"] = _jsonable(
+                override.get("breaker_before"))
+            evidence["breaker_after"] = _jsonable(
+                override.get("breaker_after"))
             evidence["breaker_after_source"] = "override_projection"
         elif evidence["breaker_before"] is not None:
             evidence["attempt_budget"] = 1
@@ -332,7 +353,8 @@ class CallerAdapter:
         if isinstance(sender_result, dict) and isinstance(
                 sender_result.get("breaker_after"), dict):
             # Caller observed the real post-send breaker state.
-            evidence["breaker_after"] = sender_result["breaker_after"]
+            evidence["breaker_after"] = _jsonable(
+                sender_result["breaker_after"])
             evidence["breaker_after_source"] = "sender_observed"
         return evidence
 
@@ -373,7 +395,8 @@ def main(argv=None):
     evidence["canary"] = True
     evidence["real_signal_sent"] = False
     evidence["canary_recorded"] = len(record)
-    print(json.dumps(evidence, ensure_ascii=False, sort_keys=True))
+    print(json.dumps(evidence, ensure_ascii=False, sort_keys=True,
+                     allow_nan=False))
     return {"allow": 0, "deny": 1, "fail_closed": 2,
             "escalate": 3}[evidence["decision"]]
 

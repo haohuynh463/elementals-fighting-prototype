@@ -86,7 +86,8 @@ class CallerAdapterTest(unittest.TestCase):
         evidence = adapter.send_signal(
             obs if obs is not None else observer(),
             req if req is not None else request(), key, now=NOW)
-        json.dumps(evidence)  # evidence is machine-readable JSON
+        # Evidence is strict machine-readable JSON (no NaN/Infinity).
+        json.dumps(evidence, allow_nan=False)
         self.assertIn("overhead_ms", evidence)
         self.assertGreaterEqual(evidence["overhead_ms"], 0)
         return evidence, sender, adapter
@@ -346,6 +347,73 @@ class CallerAdapterTest(unittest.TestCase):
             decide=lambda *a: ("allow", 0, budget_edge))
         self.assertEqual(ev["decision"], "allow")
         self.assertEqual(len(sender.calls), 1)
+
+    def test_nonfinite_gate_report_echo_strict_json(self):
+        # Regression (QA FAIL PR #295 exact-head 687e8e9): nan/inf/
+        # -inf in any of the 11 numeric seam fields failed closed,
+        # but the echoed gate_report still contained the raw
+        # non-finite float, so strict JSON (allow_nan=False) raised
+        # on the evidence. The echo is now sanitized to string names.
+        def valid_report():
+            return {
+                "signal_kind": "controlled", "reasons": [],
+                "observer": {"remaining": 42, "limit": 200,
+                             "github_attempts": 12,
+                             "github_limit": 100, "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0},
+                "alert": {"reasons": []},
+                "override": None, "override_applied": False,
+                "report_to_hao": False, "actionable": False,
+            }
+
+        def with_override(report):
+            report.update(
+                override_applied=True,
+                override={"attempt_budget": 1,
+                          "breaker_before": {"remaining": 19,
+                                             "github_attempts": 12},
+                          "breaker_after": {"remaining": 18,
+                                            "github_attempts": 13}})
+            return report
+
+        setters = []
+        for field in ("remaining", "github_attempts", "queue_depth",
+                      "limit", "github_limit",
+                      "queue_oldest_age_seconds"):
+            setters.append((
+                "observer." + field,
+                lambda r, f=field, b=None: r["observer"].update(
+                    {f: b})))
+        setters.append((
+            "override.attempt_budget",
+            lambda r, b=None: with_override(r)["override"].update(
+                attempt_budget=b)))
+        for view in ("breaker_before", "breaker_after"):
+            for sub in ("remaining", "github_attempts"):
+                setters.append((
+                    "override.%s.%s" % (view, sub),
+                    lambda r, v=view, f=sub, b=None:
+                    with_override(r)["override"][v].update({f: b})))
+        self.assertEqual(len(setters), 11)
+        for name, setter in setters:
+            for bad, label in ((math.nan, "NaN"),
+                               (math.inf, "Infinity"),
+                               (-math.inf, "-Infinity")):
+                with self.subTest(field=name, value=label):
+                    report = valid_report()
+                    setter(report, b=bad)
+                    ev, sender, _ = self.send(
+                        decide=lambda *a, r=report: ("allow", 0, r))
+                    self.assertEqual(ev["decision"], "fail_closed")
+                    self.assertEqual(ev["reason"],
+                                     "malformed_gate_report")
+                    self.assertFalse(ev["signal_sent"])
+                    self.assertEqual(sender.calls, [])
+                    # Strict JSON: no NaN/Infinity tokens anywhere.
+                    encoded = json.dumps(ev, allow_nan=False)
+                    self.assertNotIn("NaN,", encoded.replace(
+                        '"NaN"', ""))
+                    self.assertIn('"%s"' % label, encoded)
 
     def test_sender_exception_no_resend_on_duplicate(self):
         sender = Sender(exc=RuntimeError("send blew up"))

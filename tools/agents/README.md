@@ -92,7 +92,9 @@ wrong-typed or out-of-range numeric subfields -- huge-int, negative
 or over the deterministic caps: remaining/budget within the 200
 breaker limit, `github_attempts`/`queue_depth` at most 100000,
 queue age at most 31536000s -- fails closed as
-`malformed_gate_report` evidence, sender never called), duplicate
+`malformed_gate_report` evidence, sender never called; non-finite
+NaN/Infinity seam values are sanitized to string names in the echoed
+evidence so it stays strict JSON), duplicate
 idempotency keys never
 send twice, and every outcome is JSON evidence with
 `report_to_hao`/`actionable`, `attempt_budget`,
