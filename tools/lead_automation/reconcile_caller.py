@@ -38,11 +38,16 @@ CLI (watchdog/cron boundary; stdin/stdout JSON)::
     python3 tools/lead_automation/reconcile_caller.py \
         --ledger /path/to/reconcile-ledger.json < fetched.json
 
-``fetched.json`` is the fetcher dict above plus ``now``.  The CLI
-prints ``{"actions": [...], "metrics": {...}}`` for the canonical
-executor and persists the ledger for the actions it emitted; use
-``--dry-run`` to compute without persisting.  Library callers should
-prefer :func:`run_once` with real fetcher/executor callables.
+``fetched.json`` is the fetcher dict above plus ``now``.  The CLI is
+emit-only: it prints ``{"actions": [...], "metrics": {...}}`` and
+persists only the monotonic ``last_status_seq`` -- never the emitted
+action keys, because no executor has run yet at that boundary.  A
+crash after the CLI prints therefore re-emits the same actions on
+the next pass instead of losing them.  After executing, the watchdog
+records each key with ``--confirm-executed <key>`` (repeatable);
+only confirmed keys enter the ledger.  ``--dry-run`` persists
+nothing at all.  Library callers should prefer :func:`run_once`
+with real fetcher/executor callables (execute-then-persist inline).
 """
 
 from __future__ import annotations
@@ -90,7 +95,20 @@ def load_state(path):
 
 
 def save_state(path, ledger, last_status_seq):
-    """Persist state atomically (tmp + replace in the same dir)."""
+    """Persist state atomically (tmp + replace in the same dir).
+
+    ``last_status_seq`` is monotonic: it is never lowered or cleared
+    relative to the already-persisted value, whatever the caller
+    passes, so one bad fetch cannot erase the stale-replay guard.
+    """
+    if os.path.exists(path):
+        try:
+            existing = load_state(path)["last_status_seq"]
+        except CallerError:
+            existing = None
+        if existing is not None and (last_status_seq is None
+                                     or last_status_seq < existing):
+            last_status_seq = existing
     payload = {"ledger": sorted(ledger),
                "last_status_seq": last_status_seq}
     directory = os.path.dirname(os.path.abspath(path))
@@ -114,26 +132,51 @@ def status_seq(status_body):
 def build_snapshot(fetched, now, last_status_seq):
     """Turn one fresh fetch into a reconcile snapshot.
 
-    Returns ``(snapshot, seq)``.  A STATUS seq regression (stale
-    replay bell / cached STATUS) marks the fetch blocked so the
-    controller emits only ``fetch_blocked``; the seq is not advanced.
+    Returns ``(snapshot, seq)``.  Fail-closed validation (QA FAIL
+    PR #279 exact-head ``c034c95``): ``status_body`` must be a string
+    carrying ``agent-status seq=`` and ``comments``/``assignments``/
+    ``prs`` must be lists; a fetch failure, a non-object fetcher
+    result, a missing/unparseable seq, or a seq regression marks the
+    pass fetch-blocked.  On any blocked pass the returned seq is the
+    previously persisted ``last_status_seq`` unchanged -- a bad fetch
+    never lowers, clears, or advances the stale-replay guard, so a
+    later stale replay is still blocked instead of completing.
     """
+    errors = []
     if not isinstance(fetched, dict):
-        fetched = {"fetch": {"ok": False, "partial": False,
-                             "errors": ["fetcher-returned-non-object"]}}
+        errors.append("fetcher-returned-non-object")
+        fetched = {}
     body = fetched.get("status_body")
     seq = status_seq(body)
-    fetch = fetched.get("fetch") or {"ok": True, "partial": False}
+    if not isinstance(body, str):
+        errors.append("status-body-not-string")
+    elif seq is None:
+        errors.append("status-seq-missing")
+    for field in ("comments", "assignments", "prs", "traces"):
+        if field in fetched and fetched[field] is not None and not isinstance(
+                fetched[field], list):
+            errors.append("%s-not-list" % field)
+    fetch = fetched.get("fetch")
+    if fetch is None:
+        fetch = {"ok": True, "partial": False}
     if not isinstance(fetch, dict):
-        fetch = {"ok": False, "partial": False,
-                 "errors": ["fetch-record-not-object"]}
+        errors.append("fetch-record-not-object")
+        fetch = {"ok": False, "partial": False}
     else:
         fetch = dict(fetch)
     if (seq is not None and last_status_seq is not None
             and seq < last_status_seq):
-        fetch = {"ok": False, "partial": False,
-                 "errors": ["stale-status-seq:%s<%s"
-                            % (seq, last_status_seq)]}
+        errors.append("stale-status-seq:%s<%s" % (seq, last_status_seq))
+    fetch_ok = fetch.get("ok") is True and not fetch.get(
+        "partial", False)
+    if errors or not fetch_ok:
+        if errors:
+            fetch = {"ok": False, "partial": False,
+                     "errors": errors + [e for e in (
+                         fetch.get("errors") if isinstance(
+                             fetch.get("errors"), list) else [])
+                         if isinstance(e, str)]}
+        # Blocked pass: keep the persisted seq exactly as it was.
         seq = last_status_seq
     updated = None
     if isinstance(body, str):
@@ -144,11 +187,14 @@ def build_snapshot(fetched, now, last_status_seq):
         "fetch": fetch,
         "status_updated_at": fetched.get("status_updated_at", updated),
         "status_roles": parse_status_lines(body),
-        "assignments": fetched.get("assignments", []),
+        "assignments": fetched.get("assignments")
+        if isinstance(fetched.get("assignments"), list) else [],
         "traces": fetched.get("traces")
-        if fetched.get("traces") is not None
-        else parse_traces(fetched.get("comments", [])),
-        "prs": fetched.get("prs", []),
+        if isinstance(fetched.get("traces"), list)
+        else parse_traces(fetched.get("comments", []))
+        if fetched.get("traces") is None else [],
+        "prs": fetched.get("prs")
+        if isinstance(fetched.get("prs"), list) else [],
     }
     return snapshot, seq
 
@@ -193,7 +239,24 @@ def main(argv=None):
                         help="path to the persisted ledger/state JSON")
     parser.add_argument("--dry-run", action="store_true",
                         help="compute actions without persisting state")
+    parser.add_argument("--confirm-executed", action="append",
+                        default=[], metavar="KEY",
+                        help="record an action key as executed "
+                             "(repeatable); only confirmed keys "
+                             "enter the ledger")
     args = parser.parse_args(argv)
+    if args.confirm_executed:
+        try:
+            state = load_state(args.ledger)
+        except CallerError as exc:
+            print(json.dumps({"actions": [], "error": str(exc)}))
+            return 2
+        ledger = set(state["ledger"]) | set(args.confirm_executed)
+        save_state(args.ledger, ledger, state["last_status_seq"])
+        print(json.dumps({"confirmed": sorted(args.confirm_executed),
+                          "status_seq": state["last_status_seq"]},
+                         sort_keys=True))
+        return 0
     try:
         fetched = json.load(sys.stdin)
     except ValueError as exc:
@@ -215,13 +278,16 @@ def main(argv=None):
                                    state["last_status_seq"])
     result = reconcile(snapshot, state["ledger"])
     if not args.dry_run:
-        # CLI boundary: emitted actions are handed to the canonical
-        # executor by the watchdog; persist them as emitted so a
-        # duplicate bell does not re-emit.  Library callers that
-        # execute inline should use run_once() instead.
-        save_state(args.ledger, set(result["ledger"]), seq)
+        # CLI boundary is emit-only: no executor has run yet, so the
+        # emitted keys must NOT enter the ledger (a crash here would
+        # lose them forever).  Persist only the monotonic seq with
+        # the pre-existing ledger; the watchdog confirms each key
+        # via --confirm-executed after executing it, or uses
+        # run_once() for inline execute-then-persist.
+        save_state(args.ledger, set(state["ledger"]), seq)
     print(json.dumps({"actions": result["actions"],
                       "metrics": result["metrics"],
+                      "emit_only": True,
                       "status_seq": seq}, sort_keys=True))
     return 0
 
