@@ -85,6 +85,7 @@ import argparse
 import datetime as dt
 import fcntl
 import json
+import math
 import os
 import re
 import sys
@@ -115,6 +116,526 @@ ACTIVE_STATE_RE = re.compile(
 # Terminal/idle states win over words like "awaiting" later in the state
 # name (e.g. state:done-pr152-awaiting-qa-verdict is finished, not active).
 TERMINAL_STATE_RE = re.compile(r"state:(idle|done|completed|closed)", re.I)
+
+# --- role-busy lease + ping idempotency + fencing (Issue #141/#259) ---
+# Pure gates (role_busy_gate/ping_gate/fence_check) plus the atomic
+# registry wiring used by assign()/complete_event(): check-and-write
+# happens under the same Locked() flock and is persisted with
+# save_registry() before any GitHub write, so two concurrent Lead
+# processes cannot both observe role_free / ping_allowed.
+_KNOWN_EXPECTATION_STATES = ("assigned", "claimed", "working", "blocked",
+                             "needs-help", "ready", "done")
+_EVENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+_ASSIGNMENT_KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}")
+_HEAD_RE = re.compile(r"[0-9a-fA-F]{7,40}")
+_MAX_EPOCH_S = 4102444800  # 2100-01-01 UTC; beyond = corrupt, not a time
+_MAX_FENCE = 1000000000
+
+
+def _strict_event_id(value) -> bool:
+    """ASCII slug only: lone surrogates, control/non-ASCII, whitespace,
+    empty and overlong event_ids are corrupt, never role_free (G1)."""
+    return isinstance(value, str) and _EVENT_ID_RE.fullmatch(value) is not None
+
+
+def _strict_assignment_key(value) -> bool:
+    return (isinstance(value, str)
+            and _ASSIGNMENT_KEY_RE.fullmatch(value) is not None)
+
+
+def _strict_fence(value) -> bool:
+    return (isinstance(value, int) and not isinstance(value, bool)
+            and 1 <= value <= _MAX_FENCE)
+
+
+def _strict_head(value) -> bool:
+    """Exact/prefix hex head (7-40 hex chars), type-checked first so
+    unhashable/wrong-typed heads reject instead of raising."""
+    return isinstance(value, str) and _HEAD_RE.fullmatch(value) is not None
+
+
+def _strict_epoch_s(value):
+    """Finite epoch seconds as float, or None. Huge ints are rejected
+    by range check BEFORE any float conversion, so ping_gate can
+    never raise OverflowError on 10**400-style input (G2)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return float(value) if 0 <= value <= _MAX_EPOCH_S else None
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value) \
+                or value < 0 or value > _MAX_EPOCH_S:
+            return None
+        return value
+    return None
+
+
+def role_busy_gate(active_expectations, role, event_id, supersede=False):
+    """Pure: reject assignment when role has other active expectation.
+
+    Fail-closed: any corrupt expectation (missing/wrong-typed
+    role/event_id/state/fence, unknown role/state, surrogate/control
+    event_id), a non-enum role, a malformed event_id, or a non-bool
+    supersede is rejected with zero writes. Only ``supersede is True``
+    supersedes, covering every active lease deterministically.
+    """
+    if not isinstance(active_expectations, list) \
+            or not isinstance(role, str) or role not in ROLE_LABEL \
+            or not _strict_event_id(event_id) \
+            or not isinstance(supersede, bool):
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
+    busy = []
+    for e in active_expectations:
+        if not isinstance(e, dict) \
+                or not isinstance(e.get("role"), str) \
+                or e.get("role") not in ROLE_LABEL \
+                or not _strict_event_id(e.get("event_id")) \
+                or e.get("state") not in _KNOWN_EXPECTATION_STATES \
+                or ("fence" in e and not _strict_fence(e.get("fence"))):
+            return {"ok": False, "reason": "corrupt_expectation",
+                    "writes": 0}
+        if e["role"] == role and e["event_id"] != event_id \
+                and e["state"] != "done":
+            busy.append(e["event_id"])
+    if busy:
+        if supersede:
+            return {"ok": True, "reason": "supersede_audit_logged",
+                    "superseded": busy, "writes": 1}
+        return {"ok": False, "reason": "role_busy",
+                "existing_event": busy[0], "existing_events": busy,
+                "writes": 0}
+    return {"ok": True, "reason": "role_free", "writes": 1}
+
+
+def ping_gate(last_ping_at, now, cooldown_s=180):
+    """Pure ping idempotency: duplicate within cooldown = zero write.
+
+    Fail-closed: last_ping_at/now/cooldown must be finite, in range
+    and (for last_ping_at) not in the future; bool/NaN/inf/negative/
+    future/huge-int values reject zero-write, never raise, and
+    retry_after_s stays within [0, cooldown_s].
+    """
+    now_s = _strict_epoch_s(now)
+    cooldown = _strict_epoch_s(cooldown_s)
+    if now_s is None or cooldown is None or cooldown > 86400:
+        return {"ok": False, "reason": "invalid_time", "writes": 0}
+    if cooldown < 180:
+        return {"ok": False, "reason": "cooldown_too_small", "writes": 0}
+    if last_ping_at is not None:
+        last_s = _strict_epoch_s(last_ping_at)
+        if last_s is None or last_s > now_s:
+            return {"ok": False, "reason": "corrupt_last_ping",
+                    "writes": 0}
+        if now_s - last_s < cooldown:
+            return {"ok": False, "reason": "ping_cooldown", "writes": 0,
+                    "retry_after_s": cooldown - (now_s - last_s)}
+    return {"ok": True, "reason": "ping_allowed", "writes": 1,
+            "last_ping_at": now_s}
+
+
+def _fencing_assignments(data: dict):
+    """(assignments dict, corrupt?) from a registry dict.
+
+    Absence is the only legacy path: a present ``fencing`` that is
+    null/wrong-typed, carries unknown fields, or whose
+    ``assignments`` is missing/null/wrong-typed is corrupt, never
+    treated as absent (residual PR #255: present-null fencing must
+    reject ``corrupt_fencing`` writes: 0, not reset generation 1).
+    """
+    if "fencing" not in data:
+        return {}, False
+    raw = data["fencing"]
+    if not isinstance(raw, dict) or set(raw) - {"assignments"} \
+            or not isinstance(raw.get("assignments"), dict):
+        return {}, True
+    return raw["assignments"], False
+
+
+_FENCING_RECORD_FIELDS = {"generation", "event_id", "head",
+                          "updated_at_epoch", "state"}
+
+
+def _fencing_record_corrupt(rec) -> bool:
+    """Record-level fencing corruption (QA FAIL PR #255 exact-head
+    60c7b8e, F1): a present record must be a dict carrying only the
+    known fields, a strict generation, a strict ASCII event_id, a
+    None-or-hex head, a finite in-range updated_at_epoch when
+    present, and state only ``completed`` (written by
+    complete_event). Anything else -- junk/string record, string/
+    bool/huge generation, corrupt event_id/head, unknown field --
+    is corrupt and must reject zero-write, never be reset to
+    generation 1 or bumped/overwritten."""
+    if not isinstance(rec, dict) \
+            or set(rec) - _FENCING_RECORD_FIELDS:
+        return True
+    if not _strict_fence(rec.get("generation")) \
+            or not _strict_event_id(rec.get("event_id")) \
+            or not (rec.get("head") is None
+                    or _strict_head(rec.get("head"))):
+        return True
+    if "updated_at_epoch" in rec \
+            and _strict_epoch_s(rec["updated_at_epoch"]) is None:
+        return True
+    if "state" in rec and rec["state"] != "completed":
+        return True
+    return False
+
+
+def _role_lease_map(data: dict):
+    if "role_leases" not in data:
+        return {}, False
+    raw = data["role_leases"]
+    if not isinstance(raw, dict):
+        return {}, True
+    return raw, False
+
+
+def fence_check(data: dict, *, assignment_key, event_id, fence=None,
+                head=None, require_record=False) -> dict:
+    """Authoritative generation check (F3/F7).
+
+    Stale, future/unissued, malformed/bool/huge, missing-after-
+    takeover (generation > 1), wrong-event and wrong-head fences all
+    reject zero-write. A generation-1 record with no fence is the
+    legacy pre-takeover path only; merge_fence_gate always requires
+    an explicit fence + exact head + issued record.
+    """
+    if not isinstance(data, dict) \
+            or not _strict_assignment_key(assignment_key) \
+            or not _strict_event_id(event_id):
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
+    if fence is not None and not _strict_fence(fence):
+        return {"ok": False, "reason": "malformed_fence", "writes": 0}
+    if head is not None and not _strict_head(head):
+        return {"ok": False, "reason": "malformed_head", "writes": 0}
+    assignments, corrupt = _fencing_assignments(data)
+    if corrupt:
+        return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
+    if assignment_key not in assignments:
+        if require_record:
+            return {"ok": False, "reason": "unissued_fence", "writes": 0}
+        if fence is not None and fence != 1:
+            return {"ok": False, "reason": "future_fence", "writes": 0}
+        return {"ok": True, "reason": "fence_ok", "generation": 1,
+                "writes": 0}
+    rec = assignments[assignment_key]
+    if _fencing_record_corrupt(rec):
+        return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
+    generation = rec["generation"]
+    if fence is None:
+        if generation > 1 or require_record:
+            return {"ok": False, "reason": "missing_fence", "writes": 0,
+                    "generation": generation}
+    elif fence < generation:
+        return {"ok": False, "reason": "stale_fence", "writes": 0,
+                "generation": generation}
+    elif fence > generation:
+        return {"ok": False, "reason": "future_fence", "writes": 0,
+                "generation": generation}
+    if rec["event_id"] != event_id:
+        return {"ok": False, "reason": "wrong_event", "writes": 0,
+                "generation": generation,
+                "existing_event": rec["event_id"]}
+    if head is not None:
+        # An issued record with head null/missing proves no exact
+        # head: never pass a merge/complete gate on fence+event
+        # alone (QA FAIL PR #255 exact-head 13f952a, F7 residual).
+        if rec.get("head") is None:
+            return {"ok": False, "reason": "missing_record_head",
+                    "writes": 0, "generation": generation}
+        a, b = head.lower(), rec["head"].lower()
+        if not (a.startswith(b) or b.startswith(a)):
+            return {"ok": False, "reason": "wrong_head", "writes": 0,
+                    "generation": generation}
+    return {"ok": True, "reason": "fence_ok",
+            "generation": generation, "writes": 0}
+
+
+def merge_fence_gate(data: dict, *, assignment_key, event_id, fence,
+                     head) -> dict:
+    """Merge gate (F7): issued record + explicit fence + exact head.
+    A PR-body trailer self-declaring a fence is never enough."""
+    if fence is None or head is None:
+        return {"ok": False, "reason": "missing_fence_or_head",
+                "writes": 0}
+    return fence_check(data, assignment_key=assignment_key,
+                       event_id=event_id, fence=fence, head=head,
+                       require_record=True)
+
+
+def _record_fence(data: dict, *, assignment_key, event_id, head=None,
+                  floor=0) -> int:
+    """Persist generation for assignment_key; bump on takeover/new
+    event, never churn on ping/amendment of the same event (F1/F2)."""
+    assignments, _ = _fencing_assignments(data)
+    rec = assignments.get(assignment_key)
+    if isinstance(rec, dict) and rec.get("event_id") == event_id \
+            and _strict_fence(rec.get("generation")):
+        generation = max(rec["generation"], floor)
+        keep_head = head or rec.get("head")
+    elif isinstance(rec, dict) and _strict_fence(rec.get("generation")):
+        generation = max(rec["generation"] + 1, floor)
+        keep_head = head
+    else:
+        generation = max(1, floor)
+        keep_head = head
+    assignments = dict(assignments)
+    assignments[assignment_key] = {
+        "generation": generation, "event_id": event_id,
+        "head": keep_head, "updated_at_epoch": now_epoch()}
+    data["fencing"] = {"assignments": assignments}
+    return generation
+
+
+def claim_role_lease(data: dict, *, role, event_id, assignment_key,
+                     supersede=False, head=None, now=None) -> dict:
+    """Atomic-when-locked role lease claim; mutates ``data`` only on
+    success. Caller must hold Locked() and save_registry() before
+    any external write (assign does; atomic_claim_role_lease wraps
+    lock+load+claim+save for other processes).
+
+    Every argument is validated BEFORE any mutation/persist (QA
+    FAIL PR #255 exact-head 13f952a, G1 residual): role must be a
+    str in the ROLE_LABEL enum (unhashable list/dict included),
+    event_id a strict ASCII slug, head None or exact/prefix hex.
+    Any invalid argument returns deterministic ``invalid_input``
+    with writes: 0 and ``data`` byte-for-byte unchanged -- never
+    role_free, never TypeError/traceback, with or without an
+    existing lease."""
+    now_s = _strict_epoch_s(now_epoch() if now is None else now)
+    if not isinstance(data, dict) or now_s is None \
+            or not isinstance(role, str) or role not in ROLE_LABEL \
+            or not _strict_event_id(event_id) \
+            or not _strict_assignment_key(assignment_key) \
+            or not isinstance(supersede, bool) \
+            or not (head is None or _strict_head(head)):
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
+    leases, corrupt = _role_lease_map(data)
+    if corrupt:
+        return {"ok": False, "reason": "corrupt_lease", "writes": 0}
+    _assignments, _fence_corrupt = _fencing_assignments(data)
+    if _fence_corrupt:
+        return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
+    if assignment_key in _assignments \
+            and _fencing_record_corrupt(_assignments[assignment_key]):
+        # Record-level corrupt fencing rejects before any mutation:
+        # a present null/wrong-typed record is corrupt, never
+        # absent; never reset generation to 1, never bump/overwrite
+        # the corrupt record (QA FAIL PR #255 exact-head 60c7b8e F1
+        # + present-null residual).
+        return {"ok": False, "reason": "corrupt_fencing", "writes": 0}
+    lease = leases.get(role)
+    if role in leases and (not isinstance(lease, dict)
+                              or not _strict_event_id(lease.get("event_id"))
+                              or ("fence" in lease
+                                  and not _strict_fence(lease.get("fence")))):
+        return {"ok": False, "reason": "corrupt_lease", "writes": 0}
+    superseded = []
+    floor = 0
+    if lease is not None and lease["event_id"] != event_id:
+        gate = role_busy_gate(
+            [{"role": role, "event_id": lease["event_id"],
+              "state": "working", "fence": lease.get("fence", 1)}],
+            role, event_id, supersede=supersede)
+        if not gate["ok"]:
+            return {"ok": False, "reason": gate["reason"],
+                    "existing_event": lease["event_id"],
+                    "fence": lease.get("fence", 1), "writes": 0}
+        superseded = gate.get("superseded", [])
+        floor = int(lease.get("fence", 1)) + 1
+    elif lease is not None:
+        floor = int(lease.get("fence", 1))
+    generation = _record_fence(data, assignment_key=assignment_key,
+                               event_id=event_id, head=head, floor=floor)
+    leases = dict(leases)
+    leases[role] = {
+        "event_id": event_id, "assignment_key": assignment_key,
+        "fence": generation, "head": head,
+        "last_ping_at": (lease.get("last_ping_at")
+                         if lease is not None
+                         and lease["event_id"] == event_id else None),
+        "claimed_at_epoch": int(now_s)}
+    data["role_leases"] = leases
+    return {"ok": True,
+            "reason": ("supersede_audit_logged" if superseded
+                       else "role_free"),
+            "superseded": superseded, "fence": generation,
+            "generation": generation, "writes": 1}
+
+
+def ping_role_lease(data: dict, *, role, event_id, now=None,
+                    cooldown_s=180) -> dict:
+    """Duplicate-ping gate against the persisted lease; mutates
+    last_ping_at only when the ping is allowed."""
+    leases, corrupt = _role_lease_map(data)
+    if corrupt or not isinstance(role, str):
+        return {"ok": False, "reason": "corrupt_lease", "writes": 0}
+    lease = leases.get(role)
+    if not isinstance(lease, dict) \
+            or lease.get("event_id") != event_id:
+        return {"ok": False, "reason": "no_lease", "writes": 0}
+    gate = ping_gate(lease.get("last_ping_at"),
+                     now_epoch() if now is None else now,
+                     cooldown_s=cooldown_s)
+    if gate["ok"]:
+        leases = dict(leases)
+        lease = dict(lease)
+        lease["last_ping_at"] = gate["last_ping_at"]
+        leases[role] = lease
+        data["role_leases"] = leases
+    return {**gate, "fence": lease.get("fence", 1)}
+
+
+def atomic_claim_role_lease(**kwargs) -> dict:
+    """Lock + load + claim + save: exactly one concurrent process
+    wins the role lease; the loser gets role_busy zero-write (G3).
+    Missing/unknown arguments reject ``invalid_input`` writes: 0
+    before the lock, never TypeError; argument values are
+    validated inside claim_role_lease before any persist, and the
+    registry is saved only on success."""
+    if not {"role", "event_id", "assignment_key"} <= set(kwargs) \
+            or set(kwargs) - {"role", "event_id", "assignment_key",
+                              "supersede", "head", "now"}:
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
+    with Locked(blocking=True):
+        data = load_registry()
+        result = claim_role_lease(data, **kwargs)
+        if result["ok"]:
+            save_registry(data)
+        return result
+
+
+def atomic_ping_role_lease(**kwargs) -> dict:
+    """Lock + load + ping-gate + save: duplicate concurrent pings
+    collapse to one allowed ping, the rest ping_cooldown (G3).
+    Missing/unknown arguments reject ``invalid_input`` writes: 0
+    before the lock, never TypeError, mirroring
+    atomic_claim_role_lease (QA FAIL PR #255 exact-head 60c7b8e,
+    F2); the registry is saved only on success."""
+    if not {"role", "event_id"} <= set(kwargs) \
+            or set(kwargs) - {"role", "event_id", "now",
+                              "cooldown_s"}:
+        return {"ok": False, "reason": "invalid_input", "writes": 0}
+    with Locked(blocking=True):
+        data = load_registry()
+        result = ping_role_lease(data, **kwargs)
+        if result["ok"]:
+            save_registry(data)
+        return result
+
+
+def _strict_text(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    return not any((0xD800 <= ord(ch) <= 0xDFFF)
+                   or (ord(ch) < 0x20 and ch not in "\n\t")
+                   or 0x7F <= ord(ch) <= 0x9F for ch in value)
+
+
+def preflight_json_bytes(raw, *, allowed_fields=None,
+                         max_bytes=65536, max_depth=32) -> dict:
+    """Common input preflight: strict JSON, fail-closed.
+
+    Rejects duplicate keys, lone surrogates, control chars, huge
+    ints, NaN/Inf, deep nesting, wrong types, path alias/traversal
+    string values and unknown top-level fields. Returns
+    {ok, value} or {ok: False, reason, writes: 0}; never raises.
+    """
+    def reject(reason):
+        return {"ok": False, "reason": reason, "writes": 0}
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) \
+            or not isinstance(max_depth, int) \
+            or isinstance(max_depth, bool) \
+            or max_bytes < 0 or max_depth < 0 \
+            or (allowed_fields is not None
+                and (not isinstance(allowed_fields, (list, tuple, set))
+                     or not all(isinstance(f, str)
+                                for f in allowed_fields))):
+        return reject("invalid_input")
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > max_bytes:
+        return reject("invalid_input")
+    try:
+        text = bytes(raw).decode("utf-8", "strict")
+    except Exception:
+        return reject("invalid_utf8")
+    if not _strict_text(text):
+        return reject("control_or_surrogate")
+
+    def no_dupes(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise ValueError("duplicate_key")
+            obj[k] = v
+        return obj
+
+    def strict_int(token):
+        if len(token.lstrip("-")) > 19:
+            raise ValueError("huge_int")
+        value = int(token)
+        if abs(value) > 9223372036854775807:
+            raise ValueError("huge_int")
+        return value
+
+    def strict_float(token):
+        value = float(token)
+        if math.isnan(value) or math.isinf(value):
+            raise ValueError("non_finite")
+        return value
+
+    def bad_constant(_token):
+        raise ValueError("non_finite")
+
+    try:
+        value = json.loads(text, object_pairs_hook=no_dupes,
+                           parse_int=strict_int,
+                           parse_float=strict_float,
+                           parse_constant=bad_constant)
+    except ValueError as e:
+        return reject(str(e) if str(e) in (
+            "duplicate_key", "huge_int", "non_finite") else "invalid_json")
+    except Exception:
+        return reject("invalid_json")
+
+    def walk(node, depth):
+        if depth > max_depth:
+            return "deep_nesting"
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if not _strict_text(k):
+                    return "control_or_surrogate"
+                bad = walk(v, depth + 1)
+                if bad:
+                    return bad
+        elif isinstance(node, list):
+            for v in node:
+                bad = walk(v, depth + 1)
+                if bad:
+                    return bad
+        elif isinstance(node, str):
+            if not _strict_text(node):
+                return "control_or_surrogate"
+            if "\\" in node or any(
+                    seg in (".", "..") for seg in node.split("/")):
+                return "path_traversal"
+        elif isinstance(node, float):
+            if math.isnan(node) or math.isinf(node):
+                return "non_finite"
+        elif isinstance(node, int) and not isinstance(node, bool):
+            if abs(node) > 9223372036854775807:
+                return "huge_int"
+        return None
+
+    bad = walk(value, 0)
+    if bad:
+        return reject(bad)
+    if allowed_fields is not None:
+        if not isinstance(value, dict):
+            return reject("wrong_type")
+        if set(value) - set(allowed_fields):
+            return reject("unknown_field")
+    return {"ok": True, "value": value, "writes": 0}
+
 
 
 def now_epoch() -> int:
@@ -255,9 +776,14 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
                        lease_until_epoch=None, baseline_bell_id="",
                        assign_phase="", assign_status_seq=None,
                        comment_id=None, work_key=None, head=None,
-                       semantic_key=None, action=None, target=None) -> dict:
+                       semantic_key=None, action=None, target=None,
+                       fence=1, assignment_key=None) -> dict:
     now = now_epoch()
     last_trace = int(last_trace_epoch or now)
+    existing = next(
+        (e for e in data["expectations"]
+         if e.get("event_id") == event_id and e.get("kind") == kind),
+        None)
     exps = [e for e in data["expectations"]
             if not (e.get("event_id") == event_id and e.get("kind") == kind)]
     exp = {
@@ -266,7 +792,12 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         "last_trace_epoch": last_trace, "last_trace_at": iso(last_trace),
         "threshold_s": int(threshold_s),
         "lease_until_epoch": int(lease_until_epoch or (last_trace + int(threshold_s))),
-        "grace_s": 60, "fence": 1, "baseline_bell_id": baseline_bell_id,
+        "grace_s": 60,
+        # Fencing generation issued by claim_role_lease; reconcile
+        # must preserve it, never reset a bumped fence to 1 (F5).
+        "fence": fence if _strict_fence(fence) else 1,
+        "assignment_key": assignment_key,
+        "baseline_bell_id": baseline_bell_id,
         "next": next_step, "source": source, "updated_at": iso(now),
         # Phase/seq prove whether an assign reached STATUS (retention
         # rule): expectations_written -> comment_posted -> status_updated
@@ -288,6 +819,46 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         "action": action,
         "target": target,
     }
+    if existing is not None:
+        # A2 (Issue #259): ping/decision/amendment reuse of an event
+        # must never reset the silence clock, the fence/generation,
+        # or recorded progress.  A reconcile may only move
+        # last_trace forward to a real trace it observed; it never
+        # moves it backward or to "now" on its own.
+        try:
+            old_trace = int(existing.get("last_trace_epoch") or 0)
+        except (TypeError, ValueError):
+            old_trace = 0
+        if source in ("ping", "decision", "amendment"):
+            kept_trace = old_trace or last_trace
+        else:
+            kept_trace = max(old_trace, last_trace)
+        exp["last_trace_epoch"] = kept_trace
+        exp["last_trace_at"] = iso(kept_trace)
+        try:
+            exp["assigned_at_epoch"] = min(
+                int(existing.get("assigned_at_epoch") or kept_trace),
+                kept_trace)
+        except (TypeError, ValueError):
+            exp["assigned_at_epoch"] = kept_trace
+        try:
+            exp["fence"] = max(1, int(existing.get("fence") or 1))
+        except (TypeError, ValueError):
+            exp["fence"] = 1
+        exp["generation"] = exp["fence"]
+        try:
+            exp["progress_rank"] = max(
+                0, int(existing.get("progress_rank") or 0))
+        except (TypeError, ValueError):
+            exp["progress_rank"] = 0
+        old_state = str(existing.get("state") or "")
+        if old_state in ("claimed", "blocked", "needs-help", "done",
+                         "completed", "closed", "handoff"):
+            exp["state"] = old_state
+        if existing.get("last_progress_fingerprint"):
+            exp["last_progress_fingerprint"] = \
+                existing["last_progress_fingerprint"]
+        exp["ack_rearmed"] = False
     exps.append(exp)
     data["expectations"] = exps
     return exp
@@ -323,6 +894,7 @@ def parse_status(body: str) -> dict:
                 wk = re.search(r"work_key:([A-Za-z0-9._:/-]+)", line)
                 hd = re.search(r"(?:^|[;\s])head:([0-9a-fA-F]{7,40})", line)
                 sem = re.search(r"(?:^|[;\s])sem:([A-Za-z0-9._:/+@-]+)", line)
+                fen = re.search(r"(?:^|[;\s])fence:(\d{1,9})(?:[;\s]|$)", line)
                 out["roles"][role] = {
                     "line": line,
                     "active": bool(ACTIVE_STATE_RE.search(line))
@@ -333,6 +905,7 @@ def parse_status(body: str) -> dict:
                     "work_key": wk.group(1) if wk else None,
                     "head": hd.group(1) if hd else None,
                     "semantic_key": sem.group(1) if sem else None,
+                    "fence": int(fen.group(1)) if fen else None,
                 }
     return out
 
@@ -448,6 +1021,29 @@ def reconcile(body: str, *, now: int | None = None,
                             info["last_trace"]).timestamp())
                     except Exception:
                         pass
+                # F5: a bumped fence (lease/fencing record/STATUS)
+                # is never reset to 1 by reconcile upsert.
+                _leases, _lease_corrupt = _role_lease_map(data)
+                _assigns, _fence_corrupt = _fencing_assignments(data)
+                _key = info.get("semantic_key") or info.get("work_key")
+                if _fence_corrupt or _lease_corrupt or (
+                        _key is not None and _key in _assigns
+                        and _fencing_record_corrupt(_assigns[_key])):
+                    # Present null/corrupt fencing (or lease) is
+                    # never absent: do not recreate an expectation
+                    # at generation 1 over it (residual PR #255).
+                    audit("reconcile_corrupt_fencing_skipped",
+                          event_id=event_id, role=role,
+                          assignment_key=_key)
+                    continue
+                _known_fence = max(
+                    [f for f in (info.get("fence"),
+                                 (_leases.get(role) or {}).get("fence")
+                                 if (_leases.get(role) or {}).get(
+                                     "event_id") == event_id else None,
+                                 (_assigns.get(_key) or {}).get(
+                                     "generation") if _key else None)
+                     if _strict_fence(f)] or [1])
                 exp = upsert_expectation(
                     data, event_id=event_id, role=role,
                     issue=info["issue"] or 0, kind="heartbeat",
@@ -456,7 +1052,8 @@ def reconcile(body: str, *, now: int | None = None,
                     next_step="auto-created by reconcile: verify GitHub, "
                               "ping distinct token and report Hao if silent",
                     work_key=info.get("work_key"), head=info.get("head"),
-                    semantic_key=info.get("semantic_key"))
+                    semantic_key=info.get("semantic_key"),
+                    fence=_known_fence, assignment_key=_key)
                 # SR-1: record the seq that proved this event active,
                 # so a later body at/below it cannot clear the
                 # expectation merely by omitting the event.
@@ -1070,6 +1667,16 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
     timings: dict[str, int] = {}
     t_start = time.perf_counter()
     with Locked(blocking=True):
+        if not isinstance(role, str) or role not in ROLE_LABEL \
+                or not _strict_event_id(event_id) \
+                or not isinstance(supersede, bool) \
+                or not _strict_text(comment_body):
+            audit("assign_failed_before_expectations", event_id=repr(event_id)[:200],
+                  role=repr(role)[:100], issue=issue,
+                  reason="invalid_input")
+            raise ValueError(
+                "invalid role/event_id/supersede/comment_body; "
+                "refusing to assign (fail-closed preflight)")
         # Input validation before any expectation/GitHub write: an
         # invalid head must never reach the STATUS line (injection /
         # false prefix-match), and status_lines must carry this role's
@@ -1185,6 +1792,99 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         # ACK (and after DONE re-arms nothing, tombstone kept).
         trace_state = _amendment_trace_state(data, st, role, event_id)
         ack_rearmed = trace_state is None
+        # G3/F1-F2 wiring: atomic role-lease + ping + fencing under
+        # this same lock, persisted with the expectations below
+        # BEFORE any GitHub write. A busy role (other active event,
+        # no explicit supersede) and a duplicate ping (same event,
+        # previous assign reached signal, no trace progress, inside
+        # the 180s cooldown) both return zero-GitHub-write results.
+        assignment_key = sem_key or eff_work_key
+        _leases, _lease_corrupt = _role_lease_map(data)
+        _lease = _leases.get(role) if not _lease_corrupt else None
+        _phases = {e.get("assign_phase") for e in data["expectations"]
+                   if e.get("event_id") == event_id}
+        if isinstance(_lease, dict) \
+                and _lease.get("event_id") == event_id \
+                and trace_state is None \
+                and _phases and _phases <= {"signal_emitted"}:
+            _ping = ping_gate(_lease.get("last_ping_at"), now)
+            if not _ping["ok"]:
+                audit("assign_ping_cooldown", event_id=event_id,
+                      role=role, issue=issue,
+                      fence=_lease.get("fence", 1),
+                      retry_after_s=_ping.get("retry_after_s"),
+                      reason=_ping["reason"], timings_ms=dict(timings))
+                return {"ping_cooldown": True, "event_id": event_id,
+                        "role": role, "issue": int(issue),
+                        "fence": _lease.get("fence", 1),
+                        "assignment_key": assignment_key,
+                        "retry_after_s": _ping.get("retry_after_s"),
+                        "reason": _ping["reason"], "writes": 0,
+                        "work_key": eff_work_key,
+                        "semantic_key": sem_key,
+                        "timings_ms": timings}
+        # A fresher terminal STATUS (or the stale-work-key clearing
+        # above) proves the lease holder finished: takeover is then
+        # allowed without explicit supersede, fence still bumps.
+        _effective_supersede = supersede
+        if isinstance(_lease, dict) \
+                and _lease.get("event_id") != event_id \
+                and not _effective_supersede:
+            _info = st["roles"].get(role) or {}
+            _lease_seqs = [e.get("assign_status_seq")
+                           for e in data["expectations"]
+                           if e.get("event_id") == _lease.get("event_id")
+                           and isinstance(e.get("assign_status_seq"), int)]
+            if _lease.get("event_id") in (
+                    stale_events if stale else []):
+                _effective_supersede = True
+            elif TERMINAL_STATE_RE.search(_info.get("line") or "") \
+                    and _info.get("event_id") != _lease.get("event_id") \
+                    and st.get("seq") is not None \
+                    and st["seq"] > max(_lease_seqs or [0]):
+                _effective_supersede = True
+        _claim = claim_role_lease(
+            data, role=role, event_id=event_id,
+            assignment_key=assignment_key,
+            supersede=_effective_supersede,
+            head=head, now=now)
+        if not _claim["ok"]:
+            audit("assign_role_busy", event_id=event_id, role=role,
+                  issue=issue, existing_event_id=_claim.get("existing_event"),
+                  fence=_claim.get("fence"), reason=_claim["reason"],
+                  work_key=eff_work_key, semantic_key=sem_key,
+                  timings_ms=dict(timings))
+            return {"role_busy": True, "event_id": _claim.get("existing_event"),
+                    "existing_event_id": _claim.get("existing_event"),
+                    "requested_event_id": event_id, "role": role,
+                    "issue": int(issue), "fence": _claim.get("fence"),
+                    "assignment_key": assignment_key,
+                    "reason": _claim["reason"], "writes": 0,
+                    "work_key": eff_work_key, "semantic_key": sem_key,
+                    "timings_ms": timings}
+        fence = _claim["fence"]
+        # This assign/ping is the ping the cooldown measures from.
+        _ping = ping_role_lease(data, role=role, event_id=event_id,
+                                now=now)
+        if not _ping["ok"] and _ping["reason"] == "ping_cooldown" \
+                and trace_state is None and _phases \
+                and _phases <= {"signal_emitted"}:
+            # Unreachable given the pre-check above; kept fail-closed.
+            return {"ping_cooldown": True, "event_id": event_id,
+                    "fence": fence, "writes": 0,
+                    "retry_after_s": _ping.get("retry_after_s"),
+                    "timings_ms": timings}
+        if not _ping["ok"]:
+            # Amendment/retry with trace progress or a failed prior
+            # phase is not a duplicate ping: stamp last_ping_at
+            # directly so the next duplicate is measured from here.
+            _leases2, _ = _role_lease_map(data)
+            if isinstance(_leases2.get(role), dict):
+                _leases2 = dict(_leases2)
+                _l = dict(_leases2[role])
+                _l["last_ping_at"] = float(now)
+                _leases2[role] = _l
+                data["role_leases"] = _leases2
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
         for exp_kind, exp_threshold, exp_next in (
@@ -1208,7 +1908,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 assign_phase="expectations_written", assign_status_seq=seq,
                 work_key=eff_work_key, head=head, semantic_key=sem_key,
                 action=semantic["action"] if semantic else None,
-                target=semantic["target"] if semantic else None)
+                target=semantic["target"] if semantic else None,
+                fence=fence, assignment_key=assignment_key)
         # Checkpoint the seq being written and re-arm this event_id
         # (an explicit assign/ping is the only way a tombstoned event
         # becomes active again), before any GitHub write.
@@ -1229,6 +1930,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
               phase="expectations_written", timings_ms=dict(timings))
         if dry_run:
             return {"seq": seq, "token": token, "dry_run": True,
+                    "fence": fence, "assignment_key": assignment_key,
                     "ack_rearmed": ack_rearmed,
                     "amendment_trace_state": trace_state,
                     "work_key": eff_work_key, "semantic_key": sem_key,
@@ -1241,9 +1943,13 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         try:
             # 2) Comment, 3) STATUS, 4) signal — in that order, audited.
             t0 = time.perf_counter()
+            _body = comment_body
+            if "fence:" not in _body:
+                _body = (_body.rstrip() + f"\n\nfence: {fence}\n"
+                         f"assignment_key: {assignment_key}\n")
             c = coord.one("GITHUB_CREATE_AN_ISSUE_COMMENT",
                           f"Lead assign {event_id}", issue_number=issue,
-                          body=comment_body)
+                          body=_body)
             comment_id = c.get("id")
             timings["comment_ms"] = int((time.perf_counter() - t0) * 1000)
             phase = "comment_posted"
@@ -1261,6 +1967,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 suffix += f"; head:{head}"
             if sem_key and "sem:" not in str(lines[label]):
                 suffix += f"; sem:{sem_key}"
+            if "fence:" not in str(lines[label]):
+                suffix += f"; fence:{fence}"
             if suffix:
                 lines[label] = str(lines[label]).rstrip("; ") + suffix
             t0 = time.perf_counter()
@@ -1289,6 +1997,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                   error=repr(e)[:500], timings_ms=dict(timings))
             raise
         return {"seq": seq, "token": token, "comment_id": comment_id,
+                "fence": fence, "assignment_key": assignment_key,
                 "ack_rearmed": ack_rearmed,
                 "amendment_trace_state": trace_state,
                 "signal_sha": sha, "event_id": event_id,
@@ -1297,22 +2006,98 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 "phase": phase, "timings_ms": timings}
 
 
-def complete_event(event_id: str, kind: str | None = None) -> int:
+def complete_event(event_id: str, kind: str | None = None,
+                   fence=None, assignment_key=None, head=None) -> int:
     """Clear expectations after a verified DONE/verdict; tombstone it.
 
     A full complete (kind=None) tombstones the event in the checkpoint
     so a later stale STATUS showing it active cannot recreate its
     expectation via reconcile. A per-kind complete does not tombstone:
     the event's other kinds are still being watched.
+
+    Fencing (F3/F4): when a fencing record/lease exists for the
+    assignment, a stale/future/malformed/wrong-event/wrong-head
+    fence -- or a missing fence after a takeover (generation > 1) --
+    rejects with ValueError and clears nothing (expectation and
+    tombstone untouched). A duplicate full complete of an already
+    tombstoned event is likewise rejected. Generation-1 legacy
+    completes without a fence remain allowed (pre-takeover only).
     """
+    if not _strict_event_id(event_id):
+        raise ValueError("invalid event_id; complete rejected")
+    if fence is not None and not _strict_fence(fence):
+        raise ValueError("malformed fence; complete rejected")
     with Locked():
         data = load_registry()
+        exps = [e for e in data["expectations"]
+                if e.get("event_id") == event_id]
+        key = assignment_key or next(
+            (e.get("assignment_key") or e.get("semantic_key")
+             or e.get("work_key") for e in exps
+             if e.get("assignment_key") or e.get("semantic_key")
+             or e.get("work_key")), None)
+        leases, lease_corrupt = _role_lease_map(data)
+        lease_role = next(
+            (r for r, l in leases.items()
+             if isinstance(l, dict) and l.get("event_id") == event_id),
+            None) if not lease_corrupt else None
+        if key is None and lease_role is not None:
+            key = leases[lease_role].get("assignment_key")
+        assignments, fencing_corrupt = _fencing_assignments(data)
+        if fencing_corrupt:
+            audit("complete_rejected_fence", event_id=event_id,
+                  kind=kind, fence=fence, assignment_key=key,
+                  reason="corrupt_fencing")
+            raise ValueError(
+                "complete rejected: corrupt_fencing "
+                f"(assignment_key={key})")
+        if key is not None and key in assignments:
+            check = fence_check(data, assignment_key=key,
+                                event_id=event_id, fence=fence,
+                                head=head)
+            if not check["ok"]:
+                audit("complete_rejected_fence", event_id=event_id,
+                      kind=kind, fence=fence, assignment_key=key,
+                      reason=check["reason"],
+                      generation=check.get("generation"))
+                raise ValueError(
+                    f"complete rejected: {check['reason']} "
+                    f"(assignment_key={key})")
+        if lease_role is not None:
+            lease_fence = leases[lease_role].get("fence", 1)
+            if fence is not None and fence != lease_fence:
+                audit("complete_rejected_fence", event_id=event_id,
+                      kind=kind, fence=fence, reason="stale_fence",
+                      generation=lease_fence)
+                raise ValueError("complete rejected: stale_fence (lease)")
+            if fence is None and _strict_fence(lease_fence) \
+                    and lease_fence > 1:
+                audit("complete_rejected_fence", event_id=event_id,
+                      kind=kind, fence=None, reason="missing_fence",
+                      generation=lease_fence)
+                raise ValueError("complete rejected: missing_fence")
+        if kind is None and not exps and event_id in \
+                _checkpoint(data)["completed_events"]:
+            audit("complete_rejected_fence", event_id=event_id,
+                  kind=kind, fence=fence, reason="duplicate_terminal")
+            raise ValueError("complete rejected: duplicate_terminal")
         n = clear_expectations(data, event_id, kind)
         if kind is None:
             _tombstone(data, event_id,
                        _checkpoint(data)["max_status_seq"])
+            if lease_role is not None:
+                leases = dict(leases)
+                del leases[lease_role]
+                data["role_leases"] = leases
+            if key is not None and key in assignments:
+                assignments = dict(assignments)
+                rec = dict(assignments[key])
+                rec["state"] = "completed"
+                assignments[key] = rec
+                data["fencing"] = {"assignments": assignments}
         save_registry(data)
-        audit("complete", event_id=event_id, kind=kind, cleared=n)
+        audit("complete", event_id=event_id, kind=kind, cleared=n,
+              fence=fence, assignment_key=key)
     return n
 
 
@@ -1367,6 +2152,23 @@ def main() -> int:
     c = sub.add_parser("complete")
     c.add_argument("--event-id", required=True)
     c.add_argument("--kind")
+    c.add_argument("--fence", type=int)
+    c.add_argument("--assignment-key")
+    c.add_argument("--head")
+
+    fc = sub.add_parser("fence-check",
+                        help="authoritative merge fence gate (F7)")
+    fc.add_argument("--assignment-key", required=True)
+    fc.add_argument("--event-id", required=True)
+    fc.add_argument("--fence", type=int, required=True)
+    fc.add_argument("--head", required=True)
+
+    pf = sub.add_parser("preflight",
+                        help="strict JSON input preflight; exit 2 "
+                             "one-line ASCII JSON on reject")
+    pf.add_argument("--file", required=True)
+    pf.add_argument("--allowed-fields",
+                    help="comma-separated allowed top-level fields")
 
     e = sub.add_parser("expect")
     e.add_argument("--role", required=True, choices=sorted(ROLE_LABEL))
@@ -1381,7 +2183,15 @@ def main() -> int:
 
     if args.cmd == "assign":
         comment = Path(args.comment_file).read_text(encoding="utf-8")
-        lines = json.loads(Path(args.status_lines_file).read_text(encoding="utf-8"))
+        _pf = preflight_json_bytes(
+            Path(args.status_lines_file).read_bytes(),
+            allowed_fields=[*ROLE_LABEL.values(), "Lead"])
+        if not _pf["ok"] or not _strict_text(comment):
+            print(json.dumps({"ok": False,
+                              "reason": _pf.get("reason", "invalid_input"),
+                              "writes": 0}, ensure_ascii=True))
+            return 2
+        lines = _pf["value"]
         result = assign(role=args.role, issue=args.issue, event_id=args.event_id,
                         kind=args.kind, threshold_s=args.threshold_s,
                         ack_threshold_s=args.ack_threshold_s,
@@ -1404,8 +2214,39 @@ def main() -> int:
             args.url, args.cache_file, args.etag_file), ensure_ascii=False))
         return 0
     if args.cmd == "complete":
-        n = complete_event(args.event_id, args.kind)
+        try:
+            n = complete_event(args.event_id, args.kind,
+                               fence=args.fence,
+                               assignment_key=args.assignment_key,
+                               head=args.head)
+        except ValueError as e:
+            print(json.dumps({"ok": False, "reason": str(e),
+                              "writes": 0}, ensure_ascii=True))
+            return 2
         print(json.dumps({"event_id": args.event_id, "cleared": n}))
+        return 0
+    if args.cmd == "fence-check":
+        result = merge_fence_gate(load_registry(),
+                                  assignment_key=args.assignment_key,
+                                  event_id=args.event_id,
+                                  fence=args.fence, head=args.head)
+        print(json.dumps(result, ensure_ascii=True))
+        return 0 if result["ok"] else 2
+    if args.cmd == "preflight":
+        try:
+            raw = Path(args.file).read_bytes()
+        except Exception:
+            print(json.dumps({"ok": False, "reason": "invalid_input",
+                              "writes": 0}, ensure_ascii=True))
+            return 2
+        allowed = (args.allowed_fields.split(",")
+                   if args.allowed_fields else None)
+        result = preflight_json_bytes(raw, allowed_fields=allowed)
+        if not result["ok"]:
+            print(json.dumps(result, ensure_ascii=True))
+            return 2
+        print(json.dumps({"ok": True, "writes": 0},
+                         ensure_ascii=True))
         return 0
     if args.cmd == "expect":
         with Locked():

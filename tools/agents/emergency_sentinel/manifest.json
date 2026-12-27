@@ -1,0 +1,36 @@
+{
+  "version": "emergency-sentinel-v1",
+  "install_path": "~/.elementals-sentinel/sentinel.py",
+  "files": [
+    {
+      "repo_path": "tools/agents/emergency_sentinel/sentinel.py",
+      "sha256": "1fcd4b5f9b6352bd5c73abf14b23d4cde275ec44f7c4773498b6cc6458df08cf",
+      "bytes": 21301
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/test_sentinel.py",
+      "sha256": "061850dfec26aa8d518cec7fcec8e917dace7df2c0e225e413c10915602c9efb",
+      "bytes": 20840
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/README.md",
+      "sha256": "a852887b6346ce998d3bcc3aaa053dbb019bf3157861e697513ce5805688d822",
+      "bytes": 9093
+    },
+    {
+      "repo_path": "docs/agents/emergency-sentinel.md",
+      "sha256": "27b2068a9cbea78c7b909b7372ae91dda23863d0d4061de180a3c8b192b394bd",
+      "bytes": 2464
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/watchdog.py",
+      "sha256": "81ceefcd32609a0f553797e1265eec5ca86a633e9ecda216aaa180e99a07dc08",
+      "bytes": 18859
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/test_watchdog.py",
+      "sha256": "7d06caf74511a85d9eebcbb7120b4f6c6f66de63679cbc688759b1cfc0ec89c3",
+      "bytes": 10662
+    }
+  ]
+}

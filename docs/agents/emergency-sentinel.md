@@ -1,0 +1,42 @@
+# Emergency sentinel canonical distribution
+
+The emergency sentinel script is distributed from
+`tools/agents/emergency_sentinel/sentinel.py` with `manifest.json` sha256 and
+byte counts. Workers fetch exact bytes from the merged main SHA named by Lead,
+verify checksum before installing to `~/.elementals-sentinel/sentinel.py`, and
+report BLOCKED_SYSTEM on any mismatch. Issue comments are pointers only, not
+the script source. Sentinel remains an emergency latency bridge, not proof of
+durable wake; pilot samples require sentinel off.
+
+Token re-issue after zero or another token is a new assignment and wakes
+again; replay of the same token without an intermediate change does not.
+Wrong-type or corrupt persisted state fails closed with exit 5.
+
+Anti-flap: stale Atom replay (seq regression) is suppressed by persisted
+(role, token, seq) identity; the same token re-issued with an advancing
+seq wakes immediately, a legitimate seq reset (new token persisting two
+polls at a regressed seq) re-bases and wakes, and an explicit
+`--rearm-key` marker forces one wake and is consumed on any wake of
+that key; a title missing the role token or with an empty token is a true
+no-op (no wake, no rearm-marker consume, no pending-reset confirm,
+no max_seq advance — a later valid token at a lower seq is not stale
+and wakes on first sighting), never an empty-token event; a seq reset
+needs two truly consecutive polls.
+Corrupt state (including bad metrics/pending/max_seq/recent values)
+exits 5 with a
+`sentinel-<role>.error.json` trace and must surface BLOCKED, not
+restart-loop silently.
+
+Watchdog + event file (Issue #259): `watchdog.py supervise` runs the
+canonical sentinel as a child with a 10s atomic heartbeat and flock
+singleton; the 60s hook runs `timeout 10 watchdog.py check` before the
+normal signal check. Stale heartbeat (>90s) or dead PID restarts at
+most once per 300s window with a `restart.jsonl` trace; corrupt state
+or a second death exits 5 with BLOCKED_SYSTEM and no restart; network
+error_budget traces, backs off, and uses the single restart. `check`
+exit semantics: 0 healthy/no restart/hook continues, 10 restarted or
+unacked wake event/hook wakes once, 5 corrupt or budget exhausted/
+BLOCKED, 4 transient lock/hook continues. Events are JSONL under flock
++ fsync with uuid `event_id`, explicit ack/consume, unacked re-wake,
+1 MiB rotation keep 3; raw child stdout is log-only. No team-wide
+rollout before QA verdict exact-head and Lead merge.

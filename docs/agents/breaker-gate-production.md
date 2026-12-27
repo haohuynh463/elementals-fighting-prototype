@@ -1,0 +1,128 @@
+# Breaker gate production decision
+
+Issue #259, event `presentation-breaker-gate-production-20261227-0027`.
+Gate: `tools/agents/lead_decision_gate/lead_decision_gate.py`.
+Tests: `tools/agents/lead_decision_gate/test_lead_decision_gate.py`.
+
+The gate is read-only: it never sends a signal, never assigns work and
+never deploys or rearms MuseKnock. Lead (the caller) calls it before
+issuing a controlled/experimental signal and acts on the machine
+decision. `official_percent` is untouched by this gate.
+
+## Inputs
+
+1. Breaker/queue observer report JSON (status, alerts, breaker
+   remaining/limit, github_attempts/github_limit, queue depth and
+   oldest age, observed ages, `read_only: true`,
+   `signal_sent: false`, `breaker_overridden: false`).
+2. Worker/request JSON (`schema_version: 1`, fresh `observed_at` with
+   timezone, `idle_seconds`, `backlog_ready`, optional
+   `signal_kind`, optional Lead `override`).
+
+`signal_kind` is `controlled` (default, backward compatible),
+`experimental` or `essential`. Any other value fails closed.
+
+## Production rules
+
+Boundary values themselves do not trigger.
+
+| Condition | Decision | Exit |
+|---|---|---|
+| `remaining < 20` of 200, controlled/experimental | `deny` | 1 |
+| `github_attempts > 80` of 100, controlled/experimental | `deny` | 1 |
+| Breaker breach, `essential` signal | `allow` + alert | 0 |
+| Valid explicit Lead override (below) | `allow`, `override_applied: true` | 0 |
+| Invalid override (below) | `fail_closed`, `override_rejected` | 2 |
+| Oldest queue age `> 60s` | `escalate` + alert | 3 |
+| Worker idle `> 900s` with ready backlog | `escalate` | 3 |
+| Stale/malformed/inconsistent observer or worker state | `fail_closed` | 2 |
+| None of the above | `allow` | 0 |
+
+The observer limits must be exactly remaining limit 200 and GitHub
+limit 100; a report with other limits is inconsistent with the
+production thresholds and fails closed instead of silently rescaling
+the 20/200 and 80/100 rules. Deny takes precedence over escalate.
+
+Queue age over 60s sets the machine alert fields
+`report_to_hao: true` and `actionable: true`, both at the top level
+and under `alert` (with `alert.reasons`). At exactly 60s both are
+`false`. A breaker override applied and an essential signal crossing
+a breaker threshold also set the same alert fields, so Hào sees every
+production exception in one shape. Fail-closed output also carries
+`report_to_hao: true` / `actionable: true`.
+
+## Lead override contract
+
+An override only exists in the worker/request input. An `override`
+field in the read-only observer report never authorizes anything
+(reported as `override_ignored: true`).
+
+A valid override must carry all of:
+
+```json
+{
+  "approved_by": "Lead",
+  "explicit": true,
+  "attempt_budget": 1,
+  "breaker_before": {"remaining": 19, "github_attempts": 12},
+  "breaker_after": {"remaining": 18, "github_attempts": 13},
+  "reason": "optional non-empty string"
+}
+```
+
+- `attempt_budget` is a positive strict int (bool/float/string are
+  rejected) and must not exceed breaker `remaining`.
+- `breaker_before` must match the observer's current `remaining` and
+  `github_attempts` exactly, so a stale override cannot be replayed
+  against a newer breaker state.
+- `breaker_after` is the projection for exactly that budget:
+  `remaining` decreases by the budget and `github_attempts`
+  increases by the budget.
+- Missing budget/before/after, a non-Lead approver, a non-explicit
+  approval, or any inconsistency is rejected fail-closed with
+  `reason: override_rejected` (exit 2). It is never silently ignored
+  and never degrades into an allow.
+- A valid override waives only the breaker deny. It does not waive a
+  queue-age or idle escalate; in that case `override_applied` stays
+  `false` so the caller cannot misread the report as permission to
+  send.
+- When the decision is `allow` with `override_applied: true`, the
+  report echoes the validated override and sets
+  `breaker_overridden: true` and `overridden_reasons`. The caller
+  must record the actual breaker before/after when it sends; the
+  gate itself sends nothing (`signal_sent: false`).
+
+## CLI
+
+```bash
+python3 tools/agents/lead_decision_gate/lead_decision_gate.py \
+  --observer observer.json --worker worker.json
+```
+
+Exit codes: `0` allow (including a valid Lead override), `1` deny,
+`2` fail_closed, `3` escalate. Output is always one JSON object on
+stdout, including for corrupt JSON, invalid UTF-8, duplicate keys,
+stale/malformed observer state and invalid overrides; no traceback is
+printed for those cases.
+
+## Fault-injection coverage
+
+`test_lead_decision_gate.py` covers remaining 20/19, GitHub attempts
+80/81, queue age 60/61 with the alert fields, experimental vs
+essential signals, valid Lead override, override missing
+budget/before/after/approver/explicit, non-Lead override, invalid or
+over-remaining budget, stale `breaker_before`, inconsistent
+`breaker_after`, override not waiving queue escalate, production
+limits 200/100, stale/malformed observer and worker state, and the
+CLI exit codes above.
+
+## Residual caller wiring
+
+This slice makes the gate production-decision-ready; it does not wire
+a live caller. Remaining caller work for Lead/Platform: capture a
+fresh observer report, build the worker/request JSON with the real
+`signal_kind`, call the gate before every controlled/experimental
+signal, honor deny/escalate/fail-closed without sending, surface
+`report_to_hao`/`actionable` alerts, and record actual breaker
+before/after for any override actually used. No watchdog/takeover
+code, snapshot data, deploy or MuseKnock rearm is changed here.

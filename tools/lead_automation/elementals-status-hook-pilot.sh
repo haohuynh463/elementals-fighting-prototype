@@ -8,6 +8,22 @@ mkdir -p "$state_dir"
 # Lead watchdog v2 runs after Atom observation below. It uses explicit
 # expectation/deadline state, two consecutive overdue confirmations, and
 # deadline-scoped dedupe. No cron change and no extra GitHub request.
+# Alert enforcement (Issue #259 A1-A5): the observation metadata is
+# passed to watchdog check, which classifies stale/superseded
+# observations before any alert, records pending_alerts and reports
+# report_to_hao in its payload; rc=10 wakes Lead. checked_at is the
+# moment the agent-status fetch actually completed (200 or 304
+# revalidation), never the script-start time. seq is the observed
+# agent-status seq; current_seq is independent of that parse: the
+# persisted seq-max state from earlier polls, so a
+# replayed/rolled-back Atom payload with
+# seq < current_seq is stale_replay_rejected instead of
+# self-certifying fresh. Missing-seq policy: when the title carries
+# no parseable seq, only --checked-at-epoch is passed and the
+# watchdog judges freshness by checked_at alone (fresh_no_seq) --
+# a fresh alert is never suppressed indefinitely for lack of seq.
+# watchdog.py and alert_enforcement.py are deployed/synced together
+# (exact bytes) or the check fails closed.
 backoff_file="$state_dir/backoff-until"
 now="$(date +%s)"
 if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ] && [ -f "$backoff_file" ]; then
@@ -26,7 +42,9 @@ parse_title() {
 }
 
 # fetch_conditional <name> <url>
-# Sets FETCH_CODE, FETCH_ID, FETCH_TITLE. Uses stored ETag; 304 reuses cached parse.
+# Sets FETCH_CODE, FETCH_ID, FETCH_TITLE, FETCH_CHECKED_AT (epoch when
+# the fetch completed; a 304 revalidates the cached parse at that
+# moment). Uses stored ETag; 304 reuses cached parse.
 fetch_conditional() {
   local name="$1" url="$2"
   local tmp headers etag_file id_file title_file etag code new_etag
@@ -39,6 +57,7 @@ fetch_conditional() {
     code="$(curl --silent --show-error --max-time 10 -D "$headers" -o "$tmp" -w '%{http_code}' "$url" || echo 000)"
   fi
   FETCH_CODE="$code"
+  FETCH_CHECKED_AT="$(date +%s)"
   if [ "$code" = "304" ] && [ -f "$id_file" ] && [ -f "$title_file" ]; then
     FETCH_ID="$(cat "$id_file")"; FETCH_TITLE="$(cat "$title_file")"
     rm -f "$tmp" "$headers"; return 0
@@ -68,7 +87,10 @@ if ! fetch_conditional "status" "https://github.com/haohuynh463/elementals-fight
   log "fetch_failed" "$payload"; silent "fetch_failed" "$payload"; exit 0
 fi
 status_code="$FETCH_CODE"; status_id="$FETCH_ID"; status_title="$FETCH_TITLE"
+status_checked_at="$FETCH_CHECKED_AT"
 lead_signal="$(printf '%s' "$status_title" | tr ' ' '\n' | grep -E '^l=' | head -n 1 | cut -d= -f2- || true)"
+status_seq="$(printf '%s' "$status_title" | tr ' ' '\n' | grep -E '^seq=' | head -n 1 | cut -d= -f2- || true)"
+case "$status_seq" in ''|*[!0-9]*) status_seq="";; esac
 
 if ! fetch_conditional "main" "https://github.com/haohuynh463/elementals-fighting-prototype/commits/main.atom"; then
   payload="$(jq -cn --arg code "$FETCH_CODE" '{source:"github_main_atom",http_code:$code}')"
@@ -123,21 +145,88 @@ if [ -f "$lead_automation_script" ]; then
 fi
 log "lead_automation_reconcile" "$reconcile_payload"
 
-watchdog_script="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-watchdog/watchdog.py"
+watchdog_script="${WATCHDOG_SCRIPT:-$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-watchdog/watchdog.py}"
+# Independent current_seq: persisted seq-max from earlier polls --
+# never status_seq itself, or a superseded Atom payload would
+# self-certify fresh. Same counter source (Atom title) as seq, so
+# a legitimately advancing seq is never stale against itself.
+seq_max_file="$state_dir/status.seq-max"
+current_seq=""
+[ -f "$seq_max_file" ] && current_seq="$(cat "$seq_max_file" 2>/dev/null || echo "")"
+case "$current_seq" in ''|*[!0-9]*) current_seq="";; esac
+watchdog_observation_args=(--checked-at-epoch "$status_checked_at")
+if [ -n "$status_seq" ]; then
+  # First-ever poll with no independent source yet: current_seq is
+  # the observed seq (nothing to be superseded against); the
+  # persisted seq-max below makes every later poll independent.
+  [ -z "$current_seq" ] && current_seq="$status_seq"
+  watchdog_observation_args+=(--seq "$status_seq" --current-seq "$current_seq")
+  if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
+    new_seq_max="$current_seq"
+    [ "$status_seq" -gt "$new_seq_max" ] && new_seq_max="$status_seq"
+    printf '%s' "$new_seq_max" > "$seq_max_file"
+  fi
+fi
+# Missing status_seq: pass checked_at only (fresh_no_seq policy);
+# never pass a lone --seq/--current-seq pair half.
+# Production wiring (Issue #259): pass the newest fetched traces /
+# Issue+PR comments to the watchdog check when the caller dropped
+# them in the state dir (or TRACES_FILE), so trace ingest happens
+# before the alert/coordinator decision instead of false-pinging a
+# worker whose CLAIM/HEARTBEAT already landed. Absent file = no
+# traces, previous behaviour.
+traces_file="${TRACES_FILE:-$state_dir/traces.json}"
+watchdog_traces_args=()
+[ -f "$traces_file" ] && watchdog_traces_args=(--traces-file "$traces_file")
 watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_missing"}'
 watchdog_rc=0
 if [ -f "$watchdog_script" ]; then
   if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
-    watchdog_payload="$(python3 "$watchdog_script" check --dry-run --bells "$event_state" 2>/dev/null)" || watchdog_rc=$?
+    watchdog_payload="$(python3 "$watchdog_script" check --dry-run --bells "$event_state" "${watchdog_observation_args[@]}" "${watchdog_traces_args[@]}" 2>/dev/null)" || watchdog_rc=$?
   else
-    watchdog_payload="$(python3 "$watchdog_script" check --bells "$event_state" 2>/dev/null)" || watchdog_rc=$?
+    watchdog_payload="$(python3 "$watchdog_script" check --bells "$event_state" "${watchdog_observation_args[@]}" "${watchdog_traces_args[@]}" 2>/dev/null)" || watchdog_rc=$?
   fi
   if ! printf '%s' "$watchdog_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+    # Fail closed (G2): invalid watchdog output never resets the
+    # exit code to 0, or a corrupt-state/alert failure would be
+    # swallowed silently instead of waking Lead below.
     watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_invalid_output"}'
-    watchdog_rc=0
+    [ "$watchdog_rc" = "0" ] && watchdog_rc=2
   fi
+else
+  watchdog_rc=2
 fi
-payload="$(jq -cn --argjson observed "$payload" --argjson watchdog "$watchdog_payload" '$observed + {watchdog:$watchdog}')"
+# Production wiring (Issue #259): run the takeover tick live next to
+# the watchdog check. Events (records and/or issue_comments /
+# pr_comments / sources_read) and the stale-hook snapshot are read
+# from the state dir when present; the tick persists its own
+# state/fence and emits ping/escalate/takeover actions. A stale or
+# invalid snapshot blocks the tick zero-write (rc=2) and wakes Lead
+# as an error below -- never a manufactured ping. Dry-run skips the
+# tick because it writes state. Missing deployed script is reported
+# in the payload, not silently treated as production-closed.
+takeover_script="${WATCHDOG_TAKEOVER_SCRIPT:-$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/lead-watchdog/watchdog_takeover.py}"
+takeover_state="${TAKEOVER_STATE:-$state_dir/watchdog-takeover-state.json}"
+takeover_events_file="${TAKEOVER_EVENTS_FILE:-$state_dir/takeover-events.json}"
+stale_snapshot_file="${STALE_HOOK_SNAPSHOT_FILE:-$state_dir/stale-hook-snapshot.json}"
+takeover_payload='{"source":"watchdog_takeover","actions":[],"skipped":"not_run"}'
+takeover_rc=0
+if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
+  takeover_payload='{"source":"watchdog_takeover","actions":[],"skipped":"dry_run"}'
+elif [ -f "$takeover_script" ]; then
+  takeover_args=(tick --state "$takeover_state" --now "$now")
+  [ -f "$takeover_events_file" ] && takeover_args+=(--events "$takeover_events_file")
+  [ -f "$stale_snapshot_file" ] && takeover_args+=(--stale-hook-snapshot "$stale_snapshot_file")
+  takeover_payload="$(python3 "$takeover_script" "${takeover_args[@]}" 2>/dev/null)" || takeover_rc=$?
+  if ! printf '%s' "$takeover_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+    takeover_payload='{"source":"watchdog_takeover","actions":[],"error":"takeover_invalid_output"}'
+    [ "$takeover_rc" = "0" ] && takeover_rc=2
+  fi
+else
+  takeover_payload='{"source":"watchdog_takeover","actions":[],"skipped":"takeover_missing"}'
+fi
+log "watchdog_takeover" "$takeover_payload"
+payload="$(jq -cn --argjson observed "$payload" --argjson watchdog "$watchdog_payload" --argjson takeover "$takeover_payload" '$observed + {watchdog:$watchdog, watchdog_takeover:$takeover}')"
 log "watchdog_observed" "$watchdog_payload"
 
 if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
@@ -145,6 +234,23 @@ if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
 fi
 if [ "$watchdog_rc" = "10" ]; then
   wake "watchdog_silent" "$payload"; exit 0
+fi
+if [ "$watchdog_rc" != "0" ]; then
+  wake "watchdog_error" "$payload"; exit 0
+fi
+# Wake on coordinator auto_ping/escalate_lead and takeover
+# ping/escalate/takeover actions even when no alert fired, so the
+# action is executed by Lead instead of sitting in the payload.
+coordinator_action_count="$(printf '%s' "$watchdog_payload" | jq -r '(.coordinator_actions // []) | length' 2>/dev/null || echo 0)"
+if [ "$coordinator_action_count" != "0" ]; then
+  wake "watchdog_coordinator_action" "$payload"; exit 0
+fi
+takeover_action_count="$(printf '%s' "$takeover_payload" | jq -r '(.actions // []) | length' 2>/dev/null || echo 0)"
+if [ "$takeover_action_count" != "0" ]; then
+  wake "watchdog_takeover_action" "$payload"; exit 0
+fi
+if [ "$takeover_rc" != "0" ]; then
+  wake "watchdog_takeover_error" "$payload"; exit 0
 fi
 
 state_file="$HOME/workspace/goals/i-u-ph-i-i-game-elementals/hidden_files/duplicate-hook-shared-state.txt"
