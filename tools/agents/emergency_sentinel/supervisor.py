@@ -42,8 +42,11 @@ readable says so. This supervisor is that missing layer:
   this supervisor is the startup/systemd durable layer (bounded
   crash restarts, recovery seeding). They must not supervise the
   same role/state-dir at once: a fresh watchdog heartbeat with a
-  live verified watchdog PID fails this supervisor closed. The
-  sentinel flock is the backstop either way.
+  live verified watchdog PID fails this supervisor closed. A live
+  PID whose cmdline is still empty/unverified after a bounded retry
+  (the just-exec'd race: /proc/<pid>/cmdline reads empty right after
+  Popen) also fails closed -- never proceed on unverified identity.
+  The sentinel flock is the backstop either way.
 - Trace: append-only JSONL, one record per start/stop/restart/
   recovery/fail_closed with role, baseline, restart_count and reason.
   No secret, token credential, or raw child stderr is ever written.
@@ -66,6 +69,13 @@ STATUS_FIELDS = {"schema", "role", "pid", "child_pid", "started_at",
                  "overhead_ms", "overhead_max_ms"}
 BASELINE_FIELDS = {"key", "seq", "token_present", "key_sha256_12"}
 STATUS_SCHEMA = "sentinel-supervisor-status-v1"
+# Watchdog identity verification (QA FAIL PR #292 guard race, Issue
+# #259): /proc/<pid>/cmdline can read empty for a just-exec'd process,
+# so a single read raced Popen and proceeded fail-open. Retry a
+# bounded number of times; still empty + fresh heartbeat + live PID
+# is unverified identity and fails closed (exit 5).
+WATCHDOG_CMDLINE_RETRIES = 20
+WATCHDOG_CMDLINE_RETRY_S = 0.05
 # Every state write_status() can emit; anything else (garbage, empty,
 # missing) is corrupt, never a valid status that absorbs a pending
 # event (QA FAIL PR #292 exact-head 0cf8eff, Issue #259).
@@ -522,10 +532,26 @@ class Supervisor:
                 wpid = hb.get("supervisor_pid")
                 fresh = (time.time() - os.path.getmtime(watchdog_hb)
                          < 90)
-                if fresh and pid_alive(wpid) and wpid != os.getpid() \
-                        and "watchdog.py" in pid_cmdline(wpid):
-                    return self._fail_closed(
-                        "duplicate_watchdog_supervise_active")
+                if fresh and pid_alive(wpid) and wpid != os.getpid():
+                    cmdline = pid_cmdline(wpid)
+                    retries = 0
+                    while not cmdline and pid_alive(wpid) \
+                            and retries < WATCHDOG_CMDLINE_RETRIES:
+                        self.sleep(WATCHDOG_CMDLINE_RETRY_S)
+                        cmdline = pid_cmdline(wpid)
+                        retries += 1
+                    if "watchdog.py" in cmdline:
+                        return self._fail_closed(
+                            "duplicate_watchdog_supervise_active")
+                    if not cmdline and pid_alive(wpid):
+                        # Fresh heartbeat + live PID but identity
+                        # still unverified after bounded retry:
+                        # fail closed, never proceed (guard race).
+                        return self._fail_closed(
+                            "duplicate_watchdog_identity_unverified")
+                    # Non-empty cmdline without watchdog.py is a
+                    # verified non-watchdog (PID reuse / stale
+                    # heartbeat): proceed, as before.
         ok, reason = self._recover_orphan_child()
         if not ok:
             return self._fail_closed(reason)
