@@ -1,5 +1,5 @@
 role=presentation
-event=claim
+event=done
 issue=259
 event_id=presentation-token-preservation-main406c5a8-20261227-1025
-at=2026-12-27T10:26:45+07:00
+at=2026-12-27T10:34:11+07:00
