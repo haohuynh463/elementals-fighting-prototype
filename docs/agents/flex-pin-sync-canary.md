@@ -2,7 +2,9 @@
 
 Issue #259, event `platform-flex-pin-sync-canary-20261227-1736`;
 fix QA FAIL PR #301 exact-head `75c5b18a` (7 nhóm fail-open,
-comment 8121766383) ở event `platform-fix-pr301-qa-fail-20261227-2110`.
+comment 8121766383) ở event `platform-fix-pr301-qa-fail-20261227-2110`;
+cập nhật pin-fix event `platform-flex-pin-fix-pr-20261228-0103`
+trên main `25518ee` (PR #305 merge, QA PASS 8126877789).
 Flex **chưa** canonical/ready/canary. Tài liệu này ghi inventory
 canonical, chỗ pin còn pending, và cổng kiểm tra
 `tools/agents/flex_rollout/pin_sync.py` (zero-write, fail-closed).
@@ -10,12 +12,15 @@ Pin thật, sync exact-bytes và canary là các event Lead riêng sau
 QA PASS exact-head + Lead merge; không tự verdict/merge, không ghi
 secret/token.
 
-## Inventory canonical (main giao `6fe023e`, đối chiếu main `ea51c72`)
+## Inventory canonical (đối chiếu main `25518ee`)
 
-Năm file khóa có blob/size giống hệt từ main giao tới `ea51c72`;
-manifest emergency-sentinel đổi ở PR #292 merge (main `ea51c72`,
-8 file pin gồm supervisor/test_supervisor). SHA-256 tính từ exact
-bytes; `contract.json` blob khớp main `ea51c72` và
+SHA-256 tính từ exact bytes fetch qua Composio trên main
+`25518eef7cd8131c424b983e42721ba34441eafd`, git blob SHA recomputed
+khớp API. Manifest emergency-sentinel hiện pin **12 file**
+(sentinel/test_sentinel/README, emergency-sentinel.md,
+watchdog/test_watchdog, supervisor/test_supervisor,
+sentinel_liveness ledger/test_ledger/README,
+sentinel-liveness-ledger.md); `contract.json` blob không đổi và
 `pin_sync.py --root <checkout>` verify `contract_hash` với
 canonical hash (SHA-256 của `json.dumps(contract trừ
 contract_hash, sort_keys=True, separators=(",", ":"),
@@ -27,18 +32,28 @@ contract checker) khi chạy trên checkout/CI.
 | `docs/agents/prompts/flex-worker.md` | 8237 | `1442c7c41adc64112564a9e5487431c0ce9418c5` | `f41a5173e53d33540555a7b70d50fa424262964c735a30354e3e4b869b90dd43` |
 | `docs/agents/prompt-registry.json` | 7979 | `e8d3fa8d06d41406d57400e46d2ef79fd6a2efe9` | `c7fa673922748a07f1790200d8388a449c732da13f52db56c8ce9a849713e382` |
 | `docs/agents/contract.json` | 29507 | `f71700a123e0007cb0c3ad9d2fa39601a265e9a4` | `0e044598baa444f08068b4b43060e320e0eada888ab9425f6d14f7352f821454` (file bytes); registry `contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118` (canonical hash, đã verify khớp) |
-| `tools/agents/emergency_sentinel/manifest.json` | 1592 | `0a4f27653c186f280e8e2b7486381924e3d188a2` | `82f38ce5937a364b333471add74ce3134258d8109562af5286dac5503a201259` |
+| `tools/agents/emergency_sentinel/manifest.json` | 2319 | `9b8b53f4301bd2e02b4ef3a088bb1546a940c4a8` | `9424c7d762c9053f2461498143fcc04976516be96830b43c3b152bef8d1d4d63` |
 | `docs/agents/canonical-helper.md` | 8485 | `ec83d3c07ef5a3c5378d12547d5c5ccd796e71bc` | `47266f451a9d5fce6c459993f03d46e9a72ff4eb8a245834cd5cece3bcca3242` |
-| `docs/agents/emergency-sentinel.md` | 2724 | `a8a7e9555648e099b95d5b319305fd6ecfb9c65b` | `dc9427675735e4c0d61f73c9f282f6d55fc8384b02c1bf224bfa8b13a7d9c0b8` |
+| `docs/agents/emergency-sentinel.md` | 4059 | `c2226da91b7fa0c663539dc966c4976bf697f41e` | `26bd76fddc1d4c531525ace327f9c8a95dffc1a1739009b56cbf9e1c6aed446a` |
 
 Registry: `registry_version=1.3.0`, `helper_version=1.2.0`,
 `contract_version=1.3.0`, 7 roles gồm `flex_worker`.
 `flex_worker.prompt_hash` khớp exact bytes flex prompt ở trên
 (hash LF-normalized theo `hash_algorithm` trong registry).
-Manifest emergency-sentinel pin 8 file (sentinel/test/README/
-emergency-sentinel.md/watchdog/test_watchdog/supervisor/
-test_supervisor) kèm sha256/bytes;
-`pin_sync.py` verify từng entry với bytes thật.
+Manifest emergency-sentinel pin 12 file kèm sha256/bytes;
+`pin_sync.py` verify từng entry với bytes thật (12/12 khớp trên
+main `25518ee`, gồm `emergency_sentinel/README.md` 19116 bytes
+sha256 `d4d38b91ac9aa41f72db2c0e721f83cb9cfd7ec12f77669b06dbef06ba92afa2`).
+
+Manifest stale root-cause (BLOCKED 8126652599: README manifest
+16858 != 16114 bytes thật, gate exit 2) đã được owner
+Dev-Gameplay refresh trong PR #305 (manifest sentinel anti-flap
+bytes + watchdog dedupe), QA PASS exact-head `f0834ea`
+8126877789, Lead merge main `25518ee`. Gate trên main này:
+`--json` exit 0 inventory nhất quán, `sync_ready=false`,
+`--require-ready` exit 3 — hết stale, chỉ còn pin pending dưới
+đây. Không mở PR manifest trùng; regression stale bytes/sha256
+nằm trong `test_pin_sync.py`.
 
 ## Pin còn pending ở đâu
 
@@ -56,7 +71,26 @@ test_supervisor) kèm sha256/bytes;
 Chừng nào còn một marker pending, start/payload/sync/canary Flex
 fail-closed. Sửa metadata flex prompt làm đổi exact bytes nên
 `prompt_hash` phải re-pin trong cùng PR pin, QA verdict exact-head
-mới.
+mới. Pending list của gate (đã dedupe, mỗi blocker một lần):
+`pin_status=pinned_exact_bytes_pending_rollout_metadata`,
+`prompt_version=draft-pending-registry-pin`,
+`rollout_pin.status=not-rolled-out`,
+`rollout_pin.approved_commit=null`,
+`rollout registry_version 1.2.0 != registry 1.3.0`,
+`contract_version=pending-platform-pin`.
+
+Exact pin diff còn thiếu nằm **ngoài** 4 target_files của event
+pin-fix này (registry + flex prompt), cần event Lead riêng cấp
+target_files đó: flex prompt `prompt_version` semver (Lead chốt
+số) + `contract_version=1.3.0`; registry `flex_worker`
+`prompt_version` khớp prompt, `pin_status=pinned`, `prompt_hash`
+re-pin exact bytes mới, `bootstrap` khớp; `rollout_pin`
+`registry_version=1.3.0`, `helper_version=1.2.0`,
+`contract_hash` giữ `sha256:9e7a82f2...`, `status=rolled-out`,
+`approved_commit` = merge SHA của PR pin (chỉ biết sau merge nên
+hai bước: PR pin QA PASS + Lead merge, rồi event ghi
+`approved_commit` đúng merge SHA, gate `--require-ready` exit 0
+mới sync/canary).
 
 ## Cổng `pin_sync.py`
 
@@ -91,8 +125,9 @@ python3 tools/agents/flex_rollout/test_pin_sync.py
   reject. State malformed (không phải object, `sync_ready`
   không phải bool thật, `rollout_pin` không phải object/thiếu
   `approved_commit`) ném `PinError`.
-- Regression: `test_pin_sync.py` 23 test fixture fault-injection
-  phủ 7 nhóm QA FAIL trên, giữ zero-write.
+- Regression: `test_pin_sync.py` 25 test fixture fault-injection
+  phủ 7 nhóm QA FAIL trên, pending dedupe và manifest stale
+  bytes/sha256 reject, giữ zero-write.
 - Tool không ghi gì cả (dry-run zero-write theo thiết kế); exit
   `0` inventory nhất quán, `2` validation error, `3`
   `--require-ready` mà pin còn pending.

@@ -138,6 +138,31 @@ class PinSyncTest(unittest.TestCase):
         self.assertTrue(any("pending" in p for p in state["pending"]))
         self.assertEqual(len(state["inventory"]), 6)
 
+    def test_pending_list_deduped_preserving_order(self):
+        # Registry and flex prompt both report the pending
+        # prompt_version; check() must list each blocker once.
+        state = pin_sync.check(self.root)
+        self.assertEqual(len(state["pending"]),
+                         len(set(state["pending"])))
+        self.assertEqual(
+            state["pending"].count(
+                "prompt_version=draft-pending-registry-pin"), 1)
+        self.assertIn("contract_version=pending-platform-pin",
+                      state["pending"])
+
+    def test_manifest_stale_bytes_or_sha_rejected(self):
+        # Regression: manifest README bytes stale vs exact bytes
+        # (16858 != 16114, BLOCKED 8126652599) must fail closed,
+        # never report sync_ready from a stale manifest.
+        for mutate in (
+                lambda m: m["files"][0].update(
+                    bytes=m["files"][0]["bytes"] + 744),
+                lambda m: m["files"][0].update(sha256="0" * 64)):
+            build(self.root, ready=True)
+            self.rewrite_manifest(mutate)
+            with self.assertRaises(pin_sync.PinError):
+                pin_sync.check(self.root)
+
     def test_pending_plan_rejected_zero_write(self):
         before = snapshot(self.root)
         plan = pin_sync.plan_sync(pin_sync.check(self.root),

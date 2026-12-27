@@ -411,7 +411,9 @@ def check(root: Path) -> dict:
     manifest = load_json_strict(
         _read_inside_root(root, MANIFEST_PATH, "manifest"), "manifest")
     manifest_rows = validate_manifest(root, manifest)
-    pending = reg["pending"] + prompt["pending"]
+    # Registry and prompt file report the same pending prompt_version;
+    # dedupe preserving order so pending is an exact blocker list.
+    pending = list(dict.fromkeys(reg["pending"] + prompt["pending"]))
     return {
         "inventory": rows,
         "manifest_files": manifest_rows,
