@@ -81,3 +81,10 @@ had already handled.
 - Not production-closed until QA verdict exact-head, Lead merge,
   and per-role sync/canary. Cron fallback stays enabled until the
   real reboot canary gate passes.
+
+## CI note
+
+The docs-sync `ci_build_tools` rule wants a tools README in the
+diff; that README is owned by the concurrent Gameplay wiring, so
+this PR declares `docs_sync: not_required` with the reason in the
+PR body and ships the documentation as this file instead.
