@@ -6,11 +6,16 @@ Run: python3 tools/lead_automation/test_reconcile_caller.py
 Covers the production-caller wiring residuals from QA PASS PR #277
 (8107985062): duplicate event, stale STATUS seq, future trace
 timestamp / clock skew, CI pending + stranger DONE hold, wrong
-role/fence, executor crash mid-pass, corrupt ledger fail-closed.
+role/fence, executor crash mid-pass, corrupt ledger fail-closed.  QA FAIL PR #279 exact-head ``c034c95``
+adds: a bad fetch must never clear/lower ``last_status_seq`` (stale
+replay after fetch failure/missing-seq/non-object must stay
+fetch_blocked), and the CLI emit boundary must not persist emitted
+actions before an executor runs (crash re-emits, confirm suppresses).
 """
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -175,6 +180,73 @@ class TestReconcileCaller(unittest.TestCase):
             raw = json.load(fh)
         self.assertEqual(raw["last_status_seq"], 1733)
         self.assertEqual(len(raw["ledger"]), 1)
+
+    def test_bad_fetch_never_clears_seq_then_stale_replay_blocked(self):
+        # QA FAIL PR #279 c034c95 item 1: seq=1733, then one bad
+        # pass, then stale replay seq=1700 + DONE must be
+        # fetch_blocked (never complete/ping_ack) with seq intact.
+        bad_passes = {
+            "fetch-failure-no-status-body": {
+                "fetch": {"ok": False, "partial": False,
+                          "errors": ["github-403"]}},
+            "status-body-missing-seq": fetched(
+                status_body="updated: 2026-12-27T08:19:00+07:00\n"),
+            "status-body-not-string": fetched(status_body=1733),
+            "comments-not-list": dict(fetched(), comments={"id": 1}),
+            "fetcher-non-object": ["not", "an", "object"],
+        }
+        for name, bad in bad_passes.items():
+            with self.subTest(bad_pass=name):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                self.executed.clear()
+                self.run_pass(fetched(seq=1733))
+                self.assertEqual(
+                    load_state(self.ledger)["last_status_seq"], 1733)
+                blocked = self.run_pass(bad)
+                self.assertEqual(self.kinds(blocked), ["fetch_blocked"])
+                self.assertEqual(
+                    load_state(self.ledger)["last_status_seq"], 1733)
+                replay = self.run_pass(
+                    fetched([CLAIM, DONE], seq=1700))
+                self.assertEqual(self.kinds(replay), ["fetch_blocked"])
+                self.assertNotIn("complete", self.kinds(replay))
+                self.assertEqual(
+                    load_state(self.ledger)["last_status_seq"], 1733)
+
+    def test_cli_emit_only_crash_reemits_until_confirmed(self):
+        # QA FAIL PR #279 c034c95 item 2: CLI persists no emitted
+        # key, so a watchdog crash after emit re-emits ping_ack;
+        # only --confirm-executed suppresses it.
+        caller = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "reconcile_caller.py")
+        payload = dict(fetched(), now=NOW)
+
+        def cli(*extra):
+            proc = subprocess.run(
+                [sys.executable, "-B", caller, "--ledger", self.ledger,
+                 *extra],
+                input=json.dumps(payload), capture_output=True,
+                text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        first = cli()
+        self.assertEqual([a["kind"] for a in first["actions"]],
+                         ["ping_ack"])
+        self.assertTrue(first["emit_only"])
+        self.assertEqual(load_state(self.ledger)["ledger"], set())
+        # Crash at the watchdog boundary: nothing executed/confirmed,
+        # the retry must emit the same action again, not lose it.
+        second = cli()
+        self.assertEqual([a["key"] for a in second["actions"]],
+                         [first["actions"][0]["key"]])
+        cli("--confirm-executed", first["actions"][0]["key"])
+        third = cli()
+        self.assertEqual(third["actions"], [])
+        self.assertEqual(third["metrics"]["duplicate_suppressed"], 1)
+        self.assertEqual(load_state(self.ledger)["last_status_seq"],
+                         1733)
 
 
 if __name__ == "__main__":
