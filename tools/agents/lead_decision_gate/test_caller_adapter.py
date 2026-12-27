@@ -6,6 +6,7 @@ Run: python3 tools/agents/lead_decision_gate/test_caller_adapter.py
 
 import copy
 import json
+import math
 import os
 import subprocess
 import sys
@@ -174,6 +175,81 @@ class CallerAdapterTest(unittest.TestCase):
         self.assertEqual(ev["decision"], "fail_closed")
         self.assertEqual(ev["reason"], "malformed_gate_report")
         self.assertEqual(sender.calls, [])
+
+
+    def test_malformed_gate_report_subfields_fail_closed(self):
+        # F1 regression (QA FAIL exact-head a0a0107): string subfields
+        # raised AttributeError out of send_signal, alert.reasons as a
+        # string was split into characters and still sent, and bool
+        # remaining/github_attempts entered the projection.
+        def valid_report():
+            return {
+                "signal_kind": "controlled", "reasons": [],
+                "observer": {"remaining": 42, "github_attempts": 12,
+                             "queue_oldest_age_seconds": 30.0},
+                "alert": {"reasons": []},
+                "override": None, "override_applied": False,
+                "report_to_hao": False, "actionable": False,
+            }
+
+        def mutated(mutator):
+            report = valid_report()
+            mutator(report)
+            return lambda *a: ("allow", 0, report)
+
+        cases = [
+            ("alert string", lambda r: r.update(alert="x")),
+            ("observer string", lambda r: r.update(observer="x")),
+            ("override string applied", lambda r: r.update(
+                override_applied=True, override="x")),
+            ("override string", lambda r: r.update(override="x")),
+            ("alert.reasons string",
+             lambda r: r["alert"].update(reasons="queue")),
+            ("alert.reasons bad item",
+             lambda r: r["alert"].update(reasons=["ok", 7])),
+            ("reasons string", lambda r: r.update(reasons="deny")),
+            ("reasons bad item", lambda r: r.update(reasons=[None])),
+            ("bool remaining",
+             lambda r: r["observer"].update(remaining=True)),
+            ("bool github_attempts",
+             lambda r: r["observer"].update(github_attempts=False)),
+            ("float remaining",
+             lambda r: r["observer"].update(remaining=42.0)),
+            ("queue age string", lambda r: r["observer"].update(
+                queue_oldest_age_seconds="30")),
+            ("queue age bool", lambda r: r["observer"].update(
+                queue_oldest_age_seconds=True)),
+            ("queue age NaN", lambda r: r["observer"].update(
+                queue_oldest_age_seconds=math.nan)),
+            ("queue age inf", lambda r: r["observer"].update(
+                queue_oldest_age_seconds=math.inf)),
+            ("override budget bool", lambda r: r.update(
+                override_applied=True,
+                override={"attempt_budget": True,
+                          "breaker_before": {"remaining": 19,
+                                             "github_attempts": 12},
+                          "breaker_after": {"remaining": 18,
+                                            "github_attempts": 13}})),
+        ]
+        for name, mutator in cases:
+            with self.subTest(case=name):
+                ev, sender, _ = self.send(decide=mutated(mutator))
+                self.assertEqual(ev["decision"], "fail_closed")
+                self.assertEqual(ev["reason"], "malformed_gate_report")
+                self.assertFalse(ev["signal_sent"])
+                self.assertFalse(ev["sender_attempted"])
+                self.assertEqual(sender.calls, [])
+                self.assertTrue(ev["report_to_hao"])
+                self.assertTrue(ev["actionable"])
+                self.assertIn("malformed_gate_report",
+                              ev["alert_reasons"])
+                self.assertIsNotNone(ev["gate_report"])
+        # The unmutated seam report still allows and sends once.
+        ev, sender, _ = self.send(
+            decide=lambda *a: ("allow", 0, valid_report()))
+        self.assertEqual(ev["decision"], "allow")
+        self.assertTrue(ev["signal_sent"])
+        self.assertEqual(len(sender.calls), 1)
 
     def test_sender_exception_no_resend_on_duplicate(self):
         sender = Sender(exc=RuntimeError("send blew up"))

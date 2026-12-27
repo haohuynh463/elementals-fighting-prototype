@@ -153,8 +153,14 @@ codes 0 allow / 1 deny / 2 fail_closed / 3 escalate.
 Fault-injection coverage in `test_caller_adapter.py`: remaining
 20/19, GitHub attempts 80/81, queue age 60/61 with alert surfacing,
 essential vs controlled/experimental under breach, stale/malformed
-observer and request, gate exception and malformed gate report,
-sender exception with no resend, valid Lead override with breaker
+observer and request, gate exception and malformed gate report
+(including wrong-typed subfields: `alert`/`observer`/`override`
+objects, `reasons`/`alert.reasons` lists of strings, strict-integer
+`remaining`/`github_attempts` with booleans rejected, and a finite
+numeric queue age -- each returns `fail_closed` /
+`malformed_gate_report` evidence with the sender never called and
+no exception escaping `send_signal`), sender exception with no
+resend, valid Lead override with breaker
 before/after evidence, missing/wrong/stale/non-Lead override,
 override not waiving queue escalate, duplicate idempotency key,
 missing key/sender, sender-observed breaker-after and the canary

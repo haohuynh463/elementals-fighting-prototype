@@ -31,6 +31,7 @@ Exit codes (CLI): 0 sent/allow (or duplicate of a sent key),
 
 import argparse
 import copy
+import math
 import json
 import os
 import sys
@@ -51,6 +52,66 @@ def _jsonable(value):
         return value
     except (TypeError, ValueError):
         return {"repr_type": type(value).__name__}
+
+
+def _is_strict_int(value):
+    return type(value) is int
+
+
+def _is_reason_list(value):
+    return isinstance(value, list) and \
+        all(isinstance(item, str) for item in value)
+
+
+def _validate_gate_report(report):
+    """Return a detail string if a gate report subfield is malformed.
+
+    The gate is a seam: a report whose subfields have the wrong type
+    must fail closed as evidence, never raise out of ``send_signal``
+    and never reach the sender. ``override`` may be ``None`` when no
+    override was applied (the real gate shape); every other subfield
+    the adapter reads is type-checked before use.
+    """
+    for field in ("alert", "observer"):
+        if field in report and not isinstance(report[field], dict):
+            return "report.%s must be an object, got %s" % (
+                field, type(report[field]).__name__)
+    override = report.get("override")
+    if override is not None and not isinstance(override, dict):
+        return "report.override must be an object or null, got %s" % (
+            type(override).__name__,)
+    if report.get("override_applied") and not override:
+        return "report.override_applied without override object"
+    if "reasons" in report and not _is_reason_list(report["reasons"]):
+        return "report.reasons must be a list of strings"
+    alert = report.get("alert") or {}
+    if "reasons" in alert and not _is_reason_list(alert["reasons"]):
+        return "report.alert.reasons must be a list of strings"
+    observer = report.get("observer") or {}
+    for field in ("remaining", "github_attempts"):
+        if field in observer and not _is_strict_int(observer[field]):
+            return "report.observer.%s must be an integer, got %s" % (
+                field, type(observer[field]).__name__)
+    if "queue_oldest_age_seconds" in observer:
+        age = observer["queue_oldest_age_seconds"]
+        if type(age) not in (int, float) or not math.isfinite(age):
+            return ("report.observer.queue_oldest_age_seconds must be "
+                    "a finite number, got %r" % (age,))
+    if override:
+        if "attempt_budget" in override and not _is_strict_int(
+                override["attempt_budget"]):
+            return "report.override.attempt_budget must be an integer"
+        for field in ("breaker_before", "breaker_after"):
+            view = override.get(field)
+            if view is None:
+                continue
+            if not isinstance(view, dict):
+                return "report.override.%s must be an object" % field
+            for sub in ("remaining", "github_attempts"):
+                if sub in view and not _is_strict_int(view[sub]):
+                    return ("report.override.%s.%s must be an integer"
+                            % (field, sub))
+    return None
 
 
 class CallerAdapter:
@@ -156,6 +217,11 @@ class CallerAdapter:
             return self._fail(evidence, "malformed_gate_report",
                               "decision=%r report type=%s"
                               % (decision, type(report).__name__))
+        malformed = _validate_gate_report(report)
+        if malformed is not None:
+            evidence["gate_report"] = _jsonable(report)
+            return self._fail(evidence, "malformed_gate_report",
+                              malformed)
 
         evidence["decision"] = decision
         evidence["gate_report"] = _jsonable(report)
@@ -178,8 +244,8 @@ class CallerAdapter:
         evidence["actionable"] = surface
 
         override = report.get("override") or {}
-        if isinstance(observer_view.get("remaining"), int) and \
-                isinstance(observer_view.get("github_attempts"), int):
+        if _is_strict_int(observer_view.get("remaining")) and \
+                _is_strict_int(observer_view.get("github_attempts")):
             evidence["breaker_before"] = {
                 "remaining": observer_view["remaining"],
                 "github_attempts": observer_view["github_attempts"],

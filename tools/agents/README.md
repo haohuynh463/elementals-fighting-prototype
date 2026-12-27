@@ -87,7 +87,9 @@ Canonical caller seam for the breaker gate (Issue #259):
 idempotency_key)` calls `lead_decision_gate.decide` before any
 controlled/experimental signal and invokes the sender callback only
 on `allow`; deny/escalate/fail-closed/malformed/stale state and
-gate/sender exceptions never send, duplicate idempotency keys never
+gate/sender exceptions never send (a gate report with
+wrong-typed subfields fails closed as `malformed_gate_report`
+evidence, sender never called), duplicate idempotency keys never
 send twice, and every outcome is JSON evidence with
 `report_to_hao`/`actionable`, `attempt_budget`,
 `breaker_before`/`breaker_after` and `overhead_ms`. CLI is a canary
