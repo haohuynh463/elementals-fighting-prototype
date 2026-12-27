@@ -28,3 +28,28 @@ in `docs/agents/watchdog-alert-freshness.md`. This is a snapshot
 classification gate only: it is not wired into the production
 hook/watchdog yet, and the stale-hook incident stays open until that
 wiring lands as its own event.
+
+## Wiring canary (Issue #259, base main c2c7344)
+
+- `build_canary.py` — builds a validator snapshot from a real
+  `pending-hao-alerts` JSON payload plus a fresh STATUS body
+  (`agent-status: seq=<n>`, `updated:`, `event_id:<token>` lines),
+  runs the real validator on it, prints exactly one JSON line with
+  `canary: true`, `production_closed: false`, `writes: 0`. Extra
+  pending fields are ignored; duplicate `alert_key`, future
+  `checked_at`, stale age > 900s, superseded events and malformed
+  STATUS/pending input all fail closed through the validator.
+- `test_build_canary.py` — fault injection: actionable,
+  `stale_replay` (age/seq), `superseded`, duplicate `alert_key`,
+  future `checked_at`, seq-ahead, missing STATUS seq/active events,
+  empty alerts, corrupt/duplicate-key pending JSON via CLI.
+
+```bash
+python3 tools/agents/watchdog_alert_freshness/build_canary.py \
+  --pending-file pending-hao-alerts.json --status-file status.txt
+python3 tools/agents/watchdog_alert_freshness/test_build_canary.py
+```
+
+The canary proves the input path end to end; it is **not**
+production-closed until a real hook/watchdog calls it before
+pinging and records `classification`/`reasons`.

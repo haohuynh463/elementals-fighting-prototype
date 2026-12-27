@@ -122,3 +122,28 @@ ping/báo, ghi `classification`/`reasons` vào log/alert) là event
 riêng do Lead giao sau QA verdict exact-head + merge; tới lúc đó
 incident stale-hook vẫn mở và Lead vẫn phải đối chiếu
 `checked_at`/`status_seq` của payload với STATUS tươi bằng tay.
+
+## Wiring canary (Issue #259)
+
+`tools/agents/watchdog_alert_freshness/build_canary.py` sinh snapshot
+từ input thật: payload `pending-hao-alerts` JSON (`checked_at`,
+`status_seq`, `reason` tùy chọn, `alerts[]` với `alert_key`/`event_id`;
+field thừa được bỏ qua) cộng STATUS tươi (parse `agent-status: seq=`,
+`updated:`, mọi `event_id:<token>` thành `active_event_ids`), rồi chạy
+validator thật trên snapshot đó. Đầu ra một dòng JSON duy nhất, luôn có
+`canary: true`, `production_closed: false`, `writes: 0`; exit 0 khi
+snapshot hợp lệ (mọi phân loại), exit 2 fail-closed khi input hỏng
+hoặc snapshot inconsistent, không traceback.
+
+Fault-injection của canary (`test_build_canary.py`): actionable tươi;
+`stale_replay` do tuổi > 900 giây và do seq tụt; `superseded` khi event
+không còn active; `alert_key` trùng fail-closed (canary không tự
+dedupe, để validator từ chối); `checked_at` tương lai và seq vượt
+current là `inconsistent`; STATUS thiếu seq/active event, alerts rỗng,
+pending JSON corrupt/trùng khóa đều fail-closed.
+
+Canary chứng minh đường input chạy thật đầu-cuối, nhưng **chưa
+production-closed**: hook/watchdog production vẫn chưa gọi canary này
+trước khi ping/báo và chưa ghi `classification`/`reasons` vào
+log/alert. Tới khi wiring thật đó land kèm QA verdict exact-head,
+incident stale-hook vẫn mở.
