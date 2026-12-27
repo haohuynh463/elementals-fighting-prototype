@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-fix-pr300-qa-fail-20261227-2206
-at=2026-12-27T22:13:07+07:00
+event_id=presentation-fix-pr300-qa-fail2-20261227-2229
+at=2026-12-27T22:30:24+07:00
