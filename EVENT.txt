@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-update-pr292-postflex301-20261227-1840
-at=2026-12-27T19:12:09+07:00
+event_id=platform-qa-prep-pr299-20261227-1917
+at=2026-12-27T19:26:46+07:00
