@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-docs-rion-identity-main8d0d61d-20261227-1138
-at=2026-12-27T12:06:23+07:00
+event_id=content-sync-canary-sentinel-watchdog-maind97f3ce-20261227-1209
+at=2026-12-27T12:13:10+07:00
