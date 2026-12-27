@@ -79,3 +79,19 @@ Residual (QA FAIL 8093168517): escaped field names + ASCII-escaped
 CLI JSON, so unknown surrogate keys (top/nested) exit 2 with
 readable errors; timestamps are ISO-8601 `T`-separator + timezone
 allowlisted (`X`/`_`/space separators rejected).
+
+## Breaker gate caller adapter (`lead_decision_gate/caller_adapter.py`)
+
+Canonical caller seam for the breaker gate (Issue #259):
+`CallerAdapter(sender).send_signal(observer, request,
+idempotency_key)` calls `lead_decision_gate.decide` before any
+controlled/experimental signal and invokes the sender callback only
+on `allow`; deny/escalate/fail-closed/malformed/stale state and
+gate/sender exceptions never send, duplicate idempotency keys never
+send twice, and every outcome is JSON evidence with
+`report_to_hao`/`actionable`, `attempt_budget`,
+`breaker_before`/`breaker_after` and `overhead_ms`. CLI is a canary
+(`real_signal_sent: false`). Tests:
+`python3 tools/agents/lead_decision_gate/test_caller_adapter.py`.
+Details and residual live-caller work:
+`docs/agents/breaker-gate-production.md`.
