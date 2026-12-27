@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-lightweight-flex-anti-card-20261227-1233
-at=2026-12-27T16:24:28+07:00
+event_id=platform-qa-prep-pr298-48fe6ed-20261227-1628
+at=2026-12-27T16:35:14+07:00
