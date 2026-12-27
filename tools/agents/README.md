@@ -97,3 +97,24 @@ send twice, and every outcome is JSON evidence with
 `python3 tools/agents/lead_decision_gate/test_caller_adapter.py`.
 Details and residual live-caller work:
 `docs/agents/breaker-gate-production.md`.
+
+## Heartbeat-owner fixtures (`heartbeat_owner/`)
+
+Pilot contract + fixtures only (Issue #259): contract
+`docs/agents/heartbeat-owner-contract.md`, fixtures
+`tools/agents/heartbeat_owner/fixtures.json` (44 cases, 12 categories,
+10 actions). Owner/duplicate-loser boundaries: duplicate-loser silent
+at heartbeat age `<= 240` seconds, surrogate only with real new
+progress, stale at `>= 300` seconds, escalate after 2 no-progress
+cycles; unchanged `progress_fingerprint` must not produce an empty
+heartbeat. Required heartbeat fields, idempotency
+`event_id + progress_fingerprint + window`, and fail-closed
+malformed/unknown role/event/fence/timestamp handling are defined in
+the contract. This does not wire any production helper/hook/cron/
+Sentinel path: Dev-Platform owns helper/wiring, QA verdicts the exact
+head independently before any final pilot, and each role still needs
+its own sync/canary. `official_percent` stays null.
+
+```bash
+python3 tools/agents/heartbeat_owner/test_fixtures.py
+```
