@@ -88,8 +88,23 @@ idempotency_key)` calls `lead_decision_gate.decide` before any
 controlled/experimental signal and invokes the sender callback only
 on `allow`; deny/escalate/fail-closed/malformed/stale state and
 gate/sender exceptions never send (a gate report with
-wrong-typed subfields fails closed as `malformed_gate_report`
-evidence, sender never called), duplicate idempotency keys never
+wrong-typed or out-of-range numeric subfields -- huge-int, negative
+or over the deterministic caps: remaining/budget within the 200
+breaker limit, `github_attempts`/`queue_depth` at most 100000,
+queue age at most 31536000s -- fails closed as
+`malformed_gate_report` evidence, sender never called; strict
+presence of every canonical field at every level (report,
+thresholds, observer, worker, alert, override incl.
+approved_by/explicit/reason, breaker views; numeric and
+non-numeric alike, no defaulting/coercion) and no unknown extra
+fields at any level fail closed the same way; non-finite
+NaN/Infinity seam values are
+sanitized to string names in the echoed evidence so it stays strict
+JSON; a sender-returned `breaker_after` is recorded as
+sender-observed only when it passes the same strict shape/range
+validation, otherwise the projection stays and
+`sender_breaker_after_malformed` is surfaced), duplicate
+idempotency keys never
 send twice, and every outcome is JSON evidence with
 `report_to_hao`/`actionable`, `attempt_budget`,
 `breaker_before`/`breaker_after` and `overhead_ms`. CLI is a canary
