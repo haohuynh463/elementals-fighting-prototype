@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=259
 event_id=platform-lightweight-flex-anti-card-20261227-1233
-at=2026-12-27T12:50:44+07:00
+at=2026-12-27T16:24:28+07:00
