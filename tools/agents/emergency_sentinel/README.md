@@ -173,6 +173,10 @@ python3 supervisor.py --role <role> --state-dir ~/.elementals-sentinel
 # Kiểm tra liveness máy đọc được (không kill process nào):
 python3 supervisor.py --role <role> --check-status
 # exit 0 running, 3 missing/stale-dead, 5 corrupt/stranger PID.
+# Status corrupt (pid bool/float/string/huge-int, heartbeat_at sai
+# kiểu/NaN, baseline seq âm/sai kiểu/Infinity, trường lạ): exit 5,
+# đúng một dòng strict JSON (allow_nan=False), không traceback,
+# không echo giá trị corrupt nguyên văn.
 
 # Đo overhead ghi status:
 python3 supervisor.py --role <role> --state-dir <tmp> --benchmark-status 50
@@ -214,7 +218,7 @@ python3 supervisor.py --role <role> --state-dir <tmp> --benchmark-status 50
   dedupe, không tuyên bố duplicate wake=0 trong ca mất trắng này).
   Status/sentinel state corrupt: fail-closed exit 5, giữ nguyên file
   hỏng làm bằng chứng, không seed đè, không restart-loop.
-- Fault-injection: `python3 -m unittest test_supervisor.py` (21 ca:
+- Fault-injection: `python3 -m unittest test_supervisor.py` (22 ca:
   duplicate supervisor/watchdog, stale/stranger PID, corrupt
   status/state, crash-loop budget, network restart, kill/kill -9
   child, kill -9 supervisor + orphan replacement, recovery seed

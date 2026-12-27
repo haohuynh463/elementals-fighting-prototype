@@ -423,6 +423,84 @@ class SupervisorTest(unittest.TestCase):
         code, payload = sup_mod.check_status("platform", self.dir)
         self.assertEqual((code, payload["result"]), (5, "corrupt_status"))
 
+    def test_check_status_corrupt_fields_strict_json(self):
+        path = os.path.join(self.dir, "supervisor-platform.status.json")
+        base = {"schema": "sentinel-supervisor-status-v1",
+                "role": "platform", "pid": 99999999, "child_pid": None,
+                "state": "running",
+                "heartbeat_at": "2026-12-27T16:00:00+07:00",
+                "baseline": sup_mod.baseline_info("platform|111", 10)}
+        def raw(**over):
+            status = dict(base); status.update(over)
+            return json.dumps(status)
+        cases = {
+            "huge_pid": raw(pid=99999999999999999999),
+            "bool_pid": raw(pid=True),
+            "float_pid": raw(pid=1.5),
+            "string_pid": raw(pid="99999999"),
+            "negative_pid": raw(pid=-1),
+            "missing_pid": json.dumps(
+                {k: v for k, v in base.items() if k != "pid"}),
+            "huge_child_pid": raw(child_pid=99999999999999999999),
+            "heartbeat_nan_raw": raw().replace(
+                '"2026-12-27T16:00:00+07:00"', "NaN"),
+            "heartbeat_nan_string": raw(heartbeat_at="NaN"),
+            "heartbeat_number": raw(heartbeat_at=123),
+            "baseline_seq_infinity_raw": raw().replace(
+                '"seq": 10', '"seq": Infinity'),
+            "baseline_seq_negative": raw(baseline={
+                "key": "platform|111", "seq": -1,
+                "token_present": True, "key_sha256_12": None}),
+            "baseline_seq_float": raw(baseline={
+                "key": "platform|111", "seq": 1.5,
+                "token_present": True, "key_sha256_12": None}),
+            "baseline_seq_string": raw(baseline={
+                "key": "platform|111", "seq": "10",
+                "token_present": True, "key_sha256_12": None}),
+            "baseline_seq_bool": raw(baseline={
+                "key": "platform|111", "seq": True,
+                "token_present": True, "key_sha256_12": None}),
+            "unknown_field": raw(unexpected_field=1),
+            "overhead_infinity_raw": raw(overhead_ms=1).replace(
+                '"overhead_ms": 1', '"overhead_ms": Infinity'),
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                with open(path, "w") as f:
+                    f.write(text)
+                code, payload = sup_mod.check_status("platform", self.dir)
+                self.assertEqual((code, payload["result"]),
+                                 (5, "corrupt_status"))
+                # Exactly strict JSON, corrupt values never echoed.
+                encoded = json.dumps(payload, allow_nan=False)
+                json.loads(encoded, parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
+                self.assertNotIn("99999999999999999999", encoded)
+                self.assertNotIn("NaN", encoded)
+                self.assertNotIn("Infinity", encoded)
+        # CLI seam: one strict-JSON line, exit 5, no traceback.
+        with open(path, "w") as f:
+            f.write(cases["heartbeat_nan_raw"])
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "supervisor.py"),
+             "--role", "platform", "--state-dir", self.dir,
+             "--check-status"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 5)
+        self.assertEqual(proc.stderr, "")
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        payload = json.loads(
+            lines[0],
+            parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
+        self.assertEqual(payload["result"], "corrupt_status")
+        # Valid stale status still exit 3 (no regression).
+        self.write_status()
+        code, payload = sup_mod.check_status("platform", self.dir)
+        self.assertEqual((code, payload["result"]),
+                         (3, "stale_dead_supervisor"))
+
     def test_systemd_unit_and_no_secret_in_trace(self):
         unit = sup_mod.systemd_unit("platform")
         self.assertIn("supervisor.py --role platform", unit)

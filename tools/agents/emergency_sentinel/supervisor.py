@@ -51,12 +51,20 @@ readable says so. This supervisor is that missing layer:
 Exit codes: 0 event/stopped, 3 max-cycles timeout, 4 duplicate
 supervisor, 5 fail-closed state/identity, 6 crash-loop budget.
 """
-import argparse, fcntl, hashlib, json, os, signal, subprocess, sys, time
+import argparse, fcntl, hashlib, json, math, os, signal, subprocess, sys, time
 from datetime import datetime, timezone, timedelta
 
 VN = timezone(timedelta(hours=7))
 ROLES = ("lead", "gameplay", "presentation", "platform", "qa", "content")
 UNKNOWN_BASELINE_SUFFIX = "__recovery_unknown__"
+MAX_PID = 2147483647
+MAX_SEQ = 9223372036854775807
+STATUS_FIELDS = {"schema", "role", "pid", "child_pid", "started_at",
+                 "heartbeat_at", "heartbeat_count", "last_poll_at",
+                 "baseline", "state", "restart_count",
+                 "crash_restart_count", "last_error", "last_exit_code",
+                 "overhead_ms", "overhead_max_ms"}
+BASELINE_FIELDS = {"key", "seq", "token_present", "key_sha256_12"}
 
 
 def now_iso():
@@ -70,7 +78,7 @@ def atomic_write_json(path, obj):
     os.makedirs(directory, exist_ok=True)
     tmp = f"{path}.tmp.{os.getpid()}"
     with open(tmp, "w") as f:
-        json.dump(obj, f, sort_keys=True)
+        json.dump(obj, f, sort_keys=True, allow_nan=False)
         f.write("\n")
         f.flush()
         os.fsync(f.fileno())
@@ -86,13 +94,97 @@ def atomic_write_json(path, obj):
     return round((time.perf_counter() - started) * 1000, 3)
 
 
+def _reject_constant(value):
+    raise ValueError(f"non-strict JSON constant: {value}")
+
+
 def read_json(path):
+    """Strict JSON: NaN/Infinity/-Infinity are corrupt, never echoed."""
     with open(path) as f:
-        return json.load(f)
+        return json.load(f, parse_constant=_reject_constant)
+
+
+def valid_pid(value):
+    return (isinstance(value, int) and not isinstance(value, bool)
+            and 1 <= value <= MAX_PID)
+
+
+def valid_nonneg_int(value, maximum=MAX_SEQ):
+    return (isinstance(value, int) and not isinstance(value, bool)
+            and 0 <= value <= maximum)
+
+
+def valid_iso_or_none(value):
+    if value is None:
+        return True
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def valid_status(status, role):
+    """Strict-validate a supervisor status dict before use or echo."""
+    if not isinstance(status, dict) or status.get("role") != role:
+        return False
+    if set(status) - STATUS_FIELDS:
+        return False
+    if status.get("schema") not in (None, "sentinel-supervisor-status-v1"):
+        return False
+    if not valid_pid(status.get("pid")):
+        return False
+    child_pid = status.get("child_pid")
+    if child_pid is not None and not valid_pid(child_pid):
+        return False
+    for field in ("started_at", "heartbeat_at", "last_poll_at"):
+        if field in status and not valid_iso_or_none(status[field]):
+            return False
+    for field in ("heartbeat_count", "restart_count",
+                  "crash_restart_count"):
+        if field in status and not valid_nonneg_int(status[field]):
+            return False
+    for field in ("state", "last_error"):
+        if status.get(field) is not None \
+                and not isinstance(status[field], str):
+            return False
+    exit_code = status.get("last_exit_code")
+    if exit_code is not None and not (
+            isinstance(exit_code, int)
+            and not isinstance(exit_code, bool)
+            and -255 <= exit_code <= 255):
+        return False
+    for field in ("overhead_ms", "overhead_max_ms"):
+        value = status.get(field)
+        if value is not None and not (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value) and value >= 0):
+            return False
+    baseline = status.get("baseline")
+    if baseline is not None:
+        if not isinstance(baseline, dict) \
+                or set(baseline) - BASELINE_FIELDS:
+            return False
+        if baseline.get("key") is not None \
+                and not isinstance(baseline["key"], str):
+            return False
+        seq = baseline.get("seq")
+        if seq is not None and not valid_nonneg_int(seq):
+            return False
+        if "token_present" in baseline and not isinstance(
+                baseline["token_present"], bool):
+            return False
+        if baseline.get("key_sha256_12") is not None and not isinstance(
+                baseline["key_sha256_12"], str):
+            return False
+    return True
 
 
 def pid_alive(pid):
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+    if not valid_pid(pid):
         return False
     try:
         os.kill(pid, 0)
@@ -100,12 +192,14 @@ def pid_alive(pid):
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError):
         return False
     return True
 
 
 def pid_cmdline(pid):
+    if not valid_pid(pid):
+        return ""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             return f.read().decode("utf-8", "replace").replace("\0", " ").strip()
@@ -121,7 +215,7 @@ def baseline_info(key, seq):
     token = key.rsplit("|", 1)[-1] if isinstance(key, str) and "|" in key else ""
     return {
         "key": key if isinstance(key, str) else None,
-        "seq": seq if isinstance(seq, int) and not isinstance(seq, bool) else None,
+        "seq": seq if valid_nonneg_int(seq) else None,
         "token_present": token not in ("", "0"),
         "key_sha256_12": (hashlib.sha256(key.encode()).hexdigest()[:12]
                           if isinstance(key, str) else None),
@@ -229,8 +323,7 @@ class Supervisor:
         key, seq = data.get("baseline"), data.get("max_seq")
         if key is not None and not isinstance(key, str):
             return None, None, True
-        if seq is not None and (not isinstance(seq, int)
-                                or isinstance(seq, bool) or seq < 0):
+        if seq is not None and not valid_nonneg_int(seq):
             return None, None, True
         return key, seq, False
 
@@ -279,7 +372,7 @@ class Supervisor:
         }
         os.makedirs(self.state_dir, exist_ok=True)
         with open(self.trace_path, "a") as f:
-            f.write(json.dumps(record, sort_keys=True) + "\n")
+            f.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
         return record
@@ -307,6 +400,8 @@ class Supervisor:
         if not isinstance(ident, dict):
             return False, "corrupt_pid_identity"
         pid = ident.get("pid")
+        if not valid_pid(pid) or ident.get("role") not in (None, self.role):
+            return False, "corrupt_pid_identity"
         if pid == os.getpid():
             return True, "own_pid"
         if not pid_alive(pid):
@@ -324,6 +419,8 @@ class Supervisor:
         """Terminate a verified orphan sentinel child; fail on stranger."""
         prev = self._prev_status or {}
         child_pid = prev.get("child_pid")
+        if child_pid is not None and not valid_pid(child_pid):
+            return False, "corrupt_child_pid_identity"
         if not pid_alive(child_pid) or child_pid == os.getpid():
             return True, "no_orphan_child"
         cmdline = pid_cmdline(child_pid)
@@ -368,8 +465,8 @@ class Supervisor:
         if os.path.exists(self.status_path):
             try:
                 prev = read_json(self.status_path)
-                if not isinstance(prev, dict) or prev.get("role") != self.role:
-                    raise ValueError("status role mismatch")
+                if not valid_status(prev, self.role):
+                    raise ValueError("corrupt supervisor status fields")
                 self._prev_status = prev
             except Exception:
                 return self._fail_closed("corrupt_supervisor_status")
@@ -569,8 +666,8 @@ def check_status(role, state_dir):
         return 3, {"result": "missing", "role": role, "at": now_iso()}
     try:
         status = read_json(status_path)
-        if not isinstance(status, dict) or status.get("role") != role:
-            raise ValueError("role mismatch")
+        if not valid_status(status, role):
+            raise ValueError("corrupt supervisor status fields")
     except Exception:
         return 5, {"result": "corrupt_status", "role": role, "at": now_iso()}
     pid = status.get("pid")
@@ -614,7 +711,7 @@ def main(argv=None):
         return 0
     if a.check_status:
         code, payload = check_status(a.role, a.state_dir)
-        print(json.dumps(payload, sort_keys=True))
+        print(json.dumps(payload, sort_keys=True, allow_nan=False))
         return code
     sup = Supervisor(a.role, a.state_dir, heartbeat_s=a.heartbeat_seconds,
                      backoff_base_s=a.backoff_base_seconds,
@@ -648,7 +745,7 @@ def main(argv=None):
             "median_ms": samples[len(samples) // 2],
             "p95_ms": samples[min(len(samples) - 1,
                                   int(len(samples) * 0.95))],
-            "max_ms": samples[-1]}, sort_keys=True))
+            "max_ms": samples[-1]}, sort_keys=True, allow_nan=False))
         return 0
 
     def _stop(signum, frame):
@@ -656,7 +753,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     code, payload = sup.run()
-    print(json.dumps(payload, sort_keys=True))
+    print(json.dumps(payload, sort_keys=True, allow_nan=False))
     return code
 
 
