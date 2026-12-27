@@ -200,6 +200,136 @@ class TestVerify(Fixture):
         self.assertEqual(h.self_checksum(), h.__checksum__)
 
 
+class TestFlexPendingPin(Fixture):
+    """Issue #259 DECISION 8115115876 A1-A4: flex_worker consumer."""
+
+    def flex_entry(self):
+        return self.registry["roles"]["flex_worker"]
+
+    def make_pending_pre_canonical(self):
+        self.registry["roles"]["flex_worker"] = {
+            "name": "Flex", "prompt_version": None,
+            "prompt_file": "docs/agents/prompts/flex-worker.md",
+            "prompt_hash": None,
+            "pin_status": h.PIN_STATUS_PENDING_PRE_CANONICAL}
+        self.write_registry()
+
+    def make_pinned_pending_rollout(self):
+        metadata = {"role_id": "flex_worker",
+                    "prompt_version": "draft-pending-registry-pin",
+                    "contract_version": "pending-platform-pin",
+                    "ownership_ref": "#/roles/flex_worker/ownership_paths",
+                    "forbidden": ["self_merge_own_pr"],
+                    "startup_steps": ["helper_start"],
+                    "escalation": ["blocked_confirmation"]}
+        text = ("# prompt flex_worker\n\n"
+                "```elementals-prompt-metadata\n"
+                + json.dumps(metadata) + "\n```\n")
+        rel = "docs/agents/prompts/flex-worker.md"
+        (self.root / rel).write_text(text)
+        self.registry["roles"]["flex_worker"] = {
+            "name": "Flex",
+            "prompt_version": "draft-pending-registry-pin",
+            "prompt_file": rel, "prompt_hash": sha(text),
+            "pin_status": h.PIN_STATUS_PINNED_PENDING_ROLLOUT,
+            "bootstrap": (
+                "bootstrap flex pin "
+                "prompt_version=draft-pending-registry-pin "
+                f"prompt_hash={sha(text)} "
+                f"contract_hash={self.contract['contract_hash']} "
+                f"helper_version={h.HELPER_VERSION}")}
+        self.write_registry()
+        return text
+
+    def test_seven_canonical_roles_incl_flex_verify(self):
+        self.assertEqual(
+            set(h.ROLES),
+            {"lead", "dev_gameplay", "dev_presentation", "dev_platform",
+             "character_content", "qa", "flex_worker"})
+        self.assertIn("flex_worker", h.verify(self.root)["registry"]["roles"])
+
+    def test_missing_flex_worker_fail(self):
+        del self.registry["roles"]["flex_worker"]
+        self.write_registry()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+
+    def test_registry_malformed_and_duplicate_key_fail(self):
+        path = self.root / "docs/agents/prompt-registry.json"
+        for raw in ('{"roles": ', '{"roles": {}, "roles": {}}',
+                    '{"roles": []}'):
+            path.write_text(raw)
+            with self.assertRaises(h.HelperError, msg=raw):
+                h.verify(self.root)
+
+    def test_registry_entry_non_object_fail(self):
+        self.registry["roles"]["flex_worker"] = "flex"
+        self.write_registry()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+
+    def test_pending_pre_canonical_recognised_but_start_fail_closed(self):
+        self.make_pending_pre_canonical()
+        self.assertIn("flex_worker", h.verify(self.root)["registry"]["roles"])
+        with self.assertRaises(h.HelperError):
+            self.start(role="flex_worker")
+        self.assertFalse((self.state / "tokens.json").exists())
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root, {"expected_role": "flex_worker",
+                                 "prompt_hash": sha("invented")})
+
+    def test_pending_pre_canonical_invented_pin_fail(self):
+        for mutate in (
+                lambda e: e.update(prompt_hash=sha("invented")),
+                lambda e: e.update(prompt_version="v9.9.9"),
+                lambda e: e.update(bootstrap="bootstrap flex ready")):
+            self.make_pending_pre_canonical()
+            mutate(self.flex_entry())
+            self.write_registry()
+            with self.assertRaises(h.HelperError):
+                h.verify(self.root)
+
+    def test_pinned_pending_rollout_exact_bytes_but_not_ready(self):
+        self.make_pinned_pending_rollout()
+        self.assertIn("flex_worker", h.verify(self.root)["registry"]["roles"])
+        with self.assertRaises(h.HelperError):
+            self.start(role="flex_worker")
+        self.assertFalse((self.state / "tokens.json").exists())
+
+    def test_pinned_pending_rollout_hash_and_version_mismatch_fail(self):
+        self.make_pinned_pending_rollout()
+        self.flex_entry()["prompt_hash"] = sha("tampered")
+        self.write_registry()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+        self.make_pinned_pending_rollout()
+        self.flex_entry()["prompt_version"] = "v9.9.9"
+        self.write_registry()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+
+    def test_pinned_pending_rollout_missing_file_fail(self):
+        self.make_pinned_pending_rollout()
+        (self.root / "docs/agents/prompts/flex-worker.md").unlink()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+
+    def test_canonical_status_with_pending_metadata_fail(self):
+        # Dropping pin_status must not launder pending metadata into a
+        # canonical/ready pin.
+        self.make_pinned_pending_rollout()
+        del self.flex_entry()["pin_status"]
+        self.write_registry()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+
+    def test_unknown_pin_status_fail(self):
+        self.flex_entry()["pin_status"] = "ready-ish"
+        self.write_registry()
+        with self.assertRaises(h.HelperError):
+            h.verify(self.root)
+
+
 class TestTokenAndPayload(Fixture):
     def test_start_then_claim_pass_structured(self):
         started = self.start()

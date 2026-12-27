@@ -1410,7 +1410,7 @@ LEAD_PING_STEPS = ("expectation", "comment", "status", "signal")
 ROLE_MARKERS = {"Dev-Gameplay": "gameplay",
                 "Dev-Presentation": "presentation",
                 "Dev-Platform": "platform", "QA": "qa",
-                "Character/Content": "content",
+                "Character/Content": "content", "Flex": "flex",
                 "Dev-Content": "content"}
 
 
