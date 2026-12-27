@@ -1,5 +1,5 @@
 role=presentation
 event=done
 issue=259
-event_id=presentation-update-pr300-main-cf038ed-20261227-2050
-at=2026-12-27T20:55:26+07:00
+event_id=presentation-supervisor-sync-canary-ea51c72-20261227-2120
+at=2026-12-27T21:24:34+07:00
