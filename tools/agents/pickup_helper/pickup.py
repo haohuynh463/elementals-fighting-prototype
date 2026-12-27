@@ -187,8 +187,8 @@ def validate_assignment(obj, expect_role=None, expect_event=None,
 
 _FIELD_RE = {
     name: re.compile(rf"^{name}:\s*(\S+)\s*$", re.MULTILINE)
-    for name in ("event_id", "work_key", "head", "fence",
-                 "checkpoint", "deadline")
+    for name in ("event_id", "work_key", "assignment_key", "head",
+                 "fence", "checkpoint", "deadline")
 }
 _ROLE_LINE_RE = re.compile(r"^role:\s*(.+?)\s*$", re.MULTILINE)
 _TARGET_LINE_RE = re.compile(r"^target_files:\s*\[(.*)\]\s*$", re.MULTILINE)
@@ -199,7 +199,7 @@ _LABEL_TO_ROLE = {label: role for role, label in ROLE_LABELS.items()}
 
 
 def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
-                      target_files_fallback=None):
+                      target_files_fallback=None, work_key_fallback=None):
     """Parse a Lead ASSIGN comment body into an assignment dict.
 
     Only the frozen header fields plus target_files (inline list or the
@@ -211,9 +211,22 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
     fields = {}
     for name, pattern in _FIELD_RE.items():
         matches = pattern.findall(body)
+        if name in ("work_key", "assignment_key"):
+            # Current Lead ASSIGNs may carry assignment_key instead of
+            # work_key (e.g. 8123160442), or both with different
+            # values. At most one of each; resolved below.
+            if len(matches) > 1:
+                raise FailClosed(f"assign_field_count:{name}={len(matches)}")
+            if matches:
+                fields[name] = matches[0]
+            continue
         if len(matches) != 1:
             raise FailClosed(f"assign_field_count:{name}={len(matches)}")
         fields[name] = matches[0]
+    work_key = (fields.get("work_key") or fields.get("assignment_key")
+                or work_key_fallback)
+    if not work_key:
+        raise FailClosed("missing:work_key")
     role_matches = _ROLE_LINE_RE.findall(body)
     if len(role_matches) != 1:
         raise FailClosed(f"assign_field_count:role={len(role_matches)}")
@@ -258,7 +271,7 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
             raise FailClosed("missing:target_files")
     return {
         "role": role, "issue": issue, "event_id": fields["event_id"],
-        "work_key": fields["work_key"], "fence": fence,
+        "work_key": work_key, "fence": fence,
         "head": fields["head"], "checkpoint": fields["checkpoint"],
         "deadline": fields["deadline"], "target_files": target_files,
         "assign_comment_id": assign_comment_id,
@@ -540,7 +553,7 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
                wake_at=None, wake_source="unknown", current_step="",
                dry_run=False, lock_path=None, now_fn=None,
                helper_started_at=None, expect_fence=None,
-               target_files_fallback=None):
+               target_files_fallback=None, work_key_fallback=None):
     """Run one claim. Returns a result dict; raises FailClosed/CardStop."""
     now_fn = now_fn or (lambda: datetime.now(timezone.utc))
     started = time.monotonic()
@@ -564,7 +577,8 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
         parsed = parse_assign_body(
             raw.get("body"), issue, assign_comment_id,
             raw.get("created_at"),
-            target_files_fallback=target_files_fallback)
+            target_files_fallback=target_files_fallback,
+            work_key_fallback=work_key_fallback)
         t0 = time.monotonic()
         assignment = validate_assignment(
             parsed, expect_role=role, expect_event=event_id,
@@ -678,6 +692,10 @@ def main(argv=None):
                        help="comma-separated canonical target_files from "
                             "pointer/STATUS when the ASSIGN body has "
                             "no target_files line")
+    claim.add_argument("--work-key", default=None,
+                       help="canonical work_key from pointer/STATUS when "
+                            "the ASSIGN body has neither work_key nor "
+                            "assignment_key")
     claim.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     helper_started_at = datetime.now(timezone.utc)
@@ -695,11 +713,13 @@ def main(argv=None):
             expect_fence=args.expect_fence,
             target_files_fallback=(
                 [p.strip() for p in args.target_files.split(",")
-                 if p.strip()] if args.target_files else None))
+                 if p.strip()] if args.target_files else None),
+            work_key_fallback=args.work_key)
         print(json.dumps(result, allow_nan=False, sort_keys=True))
         if result.get("result") == "card_stop":
             return 3
-        if result.get("result") == "fail_closed_after_create":
+        if result.get("result") in ("fail_closed_after_create",
+                                     "unknown_outcome_no_retry"):
             return 2
         return 0
     except CardStop:
@@ -708,6 +728,15 @@ def main(argv=None):
             "on_confirmation_required": "stop_no_retry_other_route",
             "duplicate": 0, "missed": 0}, allow_nan=False, sort_keys=True))
         return 3
+    except UnknownOutcome as exc:
+        # Timeout before create (fetch/dedupe): zero writes, but the
+        # frozen output contract still requires one strict-JSON line
+        # and exit 2, never a traceback.
+        print(json.dumps({
+            "result": "unknown_outcome_no_retry",
+            "reason": str(exc), "writes": 0,
+            "duplicate": 0, "missed": 0}, allow_nan=False, sort_keys=True))
+        return 2
     except FailClosed as exc:
         print(json.dumps({
             "result": "fail_closed", "reason": exc.reason, "writes": 0,

@@ -5,7 +5,10 @@ Run: python3 -m unittest tools.agents.pickup_helper.test_pickup
 or:  python3 tools/agents/pickup_helper/test_pickup.py
 """
 
+import contextlib
 import copy
+import io
+import json
 import os
 import sys
 import threading
@@ -291,6 +294,10 @@ code/docs, khong merge PR #300/#200, official_percent null.
 fence: 1
 assignment_key: qa:259:verdict:pr300
 """
+# Real Lead ASSIGN with assignment_key and no work_key line
+# (comment 8123160442, QA verdict PR #300): verbatim body.
+REAL_ASSIGN_ASSIGNMENT_KEY = '[Lead] ACCEPT QA FAIL PR #299 + ASSIGN QA verdict PR #300 — Issue #259\n\nACCEPT [QA] FAIL 8123129416 + DONE 8123142869 (event qa-verdict-pr299-5150b286-20261227-2117): PR #299 exact-head 5150b2867da3adf472eaed5860b33deb2ef3d080 FAIL chặn merge — ledger chứa record event_type là list/dict (unhashable) làm assess_liveness/CLI/append_record raise raw TypeError thay vì fail-closed ledger_corrupt/CLI một dòng JSON exit 2/LedgerError. Không merge PR #299/PR #200. Fix thuộc Dev-Gameplay (owner PR #299): kiểm tra event_type là str trước dict lookup, rà seam unhashable tương tự, thêm regression test malformed list/dict cho validate_record/parse_record_line/read_ledger/assess_liveness/CLI/append zero-write; xếp ngay sau assignment deadline-canonical hiện tại của Dev-Gameplay, QA re-verdict exact-head mới sau fix.\n\nevent_id: qa-verdict-pr300-a250ad7-20261227-2156\nrole: QA\npr: 300\nhead: a250ad714de63670dcbb8eab972466cf8797669b\nbase: cf038ed7fbd033fc859439c8c76b2d352ba57206\ncheckpoint: 2026-12-27T22:56:00+07:00\ndeadline: 2026-12-27T23:56:00+07:00\ntarget_files: [docs/agents/pickup-helper-pilot.md, tools/agents/pickup_helper/README.md, tools/agents/pickup_helper/pickup.py, tools/agents/pickup_helper/test_pickup.py]\n\nVerdict độc lập exact-head PR #300 (pickup helper one-command CLAIM pilot, bản fix sau QA FAIL 8121594178): CLAIM một lần kèm target_files/ttl_deadline (trễ >60 giây bắt buộc LATE_PICKUP_REPORT đầy đủ), phát chuông claim; kiểm scope/head/base, exact bytes, CI exact-head, suite trên exact bytes, adversarial probe các nhóm đã FAIL (structured-marker dedupe, parser target_files, --expect-fence, lock bắt buộc fail-closed, truncation/malformed fail-closed, unknown post outcome recheck, card stop_no_retry_other_route, --dry-run zero-write). Gửi verdict PASS/FAIL + DONE full-schema (duplicate_attempts/duplicate_sources) trên #259 trước checkpoint; kẹt thì HEARTBEAT/BLOCKED kèm evidence. Không sửa code đang kiểm, không tự merge PR #300/PR #200, official_percent null/NOT_PUBLISHABLE. Lượt trùng thoát im lặng.\n\nfence: 2\nassignment_key: qa:259:verdict:pr300\n'
+
 PR300_TARGETS = ["docs/agents/pickup-helper-pilot.md",
                  "tools/agents/pickup_helper/README.md",
                  "tools/agents/pickup_helper/pickup.py",
@@ -446,6 +453,84 @@ class QaFailFixTests(unittest.TestCase):
                 transport.list_comments_since(259, "x", 5, 1), [])
         finally:
             pickup.subprocess.run = original
+
+    def test_assignment_key_as_work_key_real_assign(self):
+        parsed = pickup.parse_assign_body(
+            REAL_ASSIGN_ASSIGNMENT_KEY, 259, 8123160442,
+            "2026-12-27T14:55:52Z")
+        self.assertEqual(parsed["work_key"], "qa:259:verdict:pr300")
+        assignment = pickup.validate_assignment(
+            parsed, expect_role="qa",
+            expect_event="qa-verdict-pr300-a250ad7-20261227-2156",
+            expect_issue=259, expect_fence=2)
+        self.assertEqual(assignment["target_files"], PR300_TARGETS)
+        # Both keys present: work_key wins; duplicate key fails closed.
+        both = ASSIGN_BODY + "\nassignment_key: qa:259:verdict:pr300\n"
+        self.assertEqual(pickup.parse_assign_body(
+            both, 259, 8117521268,
+            "2026-12-27T10:00:48Z")["work_key"],
+            "presentation:pickup-helper:pilot:v1")
+        dup = REAL_ASSIGN_ASSIGNMENT_KEY + "assignment_key: qa:x\n"
+        with self.assertRaises(pickup.FailClosed):
+            pickup.parse_assign_body(
+                dup, 259, 8123160442, "2026-12-27T14:55:52Z")
+        # Neither key: --work-key fallback, still strict-validated.
+        neither = ASSIGN_BODY.replace(
+            "work_key: presentation:pickup-helper:pilot:v1\n", "")
+        with self.assertRaises(pickup.FailClosed):
+            pickup.parse_assign_body(
+                neither, 259, 8117521268, "2026-12-27T10:00:48Z")
+        parsed = pickup.parse_assign_body(
+            neither, 259, 8117521268, "2026-12-27T10:00:48Z",
+            work_key_fallback="presentation:fix:pr300:a250ad7")
+        self.assertEqual(parsed["work_key"],
+                         "presentation:fix:pr300:a250ad7")
+        bad = pickup.parse_assign_body(
+            neither, 259, 8117521268, "2026-12-27T10:00:48Z",
+            work_key_fallback="bad key!")
+        with self.assertRaises(pickup.FailClosed):
+            pickup.validate_assignment(bad, expect_role="presentation",
+                                       expect_event=EVENT,
+                                       expect_issue=259)
+
+    def test_timeout_before_create_strict_json_exit2(self):
+        class TimeoutTransport(FakeTransport):
+            def __init__(self, stage):
+                super().__init__()
+                self.stage = stage
+
+            def get_comment(self, comment_id):
+                if self.stage == "fetch":
+                    raise pickup.UnknownOutcome("composio_timeout")
+                return super().get_comment(comment_id)
+
+            def list_comments_since(self, *args):
+                if self.stage == "dedupe":
+                    raise pickup.UnknownOutcome("composio_timeout")
+                return super().list_comments_since(*args)
+
+        original = pickup.ComposioTransport
+        try:
+            for stage in ("fetch", "dedupe"):
+                transport = TimeoutTransport(stage)
+                pickup.ComposioTransport = lambda o, r, t=transport: t
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = pickup.main([
+                        "claim", "--role", "presentation", "--issue",
+                        "259", "--event-id", EVENT,
+                        "--assign-comment-id", "8117521268",
+                        "--dry-run"])
+                self.assertEqual(rc, 2, stage)
+                lines = out.getvalue().strip().splitlines()
+                self.assertEqual(len(lines), 1, stage)
+                result = json.loads(lines[0])
+                self.assertEqual(result["result"],
+                                 "unknown_outcome_no_retry", stage)
+                self.assertEqual(result["writes"], 0, stage)
+                self.assertEqual(transport.writes, 0, stage)
+        finally:
+            pickup.ComposioTransport = original
 
 
 if __name__ == "__main__":

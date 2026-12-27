@@ -40,13 +40,16 @@ python3 tools/agents/pickup_helper/pickup.py claim \
     --event-id <event> --assign-comment-id <id> \
     [--wake-at <iso8601-with-tz>] [--wake-source <text>] \
     [--current-step <text>] [--expect-fence <int>] \
-    [--target-files <path,path,...>] [--lock-path <path>] [--dry-run]
+    [--target-files <path,path,...>] [--work-key <key>]
+    [--lock-path <path>] [--dry-run]
 ```
 
-Output is one strict-JSON line. Exit codes: 0 claimed / already_claimed /
-dry_run / claimed_recovered / unknown_outcome_no_retry, 2 fail_closed
-(including fail_closed_after_create), 3 card_stop. After a create error
-that did not recover, `writes` is reported as `"unknown"`, never 0.
+Output is one strict-JSON line, never a traceback. Exit codes: 0 claimed /
+already_claimed / dry_run / claimed_recovered, 2 fail_closed (including
+fail_closed_after_create) and unknown_outcome_no_retry, 3 card_stop.
+A timeout before create (fetch/dedupe) returns
+`unknown_outcome_no_retry` with writes=0. After a create error that did
+not recover, `writes` is reported as `"unknown"`, never 0.
 
 ## How it cuts the segment
 
@@ -63,7 +66,12 @@ that did not recover, `writes` is reported as `"unknown"`, never 0.
   may carry no target_files line at all (e.g. read-only QA verdict
   assign 8121475941): the caller then supplies the canonical list from
   the pointer/STATUS via `--target-files`; without it the helper still
-  fails closed (`missing:target_files`). `--expect-fence` from the
+  fails closed (`missing:target_files`). Current Lead ASSIGNs may carry
+  `assignment_key` instead of `work_key` (e.g. 8123160442), or both:
+  `work_key` wins when present, otherwise `assignment_key` is the work
+  key, validated exactly like `work_key`; with neither line the caller
+  supplies `--work-key` from the pointer/STATUS, and without it the
+  helper fails closed (`missing:work_key`). `--expect-fence` from the
   pointer/STATUS rejects a stale-fence assignment before any write.
 - Truncated Composio payloads (`data_preview` / `remote_file_info`
   anywhere in the response) and malformed comment lists fail closed;
@@ -138,7 +146,11 @@ QA-FAIL merge blockers: real ASSIGN without target_files (fixture
 8121475941) plus prose target_files, quoted/fenced/DONE-quoting dedupe
 false positives, default lock + lock-unavailable fail-closed, truncation
 markers fail-closed, `--expect-fence` stale rejection, and
-FailClosed/CardStop after create recovered or writes unknown.
+FailClosed/CardStop after create recovered or writes unknown; plus the
+two later QA-FAIL blockers: real ASSIGN with `assignment_key` and no
+`work_key` (verbatim fixture 8123160442, both-keys precedence,
+duplicate-key and `--work-key` fallback validation), and fetch/dedupe
+timeout before create returning one strict-JSON line, writes=0, exit 2.
 
 ## Residuals
 
