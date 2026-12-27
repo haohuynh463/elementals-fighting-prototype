@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-qa-prep-pr297-20261227-1938
-at=2026-12-27T19:49:16+07:00
+at=2026-12-27T19:51:14+07:00
