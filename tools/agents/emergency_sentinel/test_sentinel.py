@@ -435,6 +435,90 @@ with tempfile.TemporaryDirectory() as d:
           _events(w) == ["presentation|111", "presentation|222",
                          "presentation|333"])
 
+
+# --- Token-history anti-flap (Issue #259, 2026-12-28) ---
+# Root cause measured live: emitted-token history was pruned after
+# 600s and seen was pruned on every transition, so a flap replay of
+# an older token (seq regressed) looked never-emitted and the
+# two-poll seq-reset guard re-woke it. History now persists 3600s /
+# 64 entries across restart and transitions.
+
+# A -> B after >600s -> A replaying its emit seq (regressed): no wake,
+# counted suppressed_replay, no false seq reset. Each _drive is a
+# fresh process reading persisted state (restart mid-flap included).
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111)], d, c, max_rearms=1)
+    c.wall += 700
+    w += _drive([_title(12, 222)], d, c, max_rearms=1)
+    c.wall += 700
+    w += _drive([_title(11, 111), _title(11, 111), _title(13, 333)], d, c)
+    st = json.load(open(os.path.join(d, "sentinel-presentation.json")))
+    check("aba after 600s seq regress no wake suppressed_replay",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|333"]
+          and st["metrics"].get("suppressed_replay", 0) >= 1
+          and st["metrics"].get("seq_resets", 0) == 0)
+
+# Observed p=27741 pattern: 27740 emitted, 27741 emitted 12 min
+# later, Atom flaps back to 27740 at regressed seq, then 27741 at
+# advancing seq. Neither flap sighting wakes; next new token does.
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(2029, 0), _title(2030, 27740)], d, c, max_rearms=1)
+    c.wall += 720
+    w += _drive([_title(2034, 27741)], d, c, max_rearms=1)
+    w += _drive([_title(2030, 27740), _title(2030, 27740),
+                 _title(2035, 27741), _title(2036, 27742)], d, c)
+    st = json.load(open(os.path.join(d, "sentinel-presentation.json")))
+    check("p27741 flap pattern duplicate=0 missed=0",
+          _events(w) == ["presentation|27740", "presentation|27741",
+                         "presentation|27742"]
+          and st["metrics"].get("suppressed_replay", 0) >= 1
+          and st["metrics"].get("seq_resets", 0) == 0)
+
+# Genuine re-issue after >600s with advancing seq still wakes
+# (identity is token+emit seq, history never blocks a re-assign).
+with tempfile.TemporaryDirectory() as d:
+    c = _Clock()
+    w = _drive([_title(10, 0), _title(11, 111)], d, c, max_rearms=1)
+    c.wall += 700
+    w += _drive([_title(12, 222)], d, c, max_rearms=1)
+    c.wall += 700
+    w += _drive([_title(13, 111)], d, c, max_rearms=1)
+    check("reissue advancing seq after 600s wakes",
+          _events(w) == ["presentation|111", "presentation|222",
+                         "presentation|111"])
+
+# History bounds: age prune at HISTORY_S, count cap HISTORY_MAX
+# newest kept, future entries (clock skew) retained.
+with tempfile.TemporaryDirectory() as d:
+    st = sentinel.State(os.path.join(d, "sentinel-presentation.json"))
+    st.data["recent_events"] = {
+        f"presentation|{i}": {"at": 10000.0 + i, "seq": i}
+        for i in range(100)}
+    st.data["recent_events"]["presentation|old"] = {
+        "at": 10000.0 - sentinel.HISTORY_S - 1, "seq": 1}
+    st.data["recent_events"]["presentation|future"] = {
+        "at": 99999.0, "seq": 2}
+    hist = sentinel._prune_history(st, lambda: 10099.0)
+    check("history age+count bounded future kept",
+          len(hist) == sentinel.HISTORY_MAX
+          and "presentation|old" not in hist
+          and "presentation|future" in hist
+          and "presentation|99" in hist
+          and "presentation|0" not in hist)
+
+# Lead (no seq) suppression follows the history window, not 600s.
+with tempfile.TemporaryDirectory() as d:
+    st = sentinel.State(os.path.join(d, "sentinel-lead.json"))
+    st.data["recent_events"] = {"lead|x": {"at": 2000.0, "seq": None}}
+    check("lead replay suppressed at 1800s not after history",
+          sentinel._is_replay(st, "lead|x", None, lambda: 3800.0) is True
+          and sentinel._is_replay(
+              st, "lead|x", None,
+              lambda: 2000.0 + sentinel.HISTORY_S + 1) is False)
+
 # Flex token f + exact Atom allowlist (Issue #259 B/C fault-injection)
 seq, tok = sentinel.parse_status_title("agent-status s9 f=77 c=55 t=0")
 check("flex token f parsed, content c unchanged", tok.get("f") == "77" and tok.get("c") == "55")
