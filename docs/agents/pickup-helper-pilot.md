@@ -93,7 +93,11 @@ not recover, `writes` is reported as `"unknown"`, never 0.
   at most one CLAIM. Any error after create (timeout, bad response,
   FailClosed, confirmation card) rechecks GitHub before reporting:
   recovered CLAIM returns `claimed_recovered` writes=1, otherwise
-  writes=`"unknown"`; it never reposts blindly. GitHub is the source of
+  writes=`"unknown"`; it never reposts blindly. A malformed create
+  response with no int id is the same after-create path: recheck, and
+  if the recheck itself errors (timeout, FailClosed or confirmation
+  card) report `recheck_failed` with writes=`"unknown"`, never 0.
+  GitHub is the source of
   truth; this pilot keeps no local ledger.
 - Template CLAIM is rendered from validated fields only, including
   role/event_id/work_key/fence/assign_comment/target_files/ttl_deadline/
@@ -149,8 +153,10 @@ markers fail-closed, `--expect-fence` stale rejection, and
 FailClosed/CardStop after create recovered or writes unknown; plus the
 two later QA-FAIL blockers: real ASSIGN with `assignment_key` and no
 `work_key` (verbatim fixture 8123160442, both-keys precedence,
-duplicate-key and `--work-key` fallback validation), and fetch/dedupe
-timeout before create returning one strict-JSON line, writes=0, exit 2.
+duplicate-key and `--work-key` fallback validation), fetch/dedupe
+timeout before create returning one strict-JSON line, writes=0, exit 2,
+and malformed create id plus recheck error (all three error kinds)
+reporting `recheck_failed` with writes=`"unknown"`, never 0.
 
 ## Residuals
 

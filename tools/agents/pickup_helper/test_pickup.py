@@ -175,6 +175,42 @@ class ClaimFlowTests(unittest.TestCase):
         self.assertEqual(result["result"], "claimed")
         self.assertEqual(transport.writes, 1)
 
+    def test_malformed_create_id_recheck_error_writes_unknown(self):
+        # QA FAIL 8123773332: create landed (actual writes=1) but the
+        # response has no int id, then the recheck itself errors.
+        # Every recheck error kind must report writes="unknown" with
+        # recheck_failed, never writes=0 (which would invite a blind
+        # retry and a duplicate CLAIM).
+        cases = (
+            (pickup.UnknownOutcome("timeout"),
+             "unknown_outcome_no_retry", None),
+            (pickup.FailClosed("composio_not_successful"),
+             "fail_closed_after_create", "composio_not_successful"),
+            (pickup.CardStop("userConfirmationRequired"),
+             "card_stop", None),
+        )
+        for error, expected_result, expected_reason in cases:
+            class RecheckFailsTransport(FakeTransport):
+                def list_comments_since(self, *args):
+                    if self.writes:
+                        raise error
+                    return super().list_comments_since(*args)
+
+            transport = RecheckFailsTransport(
+                post_behavior="bad_response")
+            result = run_flow(transport)
+            self.assertEqual(transport.writes, 1, expected_result)
+            self.assertEqual(result["result"], expected_result)
+            self.assertEqual(result["writes"], "unknown",
+                             expected_result)
+            self.assertTrue(result["recheck_failed"], expected_result)
+            if expected_reason is not None:
+                self.assertEqual(result["reason"], expected_reason)
+            if expected_result == "card_stop":
+                self.assertEqual(
+                    result["on_confirmation_required"],
+                    "stop_no_retry_other_route")
+
     def test_card_stop_rechecks_writes_unknown(self):
         transport = FakeTransport(post_behavior="card")
         result = run_flow(transport)

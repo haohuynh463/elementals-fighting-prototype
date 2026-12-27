@@ -32,6 +32,8 @@ python3 tools/agents/pickup_helper/pickup.py claim \
 - `--dry-run` is zero-write. Confirmation cards stop the run with
   `stop_no_retry_other_route`; no other route is tried. Any error after
   create rechecks GitHub: recovered CLAIM or writes=`"unknown"`.
+  A malformed create response (no int id) whose recheck errors also
+  reports `recheck_failed` with writes=`"unknown"`, never 0.
 - Output is one strict-JSON line with segment timings, request/page/
   comment/byte counts, duplicate/missed and card_count_routine.
 - Bell is not wired in the pilot (`bell: not_wired_residual`).

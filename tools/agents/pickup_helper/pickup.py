@@ -657,12 +657,37 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
         base["segments"]["post_claim"] = round(segments["post_claim"], 3)
         claim_id = created.get("id") if isinstance(created, dict) else None
         if not isinstance(claim_id, int) or isinstance(claim_id, bool):
-            comments = _dedupe_scan(transport, assignment, metrics)
-            existing = find_existing_claim(
-            comments, role, event_id, fence=assignment["fence"])
+            # Malformed create response (no int id): the CLAIM may
+            # already have landed, so this is an after-create error
+            # exactly like the create-exception path above. Recheck
+            # canonical state; if the recheck itself fails, writes is
+            # "unknown" with recheck_failed, never 0 (QA FAIL
+            # 8123773332). Never let a recheck error escape to the
+            # before-create handlers in main, which report writes=0.
+            try:
+                comments = _dedupe_scan(transport, assignment, metrics)
+                existing = find_existing_claim(
+                    comments, role, event_id, fence=assignment["fence"])
+            except CardStop:
+                return {**base, "result": "card_stop",
+                        "writes": "unknown",
+                        "on_confirmation_required":
+                            "stop_no_retry_other_route",
+                        "recheck_failed": True,
+                        "recovered_after": "malformed_create_id"}
+            except FailClosed as exc:
+                return {**base, "result": "fail_closed_after_create",
+                        "reason": exc.reason, "writes": "unknown",
+                        "recheck_failed": True,
+                        "recovered_after": "malformed_create_id"}
+            except Exception:
+                return {**base, "result": "unknown_outcome_no_retry",
+                        "writes": "unknown", "recheck_failed": True,
+                        "recovered_after": "malformed_create_id"}
             if existing is None:
                 return {**base, "result": "unknown_outcome_no_retry",
-                        "writes": "unknown"}
+                        "writes": "unknown", "recheck_failed": False,
+                        "recovered_after": "malformed_create_id"}
             claim_id = existing.get("id")
         return {**base, "result": "claimed", "claim_comment_id": claim_id,
                 "writes": 1,
