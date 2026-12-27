@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=259
 event_id=gameplay-liveness-wiring-20261227-2358
-at=2026-12-28T00:00:12+07:00
+at=2026-12-28T00:11:45+07:00
