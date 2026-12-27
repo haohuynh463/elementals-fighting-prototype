@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-merge-order-pr292-pr296-20261227-1631
-at=2026-12-27T16:38:47+07:00
+event_id=content-fix-pr297-strict-validation-20261227-1643
+at=2026-12-27T16:43:22+07:00
