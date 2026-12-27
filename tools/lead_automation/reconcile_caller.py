@@ -33,19 +33,27 @@ State file (JSON, caller-owned, atomic tmp+replace)::
 
 A corrupt state file fails closed: no fetch decision, no execution.
 
-Concurrency contract (canary defect 8116052133, UNBLOCK 8116135239):
-``run_once`` serializes the whole pass -- fetch, reconcile, execute
-and save -- behind an inter-process ``flock`` on
-``<ledger>.lock``; state/ledger are (re)read inside the lock, so a
-waiting pass observes the winner's ledger and executes nothing
-twice.  Lock acquisition failure/timeout fails closed with
-``CallerError`` and zero executions.  State saves use a unique
-tmp file per process/thread plus fsync + atomic replace, so
-concurrent saves never crash on a shared tmp path or leave a
-half-written state file.  Residual: a crash after ``executor``
-posts but before the ledger save can still re-emit that action on
-the next pass; the canonical executor's marker dedupe is the
-second line of defence there.
+Concurrency contract (canary defect 8116052133, UNBLOCK 8116135239;
+QA FAIL 8117168740): ``run_once`` serializes the whole pass --
+fetch, reconcile, execute and save -- behind an inter-process
+``flock`` on ``<ledger>.lock``; state/ledger are (re)read inside
+the lock, so a waiting pass observes the winner's ledger and
+executes nothing twice.  The public :func:`save_state` takes the
+same pass lock itself (callers already holding it use the internal
+unlocked save, so there is no self-deadlock), therefore concurrent
+direct saves cannot lose ledger keys either.  Lock
+acquisition failure/timeout fails closed with ``CallerError`` and
+zero executions.  ``lock_timeout_s`` must be a finite int/float in
+``[0, 3600]`` seconds, or exactly ``-1`` (the documented sentinel
+for a single non-blocking attempt, same as ``0``); any other type
+or value raises ``CallerError`` before anything runs.  State saves
+strict-validate ledger/seq before writing (see :func:`save_state`)
+and use a unique tmp file per process/thread plus fsync + atomic
+replace, so concurrent saves never crash on a shared tmp path or
+leave a half-written state file.  Residual: a crash after
+``executor`` posts but before the ledger save can still re-emit
+that action on the next pass; the canonical executor's marker
+dedupe is the second line of defence there.
 
 CLI (watchdog/cron boundary; stdin/stdout JSON)::
 
@@ -58,9 +66,12 @@ persists only the monotonic ``last_status_seq`` -- never the emitted
 action keys, because no executor has run yet at that boundary.  A
 crash after the CLI prints therefore re-emits the same actions on
 the next pass instead of losing them.  After executing, the watchdog
-records each key with ``--confirm-executed <key>`` (repeatable);
-only confirmed keys enter the ledger.  ``--dry-run`` persists
-nothing at all.  Library callers should prefer :func:`run_once`
+records each key with ``--confirm-executed <key>`` (repeatable,
+non-empty/non-whitespace keys only); only confirmed keys enter the
+ledger.  ``--dry-run`` persists nothing at all -- it takes no lock
+and creates/modifies no state, ledger, lock or tmp file -- and
+combining ``--dry-run`` with ``--confirm-executed`` is rejected
+zero-write instead of confirming.  Library callers should prefer :func:`run_once`
 with real fetcher/executor callables (execute-then-persist inline).
 """
 
@@ -70,6 +81,7 @@ import argparse
 import contextlib
 import fcntl
 import json
+import math
 import os
 import re
 import sys
@@ -90,49 +102,143 @@ class CallerError(RuntimeError):
     """Corrupt caller state; fail closed, execute nothing."""
 
 
+# STATUS seq domain: a real int in [0, MAX_STATUS_SEQ].  Anything
+# outside (bool/float/str/None-as-seq/negative/NaN/Infinity/huge)
+# is malformed and must never be persisted.
+MAX_STATUS_SEQ = 2 ** 63 - 1
+# lock_timeout_s domain: finite seconds in [0, MAX_LOCK_TIMEOUT_S],
+# or exactly -1 = single non-blocking attempt (same as 0).
+MAX_LOCK_TIMEOUT_S = 3600.0
+
+
+def _validate_ledger(ledger):
+    """Return ledger as a set, or raise CallerError zero-write.
+
+    The ledger must be an iterable of non-empty strings.  A bare
+    string/bytes is rejected (never swallowed into a set of
+    characters), as are dict/int/None and any wrong-type, empty or
+    whitespace-only element.
+    """
+    if isinstance(ledger, (str, bytes, bytearray, dict)) \
+            or ledger is None:
+        raise CallerError(
+            "ledger must be an iterable of non-empty strings, "
+            "got %s" % type(ledger).__name__)
+    try:
+        keys = list(ledger)
+    except TypeError:
+        raise CallerError(
+            "ledger must be an iterable of non-empty strings, "
+            "got %s" % type(ledger).__name__)
+    for key in keys:
+        if not isinstance(key, str) or not key.strip():
+            raise CallerError(
+                "ledger key must be a non-empty string: %r"
+                % (key,))
+    return set(keys)
+
+
+def _validate_seq(seq):
+    """Return seq (None or a real int in domain) or CallerError."""
+    if seq is None:
+        return None
+    if isinstance(seq, bool) or not isinstance(seq, int) \
+            or seq < 0 or seq > MAX_STATUS_SEQ:
+        raise CallerError("last_status_seq invalid: %r" % (seq,))
+    return seq
+
+
+def _validate_lock_timeout(timeout_s):
+    """Return the effective wait seconds or raise CallerError.
+
+    Valid: finite int/float in [0, MAX_LOCK_TIMEOUT_S], or exactly
+    -1 (sentinel: one non-blocking attempt, effective wait 0, same
+    as 0).  String/None/bool/NaN/Infinity/other negatives/huge
+    values fail closed before any fetch/execute/write.
+    """
+    if isinstance(timeout_s, bool) \
+            or not isinstance(timeout_s, (int, float)):
+        raise CallerError(
+            "lock_timeout_s invalid: %r; fail closed, executed=0"
+            % (timeout_s,))
+    value = float(timeout_s)
+    if value == -1.0:
+        return 0.0
+    if not math.isfinite(value) or value < 0 \
+            or value > MAX_LOCK_TIMEOUT_S:
+        raise CallerError(
+            "lock_timeout_s invalid: %r; fail closed, executed=0"
+            % (timeout_s,))
+    return value
+
+
 def load_state(path):
     """Load persisted ledger + last STATUS seq; missing = fresh."""
     if not os.path.exists(path):
         return {"ledger": set(), "last_status_seq": None}
+    def _reject_constant(name):
+        raise ValueError("non-finite JSON constant %s" % name)
+
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            raw = json.load(fh)
+            raw = json.load(fh, parse_constant=_reject_constant)
     except (OSError, ValueError) as exc:
         raise CallerError("reconcile state unreadable/corrupt: %s" % exc)
     if not isinstance(raw, dict):
         raise CallerError("reconcile state is not an object: %r" % (raw,))
     ledger = raw.get("ledger", [])
-    if not isinstance(ledger, list) or not all(
-            isinstance(k, str) for k in ledger):
+    if not isinstance(ledger, list):
         raise CallerError("reconcile ledger must be a list of strings")
-    seq = raw.get("last_status_seq")
-    if seq is not None and (isinstance(seq, bool)
-                            or not isinstance(seq, int) or seq < 0):
-        raise CallerError("last_status_seq invalid: %r" % (seq,))
-    return {"ledger": set(ledger), "last_status_seq": seq}
+    ledger = _validate_ledger(ledger)
+    seq = _validate_seq(raw.get("last_status_seq"))
+    return {"ledger": ledger, "last_status_seq": seq}
 
 
-def save_state(path, ledger, last_status_seq):
-    """Persist state atomically (tmp + replace in the same dir).
+def save_state(path, ledger, last_status_seq, lock_timeout_s=30.0):
+    """Persist state atomically, serialized by the pass lock.
 
-    ``last_status_seq`` is monotonic: it is never lowered or cleared
-    relative to the already-persisted value, whatever the caller
-    passes, so one bad fetch cannot erase the stale-replay guard.
+    Strict validation runs first and is zero-write on failure:
+    ``ledger`` must be an iterable of non-empty strings (a bare
+    string/bytes/dict/int/None or a wrong-type/empty element is
+    rejected, never swallowed) and ``last_status_seq`` must be
+    ``None`` or a real int in ``[0, MAX_STATUS_SEQ]`` (bool/float/
+    str/negative/NaN/Infinity/huge rejected).  A malformed save
+    raises ``CallerError`` and leaves any existing state file
+    byte-identical, so the caller can never poison its own state.
+
+    The save then takes the same inter-process pass lock as
+    ``run_once`` and unions with the persisted ledger inside it,
+    so concurrent direct saves lose no key.  Callers that already
+    hold the pass lock (``run_once``/CLI) use the internal unlocked
+    save instead, avoiding self-deadlock on the flock.
     """
-    ledger = set(ledger)
+    ledger = _validate_ledger(ledger)
+    last_status_seq = _validate_seq(last_status_seq)
+    timeout = _validate_lock_timeout(lock_timeout_s)
+    with _pass_lock(path, timeout):
+        _save_state_unlocked(path, ledger, last_status_seq)
+
+
+def _save_state_unlocked(path, ledger, last_status_seq):
+    """Atomic monotonic save; caller must hold the pass lock.
+
+    ``last_status_seq`` is monotonic: it is never lowered or
+    cleared relative to the already-persisted value, whatever the
+    caller passes, so one bad fetch cannot erase the stale-replay
+    guard.  The ledger is monotonic too: keys another pass already
+    confirmed are unioned in, never dropped.  A corrupt existing
+    state file fails closed (``CallerError``, zero-write) instead
+    of being silently overwritten and losing confirmed keys.
+    """
+    ledger = _validate_ledger(ledger)
+    last_status_seq = _validate_seq(last_status_seq)
     if os.path.exists(path):
-        try:
-            existing_state = load_state(path)
-        except CallerError:
-            existing_state = None
-        if existing_state is not None:
-            # Ledger is monotonic too: a concurrent save must never
-            # drop keys another pass already confirmed.
-            ledger |= existing_state["ledger"]
-            existing = existing_state["last_status_seq"]
-            if existing is not None and (last_status_seq is None
-                                         or last_status_seq < existing):
-                last_status_seq = existing
+        existing_state = load_state(path)
+        ledger |= existing_state["ledger"]
+        existing = existing_state["last_status_seq"]
+        if existing is not None and (last_status_seq is None
+                                     or last_status_seq < existing):
+            last_status_seq = existing
     payload = {"ledger": sorted(ledger),
                "last_status_seq": last_status_seq}
     directory = os.path.dirname(os.path.abspath(path))
@@ -147,7 +253,7 @@ def save_state(path, ledger, last_status_seq):
         suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, sort_keys=True)
+            json.dump(payload, fh, sort_keys=True, allow_nan=False)
             fh.write("\n")
             fh.flush()
             os.fsync(fh.fileno())
@@ -271,8 +377,12 @@ def _pass_lock(ledger_path, timeout_s=30.0):
 
     Fail closed: lock open/acquire failure or timeout raises
     CallerError before any fetch/execute, so a contended or
-    broken lock can never produce a duplicate post.
+    broken lock can never produce a duplicate post.  A malformed
+    ``timeout_s`` (string/None/bool/NaN/Infinity/negative other
+    than the -1 sentinel/huge) raises CallerError before the lock
+    file is even opened.
     """
+    timeout_s = _validate_lock_timeout(timeout_s)
     directory = os.path.dirname(os.path.abspath(ledger_path))
     os.makedirs(directory, exist_ok=True)
     lock_path = os.path.abspath(ledger_path) + ".lock"
@@ -280,7 +390,7 @@ def _pass_lock(ledger_path, timeout_s=30.0):
         fh = open(lock_path, "a+", encoding="utf-8")
     except OSError as exc:
         raise CallerError("reconcile lock unopenable: %s" % exc)
-    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    deadline = time.monotonic() + timeout_s
     try:
         while True:
             try:
@@ -341,11 +451,11 @@ def _run_once_locked(fetcher, executor, ledger_path, clock=None):
             executed.append(action["key"])
             ledger.add(action["key"])
             # Persist after each execution: crash-safe idempotency.
-            save_state(ledger_path, ledger, seq)
+            _save_state_unlocked(ledger_path, ledger, seq)
     except Exception:
-        save_state(ledger_path, ledger, seq)
+        _save_state_unlocked(ledger_path, ledger, seq)
         raise
-    save_state(ledger_path, ledger, seq)
+    _save_state_unlocked(ledger_path, ledger, seq)
     result["executed"] = executed
     result["status_seq"] = seq
     return result
@@ -363,18 +473,31 @@ def main(argv=None):
                              "(repeatable); only confirmed keys "
                              "enter the ledger")
     args = parser.parse_args(argv)
+    if args.dry_run and args.confirm_executed:
+        # Dry-run is zero-write: confirming would persist, so the
+        # combination is rejected before any lock/state access.
+        print(json.dumps(
+            {"actions": [],
+             "error": "--dry-run cannot be combined with "
+                      "--confirm-executed (dry-run persists "
+                      "nothing)"}, sort_keys=True))
+        return 2
     if args.confirm_executed:
         try:
-            with _pass_lock(args.ledger):
-                state = load_state(args.ledger)
-                ledger = (set(state["ledger"])
-                          | set(args.confirm_executed))
-                save_state(args.ledger, ledger,
-                           state["last_status_seq"])
+            keys = _validate_ledger(args.confirm_executed)
         except CallerError as exc:
             print(json.dumps({"actions": [], "error": str(exc)}))
             return 2
-        print(json.dumps({"confirmed": sorted(args.confirm_executed),
+        try:
+            with _pass_lock(args.ledger):
+                state = load_state(args.ledger)
+                ledger = set(state["ledger"]) | keys
+                _save_state_unlocked(args.ledger, ledger,
+                                     state["last_status_seq"])
+        except CallerError as exc:
+            print(json.dumps({"actions": [], "error": str(exc)}))
+            return 2
+        print(json.dumps({"confirmed": sorted(keys),
                           "status_seq": state["last_status_seq"]},
                          sort_keys=True))
         return 0
@@ -391,22 +514,30 @@ def main(argv=None):
     now = fetched.pop("now", None) or datetime.now(
         timezone.utc).isoformat()
     try:
-        with _pass_lock(args.ledger):
+        if args.dry_run:
+            # Zero-write: no lock file, no state/ledger/tmp write.
             state = load_state(args.ledger)
             snapshot, seq = build_snapshot(
                 fetched, now, state["last_status_seq"])
             result = reconcile(snapshot, state["ledger"])
-            if not args.dry_run:
+        else:
+            with _pass_lock(args.ledger):
+                state = load_state(args.ledger)
+                snapshot, seq = build_snapshot(
+                    fetched, now, state["last_status_seq"])
+                result = reconcile(snapshot, state["ledger"])
                 # Emit-only: emitted keys must NOT enter the
                 # ledger before an executor runs (crash re-emits);
                 # persist only monotonic seq + existing ledger.
-                save_state(args.ledger, set(state["ledger"]), seq)
+                _save_state_unlocked(args.ledger,
+                                     set(state["ledger"]), seq)
     except CallerError as exc:
         print(json.dumps({"actions": [], "error": str(exc)}))
         return 2
     print(json.dumps({"actions": result["actions"],
                       "metrics": result["metrics"],
                       "emit_only": True,
+                      "dry_run": bool(args.dry_run),
                       "status_seq": seq}, sort_keys=True))
     return 0
 

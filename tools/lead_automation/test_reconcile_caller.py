@@ -19,10 +19,17 @@ whose body is not a string fails closed at the caller boundary.
 Canary defect 8116052133 / UNBLOCK 8116135239 adds the concurrent
 boundary: 4 threads and 4 processes on one ledger execute exactly
 once with zero crashes, lock timeout fails closed, and concurrent
-state saves use unique tmp files.
+state saves use unique tmp files.  QA FAIL PR #298 exact-head
+``48fe6ed`` (8117168740) adds: concurrent direct ``save_state``
+must lose no ledger key (160/160 and 8/8, many rounds), CLI
+``--dry-run`` (including with ``--confirm-executed``) is
+zero-write, malformed ``save_state``/``lock_timeout_s``/confirm
+keys fail closed with ``CallerError`` and leave state untouched.
 """
 
+import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -395,32 +402,197 @@ class TestReconcileCaller(unittest.TestCase):
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         self.assertEqual(self.executed, [])
 
-    def test_concurrent_save_state_unique_tmp_no_crash(self):
-        errors = []
-        barrier = threading.Barrier(8)
+    def test_concurrent_save_state_loses_no_key(self):
+        # QA FAIL 8117168740 item 1: direct save_state used to
+        # read-union-replace without the pass lock, losing keys
+        # (111/160 and 3/8 reproduced).  Assert the full key set
+        # over repeated rounds, not merely non-empty.
+        for round_no in range(3):
+            with self.subTest(round=round_no):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                errors = []
+                barrier = threading.Barrier(8)
 
-        def saver(n):
-            try:
-                barrier.wait(timeout=10)
-                for i in range(20):
-                    save_state(self.ledger,
-                               {"key-%d-%d" % (n, i)}, 1733)
-            except Exception as exc:  # noqa: BLE001
-                errors.append(repr(exc))
+                def saver(n):
+                    try:
+                        barrier.wait(timeout=10)
+                        for i in range(20):
+                            save_state(self.ledger,
+                                       {"key-%d-%d" % (n, i)}, 1733)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(repr(exc))
 
-        threads = [threading.Thread(target=saver, args=(n,))
-                   for n in range(8)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=30)
-        self.assertEqual(errors, [])
-        state = load_state(self.ledger)  # parses, never half-file
+                threads = [threading.Thread(target=saver, args=(n,))
+                           for n in range(8)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=30)
+                self.assertEqual(errors, [])
+                state = load_state(self.ledger)
+                self.assertEqual(
+                    state["ledger"],
+                    {"key-%d-%d" % (n, i)
+                     for n in range(8) for i in range(20)})
+                self.assertEqual(len(state["ledger"]), 160)
+                self.assertEqual(state["last_status_seq"], 1733)
+                leftovers = [n for n in os.listdir(self.dir)
+                             if n.endswith(".tmp")]
+                self.assertEqual(leftovers, [])
+
+    def test_concurrent_save_state_distinct_seq_keeps_all(self):
+        for round_no in range(3):
+            with self.subTest(round=round_no):
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                errors = []
+                barrier = threading.Barrier(8)
+
+                def saver(n):
+                    try:
+                        barrier.wait(timeout=10)
+                        for _ in range(20):
+                            save_state(self.ledger,
+                                       {"k%d" % n}, 1000 + n)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(repr(exc))
+
+                threads = [threading.Thread(target=saver, args=(n,))
+                           for n in range(8)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=30)
+                self.assertEqual(errors, [])
+                state = load_state(self.ledger)
+                self.assertEqual(state["ledger"],
+                                 {"k%d" % n for n in range(8)})
+                self.assertEqual(state["last_status_seq"], 1007)
+                leftovers = [n for n in os.listdir(self.dir)
+                             if n.endswith(".tmp")]
+                self.assertEqual(leftovers, [])
+
+    def _cli(self, payload=None, *extra):
+        caller = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "reconcile_caller.py")
+        proc = subprocess.run(
+            [sys.executable, "-B", caller, "--ledger", self.ledger,
+             *extra],
+            input=json.dumps(payload if payload is not None
+                             else dict(fetched(), now=NOW)),
+            capture_output=True, text=True)
+        return proc
+
+    def _state_fingerprint(self):
+        if not os.path.exists(self.ledger):
+            return None
+        with open(self.ledger, "rb") as fh:
+            raw = fh.read()
+        return (hashlib.sha256(raw).hexdigest(),
+                os.stat(self.ledger).st_mtime_ns, raw)
+
+    def test_cli_dry_run_zero_write(self):
+        # QA FAIL 8117168740 item 2: --dry-run persists nothing,
+        # including no lock/tmp file; --dry-run --confirm-executed
+        # is rejected zero-write instead of confirming.
+        proc = self._cli(None, "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual([a["kind"] for a in out["actions"]],
+                         ["ping_ack"])
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(os.listdir(self.dir), [])
+        proc = self._cli(None, "--dry-run",
+                         "--confirm-executed", "drykey")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("error", json.loads(proc.stdout))
+        self.assertEqual(os.listdir(self.dir), [])
+        # With existing state: bytes/mtime/checksum unchanged.
+        save_state(self.ledger, {"kept"}, 1733)
+        before = self._state_fingerprint()
+        listing = sorted(os.listdir(self.dir))
+        for extra in (("--dry-run",),
+                      ("--dry-run", "--confirm-executed", "drykey")):
+            proc = self._cli(None, *extra)
+            self.assertIn(proc.returncode, (0, 2))
+            self.assertEqual(self._state_fingerprint(), before)
+            self.assertEqual(sorted(os.listdir(self.dir)), listing)
+        self.assertEqual(load_state(self.ledger)["ledger"], {"kept"})
+
+    def test_malformed_save_state_fail_closed_zero_write(self):
+        # QA FAIL 8117168740 item 3: malformed ledger/seq must
+        # raise CallerError before writing, never poison state.
+        save_state(self.ledger, {"kept"}, 1733)
+        before = self._state_fingerprint()
+        bad_ledgers = ["abc", b"abc", 123, {"a": 1}, None,
+                       ["ok", 1], ["ok", None], [""], ["   "],
+                       [b"key"], [True]]
+        bad_seqs = ["1733", True, 1.5, -1, math.nan, math.inf,
+                    -math.inf, 10 ** 30, [1733], {"seq": 1}]
+        for bad in bad_ledgers:
+            with self.subTest(ledger=repr(bad)):
+                with self.assertRaises(CallerError):
+                    save_state(self.ledger, bad, 1733)
+                self.assertEqual(self._state_fingerprint(), before)
+        for bad in bad_seqs:
+            with self.subTest(seq=repr(bad)):
+                with self.assertRaises(CallerError):
+                    save_state(self.ledger, {"a"}, bad)
+                self.assertEqual(self._state_fingerprint(), before)
+        state = load_state(self.ledger)  # still readable, intact
+        self.assertEqual(state["ledger"], {"kept"})
         self.assertEqual(state["last_status_seq"], 1733)
-        self.assertTrue(state["ledger"])
-        leftovers = [n for n in os.listdir(self.dir)
-                     if n.endswith(".tmp")]
-        self.assertEqual(leftovers, [])
+        # Fresh path: malformed save creates nothing at all.
+        fresh = os.path.join(self.dir, "fresh.json")
+        for bad_ledger, bad_seq in (("abc", 1), ({"a"}, "1"),
+                                    (None, None), ({"a"}, math.nan)):
+            with self.assertRaises(CallerError):
+                save_state(fresh, bad_ledger, bad_seq)
+            self.assertFalse(os.path.exists(fresh))
+            self.assertFalse(os.path.exists(fresh + ".lock"))
+        # Valid forms still work: tuple/generator ledger, None seq.
+        save_state(fresh, (k for k in ["g1", "g2"]), None)
+        self.assertEqual(load_state(fresh)["ledger"], {"g1", "g2"})
+        self.assertIsNone(load_state(fresh)["last_status_seq"])
+
+    def test_malformed_lock_timeout_fail_closed(self):
+        for bad in ("30", None, True, math.nan, math.inf,
+                    -math.inf, -2, -0.5, 10 ** 30, [1]):
+            with self.subTest(lock_timeout_s=repr(bad)):
+                self.executed.clear()
+                with self.assertRaises(CallerError):
+                    run_once(lambda: fetched(),
+                             self.executed.append, self.ledger,
+                             clock=lambda: NOW, lock_timeout_s=bad)
+                self.assertEqual(self.executed, [])
+        # -1 is the documented sentinel (one non-blocking attempt,
+        # same as 0): unlocked it succeeds, locked it fails closed.
+        result = run_once(lambda: fetched(), self.executed.append,
+                          self.ledger, clock=lambda: NOW,
+                          lock_timeout_s=-1)
+        self.assertEqual(self.kinds(result), ["ping_ack"])
+        import fcntl
+        with open(self.ledger + ".lock", "a+",
+                  encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            for timeout in (-1, 0):
+                with self.assertRaises(CallerError):
+                    run_once(lambda: fetched(),
+                             self.executed.append, self.ledger,
+                             clock=lambda: NOW,
+                             lock_timeout_s=timeout)
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    def test_cli_confirm_empty_key_rejected_zero_write(self):
+        save_state(self.ledger, {"kept"}, 1733)
+        before = self._state_fingerprint()
+        for key in ("", "   ", "\t"):
+            with self.subTest(key=repr(key)):
+                proc = self._cli(None, "--confirm-executed", key)
+                self.assertEqual(proc.returncode, 2)
+                self.assertEqual(self._state_fingerprint(), before)
+        self.assertEqual(load_state(self.ledger)["ledger"], {"kept"})
 
 
 if __name__ == "__main__":
