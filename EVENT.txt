@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=259
 event_id=gameplay-update-pr299-postmerge295-20261227-1814
-at=2026-12-27T18:19:25+07:00
+at=2026-12-27T18:35:58+07:00
