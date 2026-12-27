@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=blocked
 issue=259
-event_id=platform-update-pr277-mainccbf40e-20261227-0733
-at=2026-12-27T07:46:11+07:00
+event_id=platform-sentinel-supervision-proposal-20261227-0825
+at=2026-12-27T08:25:51+07:00
