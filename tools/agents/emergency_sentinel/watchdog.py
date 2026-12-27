@@ -331,6 +331,18 @@ class LedgerBlocked(Exception):
         self.reason = reason; self.detail = detail
 
 def _ledger_blocked(paths, args, reason, detail):
+    # Idempotent blocked wake: while a blocked event with the same reason
+    # is still unacked, repeated checks (hook 60s enforce corrupt /
+    # restart_loop / abnormal_gap / clock / probe / unreadable, supervise
+    # preflight) return that same event_id exit5 without appending a
+    # duplicate wake. Only after ack may the same reason escalate again.
+    for ev in unacked_events(paths, wake_only=True):
+        payload = ev.get("payload") or {}
+        if ev.get("kind") == "blocked" and payload.get("reason") == reason:
+            print(json.dumps({"result": "BLOCKED_SYSTEM", "reason": reason,
+                              "event_id": ev["event_id"], "role": args.role,
+                              "deduped": True, "at": now_iso()}))
+            return 5
     write_blocked(paths, reason, detail)
     ev = append_event(paths, "blocked", {"reason": reason, "detail": detail},
                       args.event_max_bytes, args.event_keep)

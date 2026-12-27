@@ -61,7 +61,10 @@ failure. `check` assesses read-only before the ordinary signal:
 `--ledger-mode shadow` (default, Gameplay shadow-canary first) logs
 the decision only; `enforce` acts on it (live = ordinary alive path,
 restart_pending = bounded silence, corrupt/loop/abnormal-gap =
-BLOCKED wake with no restart, stale/dead = ordinary restart path with
+BLOCKED wake with no restart (repeated checks while the same-reason
+blocked event is unacked return the same `event_id` exit 5 with no
+duplicate append/wake; re-escalation only after ack), stale/dead =
+ordinary restart path with
 reason/age/record_count); `off` disables wiring. Cron fallback stays
 on until canary + QA verdict exact-head + Lead enforce decision per
 role. Spec: `docs/agents/sentinel-liveness-ledger.md`.

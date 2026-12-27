@@ -277,12 +277,61 @@ with tempfile.TemporaryDirectory() as td:
     check("shadow check assess log-only (alive exit0, reason reported)",
           r.returncode == 0 and out["liveness"]["reason"] == "ledger_corrupt",
           r.stdout.strip()[:160])
-    # enforce check: corrupt -> BLOCKED wake, no restart
+    # enforce check: corrupt -> BLOCKED wake, no restart; repeated checks
+    # while unacked dedupe to the same event_id (no append/wake duplicate);
+    # after ack the same reason escalates again with a new event_id.
+    def blocked_events(state, reason):
+        path = os.path.join(state, "events-presentation.jsonl")
+        if not os.path.exists(path):
+            return []
+        return [json.loads(l) for l in open(path) if l.strip()
+                and json.loads(l).get("kind") == "blocked"
+                and (json.loads(l).get("payload") or {}).get("reason") == reason]
     r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+    first_id = json.loads(r.stdout)["event_id"]
     check("enforce check corrupt -> BLOCKED exit5",
           r.returncode == 5 and "liveness_ledger_corrupt" in r.stdout
           and not os.path.exists(os.path.join(st, "restart.jsonl")),
           r.stdout.strip()[:160])
+    ids = [first_id]
+    for _ in range(2):
+        r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+        ids.append(json.loads(r.stdout)["event_id"])
+        assert r.returncode == 5
+    check("enforce corrupt check x3 dedupe same event_id, one append",
+          len(set(ids)) == 1
+          and len(blocked_events(st, "liveness_ledger_corrupt")) == 1,
+          str(ids))
+    r = run_wd("ack", st, fake, extra=["--event-id", first_id])
+    r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+    check("enforce corrupt ack -> re-check escalates new event_id",
+          r.returncode == 5 and json.loads(r.stdout)["event_id"] != first_id
+          and len(blocked_events(st, "liveness_ledger_corrupt")) == 2,
+          r.stdout.strip()[:160])
+    # second enforce reason (clock_skew) dedupes the same way
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz2
+    st = os.path.join(td, "s13b"); os.makedirs(os.path.join(st, "liveness"))
+    json.dump({"supervisor_pid": os.getpid(), "child_pid": os.getpid(),
+               "heartbeat_epoch": time.time()},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    future = (_dt.now(_tz2(_td(hours=7))) + _td(seconds=3600)).isoformat(
+        timespec="seconds")
+    ledger.append_record(
+        os.path.join(st, "liveness", "presentation.jsonl"),
+        {"schema_version": 1, "event_type": "started", "role": "presentation",
+         "supervisor_pid": 4100001, "supervisor_identity": "boot:111",
+         "child_pid": 4100002, "child_identity": "boot:222",
+         "started_at": future, "baseline_token": "9", "baseline_seq": 9,
+         "poll_seconds": 20, "max_runtime_seconds": 900})
+    ids = []
+    for _ in range(2):
+        r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+        ids.append(json.loads(r.stdout)["event_id"])
+        assert r.returncode == 5 and "liveness_clock_skew" in r.stdout, r.stdout
+    check("enforce clock_skew check x2 dedupe same event_id, one append",
+          len(set(ids)) == 1
+          and len(blocked_events(st, "liveness_clock_skew")) == 1,
+          str(ids))
 
     # 14 duplicate supervisor on shared ledger (different state dirs)
     st = os.path.join(td, "s14"); os.makedirs(st)

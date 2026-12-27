@@ -191,6 +191,9 @@ shadow-canary trước. `enforce`: live đi đường alive thường;
 `restart_pending` im lặng có giới hạn (cửa sổ assess 90 giây, sau đó
 `supervisor_exited` escalate); corrupt/restart-loop/gap bất thường
 chưa ack/clock-skew/probe-error là BLOCKED wake không restart;
+check lặp lại khi blocked cùng reason chưa ack trả lại cùng
+`event_id` exit 5, không append/wake trùng — sau ack mới escalate
+lại nếu lỗi còn;
 stale/dead/exited/no-ledger đi đường restart cũ kèm
 reason/age/record_count trong output. `off` tắt wiring. Cron fallback
 giữ bật tới khi canary đạt + QA verdict exact-head + Lead quyết
