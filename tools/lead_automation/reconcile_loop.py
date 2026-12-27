@@ -42,6 +42,10 @@ from datetime import datetime, timedelta, timezone
 
 ACK_DEADLINE_S = 60
 HEARTBEAT_DEADLINE_S = 300
+# A trace timestamped far in the future is clock skew / corrupt feed,
+# never a fresh heartbeat (QA residual, PR #277 PASS 8107985062).
+# Small skew between GitHub and the caller clock is tolerated.
+MAX_CLOCK_SKEW_S = 120
 
 TRACE_KINDS = ("claim", "heartbeat", "done", "blocked")
 # Actions that need an AI/human on the other side.  Everything else
@@ -189,6 +193,7 @@ def reconcile(snapshot, ledger=None):
         "duplicate_suppressed": 0,
         "duplicate_traces_suppressed": 0,
         "stale_traces_ignored": 0,
+        "future_traces_ignored": 0,
         "missed_action": 0,
         "wake_ai": 0,
         "actions": 0,
@@ -305,7 +310,10 @@ def reconcile(snapshot, ledger=None):
         assigned_at = parse_time(assignment["assigned_at"])
         deadline = parse_time(assignment["deadline"])
         fence = assignment.get("fence", 1)
-        stale_status = status_updated is None or status_updated < assigned_at
+        stale_status = (status_updated is None
+                        or status_updated < assigned_at
+                        or status_updated > now + timedelta(
+                            seconds=MAX_CLOCK_SKEW_S))
 
         mine = []
         for trace in unique_traces:
@@ -315,6 +323,13 @@ def reconcile(snapshot, ledger=None):
                 continue
             if trace.get("fence", fence) != fence:
                 metrics["stale_traces_ignored"] += 1
+                continue
+            if parse_time(trace["at"]) > now + timedelta(
+                    seconds=MAX_CLOCK_SKEW_S):
+                # Future trace: clock skew, not freshness.  Ignoring
+                # it keeps heartbeat/deadline discipline honest; a
+                # future DONE must not complete the assignment.
+                metrics["future_traces_ignored"] += 1
                 continue
             if parse_time(trace["at"]) < assigned_at:
                 # Stale replay, or a trace that reached the feed
@@ -408,7 +423,7 @@ def run_bells(bells, snapshots, ledger=None):
         snapshots = []
     all_actions = []
     aggregate = {"wakes": 0, "reconcile_noop": 0, "duplicate_suppressed": 0,
-                 "duplicate_traces_suppressed": 0, "stale_traces_ignored": 0,
+                 "duplicate_traces_suppressed": 0, "stale_traces_ignored": 0, "future_traces_ignored": 0,
                  "missed_action": 0, "wake_ai": 0, "actions": 0,
                  "token_proxy": 0, "bells_delivered": len(bells) if isinstance(bells, (list, tuple)) else 0}
     for snapshot in snapshots:
