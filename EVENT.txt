@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-sentinel-card-incident-20261227-1655
-at=2026-12-27T17:05:28+07:00
+at=2026-12-27T17:06:26+07:00
