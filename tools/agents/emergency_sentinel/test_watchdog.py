@@ -13,6 +13,10 @@ if mode == "corrupt":
         json.dumps({"result": "invalid_state", "error_kind": "invalid_state"}))
     print(json.dumps({"result": "error_budget", "error_kind": "invalid_state"}))
     sys.exit(5)
+if mode == "event":
+    print(json.dumps({"result": "event", "key": "presentation|222",
+                      "detail": {"seq": 42, "token": "222"}}))
+    sys.exit(0)
 if mode == "network":
     print(json.dumps({"result": "error_budget", "errors": 8}))
     sys.exit(5)
@@ -191,6 +195,213 @@ with tempfile.TemporaryDirectory() as td:
     check("concurrent check idempotent: exactly 1 restart",
           len(restarts) == 1, f"outs={[o.strip()[:60] for o in outs]}")
     try: os.killpg(os.getpgid(restarts[0]["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+
+    # 11 liveness wiring: event exit -> acked record, chain valid
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location(
+        "ledger", os.path.join(HERE, "..", "sentinel_liveness", "ledger.py"))
+    ledger = _ilu.module_from_spec(_spec); _spec.loader.exec_module(ledger)
+    def ledger_records(st):
+        return ledger.read_ledger(os.path.join(st, "liveness",
+                                               "presentation.jsonl"))
+    st = os.path.join(td, "s11"); os.makedirs(st)
+    json.dump({"baseline": "presentation|111",
+               "status_title": "agent-status s40 g=111"},
+              open(os.path.join(st, "sentinel-presentation.json"), "w"))
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "event"},
+               extra=["--ledger-heartbeat-s", "0.1"])
+    recs = ledger_records(st)
+    check("ledger started+exited(event) written by supervise",
+          r.returncode == 0 and [x["event_type"] for x in recs] ==
+          ["started", "exited"] and recs[1]["event_key"] == "presentation:222"
+          and recs[1]["event_seq"] == 42
+          and recs[0]["baseline_token"] == "111"
+          and recs[0]["baseline_seq"] == 40, str([x["event_type"] for x in recs]))
+    eid = json.loads(r.stdout)["event_id"]
+    r = run_wd("ack", st, fake, extra=["--event-id", eid])
+    recs = ledger_records(st)
+    check("ack appends acked record, chain valid",
+          r.returncode == 0 and recs[-1]["event_type"] == "acked"
+          and ledger.validate_chain(recs)["state"] == "exited",
+          str([x["event_type"] for x in recs]))
+
+    # 12 heartbeat records + assess live; kill -> reconcile + restarted
+    st = os.path.join(td, "s12"); os.makedirs(st)
+    json.dump({"baseline": "presentation|0",
+               "status_title": "agent-status s7 g=0"},
+              open(os.path.join(st, "sentinel-presentation.json"), "w"))
+    p = subprocess.Popen([sys.executable, WD, "supervise", "--state-dir", st,
+                          "--sentinel", fake, "--heartbeat-s", "0.05",
+                          "--ledger-heartbeat-s", "0.1"],
+                         stdout=subprocess.PIPE, text=True,
+                         env=dict(os.environ, FAKE_MODE="alive"),
+                         start_new_session=True)
+    time.sleep(0.6)
+    recs = ledger_records(st)
+    decision = ledger.assess_liveness(
+        os.path.join(st, "liveness", "presentation.jsonl"),
+        ledger.format_timestamp(__import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc)))
+    check("ledger heartbeat<=30s + assess live",
+          recs[0]["event_type"] == "started"
+          and any(x["event_type"] == "heartbeat" for x in recs)
+          and decision["live"] is True, str(decision.get("reason")))
+    os.killpg(os.getpgid(p.pid), signal.SIGKILL); p.wait(timeout=10)
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "event"})
+    recs = ledger_records(st)
+    kinds = [x["event_type"] for x in recs]
+    restarted = [x for x in recs if x["event_type"] == "restarted"]
+    check("kill supervisor+child -> exited(killed)+restarted gap/backoff",
+          r.returncode == 0 and "exited" in kinds and restarted
+          and restarted[0]["gap_seconds"] >= restarted[0]["backoff_seconds"] >= 5
+          and kinds[-1] == "exited", str(kinds))
+
+    # 13 corrupt ledger -> BLOCKED zero-write, no spawn, file untouched
+    st = os.path.join(td, "s13"); os.makedirs(os.path.join(st, "liveness"))
+    lpath = os.path.join(st, "liveness", "presentation.jsonl")
+    open(lpath, "wb").write(b"{corrupt\n")
+    before = open(lpath, "rb").read()
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "event"})
+    check("corrupt ledger supervise BLOCKED zero-write",
+          r.returncode == 5 and "ledger_corrupt" in r.stdout
+          and open(lpath, "rb").read() == before, r.stdout.strip())
+    # shadow check: assess log-only, alive path unchanged
+    run_wd("consume", st, fake)  # ack blocked wake (no ledger record)
+    json.dump({"supervisor_pid": os.getpid(), "child_pid": os.getpid(),
+               "heartbeat_epoch": time.time()},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    r = run_wd("check", st, fake)
+    out = json.loads(r.stdout)
+    check("shadow check assess log-only (alive exit0, reason reported)",
+          r.returncode == 0 and out["liveness"]["reason"] == "ledger_corrupt",
+          r.stdout.strip()[:160])
+    # enforce check: corrupt -> BLOCKED wake, no restart; repeated checks
+    # while unacked dedupe to the same event_id (no append/wake duplicate);
+    # after ack the same reason escalates again with a new event_id.
+    def blocked_events(state, reason):
+        path = os.path.join(state, "events-presentation.jsonl")
+        if not os.path.exists(path):
+            return []
+        return [json.loads(l) for l in open(path) if l.strip()
+                and json.loads(l).get("kind") == "blocked"
+                and (json.loads(l).get("payload") or {}).get("reason") == reason]
+    r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+    first_id = json.loads(r.stdout)["event_id"]
+    check("enforce check corrupt -> BLOCKED exit5",
+          r.returncode == 5 and "liveness_ledger_corrupt" in r.stdout
+          and not os.path.exists(os.path.join(st, "restart.jsonl")),
+          r.stdout.strip()[:160])
+    ids = [first_id]
+    for _ in range(2):
+        r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+        ids.append(json.loads(r.stdout)["event_id"])
+        assert r.returncode == 5
+    check("enforce corrupt check x3 dedupe same event_id, one append",
+          len(set(ids)) == 1
+          and len(blocked_events(st, "liveness_ledger_corrupt")) == 1,
+          str(ids))
+    r = run_wd("ack", st, fake, extra=["--event-id", first_id])
+    r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+    check("enforce corrupt ack -> re-check escalates new event_id",
+          r.returncode == 5 and json.loads(r.stdout)["event_id"] != first_id
+          and len(blocked_events(st, "liveness_ledger_corrupt")) == 2,
+          r.stdout.strip()[:160])
+    # second enforce reason (clock_skew) dedupes the same way
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz2
+    st = os.path.join(td, "s13b"); os.makedirs(os.path.join(st, "liveness"))
+    json.dump({"supervisor_pid": os.getpid(), "child_pid": os.getpid(),
+               "heartbeat_epoch": time.time()},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    future = (_dt.now(_tz2(_td(hours=7))) + _td(seconds=3600)).isoformat(
+        timespec="seconds")
+    ledger.append_record(
+        os.path.join(st, "liveness", "presentation.jsonl"),
+        {"schema_version": 1, "event_type": "started", "role": "presentation",
+         "supervisor_pid": 4100001, "supervisor_identity": "boot:111",
+         "child_pid": 4100002, "child_identity": "boot:222",
+         "started_at": future, "baseline_token": "9", "baseline_seq": 9,
+         "poll_seconds": 20, "max_runtime_seconds": 900})
+    ids = []
+    for _ in range(2):
+        r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+        ids.append(json.loads(r.stdout)["event_id"])
+        assert r.returncode == 5 and "liveness_clock_skew" in r.stdout, r.stdout
+    check("enforce clock_skew check x2 dedupe same event_id, one append",
+          len(set(ids)) == 1
+          and len(blocked_events(st, "liveness_clock_skew")) == 1,
+          str(ids))
+
+    # 14 duplicate supervisor on shared ledger (different state dirs)
+    st = os.path.join(td, "s14"); os.makedirs(st)
+    st2 = os.path.join(td, "s14b"); os.makedirs(st2)
+    shared = os.path.join(td, "shared-ledger.jsonl")
+    p = subprocess.Popen([sys.executable, WD, "supervise", "--state-dir", st,
+                          "--sentinel", fake, "--heartbeat-s", "0.05",
+                          "--ledger-path", shared],
+                         stdout=subprocess.PIPE, text=True,
+                         env=dict(os.environ, FAKE_MODE="alive"),
+                         start_new_session=True)
+    time.sleep(0.5)
+    r = run_wd("supervise", st2, fake, env={"FAKE_MODE": "event"},
+               extra=["--ledger-path", shared])
+    check("duplicate supervisor shared ledger -> BLOCKED, one writer",
+          r.returncode == 5 and "ledger_duplicate_supervisor" in r.stdout,
+          r.stdout.strip()[:160])
+    os.killpg(os.getpgid(p.pid), signal.SIGKILL); p.wait(timeout=10)
+
+    # 15 enforce restart_pending silent (bounded) + stale enforce restart
+    from datetime import datetime, timedelta, timezone as _tz
+    VN = _tz(timedelta(hours=7))
+    def ts(dt): return dt.astimezone(VN).isoformat(timespec="seconds")
+    now = datetime.now(VN)
+    st = os.path.join(td, "s15"); os.makedirs(os.path.join(st, "liveness"))
+    lpath = os.path.join(st, "liveness", "presentation.jsonl")
+    base = {"schema_version": 1, "role": "presentation",
+            "supervisor_pid": 4100001, "supervisor_identity": "boot:111",
+            "child_pid": 4100002, "child_identity": "boot:222"}
+    ledger.append_record(lpath, dict(
+        base, event_type="started", started_at=ts(now - timedelta(seconds=60)),
+        baseline_token="0", baseline_seq=1, poll_seconds=20,
+        max_runtime_seconds=900))
+    ledger.append_record(lpath, dict(
+        base, event_type="exited", started_at=ts(now - timedelta(seconds=60)),
+        exit_at=ts(now - timedelta(seconds=5)), exit_code=0,
+        exit_reason="event", event_key="presentation:9", event_seq=9))
+    r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+    check("enforce restart_pending silent exit0",
+          r.returncode == 0 and "restart_pending" in r.stdout,
+          r.stdout.strip()[:160])
+    # stale active run (dead identity, heartbeat 200s old) -> restart path
+    st = os.path.join(td, "s16"); os.makedirs(os.path.join(st, "liveness"))
+    lpath = os.path.join(st, "liveness", "presentation.jsonl")
+    ledger.append_record(lpath, dict(
+        base, event_type="started",
+        started_at=ts(now - timedelta(seconds=300)),
+        baseline_token="0", baseline_seq=1, poll_seconds=20,
+        max_runtime_seconds=900))
+    ledger.append_record(lpath, dict(
+        base, event_type="heartbeat",
+        heartbeat_at=ts(now - timedelta(seconds=200)), seq=3))
+    json.dump({"supervisor_pid": 4100001, "child_pid": 4100002,
+               "heartbeat_epoch": time.time() - 200},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    r = run_wd("check", st, fake, env={"FAKE_MODE": "alive"},
+               extra=["--ledger-mode", "enforce"])
+    out = json.loads(r.stdout)
+    check("enforce stale/dead -> restarted exit10 with assess reason",
+          r.returncode == 10 and out["result"] == "restarted"
+          and out["liveness"]["reason"] in
+          ("heartbeat_stale", "supervisor_dead", "child_dead"),
+          r.stdout.strip()[:200])
+    time.sleep(0.5)
+    recs = ledger.read_ledger(lpath)
+    check("stale restart reconciles chain (exited killed + restarted)",
+          [x["event_type"] for x in recs][-2:] == ["exited", "restarted"]
+          and recs[-1]["gap_seconds"] >= 190,
+          str([x["event_type"] for x in recs]))
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
     except Exception: pass
 
 

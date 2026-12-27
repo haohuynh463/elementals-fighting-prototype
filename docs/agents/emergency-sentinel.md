@@ -45,3 +45,26 @@ Flex (Issue #259): Sentinel `--role flex`, token `f`, bell
 `agent-events-flex`, hook `elementals-flex-signal`; exact Atom allowlist
 only, anti-card policy in `docs/agents/contract.json`
 (`anti_card_route_allowlist`), advisory until QA PASS/merge/sync/canary.
+
+Liveness ledger wiring (Issue #259, event
+`gameplay-liveness-wiring-20261227-2358`): `watchdog.py` is the sole
+writer of `<state-dir>/liveness/<role>.jsonl` (default
+`~/.elementals-sentinel/liveness/<role>.jsonl`) via
+`ledger.append_record` — supervise appends
+started/heartbeat (<=30s)/exited/restarted+gap/backoff, the ack path
+appends acked; a provably-dead prior active run is closed with
+exited(killed, exit_at=last heartbeat) before restarted, a live
+identity is a duplicate supervisor and is refused. Append
+failure/corrupt ledger is BLOCKED_SYSTEM + escalate, the ledger is
+never deleted or hand-repaired, and liveness is never claimed on
+failure. `check` assesses read-only before the ordinary signal:
+`--ledger-mode shadow` (default, Gameplay shadow-canary first) logs
+the decision only; `enforce` acts on it (live = ordinary alive path,
+restart_pending = bounded silence, corrupt/loop/abnormal-gap =
+BLOCKED wake with no restart (repeated checks while the same-reason
+blocked event is unacked return the same `event_id` exit 5 with no
+duplicate append/wake; re-escalation only after ack), stale/dead =
+ordinary restart path with
+reason/age/record_count); `off` disables wiring. Cron fallback stays
+on until canary + QA verdict exact-head + Lead enforce decision per
+role. Spec: `docs/agents/sentinel-liveness-ledger.md`.
