@@ -438,7 +438,10 @@ def run_bells(bells, snapshots, ledger=None):
 
 # --- parsers for the canonical GitHub surfaces ---------------------
 
-_STATUS_LINE = re.compile(r"^(Dev-[A-Za-z/]+|QA|Lead):\s*(.+)$", re.M)
+# Canonical STATUS role lines; Character/Content is a real role
+# line on STATUS #15 and must not be silently dropped.
+_STATUS_LINE = re.compile(
+    r"^(Dev-[A-Za-z]+|QA|Lead|Character/Content):\s*(.+)$", re.M)
 _FIELD = re.compile(r"^([a-z_]+):\s*(.+)$", re.M)
 _TRACE_HEAD = re.compile(
     r"^\[([^\]]+)\]\s+(ACK \+ CLAIM|CLAIM|HEARTBEAT|DONE|BLOCKED\w*)\b", re.M)
