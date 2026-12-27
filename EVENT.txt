@@ -1,5 +1,5 @@
 role=presentation
 event=done
 issue=259
-event_id=presentation-restore-cron-20261227-2240
-at=2026-12-27T22:42:38+07:00
+event_id=presentation-fix-pickup-helper-defects-20261227-2350
+at=2026-12-27T23:57:42+07:00
