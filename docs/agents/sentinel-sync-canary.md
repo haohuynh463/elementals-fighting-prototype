@@ -27,6 +27,14 @@ path traversal/duplicate, entry ghi đè pin đều trả
 không ném, không đọc ngoài root. Regression + adversarial tests
 cho đúng các ca QA và ca lân cận nằm trong 23 test trên.
 
+Update-branch lên main `6fe023ee05e2876fb17127518b327a8767456add`
+(event `gameplay-update-pr293-postmerge-20261227-1730`): canonical
+emergency_sentinel đã đổi trên main mới (sentinel.py/test/README/
+manifest), trace-schema không đổi; pin `manifest.json` trong
+`build_canary.py` re-pin theo manifest mới (1214 bytes, sha256
+`d7b91613ef626719db475cc4059b514910dba939c45dd546cc55fb5ec8e33faf`),
+exact-bytes 10/10 và 23/23 test PASS trên canonical mới.
+
 ## Acceptance map
 
 | Yêu cầu ASSIGN | Bằng chứng canary |
