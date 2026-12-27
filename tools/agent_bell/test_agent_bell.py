@@ -816,6 +816,37 @@ def main():
     for d in (state, state2, state3, state4, state5, state6, state7,
               state8, state9, state10):
         shutil.rmtree(d, ignore_errors=True)
+
+    # Issue #259 A/B/C fault-injection (pure functions, zero network/write)
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("agent_bell_mod", HELPER)
+    _ab = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_ab)
+    check("flex role signature/bell", _ab.ROLES.get("flex") == "Flex")
+    _lw = _ab.lightweight_ack_claim("ev-flex-1", "flex", 1, "2027-01-15T18:00:00+07:00", assign=["a.py"])
+    check("lightweight flex claim derived assign", _lw["target_files"] == ["a.py"] and _lw["bell_branch"] == "agent-events-flex" and _lw["segments"]["ack"] == "unknown")
+    _ro = _ab.lightweight_ack_claim("ev-ro", "platform", 1, "ttl")
+    check("empty target read-only marker not reject", _ro["read_only"] is True and _ro["target_files"] == [])
+    check("pr files derivation fallback", _ab.derive_target_files(pr_files=["b.py"])["source"] == "pr_files")
+    for _name, _fn in [
+        ("wrong type target fail-closed", lambda: _ab.derive_target_files(assign="a.py")),
+        ("duplicate ack fail-closed", lambda: _ab.lightweight_ack_claim("ev-flex-1", "flex", 1, "ttl", existing_event_ids=["ev-flex-1"])),
+        ("stale fence fail-closed", lambda: _ab.lightweight_ack_claim("ev2", "flex", 0, "ttl")),
+        ("wrong role fail-closed", lambda: _ab.lightweight_ack_claim("ev3", "nope", 1, "ttl")),
+        ("malformed segment fail-closed", lambda: _ab.validate_segment_timestamps({"ack": "not-a-time"})),
+    ]:
+        try:
+            _fn(); check(_name, False)
+        except _ab.HelperError:
+            check(_name, True)
+    check("route composio allow", _ab.route_decision("composio_helper")["decision"] == "allow")
+    check("route exact atom allow", _ab.route_decision("sentinel_atom", _ab._ATOM_BASE + "agent-status.atom")["decision"] == "allow")
+    for _route, _url in [("browser", "https://github.com/x"), ("web", None), ("native_github_connector", None),
+                         ("curl", None), ("sentinel_atom", _ab._ATOM_BASE + "agent-status.atom?x=1"),
+                         ("sentinel_atom", "https://api.github.com/repos/x"), ("composio_helper", "https://evil.example/mcp")]:
+        _d = _ab.route_decision(_route, _url)
+        check(f"route deny {_route} {_url}", _d["decision"] == "deny" and _d["writes"] == 0 and _d["network"] == 0)
+    _card = _ab.card_incident_trace("flex", "ev-flex-1", "browser", "userConfirmationRequired")
+    check("card incident stop/no-retry/dedupe", _card["action"] == "stop_no_retry_other_route" and _card["report_to_hao"] is True and _card["canonical"] is False)
     failed = [r for r in results if not r[1]]
     print(f"TOTAL {len(results) - len(failed)}/{len(results)} PASS")
     return 1 if failed else 0

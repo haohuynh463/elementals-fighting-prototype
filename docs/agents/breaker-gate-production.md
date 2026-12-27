@@ -140,9 +140,9 @@ additional send; every outcome is one JSON evidence dict with
 `decision`, `signal_sent`, `sender_outcome`, `gate_report`,
 `report_to_hao`/`actionable` (surfaced when queue age exceeds 60s or
 the gate requires it), `attempt_budget`, `breaker_before`/
-`breaker_after` (sender-observed when the callback returns it,
-otherwise the gate/override projection, named in
-`breaker_after_source`) and measured `overhead_ms`. A duplicate
+`breaker_after` (sender-observed only when the callback returns a
+valid canonical breaker view, otherwise the gate/override
+projection, named in `breaker_after_source`) and measured `overhead_ms`. A duplicate
 idempotency key never sends twice, including after a sender
 exception whose outcome is unknown. Lead override is honored only
 through the gate contract above; the adapter never rearms, deploys
@@ -159,14 +159,62 @@ objects, `reasons`/`alert.reasons` lists of strings, strict-integer
 `remaining`/`github_attempts` with booleans rejected, and a finite
 numeric queue age -- each returns `fail_closed` /
 `malformed_gate_report` evidence with the sender never called and
-no exception escaping `send_signal`), sender exception with no
+no exception escaping `send_signal`). Numeric seam fields also have
+a deterministic range contract (event
+`presentation-fix-breaker-huge-int-seam-20261227-1322`, after a
+canary found `observer.remaining=10**30` reaching the sender):
+`observer.remaining` and `breaker_before`/`breaker_after.remaining`
+must be strict ints in [0, 200], `attempt_budget` a strict int in
+[1, 200], `github_attempts` (observer and breaker views) and
+`queue_depth` strict ints in [0, 100000], `observer.limit` /
+`observer.github_limit` exactly 200 / 100, and
+`queue_oldest_age_seconds` a finite number in [0, 31536000].
+Huge-int, negative or over-cap values return `fail_closed` /
+`malformed_gate_report`, `signal_sent: false`, sender 0 calls;
+regression fault-injection covers every numeric field plus the
+valid range boundaries. Non-finite values (NaN/Infinity/-Infinity)
+in any of the 11 numeric seam fields likewise fail closed, and the
+echoed `gate_report` evidence sanitizes them to the string names
+`"NaN"` / `"Infinity"` / `"-Infinity"`, so the evidence is strict
+JSON (`json.dumps(evidence, allow_nan=False)` never raises);
+regression covers all 11 fields x 3 non-finite values. Strict
+presence at every level is also required (Lead adjudication, event
+`presentation-update-pr295-postmerge-20261227-1718`, after QA found
+missing non-numeric seam fields still reaching the sender): the
+report must carry every canonical field -- decision, all reason
+lists, `signal_kind`, `thresholds` (all six), `observer` (all nine
+incl. observed-age values and `alerts`), `worker` (all six),
+`override`/`override_applied`/`override_ignored`, `alert`
+(`report_to_hao`/`actionable`/`reasons`), `report_to_hao`,
+`actionable`, `read_only`, `signal_sent`, `breaker_overridden` --
+and an override object (present or applied) all of
+`approved_by`/`explicit`/`attempt_budget`/`breaker_before`/
+`breaker_after`/`reason` (reason may be null, but must be present),
+breaker views each with `remaining`/`github_attempts`. No defaulting
+or coercion; unknown/extra fields at report, thresholds, observer,
+worker, alert, override or breaker-view level (including an extra
+NaN or huge-int) are rejected the same way, sender 0 calls. A
+sender-returned `breaker_after` is promoted to
+`breaker_after_source: sender_observed` only after the same strict
+shape/range validation; a malformed observed view (missing/extra,
+huge-int, NaN/Infinity, string, bool/float, `{}`) keeps the
+projected evidence, adds `sender_breaker_after_malformed` to
+`alert_reasons` with `report_to_hao`/`actionable`, and the evidence
+stays strict JSON. Regression covers missing every canonical field (53 paths),
+missing numeric 11/11, extra at every level and malformed sender-observed
+views.
+Sender exception with no
 resend, valid Lead override with breaker
 before/after evidence, missing/wrong/stale/non-Lead override,
 override not waiving queue escalate, duplicate idempotency key,
 missing key/sender, sender-observed breaker-after and the canary
 CLI. Measured adapter overhead is sub-millisecond per call.
 
-Residual: this lands the canonical adapter/canary, not a deployed
+Residual: sender-response id validation has no contract yet -- the
+adapter records `sender_result` verbatim and suppresses a duplicate
+key in memory even when the sender response carries a wrong/missing
+id, so Lead must decide whether id validation is required before
+suppression. This lands the canonical adapter/canary, not a deployed
 live caller for the whole team. Production closure still needs each
 real caller (Lead flow) to capture a fresh observer report, build
 the request with the real `signal_kind`, route sends through this
