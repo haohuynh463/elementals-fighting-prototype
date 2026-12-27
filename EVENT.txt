@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sync-canary-sentinel-watchdog-maind97f3ce-20261227-1209
-at=2026-12-27T12:17:37+07:00
+event_id=content1-flex-ownership-prompt-20261227-1150
+at=2026-12-27T12:27:22+07:00
