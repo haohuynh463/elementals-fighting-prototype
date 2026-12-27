@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=pr
 issue=259
-event_id=platform-reconcile-fetcher-executor-main406c5a8-20261227-1012
-at=2026-12-27T11:15:27+07:00
+event_id=platform-sentinel-durable-supervision-main67e846b-20261227-1120
+at=2026-12-27T11:57:00+07:00
