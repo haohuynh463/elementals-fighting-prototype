@@ -10,8 +10,9 @@ Lead quyết định wiring production cho toàn đội.
 
 Code: `tools/agents/sentinel_sync_canary/build_canary.py`
 (`verify_exact_bytes`, `run_scenarios`, `run_trace_canary`,
-`run_canary`, CLI exit 0/2 một dòng JSON) +
-`test_build_canary.py` (9 test). Chi tiết cách chạy và danh sách
+`run_canary`, validate `--pickup-seconds` finite/`>= 0`/cap 86400s,
+CLI exit 0/2 một dòng strict JSON) +
+`test_build_canary.py` (13 test). Chi tiết cách chạy và danh sách
 scenario/mutation ở `tools/agents/sentinel_sync_canary/README.md`.
 
 ## Acceptance map
@@ -24,7 +25,7 @@ scenario/mutation ở `tools/agents/sentinel_sync_canary/README.md`.
 | Token đổi/về zero | `token_change_zero_reissue`, cấp lại sau zero/token khác wake lại |
 | Trace malformed từng mục fail-closed | 23/23 mutation bị reject bằng error code |
 | `duplicate_wake=0`, `missed=0` | tổng cả 7 scenario đều 0 |
-| Đo pickup/overhead | `detection_polls` + `overhead_ms` mỗi scenario; `--pickup-seconds` cho mẫu thật |
+| Đo pickup/overhead | `detection_polls` + `overhead_ms` mỗi scenario; `--pickup-seconds` cho mẫu thật, malformed (nan/inf/-5/1e400/huge-pair/token rỗng) fail-closed exit 2 strict JSON |
 | Residual nếu chưa production wiring | ghi rõ dưới đây và trong JSON `residual` |
 
 Bổ sung ngoài acceptance tối thiểu: stale replay token khác, seq

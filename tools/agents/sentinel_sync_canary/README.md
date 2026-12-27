@@ -45,7 +45,11 @@ canary tự lỗi — fail-closed, không traceback ra stdout).
 4. **Pickup/overhead**: mỗi scenario ghi `polls`, `detection_polls`,
    `overhead_ms` đo thật; poll interval canonical 20s chặn trên
    pickup mô phỏng. `--pickup-seconds` nhận mẫu pickup thật đo được
-   (vd CLAIM này 538s) và tóm tắt n/median/p95/max.
+   (vd CLAIM này 538s) và tóm tắt n/median/p95/max. Mẫu phải finite,
+   `>= 0` và `<= 86400` giây (cap 24 giờ; median tính overflow-safe):
+   `nan`/`inf`/`-inf`/`1e400`/`-5`/huge-pair `1e308,1e308`/token rỗng
+   hay text malformed đều fail-closed — exit `2`, `ok=false`, đúng một
+   dòng strict JSON (không token `NaN`/`Infinity`).
 
 ## Residual
 

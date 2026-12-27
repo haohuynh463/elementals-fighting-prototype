@@ -4,6 +4,7 @@
 Run: python3 tools/agents/sentinel_sync_canary/test_build_canary.py
 """
 import json
+import math
 import os
 import subprocess
 import sys
@@ -84,6 +85,66 @@ class TraceCanaryTest(unittest.TestCase):
             self.assertTrue(mutation["rejected"], mutation)
 
 
+
+def _strict_loads(line):
+    def _reject(token):
+        raise ValueError(f"non-strict JSON token {token}")
+    return json.loads(line, parse_constant=_reject)
+
+
+class PickupSecondsTest(unittest.TestCase):
+    MALFORMED = [
+        "nan", "NaN", "inf", "+inf", "-inf", "Infinity", "1e400",
+        "-5", "-0.1", "1e308", "86400.1", "abc", "  ", "1_0",
+        "210,,538", "210,", ",210", "210, ,538",
+    ]
+
+    def test_malformed_cli_values_rejected(self):
+        for raw in self.MALFORMED:
+            with self.subTest(raw=raw):
+                with self.assertRaises(canary.MalformedPickupSeconds):
+                    canary.parse_pickup_seconds(raw)
+
+    def test_malformed_sample_values_rejected(self):
+        for sample in (float("nan"), float("inf"), float("-inf"),
+                       -5, -5.0, 1e308, True, False, None, [1], {"s": 1}):
+            with self.subTest(sample=repr(sample)):
+                with self.assertRaises(canary.MalformedPickupSeconds):
+                    canary.validate_pickup_seconds([sample])
+        with self.assertRaises(canary.MalformedPickupSeconds):
+            canary.validate_pickup_seconds(["1e308", "1e308"])
+
+    def test_valid_samples_summarise_finite(self):
+        summary = canary.summarise_pickup_seconds(["210", 538, 0])
+        self.assertEqual(summary["n"], 3)
+        self.assertEqual(summary["median_s"], 210.0)
+        self.assertEqual(summary["max_s"], 538.0)
+        for key in ("median_s", "p95_s", "max_s"):
+            self.assertTrue(math.isfinite(summary[key]), summary)
+        # Cap boundary is accepted and the pair median cannot overflow.
+        capped = canary.summarise_pickup_seconds(
+            [canary.MAX_PICKUP_SECONDS, canary.MAX_PICKUP_SECONDS])
+        self.assertEqual(capped["median_s"], canary.MAX_PICKUP_SECONDS)
+        self.assertEqual(canary.parse_pickup_seconds(""), [])
+        self.assertEqual(canary.summarise_pickup_seconds([]), {})
+
+    def test_cli_malformed_pickup_fails_closed_strict_json(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "build_canary.py")
+        for raw in ("nan", "inf", "-inf", "1e400", "-5",
+                    "1e308,1e308", "210,,538", "abc"):
+            with self.subTest(raw=raw):
+                proc = subprocess.run(
+                    [sys.executable, script, "--pickup-seconds", raw],
+                    capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(proc.returncode, 0, proc.stdout)
+                self.assertEqual(proc.stdout.count("\n"), 1, proc.stdout)
+                self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+                result = _strict_loads(proc.stdout)
+                self.assertFalse(result["ok"], result)
+                self.assertIn("malformed_pickup_seconds",
+                              result["error"])
+
 class CliTest(unittest.TestCase):
     def test_cli_exit_zero_and_one_json_line(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -92,7 +153,7 @@ class CliTest(unittest.TestCase):
             [sys.executable, script, "--pickup-seconds", "210,538"],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        result = json.loads(proc.stdout)
+        result = _strict_loads(proc.stdout)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["duplicate_wake_total"], 0)
         self.assertEqual(result["missed_total"], 0)

@@ -40,8 +40,8 @@ import gc
 import hashlib
 import importlib.util
 import json
+import math
 import os
-import statistics
 import sys
 import tempfile
 import time
@@ -65,6 +65,10 @@ PINNED_TRACE_FILES = {
         "6b22bdb2a05e4b91af6d83f13173310952b8cdccd1c83491f53ba6687168863f"),
 }
 POLL_INTERVAL_S = 20
+# A pickup sample is assign->CLAIM latency. Anything beyond a day is
+# a stale/incident record, not a latency sample; capping it also keeps
+# median/p95/max overflow-safe by construction.
+MAX_PICKUP_SECONDS = 86400.0
 
 
 def repo_root(start=None):
@@ -374,7 +378,81 @@ def run_trace_canary(trace):
     }
 
 
+
+class MalformedPickupSeconds(ValueError):
+    """Pickup samples failed the finite/non-negative/capped contract."""
+
+
+def validate_pickup_seconds(samples):
+    """Return sorted float samples, or raise MalformedPickupSeconds.
+
+    Every sample must be a real number (bool is not a number here) or
+    a decimal string for one, finite, >= 0 and <= MAX_PICKUP_SECONDS.
+    NaN/Infinity spellings, overflow spellings such as 1e400, negative
+    values, empty tokens, underscore numerals and non-numeric text are
+    all malformed: the canary must fail closed instead of summarising
+    them into a passing report with non-strict JSON.
+    """
+    values = []
+    for sample in samples or ():
+        if isinstance(sample, bool) or sample is None:
+            raise MalformedPickupSeconds(
+                f"malformed_pickup_seconds:{sample!r}")
+        if isinstance(sample, str):
+            token = sample.strip()
+            if not token or "_" in token:
+                raise MalformedPickupSeconds(
+                    f"malformed_pickup_seconds:{sample!r}")
+            try:
+                value = float(token)
+            except ValueError:
+                raise MalformedPickupSeconds(
+                    f"malformed_pickup_seconds:{sample!r}") from None
+        elif isinstance(sample, (int, float)):
+            value = float(sample)
+        else:
+            raise MalformedPickupSeconds(
+                f"malformed_pickup_seconds:{sample!r}")
+        if (not math.isfinite(value) or value < 0
+                or value > MAX_PICKUP_SECONDS):
+            raise MalformedPickupSeconds(
+                f"malformed_pickup_seconds:{sample!r}")
+        values.append(value)
+    return sorted(values)
+
+
+def parse_pickup_seconds(raw):
+    """Parse the CLI comma list; empty string means no samples, but an
+    empty token inside a non-empty list (``210,,538``, trailing comma)
+    is malformed rather than silently dropped."""
+    if raw is None or raw == "":
+        return []
+    return validate_pickup_seconds(raw.split(","))
+
+
+def summarise_pickup_seconds(samples):
+    values = validate_pickup_seconds(samples)
+    if not values:
+        return {}
+    mid = len(values) // 2
+    if len(values) % 2:
+        median = values[mid]
+    else:
+        # Halve before adding so the median cannot overflow even if
+        # the cap above is ever raised.
+        median = values[mid - 1] / 2.0 + values[mid] / 2.0
+    return {
+        "n": len(values),
+        "median_s": median,
+        "p95_s": values[min(len(values) - 1, int(0.95 * len(values)))],
+        "max_s": values[-1],
+    }
+
+
 def run_canary(root=None, pickup_seconds=()):
+    # Validate the pickup seam first: malformed samples fail closed
+    # before any canary work, never summarise into ok=true.
+    pickup = summarise_pickup_seconds(pickup_seconds)
     root = root or repo_root()
     started = time.perf_counter()
     checked, byte_errors = verify_exact_bytes(root)
@@ -382,16 +460,6 @@ def run_canary(root=None, pickup_seconds=()):
     scenarios = run_scenarios(sentinel)
     trace_result = run_trace_canary(trace)
     overhead_ms = round((time.perf_counter() - started) * 1000, 3)
-    pickup = {}
-    if pickup_seconds:
-        values = sorted(float(v) for v in pickup_seconds)
-        pickup = {
-            "n": len(values),
-            "median_s": statistics.median(values),
-            "p95_s": values[min(len(values) - 1,
-                                int(0.95 * len(values)))],
-            "max_s": values[-1],
-        }
     ok = (not byte_errors and all(s["ok"] for s in scenarios)
           and trace_result["ok"])
     return {
@@ -416,15 +484,33 @@ def main(argv=None):
                     "three levels above this file)")
     ap.add_argument("--pickup-seconds", default="",
                     help="comma-separated measured pickup samples")
-    a = ap.parse_args(argv)
-    pickup = [v for v in a.pickup_seconds.split(",") if v.strip()]
+    # Normalise `--pickup-seconds -inf` to the equals form: argparse
+    # would otherwise treat a leading-dash sample as an unknown option
+    # and print usage instead of the one-line strict JSON contract.
+    argv = list(sys.argv[1:] if argv is None else argv)
+    normalised = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--pickup-seconds" and i + 1 < len(argv):
+            normalised.append(f"--pickup-seconds={argv[i + 1]}")
+            i += 2
+        else:
+            normalised.append(argv[i])
+            i += 1
+    a = ap.parse_args(normalised)
     try:
+        pickup = parse_pickup_seconds(a.pickup_seconds)
         result = run_canary(a.root, pickup)
+        # allow_nan=False: output is always one line of strict JSON;
+        # a non-finite value anywhere fails closed below instead of
+        # emitting NaN/Infinity tokens.
+        line = json.dumps(result, ensure_ascii=False, sort_keys=True,
+                          allow_nan=False)
     except Exception as e:  # canary itself must fail closed, one line
         print(json.dumps({"canary": "sentinel-sync-canary", "ok": False,
-                          "error": repr(e)[:300]}))
+                          "error": repr(e)[:300]}, allow_nan=False))
         return 2
-    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    print(line)
     return 0 if result["ok"] else 2
 
 
