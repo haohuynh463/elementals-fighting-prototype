@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-merge-order-pr292-pr296-20261227-1631
-at=2026-12-27T16:34:31+07:00
+at=2026-12-27T16:38:47+07:00
