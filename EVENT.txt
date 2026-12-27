@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=259
 event_id=gameplay-fix-gate-pr299-20261227-2308
-at=2026-12-27T23:11:23+07:00
+at=2026-12-27T23:25:07+07:00
