@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=259
-event_id=platform-update-pr277-main7830b0e-20261227-0706
-at=2026-12-27T07:29:02+07:00
+event_id=platform-update-pr277-mainccbf40e-20261227-0733
+at=2026-12-27T07:35:44+07:00
