@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sync-liveness-rootcause-supervisor-20261227-2340
-at=2026-12-27T23:54:00+07:00
+event_id=content-sentinel-canary-20261227-2355
+at=2026-12-27T23:56:05+07:00
