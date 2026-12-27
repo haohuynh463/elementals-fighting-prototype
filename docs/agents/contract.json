@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "contract_version": "1.2.0",
-  "contract_hash": "sha256:d219846d3227798e19e105c588ea038a7c9908b0e4439c7810445426381b30d0",
+  "contract_version": "1.3.0",
+  "contract_hash": "sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118",
   "hash_algorithm": {
     "name": "sha256",
     "canonicalization": "JSON serialized with sort_keys=true, separators=(',',':'), ensure_ascii=false, encoded as UTF-8",
@@ -28,6 +28,12 @@
       "date": "2026-12-21",
       "issue": 112,
       "summary": "Work-order schema pilot (compact/full profiles, strict parser, two-hash binding, mandatory-by-default with visible legacy exception, acceptance_results DONE/QA mapping, warn-only changed-files CI metric, pilot metrics, enforcement_status=pilot) plus prompt metadata machine-checkable block (ownership_ref into contract, no repeated paths); Dev-Platform ownership adds docs/agents/prompt-registry.json and docs/agents/prompts/*; min_parser_version 1.2.0."
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-12-27",
+      "issue": 259,
+      "summary": "Flex role (token f, bell agent-events-flex, hook elementals-flex-signal, prompt role_id flex_worker exact bytes pinned from main 696f245 pending rollout/metadata) + lightweight ACK/CLAIM derivation/segments + anti-card route allowlist policy (advisory until QA PASS/merge/sync/canary)."
     }
   ],
   "rollback": {
@@ -144,6 +150,24 @@
         "edit_code_under_test",
         "self_merge_own_pr",
         "direct_main_edit"
+      ]
+    },
+    {
+      "id": "flex_worker",
+      "name": "Flex",
+      "comment_label": "[Flex]",
+      "status_token_key": "f",
+      "bell_branch": "agent-events-flex",
+      "hook": "elementals-flex-signal",
+      "sentinel_role": "flex",
+      "ownership_paths": [],
+      "ownership_note": "Flex worker: one active assignment at a time, owner/target/fence/deadline from Lead ASSIGN only; no self-selected or parallel ownership, no self QA-verdict/merge; learning gate per assigned area. Prompt exact bytes pinned from main 696f245 (PR #294 merged) in prompt-registry.json with pin_status pinned_exact_bytes_pending_rollout_metadata; prompt metadata contract_version is pending-platform-pin, so Flex start/payload fail-closed until rollout/metadata are chốt -- not canonical/ready/canary. Content1 token c unchanged; assign Flex never overwrites Content1 and vice versa.",
+      "forbidden_self_actions": [
+        "self_merge_own_pr",
+        "self_verdict_own_pr",
+        "direct_main_edit",
+        "self_select_assignment",
+        "parallel_ownership"
       ]
     }
   ],
@@ -812,5 +836,62 @@
     "ownership_paths_not_repeated": true,
     "contract_version_rule": "version prompt was verified against; current contract same major and >= it; registry pins exact current contract version/hash",
     "list_field_limits": "forbidden/startup_steps/escalation: non-empty lists <=20, strings <=512 chars, no control characters"
+  },
+  "lightweight_ack_claim": {
+    "ack_claim_before_deep_read": [
+      "event_id",
+      "role",
+      "fence",
+      "lease_ttl"
+    ],
+    "target_files_derivation_order": [
+      "assign",
+      "status",
+      "pr_files"
+    ],
+    "empty_target_files": "read-only marker with audit source, never reject ACK",
+    "fail_closed_zero_write": [
+      "wrong_role",
+      "wrong_event",
+      "stale_fence",
+      "wrong_type",
+      "duplicate_ack_claim"
+    ],
+    "segment_timestamps": [
+      "assign",
+      "signal",
+      "sentinel_seen",
+      "sentinel_exit",
+      "wake_received",
+      "turn_started",
+      "ack",
+      "claim",
+      "first_progress"
+    ],
+    "missing_segment": "unknown",
+    "late_pickup_report_over_seconds": 60,
+    "rollback": "hook60/cron fallback + previous CLAIM schema"
+  },
+  "anti_card_route_allowlist": {
+    "allow": [
+      "composio_helper:connect.composio.dev",
+      "sentinel_atom:exact agent-status.atom",
+      "sentinel_atom:exact agent-events-<role>.atom"
+    ],
+    "deny": [
+      "browser",
+      "web github.com",
+      "native github connector",
+      "curl",
+      "wget",
+      "gh",
+      "api.github.com",
+      "raw urls",
+      "subdomain/userinfo/query mutation",
+      "redirect/host change"
+    ],
+    "deny_effect": "zero-network zero-write with route_decision evidence",
+    "confirmation_required": "stop run, card incident trace (role/event/seq/token/route redacted/wake_source), dedupe report_to_hao=true, no retry other route, approved card never canonicalizes denied route",
+    "enforcement_status": "advisory until QA PASS + merge + sync/canary all roles incl Flex with routine card_count=0"
   }
 }
