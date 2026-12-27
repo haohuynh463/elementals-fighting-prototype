@@ -105,10 +105,12 @@ def _int_range_error(field, value, minimum, maximum):
     return None
 
 
-# Canonical gate-report shape (lead_decision_gate.decide). A seam
-# report may omit optional canonical fields, but it must carry the
-# required presence below and must not invent unknown fields at any
-# level: missing/extra is malformed, never a silent allow.
+# Canonical gate-report shape (lead_decision_gate.decide). Strict
+# presence at every level (Lead adjudication, Issue #259 ASSIGN
+# 8117828011): a seam report must carry every canonical field,
+# numeric and non-numeric alike, with no defaulting or coercion,
+# and must not invent unknown fields at any level. Missing/extra
+# is malformed, never a silent allow.
 _REPORT_KEYS = frozenset((
     "decision", "reasons", "deny_reasons", "escalate_reasons",
     "breaker_breach_reasons", "overridden_reasons", "signal_kind",
@@ -116,16 +118,23 @@ _REPORT_KEYS = frozenset((
     "override_applied", "override_ignored", "alert",
     "report_to_hao", "actionable", "read_only", "signal_sent",
     "breaker_overridden"))
-_REPORT_REQUIRED = ("reasons", "observer", "alert", "override",
-                    "override_applied")
+_REPORT_REQUIRED = (
+    "decision", "reasons", "deny_reasons", "escalate_reasons",
+    "breaker_breach_reasons", "overridden_reasons", "signal_kind",
+    "thresholds", "observer", "worker", "override",
+    "override_applied", "override_ignored", "alert",
+    "report_to_hao", "actionable", "read_only", "signal_sent",
+    "breaker_overridden")
 _OBSERVER_KEYS = frozenset((
     "remaining", "limit", "github_attempts", "github_limit",
     "breaker_observed_age_seconds", "queue_depth",
     "queue_oldest_age_seconds", "queue_observed_age_seconds",
     "alerts"))
-_OBSERVER_REQUIRED = ("remaining", "limit", "github_attempts",
-                      "github_limit", "queue_depth",
-                      "queue_oldest_age_seconds")
+_OBSERVER_REQUIRED = (
+    "remaining", "limit", "github_attempts", "github_limit",
+    "breaker_observed_age_seconds", "queue_depth",
+    "queue_oldest_age_seconds", "queue_observed_age_seconds",
+    "alerts")
 _ALERT_KEYS = frozenset(("report_to_hao", "actionable", "reasons"))
 _OVERRIDE_KEYS = frozenset((
     "approved_by", "explicit", "attempt_budget", "breaker_before",
@@ -194,12 +203,11 @@ def _validate_breaker_view(view, path):
 def _validate_gate_report(report, decision=None):
     """Return a detail string if a gate report is malformed.
 
-    The gate is a seam: required presence (reasons/observer/alert/
-    override/override_applied, the six observer numeric fields, and
-    attempt_budget + breaker views whenever an override object is
-    present or applied), canonical shape with no unknown/extra field
-    at report/observer/alert/override/breaker-view level, and the
-    type/range contract for every numeric field. Any violation fails
+    The gate is a seam: strict presence of every canonical field at
+    every level (report, thresholds, observer, worker, alert,
+    override incl. approved_by/explicit/reason, breaker views),
+    numeric and non-numeric alike, no unknown/extra field, and the
+    type/range contract for every field. Any violation fails
     closed as evidence, never raises out of ``send_signal`` and never
     reaches the sender. ``override`` may be ``None`` only when no
     override was applied (the real gate shape).
@@ -210,66 +218,77 @@ def _validate_gate_report(report, decision=None):
     error = _missing_keys(report, _REPORT_REQUIRED, "")
     if error is not None:
         return error.replace("report. missing", "report missing")
-    if decision is not None and "decision" in report and \
-            report["decision"] != decision:
+    if report["decision"] not in ("allow", "deny", "escalate"):
+        return "report.decision must be allow/deny/escalate"
+    if decision is not None and report["decision"] != decision:
         return "report.decision %r does not match gate decision %r" % (
             report["decision"], decision)
     for field in ("reasons", "deny_reasons", "escalate_reasons",
                   "breaker_breach_reasons", "overridden_reasons"):
-        if field in report and not _is_reason_list(report[field]):
+        if not _is_reason_list(report[field]):
             return "report.%s must be a list of strings" % field
     for field in ("override_applied", "override_ignored",
                   "report_to_hao", "actionable", "read_only",
                   "signal_sent", "breaker_overridden"):
-        if field in report and type(report[field]) is not bool:
+        if type(report[field]) is not bool:
             return "report.%s must be a boolean" % field
-    if "signal_kind" in report and \
-            report["signal_kind"] not in gate.SIGNAL_KINDS:
+    if report["signal_kind"] not in gate.SIGNAL_KINDS:
         return "report.signal_kind must be one of %r" % (
             gate.SIGNAL_KINDS,)
-    thresholds = report.get("thresholds")
-    if thresholds is not None:
-        if not isinstance(thresholds, dict):
-            return "report.thresholds must be an object"
-        error = _unknown_keys(thresholds, frozenset(_THRESHOLDS),
-                              "thresholds")
+    thresholds = report["thresholds"]
+    if not isinstance(thresholds, dict):
+        return "report.thresholds must be an object"
+    error = _unknown_keys(thresholds, frozenset(_THRESHOLDS),
+                          "thresholds")
+    if error is not None:
+        return error
+    error = _missing_keys(thresholds, tuple(_THRESHOLDS), "thresholds")
+    if error is not None:
+        return error
+    for field, expected in _THRESHOLDS.items():
+        if type(thresholds[field]) is not int or \
+                thresholds[field] != expected:
+            return "report.thresholds.%s must be %d" % (
+                field, expected)
+    worker = report["worker"]
+    if not isinstance(worker, dict):
+        return "report.worker must be an object"
+    error = _unknown_keys(worker, _WORKER_KEYS, "worker")
+    if error is not None:
+        return error
+    error = _missing_keys(
+        worker,
+        ("worker_id", "idle_seconds", "backlog_ready",
+         "backlog_ready_count", "observed_age_seconds",
+         "signal_kind"),
+        "worker")
+    if error is not None:
+        return error
+    if worker["worker_id"] is not None and \
+            not isinstance(worker["worker_id"], str):
+        return "report.worker.worker_id must be a string or null"
+    if worker["idle_seconds"] is None:
+        return "report.worker.idle_seconds must be an integer"
+    error = _int_range_error("worker.idle_seconds",
+                             worker["idle_seconds"], 0,
+                             QUEUE_AGE_MAX_SECONDS)
+    if error is not None:
+        return error
+    if worker["backlog_ready_count"] is not None:
+        error = _int_range_error("worker.backlog_ready_count",
+                                 worker["backlog_ready_count"], 0,
+                                 QUEUE_AGE_MAX_SECONDS)
         if error is not None:
             return error
-        for field, expected in _THRESHOLDS.items():
-            if field in thresholds and (
-                    type(thresholds[field]) is not int
-                    or thresholds[field] != expected):
-                return "report.thresholds.%s must be %d" % (
-                    field, expected)
-    worker = report.get("worker")
-    if worker is not None:
-        if not isinstance(worker, dict):
-            return "report.worker must be an object"
-        error = _unknown_keys(worker, _WORKER_KEYS, "worker")
-        if error is not None:
-            return error
-        if "worker_id" in worker and worker["worker_id"] is not None \
-                and not isinstance(worker["worker_id"], str):
-            return "report.worker.worker_id must be a string or null"
-        for field in ("idle_seconds", "backlog_ready_count"):
-            if field in worker and worker[field] is not None:
-                error = _int_range_error("worker." + field,
-                                         worker[field], 0,
-                                         QUEUE_AGE_MAX_SECONDS)
-                if error is not None:
-                    return error
-        if "backlog_ready" in worker and \
-                type(worker["backlog_ready"]) is not bool:
-            return "report.worker.backlog_ready must be a boolean"
-        if "observed_age_seconds" in worker:
-            error = _age_error("worker.observed_age_seconds",
-                               worker["observed_age_seconds"])
-            if error is not None:
-                return error
-        if "signal_kind" in worker and \
-                worker["signal_kind"] not in gate.SIGNAL_KINDS:
-            return "report.worker.signal_kind must be one of %r" % (
-                gate.SIGNAL_KINDS,)
+    if type(worker["backlog_ready"]) is not bool:
+        return "report.worker.backlog_ready must be a boolean"
+    error = _age_error("worker.observed_age_seconds",
+                       worker["observed_age_seconds"])
+    if error is not None:
+        return error
+    if worker["signal_kind"] not in gate.SIGNAL_KINDS:
+        return "report.worker.signal_kind must be one of %r" % (
+            gate.SIGNAL_KINDS,)
     observer = report["observer"]
     if not isinstance(observer, dict):
         return "report.observer must be an object, got %s" % (
@@ -295,16 +314,14 @@ def _validate_gate_report(report, decision=None):
     for field in ("queue_oldest_age_seconds",
                   "breaker_observed_age_seconds",
                   "queue_observed_age_seconds"):
-        if field in observer:
-            error = _age_error("observer." + field, observer[field])
-            if error is not None:
-                return error
-    if "alerts" in observer:
-        alerts = observer["alerts"]
-        if not _is_reason_list(alerts) or \
-                len(set(alerts)) != len(alerts) or \
-                not set(alerts) <= gate.KNOWN_ALERTS:
-            return "report.observer.alerts must be known alert names"
+        error = _age_error("observer." + field, observer[field])
+        if error is not None:
+            return error
+    alerts = observer["alerts"]
+    if not _is_reason_list(alerts) or \
+            len(set(alerts)) != len(alerts) or \
+            not set(alerts) <= gate.KNOWN_ALERTS:
+        return "report.observer.alerts must be known alert names"
     alert = report["alert"]
     if not isinstance(alert, dict):
         return "report.alert must be an object, got %s" % (
@@ -312,13 +329,14 @@ def _validate_gate_report(report, decision=None):
     error = _unknown_keys(alert, _ALERT_KEYS, "alert")
     if error is not None:
         return error
-    error = _missing_keys(alert, ("reasons",), "alert")
+    error = _missing_keys(alert, ("report_to_hao", "actionable",
+                                  "reasons"), "alert")
     if error is not None:
         return error
     if not _is_reason_list(alert["reasons"]):
         return "report.alert.reasons must be a list of strings"
     for field in ("report_to_hao", "actionable"):
-        if field in alert and type(alert[field]) is not bool:
+        if type(alert[field]) is not bool:
             return "report.alert.%s must be a boolean" % field
     override = report["override"]
     if report["override_applied"] and not override:
@@ -332,16 +350,16 @@ def _validate_gate_report(report, decision=None):
             return error
         error = _missing_keys(
             override,
-            ("attempt_budget", "breaker_before", "breaker_after"),
+            ("approved_by", "explicit", "attempt_budget",
+             "breaker_before", "breaker_after", "reason"),
             "override")
         if error is not None:
             return error
-        if "approved_by" in override and \
-                override["approved_by"] != "Lead":
+        if override["approved_by"] != "Lead":
             return "report.override.approved_by must be 'Lead'"
-        if "explicit" in override and override["explicit"] is not True:
+        if override["explicit"] is not True:
             return "report.override.explicit must be true"
-        if "reason" in override and override["reason"] is not None \
+        if override["reason"] is not None \
                 and (not isinstance(override["reason"], str)
                      or not override["reason"].strip()):
             return "report.override.reason must be a string or null"

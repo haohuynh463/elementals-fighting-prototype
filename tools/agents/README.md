@@ -92,10 +92,13 @@ wrong-typed or out-of-range numeric subfields -- huge-int, negative
 or over the deterministic caps: remaining/budget within the 200
 breaker limit, `github_attempts`/`queue_depth` at most 100000,
 queue age at most 31536000s -- fails closed as
-`malformed_gate_report` evidence, sender never called; missing
-required report/observer/alert/override fields and unknown extra
-fields at any level fail closed the same way, while canonical
-optional fields stay valid; non-finite NaN/Infinity seam values are
+`malformed_gate_report` evidence, sender never called; strict
+presence of every canonical field at every level (report,
+thresholds, observer, worker, alert, override incl.
+approved_by/explicit/reason, breaker views; numeric and
+non-numeric alike, no defaulting/coercion) and no unknown extra
+fields at any level fail closed the same way; non-finite
+NaN/Infinity seam values are
 sanitized to string names in the echoed evidence so it stays strict
 JSON; a sender-returned `breaker_after` is recorded as
 sender-observed only when it passes the same strict shape/range

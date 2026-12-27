@@ -185,14 +185,38 @@ class CallerAdapterTest(unittest.TestCase):
         # remaining/github_attempts entered the projection.
         def valid_report():
             return {
-                "signal_kind": "controlled", "reasons": [],
+                "decision": "allow", "reasons": [],
+                "deny_reasons": [], "escalate_reasons": [],
+                "breaker_breach_reasons": [],
+                "overridden_reasons": [],
+                "signal_kind": "controlled",
+                "thresholds": {"remaining_deny_below": 20,
+                               "remaining_limit": 200,
+                               "github_attempts_deny_above": 80,
+                               "github_limit": 100,
+                               "queue_age_escalate_above_seconds": 60,
+                               "idle_escalate_above_seconds": 900},
                 "observer": {"remaining": 42, "limit": 200,
                              "github_attempts": 12,
-                             "github_limit": 100, "queue_depth": 1,
-                             "queue_oldest_age_seconds": 30.0},
-                "alert": {"reasons": []},
+                             "github_limit": 100,
+                             "breaker_observed_age_seconds": 3.0,
+                             "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0,
+                             "queue_observed_age_seconds": 3.0,
+                             "alerts": []},
+                "worker": {"worker_id": "Dev-Presentation",
+                           "idle_seconds": 120,
+                           "backlog_ready": True,
+                           "backlog_ready_count": 2,
+                           "observed_age_seconds": 3.0,
+                           "signal_kind": "controlled"},
                 "override": None, "override_applied": False,
+                "override_ignored": False,
+                "alert": {"report_to_hao": False,
+                          "actionable": False, "reasons": []},
                 "report_to_hao": False, "actionable": False,
+                "read_only": True, "signal_sent": False,
+                "breaker_overridden": False,
             }
 
         def mutated(mutator):
@@ -228,7 +252,8 @@ class CallerAdapterTest(unittest.TestCase):
                 queue_oldest_age_seconds=math.inf)),
             ("override budget bool", lambda r: r.update(
                 override_applied=True,
-                override={"attempt_budget": True,
+                override={"approved_by": "Lead", "explicit": True,
+                          "reason": None, "attempt_budget": True,
                           "breaker_before": {"remaining": 19,
                                              "github_attempts": 12},
                           "breaker_after": {"remaining": 18,
@@ -263,18 +288,43 @@ class CallerAdapterTest(unittest.TestCase):
 
         def valid_report():
             return {
-                "signal_kind": "controlled", "reasons": [],
+                "decision": "allow", "reasons": [],
+                "deny_reasons": [], "escalate_reasons": [],
+                "breaker_breach_reasons": [],
+                "overridden_reasons": [],
+                "signal_kind": "controlled",
+                "thresholds": {"remaining_deny_below": 20,
+                               "remaining_limit": 200,
+                               "github_attempts_deny_above": 80,
+                               "github_limit": 100,
+                               "queue_age_escalate_above_seconds": 60,
+                               "idle_escalate_above_seconds": 900},
                 "observer": {"remaining": 42, "limit": 200,
                              "github_attempts": 12,
-                             "github_limit": 100, "queue_depth": 1,
-                             "queue_oldest_age_seconds": 30.0},
-                "alert": {"reasons": []},
+                             "github_limit": 100,
+                             "breaker_observed_age_seconds": 3.0,
+                             "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0,
+                             "queue_observed_age_seconds": 3.0,
+                             "alerts": []},
+                "worker": {"worker_id": "Dev-Presentation",
+                           "idle_seconds": 120,
+                           "backlog_ready": True,
+                           "backlog_ready_count": 2,
+                           "observed_age_seconds": 3.0,
+                           "signal_kind": "controlled"},
                 "override": None, "override_applied": False,
+                "override_ignored": False,
+                "alert": {"report_to_hao": False,
+                          "actionable": False, "reasons": []},
                 "report_to_hao": False, "actionable": False,
+                "read_only": True, "signal_sent": False,
+                "breaker_overridden": False,
             }
 
         def with_override(report, **override):
-            base = {"attempt_budget": 1,
+            base = {"approved_by": "Lead", "explicit": True,
+                    "attempt_budget": 1, "reason": None,
                     "breaker_before": {"remaining": 19,
                                        "github_attempts": 12},
                     "breaker_after": {"remaining": 18,
@@ -358,20 +408,45 @@ class CallerAdapterTest(unittest.TestCase):
         # on the evidence. The echo is now sanitized to string names.
         def valid_report():
             return {
-                "signal_kind": "controlled", "reasons": [],
+                "decision": "allow", "reasons": [],
+                "deny_reasons": [], "escalate_reasons": [],
+                "breaker_breach_reasons": [],
+                "overridden_reasons": [],
+                "signal_kind": "controlled",
+                "thresholds": {"remaining_deny_below": 20,
+                               "remaining_limit": 200,
+                               "github_attempts_deny_above": 80,
+                               "github_limit": 100,
+                               "queue_age_escalate_above_seconds": 60,
+                               "idle_escalate_above_seconds": 900},
                 "observer": {"remaining": 42, "limit": 200,
                              "github_attempts": 12,
-                             "github_limit": 100, "queue_depth": 1,
-                             "queue_oldest_age_seconds": 30.0},
-                "alert": {"reasons": []},
+                             "github_limit": 100,
+                             "breaker_observed_age_seconds": 3.0,
+                             "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0,
+                             "queue_observed_age_seconds": 3.0,
+                             "alerts": []},
+                "worker": {"worker_id": "Dev-Presentation",
+                           "idle_seconds": 120,
+                           "backlog_ready": True,
+                           "backlog_ready_count": 2,
+                           "observed_age_seconds": 3.0,
+                           "signal_kind": "controlled"},
                 "override": None, "override_applied": False,
+                "override_ignored": False,
+                "alert": {"report_to_hao": False,
+                          "actionable": False, "reasons": []},
                 "report_to_hao": False, "actionable": False,
+                "read_only": True, "signal_sent": False,
+                "breaker_overridden": False,
             }
 
         def with_override(report):
             report.update(
                 override_applied=True,
-                override={"attempt_budget": 1,
+                override={"approved_by": "Lead", "explicit": True,
+                          "attempt_budget": 1, "reason": None,
                           "breaker_before": {"remaining": 19,
                                              "github_attempts": 12},
                           "breaker_after": {"remaining": 18,
@@ -425,14 +500,38 @@ class CallerAdapterTest(unittest.TestCase):
         # per context and extra fields are rejected; sender 0 calls.
         def valid_report():
             return {
-                "signal_kind": "controlled", "reasons": [],
+                "decision": "allow", "reasons": [],
+                "deny_reasons": [], "escalate_reasons": [],
+                "breaker_breach_reasons": [],
+                "overridden_reasons": [],
+                "signal_kind": "controlled",
+                "thresholds": {"remaining_deny_below": 20,
+                               "remaining_limit": 200,
+                               "github_attempts_deny_above": 80,
+                               "github_limit": 100,
+                               "queue_age_escalate_above_seconds": 60,
+                               "idle_escalate_above_seconds": 900},
                 "observer": {"remaining": 42, "limit": 200,
                              "github_attempts": 12,
-                             "github_limit": 100, "queue_depth": 1,
-                             "queue_oldest_age_seconds": 30.0},
-                "alert": {"reasons": []},
+                             "github_limit": 100,
+                             "breaker_observed_age_seconds": 3.0,
+                             "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0,
+                             "queue_observed_age_seconds": 3.0,
+                             "alerts": []},
+                "worker": {"worker_id": "Dev-Presentation",
+                           "idle_seconds": 120,
+                           "backlog_ready": True,
+                           "backlog_ready_count": 2,
+                           "observed_age_seconds": 3.0,
+                           "signal_kind": "controlled"},
                 "override": None, "override_applied": False,
+                "override_ignored": False,
+                "alert": {"report_to_hao": False,
+                          "actionable": False, "reasons": []},
                 "report_to_hao": False, "actionable": False,
+                "read_only": True, "signal_sent": False,
+                "breaker_overridden": False,
             }
 
         def with_override(report):
@@ -521,8 +620,7 @@ class CallerAdapterTest(unittest.TestCase):
                 self.assertFalse(ev["sender_attempted"])
                 self.assertEqual(sender.calls, [])
                 json.dumps(ev, allow_nan=False)
-        # Canonical full shape (observed-age/alerts/approved_by/
-        # explicit/reason/thresholds/worker) still allows, as does a
+        # Canonical full strict-presence shape still allows, as does a
         # valid override seam report.
         canonical = valid_report()
         canonical.update(
@@ -557,6 +655,86 @@ class CallerAdapterTest(unittest.TestCase):
         self.assertEqual(len(sender.calls), 1)
         self.assertEqual(ev["breaker_after_source"],
                          "override_projection")
+
+    def test_missing_every_canonical_field_fail_closed(self):
+        # Lead adjudication (ASSIGN 8117828011): strict presence at
+        # every level, numeric and non-numeric alike; no defaulting
+        # or coercion. Dropping any single canonical field anywhere
+        # must fail closed with sender 0 calls and strict JSON.
+        def valid_report():
+            return {
+                "decision": "allow", "reasons": [],
+                "deny_reasons": [], "escalate_reasons": [],
+                "breaker_breach_reasons": [],
+                "overridden_reasons": [],
+                "signal_kind": "controlled",
+                "thresholds": {"remaining_deny_below": 20,
+                               "remaining_limit": 200,
+                               "github_attempts_deny_above": 80,
+                               "github_limit": 100,
+                               "queue_age_escalate_above_seconds": 60,
+                               "idle_escalate_above_seconds": 900},
+                "observer": {"remaining": 42, "limit": 200,
+                             "github_attempts": 12,
+                             "github_limit": 100,
+                             "breaker_observed_age_seconds": 3.0,
+                             "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0,
+                             "queue_observed_age_seconds": 3.0,
+                             "alerts": []},
+                "worker": {"worker_id": "Dev-Presentation",
+                           "idle_seconds": 120,
+                           "backlog_ready": True,
+                           "backlog_ready_count": 2,
+                           "observed_age_seconds": 3.0,
+                           "signal_kind": "controlled"},
+                "override": {"approved_by": "Lead",
+                             "explicit": True,
+                             "attempt_budget": 1,
+                             "breaker_before": {"remaining": 19,
+                                                "github_attempts": 12},
+                             "breaker_after": {"remaining": 18,
+                                               "github_attempts": 13},
+                             "reason": None},
+                "override_applied": True,
+                "override_ignored": False,
+                "alert": {"report_to_hao": False,
+                          "actionable": False, "reasons": []},
+                "report_to_hao": False, "actionable": False,
+                "read_only": True, "signal_sent": False,
+                "breaker_overridden": True,
+            }
+
+        paths = [(k,) for k in valid_report()]
+        for section in ("thresholds", "observer", "worker",
+                        "alert", "override"):
+            paths += [(section, k)
+                      for k in valid_report()[section]]
+        for view in ("breaker_before", "breaker_after"):
+            paths += [("override", view, k)
+                      for k in valid_report()["override"][view]]
+        self.assertEqual(len(paths), 53)
+        for path in paths:
+            with self.subTest(missing=".".join(path)):
+                report = valid_report()
+                obj = report
+                for key in path[:-1]:
+                    obj = obj[key]
+                del obj[path[-1]]
+                ev, sender, _ = self.send(
+                    decide=lambda *a, r=report: ("allow", 0, r))
+                self.assertEqual(ev["decision"], "fail_closed")
+                self.assertEqual(ev["reason"],
+                                 "malformed_gate_report")
+                self.assertFalse(ev["signal_sent"])
+                self.assertEqual(sender.calls, [])
+                json.dumps(ev, allow_nan=False)
+        # Unmutated canonical override report still sends once.
+        ev, sender, _ = self.send(
+            decide=lambda *a: ("allow", 0, valid_report()))
+        self.assertEqual(ev["decision"], "allow")
+        self.assertEqual(len(sender.calls), 1)
+
 
     def test_sender_observed_breaker_after_malformed_not_promoted(self):
         # Residual from QA FAIL ab1aab9, now in scope: a malformed
