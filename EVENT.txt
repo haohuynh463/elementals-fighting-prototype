@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-docs-game-characters-rion-main406c5a8-20261227-1012
-at=2026-12-27T10:25:23+07:00
+event_id=content-docs-kael-selene-identity-mainc2c7344-20261227-1032
+at=2026-12-27T10:35:23+07:00
