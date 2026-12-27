@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-update-branch-pr297-main696f245-20261227-1528
-at=2026-12-27T15:54:45+07:00
+event_id=content-qa-prep-pr293-1a80c20-20261227-1559
+at=2026-12-27T16:01:07+07:00
