@@ -49,7 +49,11 @@ TIMESTAMP_RE = re.compile(
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SIZE_CLASSES = ("S", "M", "L")
 WAKE_SOURCES = ("hook", "cron_fallback", "lead_pointer", "watchdog", "manual_lead")
-FAIL_DEADLINE = "2026-12-30T18:00:00+07:00"
+# Canonical infrastructure deadline: one-time extension decided by
+# Hao 2026-12-27 21:16+07 (Lead ASSIGN 8122439983, Issue #259),
+# from 2026-12-30T18:00:00+07:00 to the final deadline below.
+# No further extension; the old deadline is rejected fail-closed.
+FAIL_DEADLINE = "2027-01-02T18:00:00+07:00"
 EVENT_ID = "content-freeze-trial-manifest-pilot20-20261226-1730"
 WORK_KEY = "content:trial:freeze-manifest-pilot20:v1"
 TIMESTAMP_ORDER = (

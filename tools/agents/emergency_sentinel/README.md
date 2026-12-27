@@ -1,7 +1,18 @@
-# Emergency sentinel loop (tới 18:00 30/12/2026)
+# Emergency sentinel loop (tới 18:00 02/01/2027)
 
 Mục đích: cắt độ trễ giao/nhận việc trong emergency mode mà không tốn token
 poll và không thay fix wake bền (MuseKnock/Connection/hook vẫn sửa song song).
+
+Deadline hạ tầng canonical: **2027-01-02T18:00:00+07:00** — lần nới
+duy nhất (quyết định của Hào 21:16+07 ngày 27/12/2026, Lead ASSIGN
+8122439983 trên Issue #259), hạn cuối cùng, không nới thêm. Emergency
+mode kéo dài tới hạn mới hoặc cổng PASS thật, giới hạn cứng giữ nguyên.
+Mốc trung gian muộn nhất: 12:00 ngày 29/12/2026 critical PR
+#299/#300/#301 QA PASS/merge/sync/canary + Flex/Content canary; 18:00
+ngày 30/12/2026 freeze manifest/bắt đầu trial unknown; 18:00 ngày
+31/12/2026 kết luận trial/sửa lỗi; 18:00 ngày 01/01/2027 kết luận
+pilot 20 lượt đầu; 18:00 ngày 02/01/2027 pilot chạy lại nếu cần + QA
+chốt `official_percent` hoặc FAIL.
 
 ## Cách chạy (mỗi AI, trong lượt dài của chính mình)
 

@@ -74,10 +74,23 @@ chính chỉ được ghi thêm bằng chứng mới, mẫu vẫn bị loại.
 
 ## Tuyên bố FAIL
 
-Nếu cổng không đạt trước **2026-12-30T18:00:00+07:00** thì tuyên bố
+Deadline hạ tầng canonical: **2027-01-02T18:00:00+07:00**. Đây là lần
+nới duy nhất (quyết định của Hào 21:16+07 ngày 27/12/2026, Lead ASSIGN
+8122439983 trên Issue #259), từ 18:00 ngày 30/12/2026 thành 18:00 ngày
+02/01/2027; đây là hạn cuối cùng, không nới thêm. Mốc trung gian muộn
+nhất: 12:00 ngày 29/12/2026 critical PR #299/#300/#301 QA
+PASS/merge/sync/canary + Flex/Content canary; 18:00 ngày 30/12/2026
+freeze manifest/bắt đầu trial unknown; 18:00 ngày 31/12/2026 kết luận
+trial/sửa lỗi; 18:00 ngày 01/01/2027 kết luận pilot 20 lượt đầu; 18:00
+ngày 02/01/2027 pilot chạy lại nếu cần + QA chốt `official_percent`
+hoặc FAIL. Xong sớm thì kéo mốc sớm, không dùng thời gian nới để mở
+slice mới; emergency mode kéo dài tới hạn mới hoặc cổng PASS thật.
+
+Nếu cổng không đạt trước **2027-01-02T18:00:00+07:00** thì tuyên bố
 FAIL rõ ràng. FAIL **không** đổi deadline đó, không hạ ngưỡng
 60/60/300 giây, không giảm 20 mẫu liên tiếp, và `official_percent` vẫn
-`null` cho tới verdict PASS độc lập của QA trên exact-head.
+`null` cho tới verdict PASS độc lập của QA trên exact-head. Validator
+fail-closed với deadline cũ 2026-12-30 và mọi deadline sai khác.
 
 ## Ghi chú base/main (2026-12-26)
 
