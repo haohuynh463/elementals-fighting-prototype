@@ -112,3 +112,48 @@ send twice, and every outcome is JSON evidence with
 `python3 tools/agents/lead_decision_gate/test_caller_adapter.py`.
 Details and residual live-caller work:
 `docs/agents/breaker-gate-production.md`.
+
+## Heartbeat-owner fixtures (`heartbeat_owner/`)
+
+Pilot contract + fixtures only (Issue #259): contract
+`docs/agents/heartbeat-owner-contract.md`, fixtures
+`tools/agents/heartbeat_owner/fixtures.json` (116 cases, 13 categories,
+10 actions). Owner/duplicate-loser boundaries: duplicate-loser silent
+at heartbeat age `<= 240` seconds, surrogate only with real new
+progress, stale at `>= 300` seconds, escalate after 2 no-progress
+cycles; unchanged `progress_fingerprint` must not produce an empty
+heartbeat. Required heartbeat fields, idempotency
+`event_id + progress_fingerprint + window`, and fail-closed handling are
+defined in the contract: exact 20-field input (missing/extra rejected),
+exact string/bool/int types with no coercion, numeric domains
+(fence >= 1, finite age/cycles/timestamp offset), `assigned` never
+writes (only `claimed`/`working`), and unknown role/event/fence/target
+is zero-write. This does not wire any production helper/hook/cron/
+Sentinel path: Dev-Platform owns helper/wiring, QA verdicts the exact
+head independently before any final pilot, and each role still needs
+its own sync/canary. `official_percent` stays null.
+
+```bash
+python3 tools/agents/heartbeat_owner/test_fixtures.py
+```
+
+## Reconcile caller concurrency (`lead_automation/reconcile_caller.py`)
+
+`run_once` serializes fetch/reconcile/execute/save behind an
+inter-process flock on `<ledger>.lock` (state/ledger re-read
+inside the lock; lock failure/timeout fails closed with zero
+executions), and the public `save_state` takes the same pass lock
+itself (internal unlocked save for callers already holding it),
+strict-validates ledger/seq before writing (malformed =
+`CallerError`, zero-write, existing state byte-identical), and
+uses unique per-process/thread tmp files with fsync + atomic
+replace. `lock_timeout_s` is a finite number in `[0, 3600]` or
+exactly `-1` (single non-blocking attempt, same as `0`); CLI
+`--dry-run` is zero-write and `--dry-run --confirm-executed` is
+rejected zero-write; empty/whitespace confirm keys are rejected.
+Regression in `tools/lead_automation/test_reconcile_caller.py`:
+4 threads and 4 processes on one ledger execute exactly once,
+crash=0; concurrent direct saves keep 160/160 and 8/8 keys over
+repeated rounds; dry-run/malformed-save/lock/confirm seams are
+zero-write fail-closed. Contract + residual:
+`docs/agents/reconcile-loop.md`.
