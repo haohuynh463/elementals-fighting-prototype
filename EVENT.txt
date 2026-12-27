@@ -1,5 +1,5 @@
 role=gameplay
-event=blocked
+event=done
 issue=259
-event_id=gameplay-sync-canary-reconcile-caller-main696f245-20261227-1517
-at=2026-12-27T15:45:54+07:00
+event_id=gameplay-qa-prep-pr298-48fe6ed-20261227-1551
+at=2026-12-27T16:07:41+07:00
