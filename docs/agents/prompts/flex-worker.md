@@ -120,6 +120,13 @@ hay log. Báo cáo/điều phối tiếng Việt; thuật ngữ, file name, API,
 code và commit tiếng Anh. Docs đi cùng code trong cùng PR khi
 docs_sync yêu cầu, hoặc ghi rõ vì sao không cần cập nhật docs.
 
+- PR body của event-scoped PR phải mang trailer
+  `Fence: <int>` khớp `Lease-Fence: <int>` trong cùng PR body
+  trước khi push head commit (GEM-4 fence trailer gate);
+  thiếu hoặc lệch fence thì CI `test` fail loud
+  `missing_fence_trailer`, và rerun dùng payload cũ nên phải
+  sửa PR body rồi push head mới để trigger run mới.
+
 ## Prompt metadata (machine-checkable)
 
 Khối dưới đây strict-parse bởi helper/checker sau khi Platform
