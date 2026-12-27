@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-wire-reconcile-caller-main8d9bd27-20261227-0800
-at=2026-12-27T09:06:18+07:00
+event_id=platform-fix-pr279-qa-fail-c034c95-20261227-0920
+at=2026-12-27T09:58:36+07:00
