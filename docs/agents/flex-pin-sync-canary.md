@@ -44,7 +44,7 @@ contract checker) khi chạy trên checkout/CI.
 | Path | Bytes | Blob | SHA-256 |
 |---|---:|---|---|
 | `docs/agents/prompts/flex-worker.md` | 8443 | `3b16530b1ac20fe95b4a1508ae67bb6cf535d279` | `6eff4189301d5c66ee7250a89f7b99209acbbf6b7e21922f5c6a28e20bbdd9c5` |
-| `docs/agents/prompt-registry.json` | 9378 | `02268500247a7ca843c50b415d16c6a5cadb9ca4` | `c23f5c395dfd48765b2233cc64bd8115ba52d1f3499a95e2440c3f9c776010cd` |
+| `docs/agents/prompt-registry.json` | 9312 | `eaf3aeb227d1aee1d2d8926c3357513197b287dd` | `83de727f065931bcb1e8058c090e14aaedffbedb1416c9b628b0aa98802c0311` |
 | `docs/agents/contract.json` | 29507 | `f71700a123e0007cb0c3ad9d2fa39601a265e9a4` | `0e044598baa444f08068b4b43060e320e0eada888ab9425f6d14f7352f821454` (file bytes); registry `contract_hash=sha256:9e7a82f268969a90cc348c06496a4930c9ea10d9e26aaeb96990cfec6afe1118` (canonical hash, đã verify khớp) |
 | `tools/agents/emergency_sentinel/manifest.json` | 2319 | `9b8b53f4301bd2e02b4ef3a088bb1546a940c4a8` | `9424c7d762c9053f2461498143fcc04976516be96830b43c3b152bef8d1d4d63` |
 | `docs/agents/canonical-helper.md` | 8485 | `ec83d3c07ef5a3c5378d12547d5c5ccd796e71bc` | `47266f451a9d5fce6c459993f03d46e9a72ff4eb8a245834cd5cece3bcca3242` |
