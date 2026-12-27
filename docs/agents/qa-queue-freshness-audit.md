@@ -8,7 +8,9 @@ snapshot tường minh và phát hiện queue ghi head cũ / CI không còn kh�
 bằng máy, thay vì Lead/QA tự nhớ.
 
 - Code: `tools/agents/qa_queue_freshness/validate_qa_queue_freshness.py`
-- Test: `tools/agents/qa_queue_freshness/test_validate_qa_queue_freshness.py`
+- Builder canary: `tools/agents/qa_queue_freshness/build_snapshot.py`
+- Test: `tools/agents/qa_queue_freshness/test_validate_qa_queue_freshness.py`,
+  `tools/agents/qa_queue_freshness/test_build_snapshot.py`
 - docs_sync: updated (file này + README của tool trong cùng PR)
 
 ## Cách chạy
@@ -110,11 +112,36 @@ Checks: `check_pr_not_in_queue`, `stale_check_head`,
 `missing_required_check`, `check_pending`, `check_not_success`,
 `ambiguous_check_result`, `inconsistent_check`.
 
+## Wiring canary (2026-12-27, Issue #259)
+
+`build_snapshot.py` sinh snapshot từ observation dạng GitHub REST
+(queue đã ghi kèm `expected_head`, payload PR mở, check-runs theo PR)
+để Lead chạy tay/canary qua kênh đã xác thực của mình (Composio MCP);
+builder không mạng, không secret, không ghi, không tự sửa
+`expected_head` thiếu/lệch, không bỏ pending rerun, không đoán
+`mergeable: null` — các tín hiệu đó giữ nguyên để validator
+fail-closed. Observation duplicate-key/NaN/float, queue trùng PR,
+thiếu quan sát PR/check, PR ngoài queue: exit `2`, không traceback.
+
+```bash
+python3 tools/agents/qa_queue_freshness/build_snapshot.py --file observation.json \
+  | python3 tools/agents/qa_queue_freshness/validate_qa_queue_freshness.py
+```
+
+Bằng chứng canary trên main `c2c7344`: hàng thật PR #280/#281/#282
+sinh từ dữ liệu PR mở/check tươi bị chặn đúng
+(`check_not_success` docs-sync PR #281), tập sẵn sàng PR #280/#282
+pass exit `0`; fault-injection stale head / pending rerun mới hơn
+success / mergeable null / duplicate key đều exit `2` đúng mã.
+Đây là wiring canary, chưa có hook production trong luồng giao việc
+của Lead.
+
 ## Giới hạn
 
 Validator chỉ đọc snapshot được cấp: không tự gọi GitHub, không sửa
 queue/STATUS, không merge, không verdict. Độ tươi của kết quả phụ
-thuộc độ tươi của snapshot đầu vào. Chưa wiring vào luồng giao việc
-production của Lead thì không tuyên bố incident stale-queue đã đóng;
-wiring (Lead chạy trước mỗi lần giao QA và sau mỗi DONE fix, theo mục
-trên) là bước riêng sau QA verdict exact-head + merge.
+thuộc độ tươi của snapshot đầu vào. Builder ở trên mới là wiring
+canary chạy tay; chưa có hook production (Lead tự chạy trước mỗi lần
+giao QA và sau mỗi DONE fix, theo mục trên) thì không tuyên bố
+incident stale-queue đã đóng — bước đó riêng, sau QA verdict
+exact-head + merge của slice canary này.
