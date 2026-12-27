@@ -53,3 +53,52 @@ python3 tools/agents/watchdog_alert_freshness/test_build_canary.py
 The canary proves the input path end to end; it is **not**
 production-closed until a real hook/watchdog calls it before
 pinging and records `classification`/`reasons`.
+
+## Production caller adapter (Issue #259)
+
+- `caller_adapter.py` — canonical decision point a production
+  hook/watchdog calls **before** any ping/escalate/report. Input:
+  pending `alert` payload + freshly fetched `current`
+  (`checked_at`/`status_seq`/`active_event_ids`), optional
+  `expectation`, `trace` (`ingest_status`, latest trace kind/time),
+  `checked_at`, `max_alert_age_s`, `max_clock_skew_s`. It runs the
+  freshness classifier first and returns machine-readable
+  `classification` (`fresh|stale_replay|superseded|malformed|unknown`),
+  `reasons`, `report_to_hao`, `ping_required`, `dedupe_key`,
+  `event_id`, `checked_at`, `status_seq` and per-alert `decisions`.
+- Fail-closed: malformed/wrong-type payload, trace ingest
+  error/missing, `status_seq` regression versus the ledger
+  high-water mark, future timestamps beyond clock skew and
+  classifier exceptions never ping blind and never swallow the
+  alert (`blocked: true`, `alert_preserved: true`, ledger does not
+  mark it pinged, so a healthy retry can still ping exactly once).
+- Idempotent dedupe ledger (`--ledger <path>`, flock + atomic
+  replace + fsync): same `event_id+alert_key+status_seq+
+  alert_checked_at` never pings twice, including concurrent
+  callers; an alert first recorded `stale_replay`/`superseded`/
+  heartbeat-suppressed reopens exactly once when a later call
+  classifies it `fresh`; a real heartbeat/claim/done trace after
+  the alert suppresses the ping and is recorded as evidence.
+  Reservation is persisted before the caller pings;
+  `confirm_ping`/`release_ping` settle it afterwards.
+- `test_caller_adapter.py` — 17 fault-injection tests: fresh ping
+  once + duplicate suppression, stale/superseded no ping, reopen
+  once, malformed/unknown-field, trace ingest error/missing,
+  ingest-lag then heartbeat, classifier crash, clock skew,
+  status_seq regression, expectation mismatch, concurrent callers
+  single ping, corrupt ledger, CLI exit codes, overhead shape.
+
+```bash
+python3 tools/agents/watchdog_alert_freshness/caller_adapter.py \
+  --file payload.json --ledger ~/.elementals/watchdog-alert-ledger.json
+python3 tools/agents/watchdog_alert_freshness/caller_adapter.py --benchmark
+python3 tools/agents/watchdog_alert_freshness/test_caller_adapter.py
+```
+
+Order for the production caller: fetch fresh STATUS/trace ->
+classify via this adapter -> reserve dedupe -> ping/escalate only
+if `ping_required` -> confirm/release persist. Landing this adapter
+is **not** production-closed: that still needs QA PASS exact-head,
+merge to main, exact-bytes/checksum sync to each role's deployed
+copy and a real canary run per role (see
+`docs/agents/watchdog-alert-freshness.md`).
