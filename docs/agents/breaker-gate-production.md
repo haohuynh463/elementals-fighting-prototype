@@ -126,3 +126,43 @@ signal, honor deny/escalate/fail-closed without sending, surface
 `report_to_hao`/`actionable` alerts, and record actual breaker
 before/after for any override actually used. No watchdog/takeover
 code, snapshot data, deploy or MuseKnock rearm is changed here.
+
+## Caller adapter (canonical wiring seam)
+
+`tools/agents/lead_decision_gate/caller_adapter.py` (Issue #259,
+event `presentation-breaker-caller-wiring-mainff81701-20261227-1107`)
+is the caller-side seam: `CallerAdapter(sender).send_signal(observer,
+request, idempotency_key, now=...)` calls the gate before any
+controlled/experimental signal and invokes the sender callback only
+on `allow`. Deny, escalate, fail-closed, malformed/stale observer
+state, a gate exception and a sender exception never trigger an
+additional send; every outcome is one JSON evidence dict with
+`decision`, `signal_sent`, `sender_outcome`, `gate_report`,
+`report_to_hao`/`actionable` (surfaced when queue age exceeds 60s or
+the gate requires it), `attempt_budget`, `breaker_before`/
+`breaker_after` (sender-observed when the callback returns it,
+otherwise the gate/override projection, named in
+`breaker_after_source`) and measured `overhead_ms`. A duplicate
+idempotency key never sends twice, including after a sender
+exception whose outcome is unknown. Lead override is honored only
+through the gate contract above; the adapter never rearms, deploys
+or sends a real signal itself. Its CLI is a canary: the sender only
+records the payload and reports `real_signal_sent: false`, with exit
+codes 0 allow / 1 deny / 2 fail_closed / 3 escalate.
+
+Fault-injection coverage in `test_caller_adapter.py`: remaining
+20/19, GitHub attempts 80/81, queue age 60/61 with alert surfacing,
+essential vs controlled/experimental under breach, stale/malformed
+observer and request, gate exception and malformed gate report,
+sender exception with no resend, valid Lead override with breaker
+before/after evidence, missing/wrong/stale/non-Lead override,
+override not waiving queue escalate, duplicate idempotency key,
+missing key/sender, sender-observed breaker-after and the canary
+CLI. Measured adapter overhead is sub-millisecond per call.
+
+Residual: this lands the canonical adapter/canary, not a deployed
+live caller for the whole team. Production closure still needs each
+real caller (Lead flow) to capture a fresh observer report, build
+the request with the real `signal_kind`, route sends through this
+adapter with a stable idempotency key, and sync/canary that caller;
+until then do not claim production-closed.

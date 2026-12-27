@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Caller adapter wiring the breaker gate before a signal send (#259).
+
+The adapter is the canonical caller-side seam between a Lead caller
+and ``lead_decision_gate.decide``:
+
+- It receives a fresh observer report plus the real worker/request
+  (including ``signal_kind`` and any Lead ``override``).
+- It calls the gate *before* any controlled/experimental signal.
+- It invokes the sender callback only when the gate decision is
+  ``allow``. Deny, escalate, fail-closed, malformed/stale observer
+  state, a gate exception and a sender exception never trigger an
+  additional send, and every outcome returns one machine-readable
+  evidence dict (JSON-serializable).
+- ``report_to_hao``/``actionable`` are surfaced when the queue age
+  exceeds 60s or the gate report requires it.
+- A Lead override is honored only through the existing gate
+  contract; the evidence records the actual ``breaker_before`` /
+  ``breaker_after`` and ``attempt_budget`` for the send.
+- Duplicate invocation with the same idempotency key never sends
+  twice, including after a sender exception (outcome unknown).
+
+The adapter itself sends no real signal, rearms nothing and deploys
+nothing: the sender callback is supplied by the caller. The CLI is a
+canary only -- its sender records the payload and reports
+``real_signal_sent: false``.
+
+Exit codes (CLI): 0 sent/allow (or duplicate of a sent key),
+1 deny, 2 fail_closed, 3 escalate.
+"""
+
+import argparse
+import copy
+import json
+import os
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lead_decision_gate as gate  # noqa: E402
+
+QUEUE_ALERT_ABOVE_SECONDS = 60
+_DECISIONS = ("allow", "deny", "escalate")
+
+
+def _jsonable(value):
+    try:
+        json.dumps(value)
+        return value
+    except (TypeError, ValueError):
+        return {"repr_type": type(value).__name__}
+
+
+class CallerAdapter:
+    """Gate-then-send adapter with idempotency-key deduplication."""
+
+    def __init__(self, sender, decide=None):
+        self._sender = sender
+        self._decide = decide if decide is not None else gate.decide
+        self._seen = {}
+        self._lock = threading.Lock()
+
+    def send_signal(self, observer, request, idempotency_key, now=None):
+        """Return one evidence dict; invoke sender at most once per key."""
+        started = time.perf_counter()
+        with self._lock:
+            if isinstance(idempotency_key, str) and \
+                    idempotency_key.strip() and \
+                    idempotency_key in self._seen:
+                evidence = copy.deepcopy(self._seen[idempotency_key])
+                evidence["duplicate_invocation"] = True
+                evidence["original_signal_sent"] = evidence["signal_sent"]
+                evidence["signal_sent"] = False
+                evidence["sender_attempted"] = False
+                evidence["overhead_ms"] = round(
+                    (time.perf_counter() - started) * 1000, 3)
+                return evidence
+            evidence = self._send_once(observer, request,
+                                       idempotency_key, now)
+            if isinstance(idempotency_key, str) and \
+                    idempotency_key.strip():
+                self._seen[idempotency_key] = copy.deepcopy(evidence)
+            evidence["overhead_ms"] = round(
+                (time.perf_counter() - started) * 1000, 3)
+            return evidence
+
+    def _base(self, idempotency_key, request):
+        signal_kind = request.get("signal_kind", "controlled") \
+            if isinstance(request, dict) else None
+        return {
+            "decision": "fail_closed",
+            "reason": None,
+            "detail": None,
+            "signal_kind": signal_kind,
+            "idempotency_key": idempotency_key
+            if isinstance(idempotency_key, str) else None,
+            "duplicate_invocation": False,
+            "sender_attempted": False,
+            "signal_sent": False,
+            "sender_outcome": "not_attempted",
+            "sender_result": None,
+            "gate_report": None,
+            "override_applied": False,
+            "attempt_budget": None,
+            "breaker_before": None,
+            "breaker_after": None,
+            "breaker_after_source": None,
+            "report_to_hao": True,
+            "actionable": True,
+            "alert_reasons": [],
+            "overhead_ms": 0.0,
+        }
+
+    def _fail(self, evidence, reason, detail):
+        evidence.update(decision="fail_closed", reason=reason,
+                        detail=str(detail), signal_sent=False,
+                        sender_attempted=False,
+                        sender_outcome="not_attempted",
+                        report_to_hao=True, actionable=True)
+        if reason not in evidence["alert_reasons"]:
+            evidence["alert_reasons"].append(reason)
+        return evidence
+
+    def _send_once(self, observer, request, idempotency_key, now):
+        evidence = self._base(idempotency_key, request)
+        if not callable(self._sender):
+            return self._fail(evidence, "sender_not_callable",
+                              "sender callback is not callable")
+        if not isinstance(idempotency_key, str) or \
+                not idempotency_key.strip():
+            return self._fail(evidence, "missing_idempotency_key",
+                              "idempotency_key must be a non-empty string")
+        if not isinstance(observer, dict):
+            return self._fail(evidence, "malformed_observer",
+                              "observer report must be an object")
+        if not isinstance(request, dict):
+            return self._fail(evidence, "malformed_request",
+                              "worker/request must be an object")
+        if now is None:
+            now = datetime.now(timezone.utc)
+        try:
+            result = self._decide(copy.deepcopy(observer),
+                                  copy.deepcopy(request), now)
+        except gate.FailClosed as exc:
+            return self._fail(evidence, exc.reason, exc.detail)
+        except Exception as exc:  # gate blew up: never send
+            return self._fail(evidence, "gate_exception",
+                              "%s: %s" % (type(exc).__name__, exc))
+        if not (isinstance(result, tuple) and len(result) == 3):
+            return self._fail(evidence, "malformed_gate_report",
+                              "gate must return (decision, exit, report)")
+        decision, _exit_code, report = result
+        if decision not in _DECISIONS or not isinstance(report, dict):
+            return self._fail(evidence, "malformed_gate_report",
+                              "decision=%r report type=%s"
+                              % (decision, type(report).__name__))
+
+        evidence["decision"] = decision
+        evidence["gate_report"] = _jsonable(report)
+        evidence["signal_kind"] = report.get(
+            "signal_kind", evidence["signal_kind"])
+        evidence["override_applied"] = bool(
+            report.get("override_applied"))
+        observer_view = report.get("observer") or {}
+        queue_age = observer_view.get("queue_oldest_age_seconds")
+        alert_reasons = list(
+            (report.get("alert") or {}).get("reasons") or [])
+        if isinstance(queue_age, (int, float)) and \
+                queue_age > QUEUE_ALERT_ABOVE_SECONDS and \
+                "queue_age_above_threshold" not in alert_reasons:
+            alert_reasons.append("queue_age_above_threshold")
+        evidence["alert_reasons"] = alert_reasons
+        surface = bool(report.get("report_to_hao")) or \
+            bool(report.get("actionable")) or bool(alert_reasons)
+        evidence["report_to_hao"] = surface
+        evidence["actionable"] = surface
+
+        override = report.get("override") or {}
+        if isinstance(observer_view.get("remaining"), int) and \
+                isinstance(observer_view.get("github_attempts"), int):
+            evidence["breaker_before"] = {
+                "remaining": observer_view["remaining"],
+                "github_attempts": observer_view["github_attempts"],
+            }
+        if evidence["override_applied"] and override:
+            evidence["attempt_budget"] = override.get("attempt_budget")
+            evidence["breaker_before"] = override.get("breaker_before")
+            evidence["breaker_after"] = override.get("breaker_after")
+            evidence["breaker_after_source"] = "override_projection"
+        elif evidence["breaker_before"] is not None:
+            evidence["attempt_budget"] = 1
+            evidence["breaker_after"] = {
+                "remaining": evidence["breaker_before"]["remaining"] - 1,
+                "github_attempts":
+                    evidence["breaker_before"]["github_attempts"] + 1,
+            }
+            evidence["breaker_after_source"] = "projection"
+
+        if decision != "allow":
+            evidence["reason"] = (report.get("reasons") or [decision])[0] \
+                if report.get("reasons") else decision
+            return evidence
+
+        evidence["sender_attempted"] = True
+        try:
+            sender_result = self._sender(copy.deepcopy(request))
+        except Exception as exc:  # outcome unknown: never resend
+            evidence.update(
+                reason="sender_exception",
+                detail="%s: %s" % (type(exc).__name__, exc),
+                signal_sent=False,
+                sender_outcome="exception_unknown",
+                report_to_hao=True, actionable=True)
+            if "sender_exception" not in evidence["alert_reasons"]:
+                evidence["alert_reasons"].append("sender_exception")
+            return evidence
+        evidence["signal_sent"] = True
+        evidence["sender_outcome"] = "sent"
+        evidence["sender_result"] = _jsonable(sender_result)
+        if isinstance(sender_result, dict) and isinstance(
+                sender_result.get("breaker_after"), dict):
+            # Caller observed the real post-send breaker state.
+            evidence["breaker_after"] = sender_result["breaker_after"]
+            evidence["breaker_after_source"] = "sender_observed"
+        return evidence
+
+
+def _canary_sender(record):
+    def send(request):
+        record.append(request)
+        return {"canary": True, "real_signal_sent": False}
+    return send
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Canary caller adapter: gate, then record only.")
+    parser.add_argument("--observer", required=True)
+    parser.add_argument("--worker", required=True)
+    parser.add_argument("--idempotency-key", required=True)
+    parser.add_argument("--now", default=None,
+                        help="ISO 8601 timestamp with timezone")
+    args = parser.parse_args(argv)
+    try:
+        now = (gate.parse_timestamp(args.now, "--now") if args.now
+               else datetime.now(timezone.utc))
+        observer = gate.load_json_file(args.observer, "observer")
+        worker = gate.load_json_file(args.worker, "worker")
+    except gate.FailClosed as exc:
+        print(json.dumps({
+            "decision": "fail_closed", "reason": exc.reason,
+            "detail": exc.detail, "signal_sent": False,
+            "real_signal_sent": False, "canary": True,
+            "report_to_hao": True, "actionable": True,
+        }, ensure_ascii=False, sort_keys=True))
+        return 2
+    record = []
+    adapter = CallerAdapter(_canary_sender(record))
+    evidence = adapter.send_signal(observer, worker,
+                                   args.idempotency_key, now=now)
+    evidence["canary"] = True
+    evidence["real_signal_sent"] = False
+    evidence["canary_recorded"] = len(record)
+    print(json.dumps(evidence, ensure_ascii=False, sort_keys=True))
+    return {"allow": 0, "deny": 1, "fail_closed": 2,
+            "escalate": 3}[evidence["decision"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
