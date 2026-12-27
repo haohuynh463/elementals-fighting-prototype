@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=blocked
 issue=259
 event_id=platform-flex-rollout-sync-20261227-2353
-at=2026-12-28T00:33:12+07:00
+at=2026-12-28T00:49:57+07:00
