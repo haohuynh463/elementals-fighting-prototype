@@ -16,11 +16,18 @@ rollout `helper_version`/`contract_hash`/`registry_version` lệch
 registry thì pending (không ready); Flex `name`/`prompt_version`/
 `pin_status`/`bootstrap` khóa canonical/allowlist và
 `prompt_version` đối chiếu prompt file; manifest + canonical
-inventory reject symlink/resolved-path ngoài root. Flex chưa
-canonical/ready/canary chừng nào còn marker
-`pinned_exact_bytes_pending_rollout_metadata` /
-`draft-pending-registry-pin` / `pending-platform-pin` hoặc
-`rollout_pin.approved_commit=null`.
+inventory reject symlink/resolved-path ngoài root. Sau bước 1
+exact-pin (Issue #259): flex `prompt_version=v3.1.0`,
+`contract_version=1.3.0`, registry `pin_status=pinned` +
+`prompt_hash` re-pin exact bytes + bootstrap khớp,
+`rollout_pin.registry_version=1.3.0`/`helper_version=1.2.0`/
+`contract_hash` khớp registry — nhưng Flex vẫn chưa
+canonical/ready/canary chừng nào `rollout_pin.status=
+not-rolled-out` hoặc `rollout_pin.approved_commit=null`
+(bước 2 ghi merge SHA bước 1 + `rolled-out` mới hết pending;
+marker cũ `pinned_exact_bytes_pending_rollout_metadata` /
+`draft-pending-registry-pin` / `pending-platform-pin` vẫn bị
+gate báo pending nếu tái xuất hiện).
 
 ```bash
 python3 tools/agents/flex_rollout/pin_sync.py --root . --dry-run
