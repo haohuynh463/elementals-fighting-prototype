@@ -42,6 +42,7 @@ REQUIRED_ROLE_IDS = (
     "dev_platform",
     "character_content",
     "qa",
+    "flex_worker",
 )
 REQUIRED_DOCS_SYNC_GROUPS = (
     "gameplay",
@@ -352,6 +353,11 @@ def validate_contract(contract, repo_root=None) -> list[str]:
     for required in REQUIRED_ROLE_IDS:
         if required not in role_ids:
             errors.append(f"roles: missing required role {required!r}")
+    for role_id in role_ids:
+        if role_id not in REQUIRED_ROLE_IDS:
+            errors.append(
+                f"roles: unknown role {role_id!r} is not in the "
+                "canonical role set (fail-closed)")
     by_id = {r.get("id"): r for r in roles if isinstance(r, dict)}
     qa = by_id.get("qa") or {}
     if "edit_code_under_test" not in (qa.get("forbidden_self_actions") or []):
@@ -794,17 +800,60 @@ def load_helper(repo_root=None):
 
 
 def check_prompt_metadata_files(contract, repo_root):
-    """Validate every registry prompt's metadata block (S6)."""
+    """Validate every registry prompt's metadata block (S6).
+
+    Issue #259 DECISION 8115115876: the registry must carry exactly the
+    canonical role set incl. flex_worker. A pre-canonical pending pin
+    (null version/hash, no bootstrap) is recognised without inventing a
+    prompt; a pinned-exact-bytes pending-rollout pin still has its file
+    hash/metadata checked by the helper verify path and is never treated
+    as canonical/ready here.
+    """
     helper = load_helper(repo_root)
-    with open(os.path.join(repo_root, "docs", "agents",
-                           "prompt-registry.json"), encoding="utf-8") as fh:
-        registry = json.load(fh)
     errors = []
-    for role_id, entry in sorted((registry.get("roles") or {}).items()):
+    try:
+        with open(os.path.join(repo_root, "docs", "agents",
+                               "prompt-registry.json"),
+                  encoding="utf-8") as fh:
+            registry = helper.strict_json_loads(fh.read())
+    except (OSError, ValueError, helper.HelperError) as exc:
+        return [f"prompt_metadata: registry unreadable/malformed: {exc}"]
+    roles = registry.get("roles") if isinstance(registry, dict) else None
+    if not isinstance(roles, dict):
+        return ["prompt_metadata: registry roles must be an object"]
+    if set(roles) != set(REQUIRED_ROLE_IDS):
+        errors.append(
+            f"prompt_metadata: registry roles {sorted(roles)} != "
+            f"canonical {sorted(REQUIRED_ROLE_IDS)} (fail-closed)")
+    for role_id, entry in sorted(roles.items()):
+        if not isinstance(entry, dict):
+            errors.append(
+                f"prompt_metadata[{role_id}]: entry must be an object")
+            continue
+        try:
+            pin_status = helper.pin_status_of(entry)
+        except helper.HelperError as exc:
+            errors.append(f"prompt_metadata[{role_id}]: {exc}")
+            continue
+        if pin_status == helper.PIN_STATUS_PENDING_PRE_CANONICAL:
+            if entry.get("prompt_version") is not None or \
+                    entry.get("prompt_hash") is not None or \
+                    entry.get("bootstrap") not in (None, "") or \
+                    not _is_nonempty_str(entry.get("prompt_file")):
+                errors.append(
+                    f"prompt_metadata[{role_id}]: pending pre-canonical "
+                    "pin must carry null prompt_version/prompt_hash, no "
+                    "bootstrap and a prompt_file (fail-closed)")
+            continue
         prompt_path = os.path.join(repo_root, entry.get("prompt_file", ""))
         try:
             with open(prompt_path, encoding="utf-8") as fh:
                 text = fh.read()
+            if helper.file_hash(prompt_path) != entry.get("prompt_hash"):
+                errors.append(
+                    f"prompt_metadata[{role_id}]: prompt hash mismatch "
+                    "against registry pin (fail-closed)")
+                continue
             metadata = helper.parse_prompt_metadata(text, contract)
             helper.validate_prompt_metadata(
                 metadata, contract, role_id, entry)

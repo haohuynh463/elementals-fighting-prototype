@@ -7,7 +7,10 @@ Space / progress report relies on before reading team state:
 
 * header fields ``updated`` / ``main`` / ``open_PRS`` / ``agent-status``
   seq are present and well formed;
-* exactly the five worker roles appear, once each (Lead is not a worker);
+* the five established worker roles appear once each, plus the Flex
+  worker role (token f) when present -- a pre-Flex snapshot without a
+  Flex line still validates, a malformed/duplicate Flex line fails;
+  Lead is not a worker;
   any other role-like header line (unknown or wrong-case role) fails;
 * an assigned-like role carries ``assigned:#N``, ``event_id``,
   ``work_key`` and valid ``checkpoint``/``deadline`` timestamps;
@@ -36,6 +39,7 @@ WORKER_ROLES = (
     "Dev-Platform",
     "QA",
     "Character/Content",
+    "Flex",
 )
 ACTIVE_STATES = {
     "assigned",
@@ -245,7 +249,10 @@ def validate(text, expected_seq=None, max_age_seconds=None, now=None):
     for role in WORKER_ROLES:
         occurrences = role_lines.get(role, [])
         if not occurrences:
-            fail("missing_role", role)
+            # Flex is additive (Issue #259): absence is the pre-Flex
+            # STATUS shape, not an error. Every other role is required.
+            if role != "Flex":
+                fail("missing_role", role)
             continue
         if len(occurrences) > 1:
             fail("duplicate_role", role)

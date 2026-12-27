@@ -435,5 +435,14 @@ with tempfile.TemporaryDirectory() as d:
           _events(w) == ["presentation|111", "presentation|222",
                          "presentation|333"])
 
+# Flex token f + exact Atom allowlist (Issue #259 B/C fault-injection)
+seq, tok = sentinel.parse_status_title("agent-status s9 f=77 c=55 t=0")
+check("flex token f parsed, content c unchanged", tok.get("f") == "77" and tok.get("c") == "55")
+check("flex role token/hook", sentinel.ROLE_TOKEN["flex"] == "f" and sentinel.HOOK_NAME["flex"] == "elementals-flex-signal")
+check("exact atom allow", sentinel.is_allowed_atom_url("flex", sentinel.BASE + "/agent-status.atom"))
+check("atom query deny", not sentinel.is_allowed_atom_url("flex", sentinel.BASE + "/agent-status.atom?x=1"))
+check("atom userinfo deny", not sentinel.is_allowed_atom_url("flex", "https://u@github.com/haohuynh463/elementals-fighting-prototype/commits/agent-status.atom"))
+check("atom other role bell deny for flex", not sentinel.is_allowed_atom_url("flex", sentinel.BASE + "/agent-events-content.atom"))
+
 print("ANTI-FLAP FAILURES", fails)
 sys.exit(1 if fails else 0)

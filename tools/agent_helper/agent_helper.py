@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HELPER_VERSION = "1.2.0"
-__checksum__ = "sha256:e7890e2805043d020c434c19ea4e59b8823ae03a01a286a2b31d504a68608c54"
+__checksum__ = "sha256:7c1c876c489da50e898e7f3da097cc8733876566570dc11790530782a6e36880"
 STRUCTURED_BLOCK = "elementals-agent-event"
 WORK_ORDER_BLOCK = "elementals-work-order"
 PROMPT_METADATA_BLOCK = "elementals-prompt-metadata"
@@ -43,7 +43,52 @@ ROLES = {
     "dev_platform": {"name": "Dev-Platform", "label": "[Dev-Platform]", "bell": "platform"},
     "character_content": {"name": "Character/Content", "label": "[Character/Content]", "bell": "content"},
     "qa": {"name": "QA", "label": "[QA]", "bell": "qa"},
+    "flex_worker": {"name": "Flex", "label": "[Flex]", "bell": "flex"},
 }
+# Issue #259 DECISION 8115115876: registry pin states. ``pending`` is a
+# conditional waiting state only -- never canonical/ready/canary-pass.
+# A pre-canonical pending entry must carry no invented version/hash and
+# no bootstrap; a pinned-exact-bytes pending-rollout entry pins the exact
+# prompt version/hash from the canonical file while start/payload stay
+# fail-closed until rollout/metadata are chốt. Unknown states fail.
+PIN_STATUS_PENDING_PRE_CANONICAL = (
+    "pending_pr294_canonical_on_main_no_invented_hash")
+PIN_STATUS_PINNED_PENDING_ROLLOUT = (
+    "pinned_exact_bytes_pending_rollout_metadata")
+PENDING_PIN_STATUSES = frozenset({
+    PIN_STATUS_PENDING_PRE_CANONICAL,
+    PIN_STATUS_PINNED_PENDING_ROLLOUT,
+})
+KNOWN_PIN_STATUSES = PENDING_PIN_STATUSES | {"pinned", "canonical"}
+PROMPT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def pin_status_of(entry) -> str:
+    if not isinstance(entry, dict):
+        raise HelperError("registry role entry must be an object (fail-closed)")
+    status = entry.get("pin_status")
+    if status is None:
+        return "pinned"
+    if not isinstance(status, str) or status not in KNOWN_PIN_STATUSES:
+        raise HelperError(
+            f"registry pin_status {status!r} is not a known pin state "
+            "(fail-closed)")
+    return status
+
+
+def is_pending_pin(entry) -> bool:
+    return pin_status_of(entry) in PENDING_PIN_STATUSES
+
+
+def require_role_ready(verified: dict, role: str) -> dict:
+    """Gate start/payload: a pending pin is recognised, never ready."""
+    entry = verified["registry"]["roles"][role]
+    if is_pending_pin(entry):
+        raise HelperError(
+            f"role {role} prompt pin is pending "
+            f"({entry.get('pin_status')}); start/payload fail-closed "
+            "until rollout pin is approved (not canonical/ready)")
+    return entry
 KINDS = ("claim", "done", "blocked", "verdict", "late_pickup_report")
 DENIED_SUFFIXES = (".keystore", ".jks", ".pem", ".key")
 MAX_FIELD_CHARS = 512
@@ -598,12 +643,26 @@ def validate_prompt_metadata(metadata, contract, role_id, registry_entry=None):
             (contract or {}).get("roles"):
         raise HelperError(
             "prompt_metadata.ownership_ref does not resolve in contract")
-    meta_v = _version_tuple(metadata["contract_version"])
+    pin_status = (registry_entry or {}).get("pin_status")
+    if pin_status == PIN_STATUS_PINNED_PENDING_ROLLOUT:
+        # Exact prompt bytes are pinned, but the prompt metadata still
+        # declares its contract version pending; any other value means
+        # the pin state is stale and must be re-chốt, not silently used.
+        if metadata["contract_version"] != "pending-platform-pin":
+            raise HelperError(
+                "prompt_metadata.contract_version must stay "
+                "'pending-platform-pin' while pin_status is "
+                "pinned_exact_bytes_pending_rollout_metadata "
+                "(fail-closed)")
+        meta_v = None
+    else:
+        meta_v = _version_tuple(metadata["contract_version"])
+        if meta_v is None or len(meta_v) != 3:
+            raise HelperError(
+                "prompt_metadata.contract_version: semver required")
     current_v = _version_tuple((contract or {}).get("contract_version"))
-    if meta_v is None or len(meta_v) != 3:
-        raise HelperError("prompt_metadata.contract_version: semver required")
-    if current_v is not None and (meta_v[0] != current_v[0]
-                                  or current_v < meta_v):
+    if meta_v is not None and current_v is not None and (
+            meta_v[0] != current_v[0] or current_v < meta_v):
         raise HelperError(
             f"prompt_metadata.contract_version {metadata['contract_version']} "
             f"incompatible with contract {(contract or {}).get('contract_version')} "
@@ -653,11 +712,44 @@ def verify(root: Path, expected: dict = None) -> dict:
             raise HelperError(
                 f"expected pin mismatch on {pin_key}: expected {expected[pin_key]}, "
                 f"actual {actual} (fail-closed)")
-    roles = registry.get("roles") or {}
-    if set(roles) != set(ROLES):
-        raise HelperError(f"registry roles mismatch: {sorted(roles)} != {sorted(ROLES)}")
+    roles = registry.get("roles")
+    if not isinstance(roles, dict) or set(roles) != set(ROLES):
+        got = sorted(roles) if isinstance(roles, dict) else roles
+        raise HelperError(f"registry roles mismatch: {got} != {sorted(ROLES)}")
     for role_id, entry in roles.items():
+        pin_status = pin_status_of(entry)
+        if pin_status == PIN_STATUS_PENDING_PRE_CANONICAL:
+            # No canonical prompt yet: invented version/hash/bootstrap
+            # would fake a pin, so all three must be absent/null.
+            if entry.get("prompt_version") is not None or \
+                    entry.get("prompt_hash") is not None:
+                raise HelperError(
+                    f"{role_id} pin_status pending pre-canonical must "
+                    "carry prompt_version/prompt_hash null, no invented "
+                    "pin (fail-closed)")
+            if entry.get("bootstrap") not in (None, ""):
+                raise HelperError(
+                    f"{role_id} pin_status pending pre-canonical must "
+                    "not carry a bootstrap (fail-closed)")
+            check_field(f"{role_id}.prompt_file",
+                        entry.get("prompt_file"))
+            if expected.get("prompt_version") and \
+                    expected.get("expected_role") in (None, role_id):
+                raise HelperError(
+                    f"expected prompt_version pin cannot be satisfied "
+                    f"for pending role {role_id} (fail-closed)")
+            if expected.get("prompt_hash") and \
+                    expected.get("expected_role") == role_id:
+                raise HelperError(
+                    f"expected prompt_hash pin cannot be satisfied "
+                    f"for pending role {role_id} (fail-closed)")
+            continue
         check_field(f"{role_id}.prompt_version", entry.get("prompt_version"))
+        if not isinstance(entry.get("prompt_hash"), str) or \
+                not PROMPT_HASH_RE.match(entry["prompt_hash"]):
+            raise HelperError(
+                f"{role_id}.prompt_hash must match "
+                "'sha256:<64 lowercase hex>' (fail-closed)")
         prompt_path = root / entry.get("prompt_file", "")
         if not prompt_path.is_file():
             raise HelperError(f"missing prompt file for {role_id}: {entry.get('prompt_file')}")
@@ -866,6 +958,7 @@ def cmd_start(args) -> dict:
     if args.role not in ROLES:
         raise HelperError(f"unknown role: {args.role}")
     verified = verify(root, expected_pins(args, role=args.role))
+    require_role_ready(verified, args.role)
     if not EVENT_ID_RE.match(args.event_id):
         raise HelperError(f"event_id does not match contract pattern: {args.event_id}")
     # A6: base_main (full SHA) and the work order are mandatory bindings.
@@ -1030,6 +1123,7 @@ def cmd_payload(args) -> str:
     if args.role not in ROLES:
         raise HelperError(f"unknown role: {args.role}")
     verified = verify(root, expected_pins(args, role=args.role))
+    require_role_ready(verified, args.role)
     if not EVENT_ID_RE.match(args.event_id):
         raise HelperError(f"event_id does not match contract pattern: {args.event_id}")
     try:
