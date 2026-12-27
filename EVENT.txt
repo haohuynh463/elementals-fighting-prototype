@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=259
 event_id=gameplay-qa-queue-snapshot-canary-mainc2c7344-20261227-1032
-at=2026-12-27T10:36:13+07:00
+at=2026-12-27T11:00:18+07:00
