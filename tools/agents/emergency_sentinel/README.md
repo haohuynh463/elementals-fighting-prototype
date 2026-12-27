@@ -223,7 +223,7 @@ python3 supervisor.py --role <role> --state-dir <tmp> --benchmark-status 50
   dedupe, không tuyên bố duplicate wake=0 trong ca mất trắng này).
   Status/sentinel state corrupt: fail-closed exit 5, giữ nguyên file
   hỏng làm bằng chứng, không seed đè, không restart-loop.
-- Fault-injection: `python3 -m unittest test_supervisor.py` (22 ca:
+- Fault-injection: `python3 -m unittest test_supervisor.py` (23 ca:
   duplicate supervisor/watchdog, stale/stranger PID, corrupt
   status/state, crash-loop budget, network restart, kill/kill -9
   child, kill -9 supervisor + orphan replacement, recovery seed
