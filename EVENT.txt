@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-sync-canary-reconcile-caller-mainccce664-20261227-1351
-at=2026-12-27T14:20:13+07:00
+event_id=content-heartbeat-owner-fixtures-pilot-20261227-1423
+at=2026-12-27T14:26:39+07:00
