@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-docs-game-characters-rion-main406c5a8-20261227-1012
-at=2026-12-27T10:15:17+07:00
+at=2026-12-27T10:25:23+07:00
