@@ -946,3 +946,37 @@ elements get the same strictness for `id`/`comment_id` and
 `coordinator_actions` while alert evaluation still runs; replaying
 the same malformed payload manufactures no ping. A valid structured
 heartbeat trace still ingests and renews the lease.
+
+## Token preservation (Issue #259, 27/12/2026)
+
+Incident: ASSIGN QA wrote `seq=1754 q=27654`; the next assignment
+(Dev-Gameplay, `seq=1755`) rewrote agent-status as `g=27655 q=0`
+before QA CLAIMed, and the QA re-arm (`seq=1756 q=27656`) in turn
+zeroed `g`. Root cause: `assign()` passed only `{key: token}` for
+the target role to `coordinator.update_status`/`signal`, and the
+coordinator defaults missing keys to 0.
+
+Invariant: every assign/ping writes the **complete** token map
+(`g p t q c l`) read from the current STATUS, with only the target
+role's key replaced by its fresh distinguishing token (bumped past
+any other role's nonzero token on collision). Enforcement point is
+`preserved_token_map()` in `lead_automation.py`, called in `assign()`
+before any expectation/GitHub write; the same map goes to both
+STATUS and signal, and is returned as `tokens` in the result.
+Malformed STATUS/token input (missing field, wrong type, bool,
+negative, oversized) and a STATUS seq regressed below the
+checkpointed seq fail closed with zero writes (duplicate /
+role-busy / ping-cooldown zero-write returns and same-event
+pre-STATUS retries excepted). `complete` writes no STATUS/signal,
+so it cannot zero another role's token; it clears only the exact
+event/fence, and a wrong/stale fence clears nothing.
+
+Owner: Dev-Presentation (fix), Lead (deployed sync). Rollback:
+revert this PR; the previous behaviour (single-key map) returns,
+with the incident risk. Residual: the deployed Lead copy and the
+coordinator outside this repo must be synced/canaried after merge
+(exact-bytes checksum + one live two-role assign sequence showing
+both tokens preserved) before this is production-closed; merging
+alone does not close the incident. Overhead: one dict validation
+over six keys per assign, no extra GitHub request; measured
+`timings_ms` in the assign result/audit remains the overhead record.

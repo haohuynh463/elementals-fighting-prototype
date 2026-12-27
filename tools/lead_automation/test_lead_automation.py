@@ -73,6 +73,27 @@ class FakeCoord:
         self.calls.append(("status", seq, tok))
         if self.fail_status:
             raise RuntimeError("status boom")
+        # Simulate the deployed coordinator rewriting STATUS: seq and
+        # the token map it was handed become the next read's body, and
+        # supplied role lines replace the old ones. Missing token
+        # keys would become 0 here, exactly like production.
+        import re as _re
+        full = {k: tok.get(k, 0) for k in "gptqcl"}
+        body = _re.sub(
+            r"agent-status: seq=\d+ g=\d+ p=\d+ t=\d+ q=\d+ c=\d+ l=\d+",
+            f"agent-status: seq={seq} g={full['g']} p={full['p']} "
+            f"t={full['t']} q={full['q']} c={full['c']} l={full['l']}",
+            self.body)
+        for label, line in (lines or {}).items():
+            if not isinstance(line, str):
+                continue
+            if _re.search(rf"^{_re.escape(label)}:", body, _re.M):
+                body = _re.sub(rf"^{_re.escape(label)}:.*$",
+                               line.replace("\\", "\\\\"), body,
+                               count=1, flags=_re.M)
+            else:
+                body = body.rstrip() + "\n" + line + "\n"
+        self.body = body
         return "9d79e26"
 
     def signal(self, seq, tok):
@@ -367,6 +388,12 @@ class LeadAutomationTest(unittest.TestCase):
                 self.assert_two_poll_alert()
                 data = la.load_registry()
                 data["expectations"] = []
+                # Fresh fixture for the next subTest: the checkpoint
+                # from the seq=241 assign must not make the seq=240
+                # fixture body a seq regression (A4 fail-closed).
+                data.pop("reconcile_checkpoint", None)
+                data.pop("role_leases", None)
+                data.pop("fencing", None)
                 la.save_registry(data)
 
     def test_pr153_f3c_complete_clears_only_that_event_idempotent(self):
@@ -1856,6 +1883,166 @@ class RoleBusyLeasePingFenceTests(unittest.TestCase):
             r = la.preflight_json_bytes(raw)
             self.assertFalse(r["ok"], raw)
             self.assertEqual(r["writes"], 0, raw)
+
+
+class TokenPreservationTest(unittest.TestCase):
+    """Incident 27/12/2026 seq1754-1756: assigning one role zeroed
+    another active role's token (q=27654 -> q=0) because assign passed
+    only {key: token} and the coordinator defaults missing keys to 0.
+    A1-A5 fault-injection through the real assign() path."""
+
+    setUp = LeadAutomationTest.setUp
+    tearDown = LeadAutomationTest.tearDown
+    do_assign = LeadAutomationTest.do_assign
+    armed = LeadAutomationTest.armed
+
+    class LiveCoord(FakeCoord):
+        """Coordinator double that rewrites STATUS from the token map
+        it is handed, exactly like the deployed coordinator: missing
+        keys would become 0, so preservation is observable."""
+
+        def update_status(self, seq, tok, lines, open_pr_count=None):
+            super().update_status(seq, tok, lines, open_pr_count)
+            full = {k: tok.get(k, 0) for k in "gptqcl"}
+            role_lines = "\n".join(
+                v for v in lines.values() if isinstance(v, str))
+            self.body = (
+                "updated: 2026-12-27T10:25:07+07:00\nmain: 406c5a8\n"
+                f"open_PRS: 1\nagent-status: seq={seq} "
+                f"g={full['g']} p={full['p']} t={full['t']} "
+                f"q={full['q']} c={full['c']} l={full['l']}\n\n"
+                f"{role_lines}\n")
+            return "406c5a8"
+
+    def body_with_tokens(self, seq=1754, g=0, p=0, t=0, q=27654, c=0,
+                         l=0):
+        return ("updated: 2026-12-27T10:19:15+07:00\nmain: 406c5a8\n"
+                f"open_PRS: 1\nagent-status: seq={seq} g={g} p={p} "
+                f"t={t} q={q} c={c} l={l}\n\n"
+                "QA: state:assigned; assigned:#259; "
+                "event_id:qa-verdict-pr262-pr264-20261227-1020; "
+                "next:claim\n"
+                "Dev-Gameplay: state:idle; assigned:none; next:wait\n"
+                "Lead: state:production; last:x; next:wait\n")
+
+    def test_a1_assign_preserves_other_active_token(self):
+        coord = self.LiveCoord(body=self.body_with_tokens())
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-gameplay-sync",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gameplay-sync; next:claim")
+        status_call = [c for c in coord.calls if c[0] == "status"][0]
+        signal_call = [c for c in coord.calls if c[0] == "signal"][0]
+        # A5: both writes carry the same preserved full map.
+        self.assertEqual(status_call[2], signal_call[2])
+        self.assertEqual(status_call[2]["q"], 27654)
+        self.assertNotEqual(status_call[2]["g"], 0)
+        self.assertNotEqual(status_call[2]["g"], 27654)
+        self.assertEqual(status_call[1], 1755)
+        self.assertEqual(result["tokens"], status_call[2])
+        st = la.parse_status(coord.body)
+        self.assertEqual(st["tokens"]["q"], 27654)
+        self.assertEqual(st["seq"], 1755)
+
+    def test_a1_consecutive_assigns_keep_both_tokens(self):
+        coord = self.LiveCoord(body=self.body_with_tokens(q=0))
+        r1 = self.do_assign(coord, role="qa", event_id="evt-qa-1",
+                            kind="verdict",
+                            status_line="QA: state:assigned; "
+                                        "assigned:#259; "
+                                        "event_id:evt-qa-1; next:claim")
+        r2 = self.do_assign(
+            coord, role="gameplay", event_id="evt-gp-1",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gp-1; next:claim")
+        self.assertLess(r1["seq"], r2["seq"])
+        self.assertEqual(r2["tokens"]["q"], r1["token"])
+        self.assertEqual(r2["tokens"]["g"], r2["token"])
+        self.assertNotEqual(r1["token"], r2["token"])
+
+    def test_a2_ping_preserves_other_active_token(self):
+        coord = self.LiveCoord(body=self.body_with_tokens())
+        first = self.do_assign(
+            coord, role="gameplay", event_id="evt-gp-ping",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gp-ping; next:claim")
+        la.now_epoch = lambda: T0 + 181  # past ping cooldown
+        ping = self.do_assign(
+            coord, role="gameplay", event_id="evt-gp-ping",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gp-ping; next:claim")
+        self.assertEqual(ping["tokens"]["q"], 27654)
+        self.assertEqual(ping["fence"], first["fence"])
+        self.assertGreater(ping["seq"], first["seq"])
+
+    def test_a3_complete_isolation_and_wrong_fence(self):
+        coord = self.LiveCoord(body=self.body_with_tokens(q=0))
+        self.do_assign(coord, role="qa", event_id="evt-qa-done",
+                       kind="verdict",
+                       status_line="QA: state:assigned; assigned:#259; "
+                                   "event_id:evt-qa-done; next:claim")
+        self.do_assign(coord, role="gameplay", event_id="evt-gp-live",
+                       status_line="Dev-Gameplay: state:assigned; "
+                                   "assigned:#259; "
+                                   "event_id:evt-gp-live; next:claim")
+        calls_before = list(coord.calls)
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-qa-done", fence=99)
+        self.assertTrue(self.armed("evt-qa-done"))
+        self.assertTrue(self.armed("evt-gp-live"))
+        la.complete_event("evt-qa-done", fence=1)
+        self.assertEqual(self.armed("evt-qa-done"), [])
+        self.assertTrue(self.armed("evt-gp-live"))
+        # Complete writes no STATUS/signal: it cannot zero tokens.
+        self.assertEqual(coord.calls, calls_before)
+
+    def test_a4_malformed_status_fails_closed_no_writes(self):
+        bad_bodies = [
+            self.body_with_tokens().replace(" l=0", ""),       # missing l
+            self.body_with_tokens().replace("q=27654", "q=-1"),
+            self.body_with_tokens().replace("q=27654", "q=abc"),
+            self.body_with_tokens().replace(
+                "agent-status: seq=1754 g=0 p=0 t=0 q=27654 c=0 l=0",
+                "agent-status: seq=1754"),
+        ]
+        for body in bad_bodies:
+            with self.subTest(body=body.splitlines()[3]):
+                coord = self.LiveCoord(body=body)
+                with self.assertRaises(ValueError):
+                    self.do_assign(
+                        coord, role="gameplay", event_id="evt-bad",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#259; event_id:evt-bad; "
+                                    "next:claim")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-bad"), [])
+
+    def test_a4_preserved_token_map_rejects_bool_and_negative(self):
+        st = {"seq": 10, "tokens": {"g": 0, "p": 0, "t": 0, "q": 5,
+                                    "c": 0, "l": 0}}
+        self.assertEqual(
+            la.preserved_token_map(st, "gameplay", 7)["q"], 5)
+        for bad in (True, -1, "7", 0, None):
+            with self.assertRaises(ValueError):
+                la.preserved_token_map(st, "gameplay", bad)
+        st_bool = {"seq": 10, "tokens": dict(st["tokens"], q=True)}
+        with self.assertRaises(ValueError):
+            la.preserved_token_map(st_bool, "gameplay", 7)
+
+    def test_a4_seq_regression_fails_closed_no_writes(self):
+        data = la.load_registry()
+        data["reconcile_checkpoint"] = {"max_status_seq": 1800,
+                                        "completed_events": {}}
+        la.save_registry(data)
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=1754))
+        with self.assertRaises(ValueError):
+            self.do_assign(coord, role="gameplay", event_id="evt-stale",
+                           status_line="Dev-Gameplay: state:assigned; "
+                                       "assigned:#259; "
+                                       "event_id:evt-stale; next:claim")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(self.armed("evt-stale"), [])
+
 
 
 if __name__ == "__main__":
