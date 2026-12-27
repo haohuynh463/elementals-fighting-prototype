@@ -21,13 +21,17 @@ exact-pin (Issue #259): flex `prompt_version=v3.1.0`,
 `contract_version=1.3.0`, registry `pin_status=pinned` +
 `prompt_hash` re-pin exact bytes + bootstrap khớp,
 `rollout_pin.registry_version=1.3.0`/`helper_version=1.2.0`/
-`contract_hash` khớp registry — nhưng Flex vẫn chưa
-canonical/ready/canary chừng nào `rollout_pin.status=
-not-rolled-out` hoặc `rollout_pin.approved_commit=null`
-(bước 2 ghi merge SHA bước 1 + `rolled-out` mới hết pending;
-marker cũ `pinned_exact_bytes_pending_rollout_metadata` /
+`contract_hash` khớp registry. Bước 2 (Issue #259, event
+`platform-flex-exact-pin-step2-20261228-0350`): QA PASS
+exact-head PR #308 `60dda72`, Lead merge main `cf08a3ec146cc51f2075add8886bcf109c58b15d`,
+ghi `rollout_pin.status=rolled-out` +
+`approved_commit=cf08a3ec146cc51f2075add8886bcf109c58b15d` nên gate hết pending
+(`sync_ready=true`, `--require-ready` exit 0 trên exact bytes
+bước 2). Flex vẫn chưa sync/canary/kích hoạt trước QA PASS
+exact-head PR bước 2 + Lead merge; marker cũ
+`pinned_exact_bytes_pending_rollout_metadata` /
 `draft-pending-registry-pin` / `pending-platform-pin` vẫn bị
-gate báo pending nếu tái xuất hiện).
+gate báo pending nếu tái xuất hiện.
 
 ```bash
 python3 tools/agents/flex_rollout/pin_sync.py --root . --dry-run
