@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Fault-injection tests for reconcile_caller (Issue #259).
+
+Run: python3 tools/lead_automation/test_reconcile_caller.py
+
+Covers the production-caller wiring residuals from QA PASS PR #277
+(8107985062): duplicate event, stale STATUS seq, future trace
+timestamp / clock skew, CI pending + stranger DONE hold, wrong
+role/fence, executor crash mid-pass, corrupt ledger fail-closed.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from reconcile_caller import CallerError, load_state, run_once
+
+ASSIGN = {
+    "event_id": "platform-wire-reconcile-caller-main8d9bd27-20261227-0800",
+    "role": "Dev-Platform",
+    "work_key": "platform:wire:reconcile-caller:main8d9bd27:v1",
+    "fence": 1,
+    "assigned_at": "2026-12-27T08:00:00+07:00",
+    "checkpoint": "2026-12-27T08:30:00+07:00",
+    "deadline": "2026-12-27T09:00:00+07:00",
+}
+NOW = "2026-12-27T08:20:00+07:00"
+
+
+def status_body(seq=1733, updated="2026-12-27T08:19:00+07:00"):
+    return ("updated: %s\nmain: 8d9bd27\n"
+            "agent-status: seq=%d g=0 p=0 t=27632 q=0 c=0 l=0\n\n"
+            "Dev-Platform: state:working; assigned:#259\n"
+            % (updated, seq))
+
+
+def comment(body, cid, at):
+    return {"id": cid, "created_at": at, "body": body}
+
+
+CLAIM = comment(
+    "[Dev-Platform] CLAIM\n\nevent_id: %s\nfence: 1\n"
+    % ASSIGN["event_id"], 11, "2026-12-27T08:13:00+07:00")
+DONE = comment(
+    "[Dev-Platform] DONE\n\nevent_id: %s\nfence: 1\n"
+    % ASSIGN["event_id"], 12, "2026-12-27T08:15:00+07:00")
+
+
+def fetched(comments=(), seq=1733, prs=(), **kw):
+    base = {"status_body": status_body(seq),
+            "comments": list(comments),
+            "assignments": [dict(ASSIGN)],
+            "prs": list(prs),
+            "fetch": {"ok": True, "partial": False}}
+    base.update(kw)
+    return base
+
+
+class TestReconcileCaller(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.ledger = os.path.join(self.dir, "state.json")
+        self.executed = []
+
+    def run_pass(self, data, now=NOW, executor=None):
+        return run_once(lambda: data,
+                        executor or self.executed.append,
+                        self.ledger, clock=lambda: now)
+
+    def kinds(self, result):
+        return [a["kind"] for a in result["actions"]]
+
+    def test_duplicate_event_second_pass_executes_nothing(self):
+        # No CLAIM, past ACK deadline -> ping_ack once; the duplicate
+        # bell with the same fresh state must not ping again.
+        first = self.run_pass(fetched())
+        second = self.run_pass(fetched())
+        self.assertEqual(self.kinds(first), ["ping_ack"])
+        self.assertEqual(second["actions"], [])
+        self.assertEqual(len(self.executed), 1)
+        self.assertEqual(load_state(self.ledger)["last_status_seq"], 1733)
+
+    def test_stale_status_seq_regression_fetch_blocked(self):
+        self.run_pass(fetched(seq=1733))
+        self.executed.clear()
+        stale = self.run_pass(fetched(seq=1700))
+        self.assertEqual(self.kinds(stale), ["fetch_blocked"])
+        self.assertFalse(stale["actions"][0]["wake_ai"])
+        # Seq not rewound by the stale replay.
+        self.assertEqual(load_state(self.ledger)["last_status_seq"], 1733)
+
+    def test_future_heartbeat_not_fresh_clock_skew_guard(self):
+        future = comment(
+            "[Dev-Platform] HEARTBEAT\n\nevent_id: %s\nfence: 1\n"
+            % ASSIGN["event_id"], 13, "2026-12-27T23:59:00+07:00")
+        # CLAIM at 08:13, now 08:20: heartbeat deadline 08:18 passed.
+        # The future heartbeat must not suppress ping_heartbeat.
+        result = self.run_pass(fetched([CLAIM, future]))
+        self.assertEqual(self.kinds(result), ["ping_heartbeat"])
+        self.assertEqual(result["metrics"]["future_traces_ignored"], 1)
+
+    def test_future_done_does_not_complete(self):
+        future_done = comment(
+            "[Dev-Platform] DONE\n\nevent_id: %s\nfence: 1\n"
+            % ASSIGN["event_id"], 14, "2026-12-28T08:15:00+07:00")
+        result = self.run_pass(fetched([CLAIM, future_done]))
+        self.assertNotIn("complete", self.kinds(result))
+
+    def test_small_clock_skew_tolerated(self):
+        soon = comment(
+            "[Dev-Platform] HEARTBEAT\n\nevent_id: %s\nfence: 1\n"
+            % ASSIGN["event_id"], 15, "2026-12-27T08:21:00+07:00")
+        result = self.run_pass(fetched([CLAIM, soon]))
+        self.assertEqual(result["actions"], [])
+
+    def test_done_ci_pending_holds_complete(self):
+        prs = [{"event_id": ASSIGN["event_id"], "ci": "pending",
+                "number": 278}]
+        result = self.run_pass(fetched([CLAIM, DONE], prs=prs))
+        self.assertEqual(self.kinds(result), ["hold_complete"])
+
+    def test_stranger_done_wrong_role_not_complete(self):
+        stranger = comment(
+            "[QA] DONE\n\nevent_id: %s\nfence: 1\n"
+            % ASSIGN["event_id"], 16, "2026-12-27T08:15:00+07:00")
+        result = self.run_pass(fetched([CLAIM, stranger]))
+        self.assertNotIn("complete", self.kinds(result))
+
+    def test_wrong_fence_done_ignored(self):
+        old_fence = comment(
+            "[Dev-Platform] DONE\n\nevent_id: %s\nfence: 99\n"
+            % ASSIGN["event_id"], 17, "2026-12-27T08:15:00+07:00")
+        result = self.run_pass(fetched([CLAIM, old_fence]))
+        self.assertNotIn("complete", self.kinds(result))
+        self.assertEqual(result["metrics"]["stale_traces_ignored"], 1)
+
+    def test_executor_crash_retries_only_unexecuted(self):
+        other = dict(ASSIGN, event_id="evt-2", work_key="platform:x:v1")
+        data = fetched(assignments=[dict(ASSIGN), other])
+        calls = []
+
+        def flaky(action):
+            calls.append(action["key"])
+            if len(calls) == 2:
+                raise RuntimeError("executor died")
+
+        with self.assertRaises(RuntimeError):
+            self.run_pass(data, executor=flaky)
+        # First action persisted as executed; retry emits only rest.
+        retry = self.run_pass(data)
+        self.assertEqual(len(retry["actions"]), 1)
+        self.assertNotEqual(retry["actions"][0]["key"], calls[0])
+
+    def test_corrupt_ledger_fail_closed_executes_nothing(self):
+        with open(self.ledger, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        with self.assertRaises(CallerError):
+            self.run_pass(fetched())
+        self.assertEqual(self.executed, [])
+
+    def test_fetch_failure_fail_closed(self):
+        data = fetched(fetch={"ok": False, "partial": False,
+                              "errors": ["github-403"]})
+        result = self.run_pass(data)
+        self.assertEqual(self.kinds(result), ["fetch_blocked"])
+
+    def test_elapsed_ms_measured_and_state_atomic_json(self):
+        result = self.run_pass(fetched())
+        self.assertIsInstance(result["metrics"]["elapsed_ms"], int)
+        with open(self.ledger, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        self.assertEqual(raw["last_status_seq"], 1733)
+        self.assertEqual(len(raw["ledger"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

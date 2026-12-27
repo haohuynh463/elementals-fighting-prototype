@@ -63,7 +63,7 @@ class TestReconcileLoop(unittest.TestCase):
         self.assertEqual(kinds(r), ["ping_ack"])
 
     def test_claimed_fresh_is_noop_without_ai_wake(self):
-        r = reconcile(snap("2026-12-27T02:20:00+07:00", [CLAIM, HEARTBEAT]))
+        r = reconcile(snap("2026-12-27T02:30:00+07:00", [CLAIM, HEARTBEAT]))
         self.assertEqual(r["actions"], [])
         self.assertEqual(r["metrics"]["reconcile_noop"], 1)
         self.assertEqual(r["metrics"]["wake_ai"], 0)
@@ -89,11 +89,11 @@ class TestReconcileLoop(unittest.TestCase):
         self.assertEqual(metrics["missed_action"], 0)
 
     def test_reordered_traces_sorted_by_timestamp(self):
-        r = reconcile(snap("2026-12-27T02:20:00+07:00", [HEARTBEAT, CLAIM]))
+        r = reconcile(snap("2026-12-27T02:30:00+07:00", [HEARTBEAT, CLAIM]))
         self.assertEqual(r["actions"], [])
 
     def test_duplicate_traces_suppressed(self):
-        r = reconcile(snap("2026-12-27T02:20:00+07:00",
+        r = reconcile(snap("2026-12-27T02:30:00+07:00",
                            [CLAIM, dict(CLAIM), HEARTBEAT, dict(HEARTBEAT)]))
         self.assertEqual(r["actions"], [])
         self.assertEqual(r["metrics"]["duplicate_traces_suppressed"], 2)
@@ -293,6 +293,22 @@ class TestReconcileLoop(unittest.TestCase):
         traces = parse_traces(comments)
         self.assertEqual([t["kind"] for t in traces], ["claim", "heartbeat"])
         self.assertEqual(traces[0]["role"], "Dev-Platform")
+
+
+    def test_future_heartbeat_clock_skew_not_fresh(self):
+        # QA residual PR #277: a far-future trace was treated as a
+        # fresh heartbeat (no-op).  It must be ignored instead.
+        future = trace("heartbeat", "2026-12-27T23:59:00+07:00", 4242)
+        r = reconcile(snap("2026-12-27T02:33:00+07:00",
+                           [CLAIM, HEARTBEAT, future]))
+        self.assertEqual(kinds(r), ["ping_heartbeat"])
+        self.assertEqual(r["metrics"]["future_traces_ignored"], 1)
+
+    def test_future_done_does_not_complete(self):
+        future = trace("done", "2026-12-28T03:10:00+07:00", 4243)
+        r = reconcile(snap("2026-12-27T03:20:00+07:00", [CLAIM, future]))
+        self.assertNotIn("complete", kinds(r))
+        self.assertEqual(r["metrics"]["future_traces_ignored"], 1)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,11 @@
 
 Issue #259, event `platform-reconcile-loop-event-bell-20261227-0218`.
 Code: `tools/lead_automation/reconcile_loop.py` ·
-Test: `tools/lead_automation/test_reconcile_loop.py`
-(`python3 tools/lead_automation/test_reconcile_loop.py`).
+Caller production: `tools/lead_automation/reconcile_caller.py` ·
+Test: `tools/lead_automation/test_reconcile_loop.py` +
+`tools/lead_automation/test_reconcile_caller.py`
+(`python3 tools/lead_automation/test_reconcile_loop.py`,
+`python3 tools/lead_automation/test_reconcile_caller.py`).
 
 ## Nguyên tắc
 
@@ -65,7 +68,12 @@ trình thường quyết, không wake AI.
   `fetch_blocked`). Parser `parse_traces`/`parse_status_lines` với
   body không phải string thì bỏ qua, không crash.
 - Trace timestamp **trước** `assigned_at` (stale replay, hoặc trace
-  đến feed trước ASSIGN): bỏ qua, không complete. Thứ tự feed không
+  đến feed trước ASSIGN): bỏ qua, không complete.
+- Trace timestamp **tương lai xa** hơn `now + MAX_CLOCK_SKEW_S`
+  (120 giây, residual QA PR #277): bỏ qua
+  (`future_traces_ignored`), không tính là heartbeat tươi và DONE
+  tương lai không complete. STATUS `updated` tương lai xa cũng bị
+  coi là stale, giữ complete/takeover. Thứ tự feed không
   có ý nghĩa; trace được dedupe theo
   `(event_id, role, kind, comment_id)` và sắp xếp theo timestamp.
 - Trace sai `fence` (vòng cũ sau takeover): bỏ qua.
@@ -96,11 +104,29 @@ no-op = 0 token). `run_bells(bells, snapshots, ledger)` là harness
 đo trên chuỗi chuông/snapshot: chuông bị mất/trùng/đảo không đổi kết
 quả action, chỉ đổi số lượt no-op/suppressed.
 
+## Production caller
+
+`reconcile_caller.py` (event
+`platform-wire-reconcile-caller-main8d9bd27-20261227-0800`) wire
+controller vào trạng thái thật: `fetcher()` đọc tươi STATUS #15 +
+comments Issue #259 + expectation registry + PR/CI qua kênh đã xác
+nhận của Lead runtime (Composio MCP), caller chặn STATUS `seq`
+regression (stale replay -> `fetch_blocked`, không quyết định),
+`reconcile()` tính action idempotent, `executor(action)` thực thi
+qua đường comment/bell canonical, ledger + `last_status_seq` persist
+atomic (tmp+replace) **sau mỗi action thực thi thành công** nên crash
+giữa lượt chỉ retry phần chưa chạy, không trùng/không mất action.
+State hỏng fail-closed, không thực thi gì. CLI stdin/stdout JSON là
+ranh giới watchdog/cron; thư viện `run_once(fetcher, executor,
+ledger_path)` là đường production. Fault-injection caller phủ:
+duplicate event, stale STATUS seq, future timestamp, CI
+pending/stranger DONE hold, wrong role/fence, executor crash,
+corrupt ledger, fetch failure.
+
 ## Residual
 
-Đây là controller thuần + fixtures canonical. Caller production
-trong `lead_automation.py`/watchdog (fetch tươi, persist ledger,
-thực thi action, đo `elapsed_ms` thật) chưa wiring trong PR này vì
-file đó đang có PR song song; wiring cần event riêng + QA verdict
-exact-head trước khi nhân rộng. Chưa tuyên bố production-closed,
-`official_percent` vẫn null/NOT_PUBLISHABLE.
+Caller đã wiring ở mức module + CLI boundary; việc gắn fetcher/
+executor thật vào vòng watchdog đang chạy của Lead (lịch chạy, đường
+post canonical) cần QA verdict exact-head của PR này rồi Lead bật
+trong runtime của Lead. Chưa tuyên bố production-closed,
+`official_percent` vẫn null/NOT_PUBLISHABLE, không merge PR #200.
