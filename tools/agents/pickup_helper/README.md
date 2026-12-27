@@ -26,7 +26,11 @@ python3 tools/agents/pickup_helper/pickup.py claim \
   supplies the canonical list when a real ASSIGN has no target_files
   line; `assignment_key` is accepted as the work key when no `work_key`
   line exists, and `--work-key` supplies it when neither line exists.
-  Truncated Composio payloads fail closed. A fetch/dedupe timeout
+  Exactly one of `head:` / `main:` is accepted as the exact head;
+  both, neither, duplicate or malformed fails closed. Dedupe pages at
+  per_page=5 (bounded 100 comments), restarting smaller (2, then 1)
+  on a truncated page; truncated Composio payloads fail closed with a
+  clear `truncated_response:*` reason, never masked as unparsable. A fetch/dedupe timeout
   before create returns one strict-JSON `unknown_outcome_no_retry`
   line with writes=0 and exit 2, never a traceback.
 - `--dry-run` is zero-write. Confirmation cards stop the run with
