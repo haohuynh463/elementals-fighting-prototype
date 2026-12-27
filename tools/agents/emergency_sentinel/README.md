@@ -156,12 +156,46 @@ flock + fsync, mỗi event có `event_id` uuid chống trùng; ack qua
 unacked event wake lại ở lượt check sau, acked không wake lại; rotation
 1 MiB keep 3, reader đọc file xoay cũ→mới; stdout thô của child chỉ vào
 `sentinel-<role>.stdout.log`. Fault-injection:
-`python3 test_watchdog.py` (16 ca: alive, kill/stale restart 1 lần,
+`python3 test_watchdog.py` (27 ca: alive, kill/stale restart 1 lần,
 duplicate lock, dead-again BLOCKED, corrupt exit 5 không restart, mạng
 backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
 ack/consume, rotation, concurrent append 8×25, concurrent check đúng
-1 restart). Chưa nhân rộng toàn đội trước QA verdict exact-head + Lead
-merge; bản local pilot giữ rollback tới khi Lead ACCEPT.
+1 restart, ledger wiring event+ack/heartbeat assess live/kill+restart
+gap-backoff/corrupt zero-write/duplicate supervisor/enforce
+restart_pending+corrupt+stale). Chưa nhân rộng toàn đội trước QA
+verdict exact-head + Lead merge; bản local pilot giữ rollback tới khi
+Lead ACCEPT.
+
+### Liveness ledger wiring (Issue #259, event gameplay-liveness-wiring-20261227-2358)
+
+`watchdog.py` là writer duy nhất của liveness ledger
+`<state-dir>/liveness/<role>.jsonl` (mặc định
+`~/.elementals-sentinel/liveness/<role>.jsonl`): `supervise` append
+`started`/`heartbeat` (mỗi `--ledger-heartbeat-s`, mặc định 20 giây,
+bắt buộc `<=30`)/`exited`/`restarted` (gap + backoff xác định, chờ
+backoff trước khi spawn) và đường `ack` append `acked`, luôn qua
+`ledger.append_record` — không ghi file trực tiếp. Run trước còn
+`active` mà supervisor+child đã chết chắc chắn (identity probe) thì
+supervise mới đóng bằng `exited(killed, exit_at=heartbeat cuối)` rồi
+`restarted` với gap là cận dưới thật; identity còn sống là duplicate
+supervisor, từ chối không ghi. Append fail/ledger corrupt/identity
+không đọc được: BLOCKED_SYSTEM + event escalate, không xóa/sửa ledger,
+không claim live. Mỗi run một tiến trình supervisor (restart
+`error_budget` spawn supervise mới) vì chain reject `restarted` cùng
+supervisor identity.
+
+`check` (hook 60 giây) assess read-only trước signal thường.
+`--ledger-mode shadow` (mặc định): ghi ledger + assess chỉ log trong
+output `liveness`, exit semantics cũ giữ nguyên — Gameplay
+shadow-canary trước. `enforce`: live đi đường alive thường;
+`restart_pending` im lặng có giới hạn (cửa sổ assess 90 giây, sau đó
+`supervisor_exited` escalate); corrupt/restart-loop/gap bất thường
+chưa ack/clock-skew/probe-error là BLOCKED wake không restart;
+stale/dead/exited/no-ledger đi đường restart cũ kèm
+reason/age/record_count trong output. `off` tắt wiring. Cron fallback
+giữ bật tới khi canary đạt + QA verdict exact-head + Lead quyết
+enforce từng vai; rollback là về `shadow`/`off` + signal cũ, giữ file
+ledger làm bằng chứng.
 
 ## Durable supervision (`supervisor.py`, Issue #259)
 

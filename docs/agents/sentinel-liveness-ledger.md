@@ -183,8 +183,16 @@ JSON exit 0/2.
 
 ## Residual / chưa tuyên bố
 
-- Chưa wiring vào Sentinel production, hook 60 giây, cron, CI hay vai
-  nào; chưa cài cho Flex. Đây là pilot spec + thư viện + test.
+- Wiring (event `gameplay-liveness-wiring-20261227-2358`):
+  `watchdog.py` là writer duy nhất qua `append_record`
+  (started/heartbeat<=30s/exited/acked/restarted+gap/backoff, ledger
+  `~/.elementals-sentinel/liveness/<role>.jsonl`), run active đã chết
+  chắc chắn được đóng `exited(killed, exit_at=heartbeat cuối)` trước
+  `restarted`, append fail/corrupt là BLOCKED/escalate không xóa
+  ledger không claim live; hook `check` assess read-only trước signal
+  (`shadow` mặc định log-only, `enforce` opt-in từng vai sau
+  shadow-canary Gameplay + QA verdict exact-head + Lead quyết).
+  Chưa enforce toàn đội, chưa cài cho Flex, cron fallback giữ bật.
 - Probe identity hiện chỉ Linux `/proc`; nền tảng khác fail-closed
   (not-live) cho tới khi có probe tương đương được Lead giao.
 - `flock` là khóa advisory POSIX: tiến trình không dùng thư viện này

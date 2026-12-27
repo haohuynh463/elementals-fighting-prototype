@@ -56,8 +56,13 @@ CLI một dòng JSON.
 
 ## Residual
 
-Pilot **chưa** wiring production: không sửa Sentinel/hook/cron của
-vai nào, không cài cho Flex, hook wake không tự chứng minh live.
-Rollout chỉ sau QA PASS exact-head + merge main SHA + sync/canary từng
-vai theo Lead giao. `official_percent` vẫn null/NOT_PUBLISHABLE;
-không merge PR #200/#293 bằng việc này.
+Wiring qua `watchdog.py` (writer duy nhất, event
+`gameplay-liveness-wiring-20261227-2358`): supervise ghi
+started/heartbeat<=30s/exited/restarted+gap/backoff, ack ghi acked,
+hook `check` assess read-only trước signal; `--ledger-mode shadow`
+mặc định (log-only, Gameplay shadow-canary trước), `enforce` opt-in
+từng vai. Chưa enforce toàn đội, không cài cho Flex, hook wake không
+tự chứng minh live, cron fallback giữ bật. Rollout chỉ sau QA PASS
+exact-head + merge main SHA + sync/canary từng vai theo Lead giao.
+`official_percent` vẫn null/NOT_PUBLISHABLE; không merge PR #200/#293
+bằng việc này.

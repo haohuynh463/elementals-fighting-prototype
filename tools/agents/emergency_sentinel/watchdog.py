@@ -31,12 +31,19 @@ single source of truth for the 60s hook:
     within 300s -> BLOCKED_SYSTEM, no further restart.
 - Anti-duplicate: flock on watchdog-<role>.lock (non-blocking) for both
   supervise and check-restart paths; canonical sentinel keeps its own lock.
+- Liveness ledger wiring: supervise is the sole ledger writer
+  (started/heartbeat<=30s/exited/restarted+gap/backoff via
+  ledger.append_record; ack path appends acked), check assess is
+  read-only before signal logic. --ledger-mode shadow (default:
+  write + assess log-only, Gameplay shadow-canary first) | enforce
+  (check acts on assess) | off. Append fail/corrupt => BLOCKED_SYSTEM,
+  ledger never deleted, liveness never claimed on failure.
 - State dir is shared with sentinel so baseline/seen/max_seq survive a
   restart: a token already handled stays suppressed, a new token pending
   during the restart wakes on the child's first polls (missed=0 by design,
   verified in mock tests).
 """
-import argparse, fcntl, hashlib, json, os, subprocess, sys, time, uuid
+import argparse, fcntl, hashlib, importlib.util, json, os, re, subprocess, sys, time, uuid
 from datetime import datetime, timezone, timedelta
 
 VN = timezone(timedelta(hours=7))
@@ -98,6 +105,7 @@ class Paths:
         self.acks = os.path.join(state_dir, f"acks-{role}.jsonl")
         self.stdout_log = os.path.join(state_dir, f"sentinel-{role}.stdout.log")
         self.check_lock = os.path.join(state_dir, f"watchdog-check-{role}.lock")
+        self.ledger = os.path.join(state_dir, "liveness", f"{role}.jsonl")
 
 WAKE_KINDS = {"event", "timeout", "blocked"}
 EVENT_MAX_BYTES = 1048576
@@ -161,7 +169,50 @@ def unacked_events(paths, wake_only=False):
     return [e for e in read_events(paths)
             if e.get("event_id") not in acked and (e.get("wake") or not wake_only)]
 
-def ack_event(paths, event_id, consumer="model"):
+def ack_event(paths, event_id, consumer="model", args=None):
+    # Ledger acked record first (sole-writer path via append_record):
+    # only when the ledger holds a matching unacked event exit. Legacy
+    # pre-wiring events (no ledger / no matching exit) ack as before.
+    # Corrupt ledger => LedgerBlocked, nothing acked, never claim live.
+    target = None
+    for e in read_events(paths):
+        if e.get("event_id") == event_id:
+            target = e; break
+    if args is not None and ledger_enabled(args) and \
+            (target or {}).get("kind") == "event":
+        lpath = ledger_path(args, paths)
+        if os.path.exists(lpath):
+            try:
+                mod = load_ledger_module(args)
+                records = mod.read_ledger(lpath)
+                summary = mod.validate_chain(records)
+            except Exception as exc:
+                raise LedgerBlocked(
+                    "ledger_corrupt",
+                    {"error": getattr(exc, "code", type(exc).__name__),
+                     "detail": getattr(exc, "detail", "")})
+            payload = (target or {}).get("payload") or {}
+            inner = payload.get("payload") if isinstance(payload, dict) else None
+            if isinstance(inner, dict) and inner.get("key"):
+                ekey, eseq = _event_key_seq(paths.role, inner, 0)
+                exited = summary["unacked"].get((ekey, eseq))
+                if exited is not None:
+                    try:
+                        mod.append_record(lpath, {
+                            "schema_version": mod.SCHEMA_VERSION,
+                            "event_type": "acked", "role": paths.role,
+                            "supervisor_pid": exited["supervisor_pid"],
+                            "supervisor_identity":
+                                exited["supervisor_identity"],
+                            "event_key": ekey, "event_seq": eseq,
+                            "acked_at": now_iso()})
+                    except Exception as exc:
+                        raise LedgerBlocked(
+                            "ledger_append_failed",
+                            {"phase": "acked",
+                             "error": getattr(exc, "code",
+                                              type(exc).__name__),
+                             "detail": getattr(exc, "detail", "")})
     append_jsonl(paths.acks, {"event_id": event_id, "ack_at": now_iso(),
                               "epoch": time.time(), "consumer": consumer})
 
@@ -189,6 +240,147 @@ def write_blocked(paths, reason, detail):
     atomic_json(paths.blocked, {"result": "BLOCKED_SYSTEM", "role": paths.role,
                                 "at": now_iso(), "reason": reason, "detail": detail})
 
+# ---------------------------------------------------------------------------
+# Liveness ledger wiring (Issue #259, event
+# gameplay-liveness-wiring-20261227-2358). watchdog.py is the SOLE writer:
+# supervise appends started/heartbeat/exited/restarted and the ack path
+# appends acked, always through ledger.append_record (never direct file
+# writes). `check` (the 60s hook entry) only ASSESSes read-only before the
+# ordinary signal logic. Modes: off (no ledger), shadow (write + assess
+# log-only in check output; default, Gameplay shadow-canary first),
+# enforce (check acts on the assess decision). Append failure/corrupt
+# ledger => BLOCKED_SYSTEM + escalate event; the ledger is never deleted
+# or repaired by hand here and liveness is never claimed on failure.
+# Ledger path: <state-dir>/liveness/<role>.jsonl (packet path
+# ~/.elementals-sentinel/liveness/<role>.jsonl with the default state dir).
+LEDGER_MODES = ("off", "shadow", "enforce")
+_ledger_mod = None
+
+def load_ledger_module(args):
+    """Import sentinel_liveness/ledger.py from repo or deployed layout."""
+    global _ledger_mod
+    if _ledger_mod is not None:
+        return _ledger_mod
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = []
+    if getattr(args, "ledger_module", None):
+        candidates.append(args.ledger_module)
+    candidates += [
+        os.path.join(here, "..", "sentinel_liveness", "ledger.py"),
+        os.path.join(args.state_dir, "sentinel-liveness", "tools", "agents",
+                     "sentinel_liveness", "ledger.py"),
+        os.path.join(args.state_dir, "sentinel_liveness", "ledger.py"),
+        os.path.join(args.state_dir, "ledger.py"),
+    ]
+    for cand in candidates:
+        cand = os.path.normpath(os.path.expanduser(cand))
+        if os.path.isfile(cand):
+            spec = importlib.util.spec_from_file_location(
+                "sentinel_liveness_ledger", cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _ledger_mod = mod
+            return mod
+    raise FileNotFoundError("ledger.py not found in: " + ", ".join(candidates))
+
+def ledger_path(args, paths):
+    return os.path.expanduser(args.ledger_path) if getattr(
+        args, "ledger_path", None) else paths.ledger
+
+def ledger_enabled(args):
+    return getattr(args, "ledger_mode", "shadow") != "off"
+
+def _baseline(paths):
+    """(baseline_token, baseline_seq) from the sentinel state file."""
+    st = read_json(paths.sentinel_state, {}) or {}
+    token = "none"
+    base = st.get("baseline")
+    if isinstance(base, str) and "|" in base:
+        tail = base.rsplit("|", 1)[1]
+        if tail.isdigit():
+            token = tail
+    seq = 0
+    m = re.search(r"\bs(\d+)\b", st.get("status_title") or "")
+    if m:
+        seq = int(m.group(1))
+    return token, seq
+
+def _status_seq(paths):
+    st = read_json(paths.sentinel_state, {}) or {}
+    m = re.search(r"\bs(\d+)\b", st.get("status_title") or "")
+    return int(m.group(1)) if m else 0
+
+def _event_key_seq(role, payload, last_seq):
+    """Ledger event_key (no '|' allowed by schema) + event_seq."""
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    token = None; seq = None
+    if isinstance(detail, dict):
+        token = detail.get("token"); seq = detail.get("seq")
+    key = payload.get("key") if isinstance(payload, dict) else None
+    if token is None and isinstance(key, str) and "|" in key:
+        token = key.rsplit("|", 1)[1]
+    if not (isinstance(token, str) and token.isdigit()):
+        token = "unknown"
+    if type(seq) is not int or seq < 0:
+        seq = last_seq
+    return f"{role}:{token}", seq
+
+class LedgerBlocked(Exception):
+    def __init__(self, reason, detail):
+        super().__init__(reason)
+        self.reason = reason; self.detail = detail
+
+def _ledger_blocked(paths, args, reason, detail):
+    write_blocked(paths, reason, detail)
+    ev = append_event(paths, "blocked", {"reason": reason, "detail": detail},
+                      args.event_max_bytes, args.event_keep)
+    print(json.dumps({"result": "BLOCKED_SYSTEM", "reason": reason,
+                      "event_id": ev["event_id"], "role": args.role,
+                      "at": now_iso()}))
+    return 5
+
+def _reconcile_dead_active(mod, path, records):
+    """Close a prior active run whose supervisor+child are provably dead.
+
+    VM restart / SIGKILL leaves the chain active with no exited record.
+    The next supervise (sole writer) appends exited(killed) with
+    exit_at = last heartbeat (last proof of life, so the following
+    restarted gap is a truthful lower bound, never hidden). A still-live
+    identity is a duplicate supervisor: refuse, write nothing.
+    Returns (records, summary) refreshed after any reconcile append.
+    """
+    summary = mod.validate_chain(records)
+    if summary["state"] != "active":
+        return records, summary
+    active = summary["active"]
+    if mod.default_probe(active["supervisor_pid"],
+                         active["supervisor_identity"]) or \
+            mod.default_probe(active["child_pid"],
+                              active["child_identity"]):
+        raise LedgerBlocked("ledger_duplicate_supervisor",
+                            {"supervisor_pid": active["supervisor_pid"],
+                             "child_pid": active["child_pid"]})
+    run_started = active["started_at"] if active["event_type"] == "started" \
+        else active["restarted_at"]
+    exit_at = run_started
+    for rec in records:
+        if rec["event_type"] == "heartbeat" and \
+                rec["supervisor_identity"] == active["supervisor_identity"]:
+            exit_at = rec["heartbeat_at"]
+    mod.append_record(path, {
+        "schema_version": mod.SCHEMA_VERSION, "event_type": "exited",
+        "role": active["role"],
+        "supervisor_pid": active["supervisor_pid"],
+        "supervisor_identity": active["supervisor_identity"],
+        "child_pid": active["child_pid"],
+        "child_identity": active["child_identity"],
+        "started_at": run_started, "exit_at": exit_at,
+        "exit_code": -9, "exit_reason": "killed",
+        "event_key": None, "event_seq": None})
+    records = mod.read_ledger(path)
+    return records, mod.validate_chain(records)
+
+
 def supervise(args):
     paths = Paths(args.state_dir, args.role)
     os.makedirs(args.state_dir, exist_ok=True)
@@ -198,7 +390,20 @@ def supervise(args):
     except BlockingIOError:
         print(json.dumps({"result": "duplicate_watchdog", "role": args.role, "at": now_iso()}))
         return 4
-    restarts_used = 0
+    # Liveness ledger writer setup (sole writer; see load_ledger_module).
+    mod = None; lpath = None
+    if ledger_enabled(args):
+        if not (0 < args.ledger_heartbeat_s <= 30):
+            return _ledger_blocked(paths, args, "ledger_heartbeat_interval",
+                                   {"ledger_heartbeat_s": args.ledger_heartbeat_s})
+        try:
+            mod = load_ledger_module(args)
+            lpath = ledger_path(args, paths)
+            os.makedirs(os.path.dirname(os.path.abspath(lpath)), exist_ok=True)
+        except Exception as exc:
+            return _ledger_blocked(paths, args, "ledger_module_missing",
+                                   {"error": type(exc).__name__})
+    restarts_used = args.restarts_used
     while True:
         # Preflight: corrupt sentinel state must not restart-loop.
         if os.path.exists(paths.sentinel_state) and read_json(paths.sentinel_state) is None:
@@ -207,12 +412,90 @@ def supervise(args):
             print(json.dumps({"result": "BLOCKED_SYSTEM", "reason": "corrupt_state",
                               "role": args.role, "at": now_iso()}))
             return 5
+        # Ledger preflight: read + reconcile a provably-dead prior run.
+        # Corrupt ledger => BLOCKED, never delete/repair, never claim live.
+        prior_exit = None; restart_count = 1
+        if mod is not None:
+            try:
+                records = mod.read_ledger(lpath)
+                records, summary = _reconcile_dead_active(mod, lpath, records)
+            except LedgerBlocked as exc:
+                return _ledger_blocked(paths, args, exc.reason, exc.detail)
+            except Exception as exc:
+                return _ledger_blocked(
+                    paths, args, "ledger_corrupt",
+                    {"error": getattr(exc, "code", type(exc).__name__),
+                     "detail": getattr(exc, "detail", "")})
+            if summary["state"] == "exited":
+                prior_exit = summary["last_exit"]
+                restart_count = sum(1 for r in records
+                                    if r["event_type"] == "restarted") + 1
+                # Deterministic backoff: wait BEFORE spawn so the
+                # restarted gap truthfully covers the required backoff.
+                needed = mod.required_backoff_seconds(
+                    prior_exit["exit_reason"], restart_count)
+                prev_epoch = mod.parse_timestamp(
+                    prior_exit["exit_at"]).timestamp()
+                wait = prev_epoch + needed - time.time()
+                if wait > 0:
+                    time.sleep(wait)
         cmd = [sys.executable, args.sentinel, "--role", args.role,
                "--state-dir", args.state_dir,
                "--poll-seconds", str(args.poll_seconds),
                "--max-runtime-seconds", str(args.max_runtime_seconds)]
         child = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
         started = time.time()
+        started_iso = now_iso(started)
+        sup_identity = child_identity = None
+        last_seq = 0
+        if mod is not None:
+            sup_identity = mod.process_identity(os.getpid())
+            child_identity = mod.process_identity(child.pid)
+            token, base_seq = _baseline(paths)
+            last_seq = base_seq
+            if sup_identity is None or child_identity is None:
+                child.kill(); child.wait()
+                return _ledger_blocked(paths, args, "ledger_identity_unavailable",
+                                       {"supervisor_pid": os.getpid(),
+                                        "child_pid": child.pid})
+            common = {"schema_version": mod.SCHEMA_VERSION, "role": args.role,
+                      "supervisor_pid": os.getpid(),
+                      "supervisor_identity": sup_identity,
+                      "child_pid": child.pid,
+                      "child_identity": child_identity,
+                      "baseline_token": token, "baseline_seq": base_seq,
+                      "poll_seconds": args.poll_seconds,
+                      "max_runtime_seconds": args.max_runtime_seconds}
+            try:
+                if prior_exit is None:
+                    mod.append_record(lpath, dict(
+                        common, event_type="started",
+                        started_at=started_iso))
+                else:
+                    restarted_iso = now_iso()
+                    gap = int(mod.parse_timestamp(restarted_iso).timestamp()
+                              - mod.parse_timestamp(
+                                  prior_exit["exit_at"]).timestamp())
+                    needed = mod.required_backoff_seconds(
+                        prior_exit["exit_reason"], restart_count)
+                    mod.append_record(lpath, dict(
+                        common, event_type="restarted",
+                        previous_supervisor_pid=prior_exit["supervisor_pid"],
+                        previous_supervisor_identity=prior_exit["supervisor_identity"],
+                        previous_child_pid=prior_exit["child_pid"],
+                        previous_child_identity=prior_exit["child_identity"],
+                        previous_exit_at=prior_exit["exit_at"],
+                        restarted_at=restarted_iso, gap_seconds=gap,
+                        restart_count=restart_count,
+                        backoff_seconds=min(needed, gap)))
+                    started_iso = restarted_iso
+            except Exception as exc:
+                child.kill(); child.wait()
+                return _ledger_blocked(
+                    paths, args, "ledger_append_failed",
+                    {"error": getattr(exc, "code", type(exc).__name__),
+                     "detail": getattr(exc, "detail", "")})
+        last_ledger_hb = time.time()
         while child.poll() is None:
             st = read_json(paths.sentinel_state, {}) or {}
             atomic_json(paths.heartbeat, {
@@ -222,6 +505,26 @@ def supervise(args):
                 "baseline": st.get("baseline"), "status_title": st.get("status_title"),
                 "sentinel_sha256": sha256_file(args.sentinel),
                 "restarts_used": restarts_used})
+            if mod is not None and \
+                    time.time() - last_ledger_hb >= args.ledger_heartbeat_s:
+                last_seq = max(last_seq, _status_seq(paths))
+                try:
+                    mod.append_record(lpath, {
+                        "schema_version": mod.SCHEMA_VERSION,
+                        "event_type": "heartbeat", "role": args.role,
+                        "supervisor_pid": os.getpid(),
+                        "supervisor_identity": sup_identity,
+                        "child_pid": child.pid,
+                        "child_identity": child_identity,
+                        "heartbeat_at": now_iso(), "seq": last_seq})
+                    last_ledger_hb = time.time()
+                except Exception as exc:
+                    child.kill(); child.wait()
+                    return _ledger_blocked(
+                        paths, args, "ledger_append_failed",
+                        {"phase": "heartbeat",
+                         "error": getattr(exc, "code", type(exc).__name__),
+                         "detail": getattr(exc, "detail", "")})
             time.sleep(args.heartbeat_s)
         out = (child.stdout.read() or "").strip()
         log_raw_stdout(paths, out)
@@ -230,6 +533,39 @@ def supervise(args):
         except Exception:
             payload = {"raw": out[:200]}
         rc = child.returncode
+        if mod is not None:
+            duration = time.time() - started
+            if rc == 0:
+                reason = "event"
+                ekey, eseq = _event_key_seq(args.role, payload, last_seq)
+            elif rc == 3 and duration >= \
+                    args.max_runtime_seconds - args.poll_seconds:
+                reason, ekey, eseq = "timeout", None, None
+            elif rc == 3:
+                # Early rc3 is not a max-runtime timeout; the chain
+                # rightly rejects timeout-before-max, so record stopped.
+                reason, ekey, eseq = "stopped", None, None
+            elif rc is not None and rc < 0:
+                reason, ekey, eseq = "killed", None, None
+            else:
+                reason, ekey, eseq = "error", None, None
+            try:
+                mod.append_record(lpath, {
+                    "schema_version": mod.SCHEMA_VERSION,
+                    "event_type": "exited", "role": args.role,
+                    "supervisor_pid": os.getpid(),
+                    "supervisor_identity": sup_identity,
+                    "child_pid": child.pid,
+                    "child_identity": child_identity,
+                    "started_at": started_iso, "exit_at": now_iso(),
+                    "exit_code": rc, "exit_reason": reason,
+                    "event_key": ekey, "event_seq": eseq})
+            except Exception as exc:
+                return _ledger_blocked(
+                    paths, args, "ledger_append_failed",
+                    {"phase": "exited",
+                     "error": getattr(exc, "code", type(exc).__name__),
+                     "detail": getattr(exc, "detail", "")})
         if rc == 5 and payload.get("error_kind") == "invalid_state":
             write_blocked(paths, "corrupt_state_exit5",
                           {"payload": payload,
@@ -259,7 +595,32 @@ def supervise(args):
                 "at": now_iso(), "action": "restart", "role": args.role,
                 "reason": "network_error_budget", "old_pid": child.pid,
                 "new_pid": None, "epoch": time.time()})
-            continue
+            # One supervisor process per ledger run: the chain rejects a
+            # restarted record with the same supervisor identity as the
+            # prior run (duplicate-supervisor guard), so the internal
+            # error_budget restart spawns a fresh supervise process and
+            # forwards its exit code. Lock released first; the new
+            # process re-acquires it (duplicate guard still applies).
+            fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
+            cmd = [sys.executable, os.path.abspath(__file__), "supervise",
+                   "--role", args.role, "--state-dir", args.state_dir,
+                   "--sentinel", args.sentinel,
+                   "--poll-seconds", str(args.poll_seconds),
+                   "--max-runtime-seconds", str(args.max_runtime_seconds),
+                   "--heartbeat-s", str(args.heartbeat_s),
+                   "--stale-s", str(args.stale_s),
+                   "--dead-again-s", str(args.dead_again_s),
+                   "--backoff-s", str(args.backoff_s),
+                   "--lock-timeout-s", str(args.lock_timeout_s),
+                   "--event-max-bytes", str(args.event_max_bytes),
+                   "--event-keep", str(args.event_keep),
+                   "--ledger-mode", args.ledger_mode,
+                   "--ledger-heartbeat-s", str(args.ledger_heartbeat_s),
+                   "--restarts-used", str(restarts_used)]
+            if args.ledger_path: cmd += ["--ledger-path", args.ledger_path]
+            if args.ledger_module:
+                cmd += ["--ledger-module", args.ledger_module]
+            return subprocess.run(cmd).returncode
         # 0 event, 3 timeout, 4 duplicate, other: surface via event file.
         kind = {0: "event", 3: "timeout"}.get(rc, "child_exit")
         ev = append_event(paths, kind, {"returncode": rc, "payload": payload},
@@ -270,6 +631,21 @@ def supervise(args):
         if payload.get("key"): summary["key"] = payload["key"]
         print(json.dumps(summary))
         return rc
+
+def assess_ledger(args, paths):
+    """Read-only liveness assess for the hook check path. Never writes."""
+    if not ledger_enabled(args):
+        return None
+    try:
+        mod = load_ledger_module(args)
+        return mod.assess_liveness(ledger_path(args, paths), now_iso())
+    except Exception as exc:
+        return {"live": False, "state": "not_live",
+                "reason": "ledger_unreadable", "escalate": True,
+                "hook_action": "wake_and_escalate", "role": args.role,
+                "heartbeat_age_seconds": None, "record_count": 0,
+                "error": type(exc).__name__}
+
 
 def check(args):
     """Hook entry (see HOOK-CHECK-CONTRACT.md).
@@ -296,6 +672,30 @@ def check(args):
         fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
 
 def _check_locked(args, paths):
+    # Hook assess (read-only) BEFORE ordinary signal logic. Shadow mode:
+    # decision is reported in output only, exit semantics unchanged.
+    # Enforce: live -> ordinary alive path; restart_pending -> silent
+    # (bounded by the 90s assess window, then supervisor_exited
+    # escalates); corrupt/loop/abnormal-gap/clock/probe -> BLOCKED wake,
+    # no restart; stale/dead/exited/no-ledger -> ordinary restart path
+    # with the assess reason/age/record_count in the output.
+    decision = assess_ledger(args, paths)
+    if decision is not None and args.ledger_mode == "enforce":
+        reason = decision.get("reason")
+        if reason == "restart_pending" and not unacked_events(
+                paths, wake_only=True):
+            print(json.dumps({"result": "restart_pending",
+                              "liveness": decision}))
+            return 0
+        if reason in ("ledger_corrupt", "ledger_unreadable",
+                      "restart_loop", "abnormal_gap_unacked",
+                      "clock_skew", "probe_error"):
+            return _ledger_blocked(
+                paths, args, "liveness_" + str(reason),
+                {"reason": reason,
+                 "heartbeat_age_seconds":
+                     decision.get("heartbeat_age_seconds"),
+                 "record_count": decision.get("record_count")})
     pending = unacked_events(paths, wake_only=True)
     if pending:
         blocked = pending[0].get("kind") == "blocked"
@@ -307,7 +707,8 @@ def _check_locked(args, paths):
     age = time.time() - hb.get("heartbeat_epoch", 0)
     if hb and age <= args.stale_s and pid_alive(hb.get("supervisor_pid")):
         print(json.dumps({"result": "alive", "age_s": round(age, 1),
-                          "child_pid": hb.get("child_pid")}))
+                          "child_pid": hb.get("child_pid"),
+                          "liveness": decision}))
         return 0
     # Dead or stale. Corrupt state: never restart.
     if os.path.exists(paths.sentinel_state) and read_json(paths.sentinel_state) is None:
@@ -343,7 +744,11 @@ def _check_locked(args, paths):
            "--role", args.role, "--state-dir", args.state_dir,
            "--sentinel", args.sentinel,
            "--poll-seconds", str(args.poll_seconds),
-           "--max-runtime-seconds", str(args.max_runtime_seconds)]
+           "--max-runtime-seconds", str(args.max_runtime_seconds),
+           "--ledger-mode", args.ledger_mode,
+           "--ledger-heartbeat-s", str(args.ledger_heartbeat_s)]
+    if args.ledger_path: cmd += ["--ledger-path", args.ledger_path]
+    if args.ledger_module: cmd += ["--ledger-module", args.ledger_module]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
     append_jsonl(paths.restart_log, {
@@ -355,7 +760,8 @@ def _check_locked(args, paths):
                                     "heartbeat_age_s": round(age, 1)},
                  args.event_max_bytes, args.event_keep)
     print(json.dumps({"result": "restarted", "new_pid": proc.pid,
-                      "heartbeat_age_s": round(age, 1)}))
+                      "heartbeat_age_s": round(age, 1),
+                      "liveness": decision}))
     return 10
 
 def events_cmd(args):
@@ -368,13 +774,19 @@ def events_cmd(args):
     if args.mode == "ack":
         if not args.event_id:
             print(json.dumps({"result": "missing_event_id"})); return 2
-        ack_event(paths, args.event_id, args.consumer)
+        try:
+            ack_event(paths, args.event_id, args.consumer, args)
+        except LedgerBlocked as exc:
+            return _ledger_blocked(paths, args, exc.reason, exc.detail)
         print(json.dumps({"result": "acked", "event_id": args.event_id}))
         return 0
     pending = unacked_events(paths)
     if args.mode == "consume":
-        for e in pending:
-            ack_event(paths, e["event_id"], args.consumer)
+        try:
+            for e in pending:
+                ack_event(paths, e["event_id"], args.consumer, args)
+        except LedgerBlocked as exc:
+            return _ledger_blocked(paths, args, exc.reason, exc.detail)
     print(json.dumps({"result": args.mode, "count": len(pending),
                       "events": pending}))
     return 0
@@ -398,6 +810,15 @@ def main():
     ap.add_argument("--consumer", default="model")
     ap.add_argument("--kind", default="event")
     ap.add_argument("--payload-json", default="{}")
+    ap.add_argument("--ledger-mode", choices=LEDGER_MODES, default="shadow")
+    ap.add_argument("--ledger-path", default=None,
+                    help="default <state-dir>/liveness/<role>.jsonl")
+    ap.add_argument("--ledger-module", default=None,
+                    help="path to sentinel_liveness/ledger.py")
+    ap.add_argument("--restarts-used", type=int, default=0,
+                    help="internal: error_budget restarts already used")
+    ap.add_argument("--ledger-heartbeat-s", type=float, default=20,
+                    help="ledger heartbeat interval, must be <=30")
     args = ap.parse_args()
     if args.mode == "supervise": return supervise(args)
     if args.mode == "check": return check(args)
