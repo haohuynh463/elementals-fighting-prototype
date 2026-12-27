@@ -274,3 +274,29 @@ canonical bị từ chối fail-closed. Manifest canonical của thư mục này
 đã refresh version 1.4.5 (sha256 `bootstrap_sync.py`/
 `test_bootstrap_sync.py` sau PR #234 + dry-run). Chi tiết, bảng
 checksum và checklist sync một đợt: `docs/agents/deployed-sync-checksum.md`.
+
+## Lightweight ACK/CLAIM, Flex, anti-card (Issue #259)
+
+- Flex role: `--role flex`, signature `[Flex]`, bell `agent-events-flex`,
+  agent-status token `f`, hook `elementals-flex-signal`, prompt role_id
+  `flex_worker` (exact bytes pinned from main `696f245`, PR #294 merged;
+  `pin_status=pinned_exact_bytes_pending_rollout_metadata`, start
+  fail-closed until rollout/metadata chốt — not ready/canary).
+  Content1 token `c` unchanged; one active assignment, no self-selected
+  or parallel ownership, no self QA-verdict/merge.
+- `lightweight_ack_claim(event_id, role, fence, lease_ttl, assign/status/pr_files)`:
+  ACK/CLAIM before deep read; target_files derived deterministically
+  ASSIGN > STATUS > PR files; empty yields a read-only audit marker
+  (never reject the ACK); wrong role/event/fence/type or duplicate
+  fails closed zero-write. Segment timestamps
+  assign/signal/sentinel_seen/sentinel_exit/wake_received/turn_started/
+  ack/claim/first_progress + wake_source/clock_source; missing = unknown.
+- Anti-card route allowlist (`route_decision`, `ROUTE_POLICY`): routine
+  GitHub/agent-status only via Composio helper `connect.composio.dev` or
+  exact Sentinel Atom URLs. Browser/web github.com, native connector,
+  curl/wget/gh/API/raw, subdomain/userinfo/query/redirect mutations deny
+  zero-network/zero-write with route_decision evidence. A confirmation
+  card (`userConfirmationRequired`) stops the run with a dedupeable
+  `card_incident_trace` (report_to_hao=true), no retry on another route;
+  an approved card never makes a denied route canonical. Advisory until
+  QA PASS + merge + sync/canary all roles incl. Flex, routine card_count=0.

@@ -18,13 +18,14 @@ VALID = """updated: 2026-12-26T09:01:50+07:00
 main: ebe2e3b
 open_PRS: 9
 mode: production-after-trial-20
-agent-status: seq=1177 g=141 p=141 t=141 q=141 c=141 l=0
+agent-status: seq=1177 g=141 p=141 t=141 q=141 c=141 f=0 l=0
 
 Dev-Gameplay: state:assigned; assigned:#141; event_id:gameplay-x-20261226-0900; checkpoint:2026-12-26T12:00+07:00; deadline:2026-12-26T16:00+07:00; work_key:gameplay:infra:x:v1
 Dev-Presentation: state:assigned; assigned:#141; event_id:presentation-y-20261226-0852; checkpoint:2026-12-26T12:00+07:00; deadline:2026-12-26T16:00+07:00; work_key:presentation:infra:y:v1
 Dev-Platform: state:working; assigned:#141; event_id:platform-z-20261226-0900; checkpoint:2026-12-26T12:00+07:00; deadline:2026-12-26T16:00+07:00; work_key:platform:fix:z:v1
 QA: state:assigned; assigned:#141; event_id:qa-w-20261226-0900; checkpoint:2026-12-26T11:00+07:00; deadline:2026-12-26T13:00+07:00; work_key:qa:verdict:w:v1
 Character/Content: state:idle; assigned:none; event_id:none; work_key:none
+Flex: state:idle; assigned:none; event_id:none; work_key:none
 Lead: state:production; last:lead-0900; next:watch-queue
 
 ## Contract
@@ -47,7 +48,29 @@ class StatusSnapshotValidatorTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(summary["seq"], 1177)
         self.assertEqual(summary["open_prs"], 9)
+        self.assertEqual(len(summary["roles"]), 6)
+
+    def test_flex_absent_legacy_snapshot_passes(self):
+        text = VALID.replace(
+            "Flex: state:idle; assigned:none; event_id:none; "
+            "work_key:none\n", "")
+        errors, summary = v.validate(text, now=NOW)
+        self.assertEqual(errors, [])
         self.assertEqual(len(summary["roles"]), 5)
+
+    def test_flex_assigned_and_duplicate(self):
+        text = VALID.replace(
+            "Flex: state:idle; assigned:none; event_id:none; "
+            "work_key:none",
+            "Flex: state:assigned; assigned:#259; "
+            "event_id:flex-x-20261227-1300; "
+            "checkpoint:2026-12-27T15:00+07:00; "
+            "deadline:2026-12-27T17:00+07:00; work_key:flex:infra:x:v1")
+        errors, summary = v.validate(text, now=NOW)
+        self.assertEqual(errors, [])
+        self.assertEqual(summary["roles"]["Flex"]["state"], "assigned")
+        dup = text.replace("Lead:", "Flex: state:idle; assigned:none\nLead:")
+        self.assertIn("duplicate_role", codes(dup))
 
     def test_missing_role_fails(self):
         text = VALID.replace("QA: state:assigned", "QA-removed: state:assigned")

@@ -107,9 +107,10 @@ TZ = dt.timezone(dt.timedelta(hours=7))
 ROLE_LABEL = {
     "gameplay": "Dev-Gameplay", "presentation": "Dev-Presentation",
     "platform": "Dev-Platform", "qa": "QA", "content": "Character/Content",
+    "flex": "Flex",
 }
 ROLE_KEY = {"gameplay": "g", "presentation": "p", "platform": "t",
-            "qa": "q", "content": "c"}
+            "qa": "q", "content": "c", "flex": "f"}
 ACTIVE_STATE_RE = re.compile(
     r"state:(assigned|working|claimed|blocked|needs-help|ready)",
     re.I)
@@ -879,11 +880,19 @@ def parse_status(body: str) -> dict:
     mu = re.search(r"^updated:\s*(\S+)", body or "", re.M)
     if mu:
         out["updated"] = mu.group(1)
-    m = re.search(r"agent-status:\s*seq=(\d+)\s+g=(\d+)\s+p=(\d+)\s+t=(\d+)\s+q=(\d+)\s+c=(\d+)\s+l=(\d+)",
+    # Flex token f= sits between c= and l=; legacy STATUS without f=
+    # still parses with f=0 so pre-Flex bodies never fail closed.
+    m = re.search(r"agent-status:\s*seq=(\d+)\s+g=(\d+)\s+p=(\d+)\s+t=(\d+)\s+q=(\d+)\s+c=(\d+)(?:\s+f=(\d+))?\s+l=(\d+)",
                   body or "")
     if m:
         out["seq"] = int(m.group(1))
-        out["tokens"] = dict(zip("gptqcl", (int(m.group(i)) for i in range(2, 8))))
+        out["tokens"] = {
+            "g": int(m.group(2)), "p": int(m.group(3)),
+            "t": int(m.group(4)), "q": int(m.group(5)),
+            "c": int(m.group(6)),
+            "f": int(m.group(7)) if m.group(7) is not None else 0,
+            "l": int(m.group(8)),
+        }
     label_to_role = {v: k for k, v in ROLE_LABEL.items()}
     for line in (body or "").splitlines():
         for label, role in label_to_role.items():
@@ -925,7 +934,7 @@ def valid_status_body(body) -> bool:
     return st["seq"] is not None and bool(st["roles"])
 
 
-TOKEN_KEYS = ("g", "p", "t", "q", "c", "l")
+TOKEN_KEYS = ("g", "p", "t", "q", "c", "f", "l")
 _MAX_TOKEN = 10 ** 12
 
 
@@ -948,9 +957,13 @@ def preserved_token_map(st, role, token) -> dict:
     if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
         raise ValueError("token preservation: malformed seq")
     tokens = st.get("tokens")
-    if not isinstance(tokens, dict) \
-            or set(tokens) != set(TOKEN_KEYS):
+    # Legacy token maps predate Flex and lack "f"; treat missing f as 0
+    # instead of failing closed, but any other missing/extra key fails.
+    if not isinstance(tokens, dict) or not (
+            set(tokens) == set(TOKEN_KEYS)
+            or set(tokens) == set(TOKEN_KEYS) - {"f"}):
         raise ValueError("token preservation: missing token fields")
+    tokens = {**tokens, "f": tokens.get("f", 0)}
     for k in TOKEN_KEYS:
         v = tokens[k]
         if isinstance(v, bool) or not isinstance(v, int) \
