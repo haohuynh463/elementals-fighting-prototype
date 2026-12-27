@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-flex-pin-sync-canary-20261227-1736
-at=2026-12-27T18:35:32+07:00
+event_id=platform-update-pr292-postflex301-20261227-1840
+at=2026-12-27T19:12:09+07:00
