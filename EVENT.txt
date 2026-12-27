@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content1-flex-ownership-prompt-20261227-1150
-at=2026-12-27T12:27:22+07:00
+at=2026-12-27T13:36:13+07:00
