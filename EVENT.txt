@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-docs-kael-selene-identity-mainc2c7344-20261227-1032
-at=2026-12-27T10:43:00+07:00
+event_id=content-docs-raka-doro-identity-main07e75e1-20261227-1059
+at=2026-12-27T10:57:37+07:00
