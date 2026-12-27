@@ -26,3 +26,17 @@ Corrupt state (including bad metrics/pending/max_seq/recent values)
 exits 5 with a
 `sentinel-<role>.error.json` trace and must surface BLOCKED, not
 restart-loop silently.
+
+Watchdog + event file (Issue #259): `watchdog.py supervise` runs the
+canonical sentinel as a child with a 10s atomic heartbeat and flock
+singleton; the 60s hook runs `timeout 10 watchdog.py check` before the
+normal signal check. Stale heartbeat (>90s) or dead PID restarts at
+most once per 300s window with a `restart.jsonl` trace; corrupt state
+or a second death exits 5 with BLOCKED_SYSTEM and no restart; network
+error_budget traces, backs off, and uses the single restart. `check`
+exit semantics: 0 healthy/no restart/hook continues, 10 restarted or
+unacked wake event/hook wakes once, 5 corrupt or budget exhausted/
+BLOCKED, 4 transient lock/hook continues. Events are JSONL under flock
++ fsync with uuid `event_id`, explicit ack/consume, unacked re-wake,
+1 MiB rotation keep 3; raw child stdout is log-only. No team-wide
+rollout before QA verdict exact-head and Lead merge.
