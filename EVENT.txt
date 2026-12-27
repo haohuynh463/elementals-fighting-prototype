@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-docs-raka-doro-identity-main07e75e1-20261227-1059
-at=2026-12-27T10:57:37+07:00
+at=2026-12-27T11:03:40+07:00
