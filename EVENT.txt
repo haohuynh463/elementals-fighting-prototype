@@ -1,5 +1,5 @@
 role=platform
-event=needs-help
+event=claim
 issue=259
-event_id=platform-flex-sync-canary-20261228-0435
-at=2026-12-28T05:45:29+07:00
+event_id=platform-flex-local-accept-20261228-0546
+at=2026-12-28T05:59:47+07:00
