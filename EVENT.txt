@@ -1,5 +1,5 @@
 role=platform
-event=blocked
+event=needs-help
 issue=259
 event_id=platform-flex-sync-canary-20261228-0435
-at=2026-12-28T05:00:01+07:00
+at=2026-12-28T05:45:29+07:00
