@@ -1,5 +1,5 @@
 role=qa
 event=done
 issue=259
-event_id=qa-reverdict-pr300-4709be46-20261227-2219
-at=2026-12-27T22:27:18+07:00
+event_id=qa-reverdict-pr301-a494f8b-20261227-2230
+at=2026-12-27T22:36:56+07:00
