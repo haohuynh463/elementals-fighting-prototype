@@ -161,6 +161,57 @@ Mỗi quy tắc trong registry ghi `applies_to`, `owner`,
 `enforcement`, `source`, `review_at`/`blocked_by` để rà soát/hết
 hạn không dựa trí nhớ AI.
 
+## Worker Đa Nhiệm (Flex): learning gate theo mảng
+
+Vai Flex (`role_id: flex_worker`, prompt
+`docs/agents/prompts/flex-worker.md`) là worker đa nhiệm nhận
+slice rời target theo nút cổ chai; vì chạm nhiều mảng, gate của
+Flex xét **theo từng mảng**, không mở khóa toàn cục một lần. Các
+mảng production chính thức gồm: `visual`, `animation`, `vfx`,
+`gameplay`, `platform`, `qa_method`. Trạng thái máy đọc nằm ở
+khóa `flex_worker` trong `docs/agents/learning-gate.json`
+(`areas.<mảng>.gate_state`), cùng một entry vai Flex trong
+`roles[]` giữ `gate_state: locked` cho tới khi từng mảng liên
+quan được mở bằng bằng chứng dưới đây.
+
+Quy tắc theo mảng:
+
+1. Trước production chính thức ở một mảng, Flex phải học tài
+   liệu chọn lọc của đúng mảng đó (curriculum truy lại được:
+   path/version/sha256), ghi read receipt, làm bài tập/bài kiểm
+   tra theo tiêu chí PASS/FAIL ghi trước, và đạt kiểm tra độc
+   lập bởi QA hoặc vai độc lập không phải người học; verdict
+   PASS ghi `comment_id` + `exact_head` đúng head đã kiểm tra.
+   Thiếu một bằng chứng nào thì mảng đó giữ `locked`.
+2. Docs/research canary, Feed/proposal, sync/canary và
+   QA-preparation là việc hỗ trợ được phép khi Lead giao rời
+   target, nhưng **không mở khóa production** của bất kỳ mảng
+   nào và không thay bài kiểm tra của mảng.
+3. Có dấu hiệu quên/sai lặp lại ở mảng nào (QA FAIL, process
+   FAIL, lặp lỗi cũ): dừng việc production mảng đó, ghi
+   incident, học lại chương/mảng liên quan và kiểm tra lại độc
+   lập; chỉ khi đạt mới mở khóa lại mảng đó. Mở khóa một mảng
+   không mở khóa mảng khác.
+4. QA-preparation/audit support của Flex không phải verdict
+   cuối; Flex không tự verdict/merge PR của mình, và mảng
+   `qa_method` đạt gate cũng không biến Flex thành QA độc lập
+   cho việc mình làm.
+5. Ownership rời target với Character/Content 1 (design
+   sheet/splash/animation production, identity-lock/visual
+   gate, asset/license/credit final, file/nhân vật đã claim)
+   không đổi bởi learning gate: đạt gate một mảng không tự cấp
+   ownership target của vai khác; vẫn cần assignment + fence +
+   handoff từ Lead.
+
+Gate Flex vẫn **advisory** như toàn bộ registry này tới khi
+validator/helper/CI nhận role `flex_worker` + fault-injection
+chứng minh điểm ép + QA PASS exact-head + Lead merge `main` có
+SHA + sync/checksum bản deploy. Prompt/docs/registry này không
+tự tuyên bố đã ép máy; nếu validator hiện hành chưa nhận role
+flex thì đó là residual cho Dev-Platform pin
+registry/contract/validator trong slice riêng, không tự mở scope
+code trong PR docs.
+
 ## Owner, checkpoint, gate lưu bền
 
 - Owner docs/roadmap/registry contract: Dev-Presentation;
