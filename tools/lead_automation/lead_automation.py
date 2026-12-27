@@ -879,11 +879,11 @@ def parse_status(body: str) -> dict:
     mu = re.search(r"^updated:\s*(\S+)", body or "", re.M)
     if mu:
         out["updated"] = mu.group(1)
-    m = re.search(r"agent-status:\s*seq=(\d+)\s+g=(\d+)\s+p=(\d+)\s+t=(\d+)\s+q=(\d+)\s+c=(\d+)",
+    m = re.search(r"agent-status:\s*seq=(\d+)\s+g=(\d+)\s+p=(\d+)\s+t=(\d+)\s+q=(\d+)\s+c=(\d+)\s+l=(\d+)",
                   body or "")
     if m:
         out["seq"] = int(m.group(1))
-        out["tokens"] = dict(zip("gptqc", (int(m.group(i)) for i in range(2, 7))))
+        out["tokens"] = dict(zip("gptqcl", (int(m.group(i)) for i in range(2, 8))))
     label_to_role = {v: k for k, v in ROLE_LABEL.items()}
     for line in (body or "").splitlines():
         for label, role in label_to_role.items():
@@ -923,6 +923,45 @@ def valid_status_body(body) -> bool:
         return False
     st = parse_status(body)
     return st["seq"] is not None and bool(st["roles"])
+
+
+TOKEN_KEYS = ("g", "p", "t", "q", "c", "l")
+_MAX_TOKEN = 10 ** 12
+
+
+def preserved_token_map(st, role, token) -> dict:
+    """Full STATUS/signal token map preserving other active roles.
+
+    Token-preservation invariant (incident 27/12/2026 seq1754-1756):
+    assign/ping for one role must never zero another role's nonzero
+    token. The coordinator defaults missing keys to 0, so the helper
+    -- the single sanctioned assign path -- always passes the complete
+    map read from the current STATUS, with only the target role's key
+    replaced by its fresh token. Malformed input (missing field,
+    wrong type, bool, negative, oversized) raises ValueError so the
+    caller fails closed before any expectation/GitHub write; a parse
+    failure must never turn an active token into 0.
+    """
+    if not isinstance(st, dict) or role not in ROLE_KEY:
+        raise ValueError("token preservation: invalid status/role")
+    seq = st.get("seq")
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+        raise ValueError("token preservation: malformed seq")
+    tokens = st.get("tokens")
+    if not isinstance(tokens, dict) \
+            or set(tokens) != set(TOKEN_KEYS):
+        raise ValueError("token preservation: missing token fields")
+    for k in TOKEN_KEYS:
+        v = tokens[k]
+        if isinstance(v, bool) or not isinstance(v, int) \
+                or v < 0 or v > _MAX_TOKEN:
+            raise ValueError(f"token preservation: malformed token {k}")
+    if isinstance(token, bool) or not isinstance(token, int) \
+            or token <= 0 or token > _MAX_TOKEN:
+        raise ValueError("token preservation: malformed new token")
+    out = {k: tokens[k] for k in TOKEN_KEYS}
+    out[ROLE_KEY[role]] = token
+    return out
 
 
 # Sources reconcile must never auto-clear on mere STATUS absence.
@@ -1734,6 +1773,18 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
         key = ROLE_KEY[role]
         prev_token = st["tokens"].get(key, 0)
         token = prev_token + 1 if prev_token else issue * 100 + seq
+        # Token preservation (A1/A2/A4): validate full map.
+        _others = {v for k, v in (st.get("tokens") or {}).items()
+                   if k != key and isinstance(v, int) and v}
+        while token in _others:
+            token += 1
+        try:
+            token_map = preserved_token_map(st, role, token)
+        except ValueError as e:
+            audit("assign_failed_before_expectations", event_id=event_id,
+                  role=role, issue=issue,
+                  reason="malformed_token_map", error=str(e))
+            raise
         now = now_epoch()
         data = load_registry()
         # 0) Idempotency guard BEFORE any write (IDEM-1/IDEM-2). The
@@ -1885,6 +1936,28 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 _l["last_ping_at"] = float(now)
                 _leases2[role] = _l
                 data["role_leases"] = _leases2
+        # Seq regression (A4): a STATUS body older than the
+        # checkpointed seq is stale; preserving tokens from it could
+        # resurrect/clear active work, so fail closed before any
+        # expectation/GitHub write. Duplicate/role-busy/ping-cooldown
+        # returns above already handled zero-write cases, and a
+        # same-event retry that never reached STATUS may recover.
+        if known_max is not None and st["seq"] is not None \
+                and st["seq"] < known_max:
+            _retry = any(
+                e.get("event_id") == event_id
+                and e.get("assign_status_seq") == known_max
+                and e.get("assign_phase") in (
+                    "expectations_written", "comment_posted")
+                for e in data.get("expectations", []))
+            if not _retry:
+                audit("assign_failed_before_expectations",
+                      event_id=event_id, role=role, issue=issue,
+                      reason="status_seq_regression",
+                      status_seq=st["seq"], known_max_seq=known_max)
+                raise ValueError(
+                    "STATUS seq regressed below checkpointed seq; "
+                    "refusing to assign from a stale STATUS body")
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
         for exp_kind, exp_threshold, exp_next in (
@@ -1929,7 +2002,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
               supersede=bool(supersede),
               phase="expectations_written", timings_ms=dict(timings))
         if dry_run:
-            return {"seq": seq, "token": token, "dry_run": True,
+            return {"seq": seq, "token": token, "tokens": dict(token_map), "dry_run": True,
                     "fence": fence, "assignment_key": assignment_key,
                     "ack_rearmed": ack_rearmed,
                     "amendment_trace_state": trace_state,
@@ -1972,7 +2045,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             if suffix:
                 lines[label] = str(lines[label]).rstrip("; ") + suffix
             t0 = time.perf_counter()
-            coord.update_status(seq, {key: token}, lines,
+            coord.update_status(seq, dict(token_map), lines,
                                 open_pr_count=open_pr_count)
             timings["status_ms"] = int((time.perf_counter() - t0) * 1000)
             phase = "status_updated"
@@ -1980,7 +2053,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             audit("status_updated", event_id=event_id, seq=seq,
                   token=token, phase=phase, comment_id=comment_id)
             t0 = time.perf_counter()
-            at, sha = coord.signal(seq, {key: token})
+            at, sha = coord.signal(seq, dict(token_map))
             timings["signal_ms"] = int((time.perf_counter() - t0) * 1000)
             phase = "signal_emitted"
             _mark_assign_phase(event_id, phase, comment_id=comment_id)
@@ -1996,7 +2069,7 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                   phase=phase, comment_id=comment_id, seq=seq, token=token,
                   error=repr(e)[:500], timings_ms=dict(timings))
             raise
-        return {"seq": seq, "token": token, "comment_id": comment_id,
+        return {"seq": seq, "token": token, "tokens": dict(token_map), "comment_id": comment_id,
                 "fence": fence, "assignment_key": assignment_key,
                 "ack_rearmed": ack_rearmed,
                 "amendment_trace_state": trace_state,
