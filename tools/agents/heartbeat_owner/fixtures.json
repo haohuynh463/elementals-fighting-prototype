@@ -1,0 +1,1375 @@
+{
+  "schema_version": "1.0.0-pilot",
+  "contract": "docs/agents/heartbeat-owner-contract.md",
+  "contract_id": "heartbeat-owner",
+  "thresholds_seconds": {
+    "duplicate_loser_silent_max_age": 240,
+    "stale_heartbeat_age": 300,
+    "clock_skew_tolerance": 60,
+    "no_progress_cycles_before_escalate": 2
+  },
+  "roles": [
+    "lead",
+    "gameplay",
+    "presentation",
+    "platform",
+    "qa",
+    "content"
+  ],
+  "states": [
+    "assigned",
+    "claimed",
+    "working",
+    "done",
+    "blocked",
+    "superseded"
+  ],
+  "actions": [
+    "owner_heartbeat",
+    "surrogate_heartbeat",
+    "takeover_heartbeat",
+    "silent_duplicate",
+    "no_empty_heartbeat",
+    "escalate_no_progress",
+    "duplicate_suppressed",
+    "stop_terminal",
+    "reject_fail_closed",
+    "reject_zero_write"
+  ],
+  "required_categories": [
+    "fresh",
+    "stale",
+    "boundary_240_300",
+    "duplicate_concurrent",
+    "owner_dead",
+    "continuation_takeover",
+    "done_blocked_race",
+    "fingerprint_repeat",
+    "empty_evidence",
+    "clock_skew",
+    "malformed",
+    "wrong_role_fence_target"
+  ],
+  "cases": [
+    {
+      "id": "fresh-owner-new-progress",
+      "category": "fresh",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 30,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "owner_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "fresh-owner-age-239",
+      "category": "fresh",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 239,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "owner_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "fresh-duplicate-age-0",
+      "category": "fresh",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 0,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "silent_duplicate",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "boundary-duplicate-age-240",
+      "category": "boundary_240_300",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 240,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "silent_duplicate",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "boundary-duplicate-age-241-new-progress",
+      "category": "boundary_240_300",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 241,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "surrogate_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "boundary-duplicate-age-299-takeover-not-yet",
+      "category": "boundary_240_300",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 299,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": true,
+        "malformed": null
+      },
+      "expected": {
+        "action": "surrogate_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "boundary-duplicate-age-300-takeover-authorized",
+      "category": "boundary_240_300",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 300,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": true,
+        "malformed": null
+      },
+      "expected": {
+        "action": "takeover_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "boundary-owner-age-300-new-progress",
+      "category": "boundary_240_300",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 300,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "owner_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "stale-owner-age-301-new-progress",
+      "category": "stale",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 301,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "owner_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "stale-duplicate-age-900-new-progress",
+      "category": "stale",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 900,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "surrogate_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "duplicate-concurrent-same-window",
+      "category": "duplicate_concurrent",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 10,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": true,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "duplicate_suppressed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "duplicate-concurrent-owner-retry-stale",
+      "category": "duplicate_concurrent",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": true,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "duplicate_suppressed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "duplicate-loser-fresh-despite-new-progress",
+      "category": "duplicate_concurrent",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 60,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "silent_duplicate",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "owner-dead-takeover-authorized",
+      "category": "owner_dead",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "claimed",
+        "seconds_since_last_heartbeat": 1200,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": true,
+        "malformed": null
+      },
+      "expected": {
+        "action": "takeover_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "owner-dead-no-authorization-surrogate-only",
+      "category": "owner_dead",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "claimed",
+        "seconds_since_last_heartbeat": 1200,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "surrogate_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "continuation-takeover-same-role-new-run",
+      "category": "continuation_takeover",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 600,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": true,
+        "malformed": null
+      },
+      "expected": {
+        "action": "takeover_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "continuation-before-300-surrogate",
+      "category": "continuation_takeover",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 250,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": true,
+        "malformed": null
+      },
+      "expected": {
+        "action": "surrogate_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "done-race-owner-heartbeat-after-done",
+      "category": "done_blocked_race",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "done",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "stop_terminal",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "blocked-race-duplicate-after-blocked",
+      "category": "done_blocked_race",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "blocked",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "stop_terminal",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "superseded-old-fence-state",
+      "category": "done_blocked_race",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "superseded",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "stop_terminal",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "fingerprint-repeat-first-cycle",
+      "category": "fingerprint_repeat",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-old",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 1,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "fingerprint-repeat-second-cycle-escalate",
+      "category": "fingerprint_repeat",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 700,
+        "progress_fingerprint": "fp-old",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 2,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "escalate_no_progress",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "fingerprint-repeat-third-cycle-escalate",
+      "category": "fingerprint_repeat",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 1000,
+        "progress_fingerprint": "fp-old",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 3,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "escalate_no_progress",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "fingerprint-repeat-duplicate-stale-no-surrogate",
+      "category": "fingerprint_repeat",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 900,
+        "progress_fingerprint": "fp-old",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 1,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "empty-evidence-owner",
+      "category": "empty_evidence",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "whitespace-evidence-duplicate",
+      "category": "empty_evidence",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "   ",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "empty-next-step",
+      "category": "empty_evidence",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "missing-checkpoint",
+      "category": "empty_evidence",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": false,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "missing-fingerprint",
+      "category": "empty_evidence",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "no_empty_heartbeat",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "clock-skew-within-60-tolerated",
+      "category": "clock_skew",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 30,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 60,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "owner_heartbeat",
+        "heartbeat_write": true
+      }
+    },
+    {
+      "id": "clock-skew-future-61-rejected",
+      "category": "clock_skew",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 30,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 61,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "clock-skew-future-3600-rejected",
+      "category": "clock_skew",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": false,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 3600,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "negative-age-rejected",
+      "category": "clock_skew",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": -1,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "malformed-json-payload",
+      "category": "malformed",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 120,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": "invalid_json"
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "malformed-age-string-type",
+      "category": "malformed",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": "400",
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": "type:seconds_since_last_heartbeat:str"
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "malformed-fence-bool-type",
+      "category": "malformed",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": true,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 120,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": "type:fence:bool"
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "malformed-unknown-state",
+      "category": "malformed",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "zombie",
+        "seconds_since_last_heartbeat": 120,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": "unknown_state"
+      },
+      "expected": {
+        "action": "reject_fail_closed",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "wrong-role-actor",
+      "category": "wrong_role_fence_target",
+      "input": {
+        "actor_role": "qa",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_zero_write",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "unknown-role-actor",
+      "category": "wrong_role_fence_target",
+      "input": {
+        "actor_role": "intruder",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_zero_write",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "wrong-event-id",
+      "category": "wrong_role_fence_target",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-other-9",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_zero_write",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "wrong-old-fence",
+      "category": "wrong_role_fence_target",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 2,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_zero_write",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "wrong-future-fence",
+      "category": "wrong_role_fence_target",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 3,
+        "current_fence": 2,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_zero_write",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "wrong-target-files",
+      "category": "wrong_role_fence_target",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "working",
+        "seconds_since_last_heartbeat": 400,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": false,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "reject_zero_write",
+        "heartbeat_write": false
+      }
+    },
+    {
+      "id": "assigned-state-owner-first-heartbeat",
+      "category": "fresh",
+      "input": {
+        "actor_role": "content",
+        "assigned_role": "content",
+        "actor_is_owner": true,
+        "event_id": "content-example-1",
+        "assigned_event_id": "content-example-1",
+        "fence": 1,
+        "current_fence": 1,
+        "state": "claimed",
+        "seconds_since_last_heartbeat": 45,
+        "progress_fingerprint": "fp-new",
+        "last_fingerprint": "fp-old",
+        "evidence": "PR head abc123 CI 5/5",
+        "next_step": "post DONE",
+        "has_checkpoint": true,
+        "cycles_without_progress": 0,
+        "idempotency_seen": false,
+        "timestamp_offset_seconds": 0,
+        "target_files_match": true,
+        "takeover_authorized": false,
+        "malformed": null
+      },
+      "expected": {
+        "action": "owner_heartbeat",
+        "heartbeat_write": true
+      }
+    }
+  ]
+}
