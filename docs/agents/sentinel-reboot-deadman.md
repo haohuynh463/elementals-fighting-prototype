@@ -18,9 +18,14 @@ evidence: `tools/agents/sentinel_recovery/README.md`.
   hay lời khẳng định trong chat.
 - Canary reboot thật đạt khi đồng thời:
   1. Sentinel tự khởi động sau boot: `autostart_after_boot=true` và
-     `started_at >= reboot_at` (và `>= boot_at` nếu có).
-  2. Chuỗi heartbeat/ledger `start -> ... -> exit -> next start` liên
-     tục, không gap bất thường (gap tối đa 300 giây giữa hai mốc kề).
+     `started_at >= reboot_at` (và `>= boot_at` nếu có); mọi mốc
+     `reboot_at`/`boot_at`/`started_at`/chain không ở tương lai so
+     `evaluated_at` (mốc tương lai là `fail`).
+  2. Chuỗi heartbeat/ledger gắn đúng reboot đó: `start -> ... -> exit`
+     tại/trước `reboot_at`, rồi `next start` tại/sau `reboot_at` và
+     khớp đúng `sentinel.started_at`, liên tục, không gap bất thường
+     (gap tối đa 300 giây giữa hai mốc kề). Chain cổ của một reboot
+     khác (vd năm 2020 cho canary 2026) là `fail`, không tính.
   3. Pickup một event thật `<= 60` giây (`canary.event_id` +
      `pickup_seconds`).
   4. `duplicate_attempts = 0`, `missed_events = 0`,
@@ -29,7 +34,12 @@ evidence: `tools/agents/sentinel_recovery/README.md`.
   fail-closed: `allow_disable_cron_fallback` chỉ `true` khi canary đạt
   và mọi check còn lại (role/fence khớp, hook còn poll trong 180 giây,
   heartbeat Sentinel tươi trong 300 giây) đều `pass` tại thời điểm
-  `evaluated_at`. Cron đã tắt mà canary chưa đạt là `fail`
+  `evaluated_at`. Request `disable-cron-fallback` qua CLI bắt buộc
+  `--expected-role` + `--expected-fence` khớp evidence và
+  `deadman.owner` non-null (quyết định fail-closed của Lead sau QA
+  FAIL PR #303, ASSIGN 8124890430); thiếu bất kỳ mục nào thì check
+  tương ứng `unknown` và không allow, kể cả khi các check khác pass.
+  Cron đã tắt mà canary chưa đạt là `fail`
   (`cron_disabled_without_canary`) — phải bật lại cron ngay.
 - Mitigation hiện tại giữ nguyên: từng vai tự bật lại cron fallback trong
   tài khoản của mình theo giao việc của Lead; Dev-Platform không tự đổi
@@ -40,12 +50,15 @@ evidence: `tools/agents/sentinel_recovery/README.md`.
 
 `recovery.py` kiểm tra trạng thái cron fallback + hook + Sentinel
 autostart evidence theo vai từ một file JSON evidence (schema chặt, đúng
-key, bool không tính là int, timestamp phải có timezone, reject
-NaN/Infinity/duplicate key/symlink input). Phân biệt rõ ba trạng thái
-mỗi check: `pass` / `fail` / `unknown` (thiếu bằng chứng). Validate là
-zero-write, không đọc/ghi secret/token. Evidence malformed: exit 2, một
-dòng JSON `{"status":"malformed","error":"<code>",...}`. Gate
-fail/unknown: exit 1. Chỉ exit 0 khi `status=pass` (và với
+key, `schema_version` phải là int thật bằng 1 — float/string/list/dict/
+bool đều malformed, bool không tính là int ở mọi trường số, timestamp
+phải có timezone, reject NaN/Infinity/duplicate key/symlink input).
+Phân biệt rõ ba trạng thái mỗi check: `pass` / `fail` / `unknown`
+(thiếu bằng chứng). Validate là zero-write, không đọc/ghi secret/token.
+Evidence malformed: exit 2, một dòng JSON
+`{"status":"malformed","error":"<code>",...}` — input UTF-8 hỏng cũng
+vậy (`error=invalid_utf8`), không traceback/exit 1. Gate fail/unknown:
+exit 1. Chỉ exit 0 khi `status=pass` (và với
 `--request disable-cron-fallback`, khi được phép tắt cron).
 
 ## A3. Dead-man ngoài VM + escalate ACK quá hạn
@@ -65,8 +78,11 @@ Thiết kế điểm ép (validator tính quyết định, không tự gửi):
 - **Dedupe**: replay cho `event_id` đã escalate
   (`last_escalated_event_id` khớp hoặc `escalation_count` đạt trần) ->
   `suppressed_duplicate`, không ping/escalate trùng. Trạng thái ACK
-  không rõ (`ack=null`/thiếu field) -> `unknown`, không escalate mù —
-  kiểm chứng GitHub trước.
+  không rõ (`ack=null`/thiếu field, kể cả `ping_count` hoặc
+  `escalation_count` bằng `null` khi ACK đã quá hạn) -> `unknown`,
+  không suy count `null` thành `0` để ping/escalate mù — kiểm chứng
+  GitHub trước. `deadman.owner` phải non-null mới được allow tắt cron
+  fallback (A1); `owner=null` là `unknown`.
 - **Residual (chưa wiring, không tuyên bố đã sửa)**: dead-man chạy ngoài
   VM (host độc lập đọc GitHub/ledger và gửi escalate khi VM chết) chưa
   được nối trong slice này; `deadman.external_wired=false` là trạng thái
@@ -83,10 +99,15 @@ Thiết kế điểm ép (validator tính quyết định, không tự gửi):
 `tools/agents/sentinel_recovery/test_recovery.py` bao phủ: VM reboot
 không autostart; Sentinel start trước reboot; cron tắt khi chưa canary;
 thiếu canary/field null là `unknown`; Sentinel PID chết/heartbeat stale;
-chain thiếu restart hoặc gap bất thường; hook im/disabled/unknown;
-pickup >60 giây, duplicate/missed/card >0; sai vai/sai fence; evidence
-malformed (extra/missing key, bool-as-int, role/schema/timestamp sai,
-chain không monotonic, số âm, NaN, duplicate key, symlink); ACK quá hạn
-ping -> escalate; escalate trùng/replay bị suppress; ACK unknown không
-escalate mù; CLI một dòng JSON, exit code 0/1/2, zero-write. Canary PASS
-thật mới mở quyền tắt cron.
+chain thiếu restart hoặc gap bất thường; chain cổ không gắn reboot,
+`next start` không khớp `started_at`, mốc reboot/boot/started/chain ở
+tương lai; hook im/disabled/unknown; pickup >60 giây,
+duplicate/missed/card >0; sai vai/sai fence; `disable-cron-fallback`
+thiếu `--expected-role`/`--expected-fence`/`deadman.owner` không allow;
+evidence malformed (extra/missing key, bool-as-int, `schema_version`
+float/string/list/dict, role/timestamp sai, chain không monotonic, số
+âm, NaN, duplicate key, symlink, UTF-8 hỏng); ACK quá hạn ping ->
+escalate; `ping_count`/`escalation_count` null là `unknown`; escalate
+trùng/replay bị suppress; ACK unknown không escalate mù; CLI một dòng
+JSON, exit code 0/1/2, zero-write. Canary PASS thật mới mở quyền tắt
+cron.

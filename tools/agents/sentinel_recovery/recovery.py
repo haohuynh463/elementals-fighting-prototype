@@ -5,9 +5,13 @@ Fail-closed validator for per-role wake/recovery evidence. It answers one
 machine question: may this role's cron fallback be disabled yet? The answer
 is yes only with a real reboot canary on record:
 
-* Sentinel autostarted after the reboot (started_at >= reboot_at),
-* the heartbeat/ledger chain shows start -> ... -> exit -> next start with
+* Sentinel autostarted after the reboot (started_at >= reboot_at), with
+  no reboot/boot/started/chain timestamp in the future vs evaluated_at,
+* the heartbeat/ledger chain shows a reboot-bound start -> ... -> exit
+  (at or before reboot_at) -> next start exactly at started_at, with
   no abnormal gap,
+* the request names the expected role and fence and a non-null
+  dead-man owner (required for disable-cron-fallback),
 * a real event was picked up within 60 seconds,
 * duplicate_attempts == 0, missed_events == 0, card_count_routine == 0.
 
@@ -124,8 +128,8 @@ def _opt_str(value, where):
 def validate_shape(evidence):
     """Raise Malformed on any structural/type violation. Returns evidence."""
     _exact_keys(evidence, TOP_KEYS, "evidence")
-    if evidence["schema_version"] != SCHEMA_VERSION or isinstance(
-            evidence["schema_version"], bool):
+    if not _is_int(evidence["schema_version"]) or \
+            evidence["schema_version"] != SCHEMA_VERSION:
         raise Malformed("bad_schema_version", "schema_version")
     if evidence["role"] not in ROLES:
         raise Malformed("bad_role", "role")
@@ -229,14 +233,32 @@ def evaluate(evidence, expected_role=None, expected_fence=None,
     now = _parse_ts(evidence["evaluated_at"], "evaluated_at")
     checks = []
 
+    # Fail-closed binding (Lead decision, QA FAIL PR #303 seam 5): a
+    # disable-cron-fallback request must name the expected role and fence
+    # and carry a non-null dead-man owner. Missing binding is unknown
+    # evidence, never an implicit match, and never allows disabling.
     if expected_role is not None:
         _check(checks, "role_match",
                "pass" if evidence["role"] == expected_role else "fail",
                "role=%s expected=%s" % (evidence["role"], expected_role))
+    elif request == "disable-cron-fallback":
+        _check(checks, "role_match", "unknown",
+               "expected_role (--expected-role) is required for "
+               "disable-cron-fallback")
     if expected_fence is not None:
         _check(checks, "fence_match",
                "pass" if evidence["fence"] == expected_fence else "fail",
                "fence=%s expected=%s" % (evidence["fence"], expected_fence))
+    elif request == "disable-cron-fallback":
+        _check(checks, "fence_match", "unknown",
+               "expected_fence (--expected-fence) is required for "
+               "disable-cron-fallback")
+    if evidence["deadman"]["owner"] is None:
+        _check(checks, "deadman_owner", "unknown",
+               "deadman.owner is null; a named owner is required")
+    else:
+        _check(checks, "deadman_owner", "pass",
+               "owner=%s" % evidence["deadman"]["owner"])
 
     cron = evidence["cron_fallback"]
     if cron["enabled"] is None:
@@ -280,6 +302,11 @@ def evaluate(evidence, expected_role=None, expected_fence=None,
         elif not sentinel["autostart_after_boot"]:
             _check(checks, "sentinel_autostart", "fail",
                    "sentinel did not autostart after boot")
+        elif reboot_at > now or started_at > now or (
+                boot_at is not None and boot_at > now):
+            _check(checks, "sentinel_autostart", "fail",
+                   "reboot_at/boot_at/started_at in the future vs "
+                   "evaluated_at")
         elif started_at < reboot_at or (
                 boot_at is not None and started_at < boot_at):
             _check(checks, "sentinel_autostart", "fail",
@@ -297,12 +324,38 @@ def evaluate(evidence, expected_role=None, expected_fence=None,
             times = [_parse_ts(entry["at"], "chain") for entry in chain]
             gaps = [(b - a).total_seconds()
                     for a, b in zip(times, times[1:])]
-            has_cycle = any(
-                kinds[i] == "exit" and "start" in kinds[i + 1:]
-                for i in range(len(kinds))) and kinds[0] == "start"
-            if not has_cycle:
+            # The cycle must be bound to this reboot: a start and an
+            # exit at or before reboot_at, then the next start at or
+            # after reboot_at and exactly at sentinel.started_at. An
+            # ancient (e.g. 2020) or unrelated chain never counts, and
+            # no chain timestamp may lie in the future.
+            reboot_at = _parse_ts(canary["reboot_at"], "canary.reboot_at")
+            started_at = _parse_ts(sentinel["started_at"],
+                                   "sentinel.started_at")
+            has_cycle = False
+            if reboot_at is not None and started_at is not None:
+                for i in range(len(kinds)):
+                    if kinds[i] != "start" or times[i] > reboot_at:
+                        continue
+                    for j in range(i + 1, len(kinds)):
+                        if kinds[j] != "exit" or times[j] > reboot_at:
+                            continue
+                        for k in range(j + 1, len(kinds)):
+                            if kinds[k] == "start" and \
+                                    times[k] >= reboot_at and \
+                                    times[k] == started_at:
+                                has_cycle = True
+            if any(at > now for at in times):
                 _check(checks, "heartbeat_chain", "fail",
-                       "chain lacks start -> exit -> next start")
+                       "chain timestamp in the future vs evaluated_at")
+            elif reboot_at is None or started_at is None:
+                _check(checks, "heartbeat_chain", "unknown",
+                       "reboot_at/started_at missing; chain cannot be "
+                       "bound to the reboot")
+            elif not has_cycle:
+                _check(checks, "heartbeat_chain", "fail",
+                       "chain lacks a reboot-bound start -> exit -> "
+                       "next start at started_at")
             elif gaps and max(gaps) > MAX_CHAIN_GAP_SECONDS:
                 _check(checks, "heartbeat_chain", "fail",
                        "abnormal chain gap %.0fs (max %ds)" % (
@@ -362,8 +415,16 @@ def evaluate(evidence, expected_role=None, expected_fence=None,
     else:
         status = "pass"
     # Fail-closed: disabling cron needs the canary AND every other check
-    # (role/fence, hook alive, fresh sentinel heartbeat) passing now.
-    allow_disable = canary_pass and status == "pass"
+    # (role/fence, hook alive, fresh sentinel heartbeat) passing now,
+    # plus the explicit role/fence/owner binding -- even on a plain
+    # validate, allow is never true without that binding.
+    binding_ok = (
+        expected_role is not None
+        and evidence["role"] == expected_role
+        and expected_fence is not None
+        and evidence["fence"] == expected_fence
+        and evidence["deadman"]["owner"] is not None)
+    allow_disable = canary_pass and status == "pass" and binding_ok
 
     return {
         "status": status,
@@ -406,8 +467,14 @@ def escalation_decision(evidence):
     if age <= deadman["ack_threshold_seconds"]:
         return dict(base, action="none", event_id=ack["event_id"],
                     detail="ack age %.0fs within threshold" % age)
-    ping_count = ack["ping_count"] or 0
-    escalation_count = ack["escalation_count"] or 0
+    if ack["ping_count"] is None or ack["escalation_count"] is None:
+        # Null counts are missing evidence, never an implicit zero:
+        # pinging/escalating blind could duplicate an earlier action.
+        return dict(base, action="unknown", event_id=ack["event_id"],
+                    detail="ack ping_count/escalation_count missing; "
+                           "check GitHub")
+    ping_count = ack["ping_count"]
+    escalation_count = ack["escalation_count"]
     pings_due = int((age - deadman["ack_threshold_seconds"])
                     // deadman["ping_interval_seconds"]) + 1
     if ping_count < min(pings_due, deadman["max_pings"]):
@@ -450,6 +517,8 @@ def load_evidence(path):
     try:
         with open(path, "r", encoding="utf-8") as handle:
             text = handle.read()
+    except UnicodeDecodeError as exc:
+        raise Malformed("invalid_utf8", str(exc))
     except OSError as exc:
         raise Malformed("input_unreadable", str(exc))
     try:
