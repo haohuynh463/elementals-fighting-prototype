@@ -1,5 +1,5 @@
 role=content
-event=claim
+event=done
 issue=259
 event_id=content-heartbeat-owner-fixtures-pilot-20261227-1423
-at=2026-12-27T14:26:39+07:00
+at=2026-12-27T15:24:31+07:00
