@@ -62,7 +62,7 @@ PINNED_TRACE_FILES = {
         "43fa53eef2289ffe09906831206b45f983f7173f455df6659ce3392e2fb8445d"),
     MANIFEST_PATH: (
         1214,
-        "6b22bdb2a05e4b91af6d83f13173310952b8cdccd1c83491f53ba6687168863f"),
+        "d7b91613ef626719db475cc4059b514910dba939c45dd546cc55fb5ec8e33faf"),
 }
 POLL_INTERVAL_S = 20
 # A pickup sample is assign->CLAIM latency. Anything beyond a day is
