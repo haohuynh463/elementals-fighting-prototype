@@ -159,14 +159,31 @@ objects, `reasons`/`alert.reasons` lists of strings, strict-integer
 `remaining`/`github_attempts` with booleans rejected, and a finite
 numeric queue age -- each returns `fail_closed` /
 `malformed_gate_report` evidence with the sender never called and
-no exception escaping `send_signal`), sender exception with no
+no exception escaping `send_signal`). Numeric seam fields also have
+a deterministic range contract (event
+`presentation-fix-breaker-huge-int-seam-20261227-1322`, after a
+canary found `observer.remaining=10**30` reaching the sender):
+`observer.remaining` and `breaker_before`/`breaker_after.remaining`
+must be strict ints in [0, 200], `attempt_budget` a strict int in
+[1, 200], `github_attempts` (observer and breaker views) and
+`queue_depth` strict ints in [0, 100000], `observer.limit` /
+`observer.github_limit` exactly 200 / 100, and
+`queue_oldest_age_seconds` a finite number in [0, 31536000].
+Huge-int, negative or over-cap values return `fail_closed` /
+`malformed_gate_report`, `signal_sent: false`, sender 0 calls;
+regression fault-injection covers every numeric field plus the
+valid range boundaries. Sender exception with no
 resend, valid Lead override with breaker
 before/after evidence, missing/wrong/stale/non-Lead override,
 override not waiving queue escalate, duplicate idempotency key,
 missing key/sender, sender-observed breaker-after and the canary
 CLI. Measured adapter overhead is sub-millisecond per call.
 
-Residual: this lands the canonical adapter/canary, not a deployed
+Residual: sender-response id validation has no contract yet -- the
+adapter records `sender_result` verbatim and suppresses a duplicate
+key in memory even when the sender response carries a wrong/missing
+id, so Lead must decide whether id validation is required before
+suppression. This lands the canonical adapter/canary, not a deployed
 live caller for the whole team. Production closure still needs each
 real caller (Lead flow) to capture a fresh observer report, build
 the request with the real `signal_kind`, route sends through this

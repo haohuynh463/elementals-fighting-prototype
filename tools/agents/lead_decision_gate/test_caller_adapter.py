@@ -251,6 +251,102 @@ class CallerAdapterTest(unittest.TestCase):
         self.assertTrue(ev["signal_sent"])
         self.assertEqual(len(sender.calls), 1)
 
+    def test_huge_int_gate_report_seam_fail_closed(self):
+        # Regression (canary defect 1/24, DONE 8113656957): a seam
+        # report with observer.remaining=10**30 passed the strict-int
+        # check, decision stayed allow and the sender was called.
+        # Every numeric seam field now has a deterministic range.
+        huge = 10 ** 30
+
+        def valid_report():
+            return {
+                "signal_kind": "controlled", "reasons": [],
+                "observer": {"remaining": 42, "limit": 200,
+                             "github_attempts": 12,
+                             "github_limit": 100, "queue_depth": 1,
+                             "queue_oldest_age_seconds": 30.0},
+                "alert": {"reasons": []},
+                "override": None, "override_applied": False,
+                "report_to_hao": False, "actionable": False,
+            }
+
+        def with_override(report, **override):
+            base = {"attempt_budget": 1,
+                    "breaker_before": {"remaining": 19,
+                                       "github_attempts": 12},
+                    "breaker_after": {"remaining": 18,
+                                      "github_attempts": 13}}
+            base.update(override)
+            report.update(override_applied=True, override=base)
+            return report
+
+        cases = []
+        for field, bad_values in (
+                ("remaining", (huge, 201, -1)),
+                ("github_attempts", (huge, 100_001, -1)),
+                ("queue_depth", (huge, 100_001, -1)),
+                ("limit", (huge, 201, 200.0)),
+                ("github_limit", (huge, 101, 100.0)),
+                ("queue_oldest_age_seconds",
+                 (huge, 10 ** 400, -1.0, 31_536_001.0))):
+            for bad in bad_values:
+                cases.append((
+                    "observer.%s=%r" % (field, bad),
+                    lambda r, f=field, b=bad: r["observer"].update(
+                        {f: b})))
+        for bad in (huge, 201, 0, -1):
+            cases.append((
+                "attempt_budget=%r" % bad,
+                lambda r, b=bad: with_override(
+                    r, attempt_budget=b)))
+        for view in ("breaker_before", "breaker_after"):
+            for sub, bad_values in (
+                    ("remaining", (huge, 201, -1)),
+                    ("github_attempts", (huge, 100_001, -1))):
+                for bad in bad_values:
+                    def mutate(r, v=view, f=sub, b=bad):
+                        snap = {"remaining": 19,
+                                "github_attempts": 12}
+                        snap[f] = b
+                        with_override(r, **{v: snap})
+                    cases.append(("%s.%s=%r" % (view, sub, bad),
+                                  mutate))
+        for name, mutator in cases:
+            with self.subTest(case=name):
+                report = valid_report()
+                mutator(report)
+                ev, sender, _ = self.send(
+                    decide=lambda *a, r=report: ("allow", 0, r))
+                self.assertEqual(ev["decision"], "fail_closed")
+                self.assertEqual(ev["reason"], "malformed_gate_report")
+                self.assertFalse(ev["signal_sent"])
+                self.assertFalse(ev["sender_attempted"])
+                self.assertEqual(sender.calls, [])
+                self.assertTrue(ev["report_to_hao"])
+                self.assertTrue(ev["actionable"])
+                self.assertIn("malformed_gate_report",
+                              ev["alert_reasons"])
+                self.assertIsNotNone(ev["gate_report"])
+        # Range boundaries are still valid seam values and send once.
+        boundary = valid_report()
+        boundary["observer"].update(
+            remaining=200, github_attempts=100_000,
+            queue_depth=100_000,
+            queue_oldest_age_seconds=31_536_000.0)
+        ev, sender, _ = self.send(
+            decide=lambda *a: ("allow", 0, boundary))
+        self.assertEqual(ev["decision"], "allow")
+        self.assertTrue(ev["signal_sent"])
+        self.assertEqual(len(sender.calls), 1)
+        budget_edge = with_override(
+            valid_report(), attempt_budget=200,
+            breaker_before={"remaining": 200, "github_attempts": 0},
+            breaker_after={"remaining": 0, "github_attempts": 200})
+        ev, sender, _ = self.send(
+            decide=lambda *a: ("allow", 0, budget_edge))
+        self.assertEqual(ev["decision"], "allow")
+        self.assertEqual(len(sender.calls), 1)
+
     def test_sender_exception_no_resend_on_duplicate(self):
         sender = Sender(exc=RuntimeError("send blew up"))
         adapter = CallerAdapter(sender)

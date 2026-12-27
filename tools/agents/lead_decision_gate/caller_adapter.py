@@ -45,6 +45,19 @@ import lead_decision_gate as gate  # noqa: E402
 QUEUE_ALERT_ABOVE_SECONDS = 60
 _DECISIONS = ("allow", "deny", "escalate")
 
+# Deterministic range contract for numeric gate-report seam fields.
+# The real gate already bounds observer remaining to its limit and an
+# override budget to the remaining breaker count; the adapter repeats
+# those bounds (plus generous count/age caps) so a malformed seam
+# report -- huge-int, negative or over-cap -- fails closed instead of
+# reaching the sender. Caps are far above every legitimate gate state
+# (remaining limit 200, GitHub limit 100, deny above 80 attempts).
+REMAINING_MAX = gate.REMAINING_LIMIT
+ATTEMPT_BUDGET_MAX = gate.REMAINING_LIMIT
+GITHUB_ATTEMPTS_MAX = 100_000
+QUEUE_DEPTH_MAX = 100_000
+QUEUE_AGE_MAX_SECONDS = 365 * 24 * 60 * 60
+
 
 def _jsonable(value):
     try:
@@ -63,14 +76,27 @@ def _is_reason_list(value):
         all(isinstance(item, str) for item in value)
 
 
+def _int_range_error(field, value, minimum, maximum):
+    """Detail string if value is not a strict int in [minimum, maximum]."""
+    if not _is_strict_int(value):
+        return "report.%s must be an integer, got %s" % (
+            field, type(value).__name__)
+    if value < minimum or value > maximum:
+        return "report.%s out of range [%d, %d]" % (
+            field, minimum, maximum)
+    return None
+
+
 def _validate_gate_report(report):
     """Return a detail string if a gate report subfield is malformed.
 
     The gate is a seam: a report whose subfields have the wrong type
-    must fail closed as evidence, never raise out of ``send_signal``
-    and never reach the sender. ``override`` may be ``None`` when no
-    override was applied (the real gate shape); every other subfield
-    the adapter reads is type-checked before use.
+    or an out-of-range numeric value (huge-int, negative, over the
+    deterministic caps above) must fail closed as evidence, never
+    raise out of ``send_signal`` and never reach the sender.
+    ``override`` may be ``None`` when no override was applied (the
+    real gate shape); every other subfield the adapter reads is
+    type- and range-checked before use.
     """
     for field in ("alert", "observer"):
         if field in report and not isinstance(report[field], dict):
@@ -88,31 +114,49 @@ def _validate_gate_report(report):
     if "reasons" in alert and not _is_reason_list(alert["reasons"]):
         return "report.alert.reasons must be a list of strings"
     observer = report.get("observer") or {}
-    for field in ("remaining", "github_attempts"):
-        if field in observer and not _is_strict_int(observer[field]):
-            return "report.observer.%s must be an integer, got %s" % (
-                field, type(observer[field]).__name__)
+    for field, maximum in (("remaining", REMAINING_MAX),
+                           ("github_attempts", GITHUB_ATTEMPTS_MAX),
+                           ("queue_depth", QUEUE_DEPTH_MAX)):
+        if field in observer:
+            error = _int_range_error("observer." + field,
+                                     observer[field], 0, maximum)
+            if error is not None:
+                return error
+    for field, expected in (("limit", gate.REMAINING_LIMIT),
+                            ("github_limit", gate.GITHUB_LIMIT)):
+        if field in observer and (type(observer[field]) is not int
+                or observer[field] != expected):
+            return "report.observer.%s must be %d" % (field, expected)
     if "queue_oldest_age_seconds" in observer:
         age = observer["queue_oldest_age_seconds"]
-        if type(age) not in (int, float) or not math.isfinite(age):
+        if type(age) not in (int, float) or isinstance(age, bool) or \
+                age < 0 or age > QUEUE_AGE_MAX_SECONDS or \
+                (type(age) is float and not math.isfinite(age)):
             return ("report.observer.queue_oldest_age_seconds must be "
-                    "a finite number, got %r" % (age,))
+                    "a finite number in [0, %d]" % QUEUE_AGE_MAX_SECONDS)
     if override:
-        if "attempt_budget" in override and not _is_strict_int(
-                override["attempt_budget"]):
-            return "report.override.attempt_budget must be an integer"
+        if "attempt_budget" in override:
+            error = _int_range_error("override.attempt_budget",
+                                     override["attempt_budget"],
+                                     1, ATTEMPT_BUDGET_MAX)
+            if error is not None:
+                return error
         for field in ("breaker_before", "breaker_after"):
             view = override.get(field)
             if view is None:
                 continue
             if not isinstance(view, dict):
                 return "report.override.%s must be an object" % field
-            for sub in ("remaining", "github_attempts"):
-                if sub in view and not _is_strict_int(view[sub]):
-                    return ("report.override.%s.%s must be an integer"
-                            % (field, sub))
+            for sub, maximum in (("remaining", REMAINING_MAX),
+                                 ("github_attempts",
+                                  GITHUB_ATTEMPTS_MAX)):
+                if sub in view:
+                    error = _int_range_error(
+                        "override.%s.%s" % (field, sub), view[sub],
+                        0, maximum)
+                    if error is not None:
+                        return error
     return None
-
 
 class CallerAdapter:
     """Gate-then-send adapter with idempotency-key deduplication."""
