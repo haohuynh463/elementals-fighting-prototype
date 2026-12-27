@@ -5,7 +5,9 @@ Covers: duplicate supervisor, stale/stranger PID (never killed),
 corrupt status/sentinel state fail-closed, crash-loop budget with
 backoff, timeout rearm, duplicate/invalid-state child no-restart,
 network error_budget bounded restart, kill and kill -9 of the child,
-kill -9 of the supervisor with a verified orphan child, recovery
+kill -9 of the supervisor with a verified orphan child, watchdog
+guard race (empty cmdline after Popen retries then fail-closed),
+recovery
 seeding after sentinel-state deletion (token changed in downtime
 wakes exactly once, unchanged token does not replay), pending event
 advanced during downtime, atomic status fields/heartbeat bound,
@@ -13,6 +15,7 @@ trace records, systemd unit and check-status. No network, no secret.
 """
 import json, os, signal, subprocess, sys, tempfile, threading, time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import supervisor as sup_mod
@@ -274,6 +277,105 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(code, 5)
             self.assertEqual(payload["reason"],
                              "duplicate_watchdog_supervise_active")
+            self.assertTrue(sup_mod.pid_alive(watchdog.pid))
+            self.assertEqual(self.runs(), 0)
+        finally:
+            watchdog.kill()
+            watchdog.wait()
+
+    # -- watchdog guard race (QA FAIL PR #292, Issue #259) ----------------
+    def _write_watchdog_heartbeat(self, pid):
+        with open(os.path.join(
+                self.dir, "heartbeat-platform.json"), "w") as f:
+            json.dump({"role": "platform", "supervisor_pid": pid}, f)
+
+    def test_watchdog_cmdline_empty_then_watchdog_blocks(self):
+        # Deterministic race: cmdline reads empty right after Popen,
+        # then the real watchdog identity appears within the retry
+        # budget. Must fail closed as duplicate watchdog, never run.
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self._write_watchdog_heartbeat(sleeper.pid)
+            reads = iter(["", "",
+                          "python3 watchdog.py supervise platform"])
+            with mock.patch.object(
+                    sup_mod, "pid_cmdline",
+                    side_effect=lambda pid: next(reads)) as cmdline:
+                code, payload = self.make(
+                    ["event"], sleep=lambda _s: None).run()
+            self.assertEqual(code, 5)
+            self.assertEqual(payload["reason"],
+                             "duplicate_watchdog_supervise_active")
+            self.assertGreaterEqual(cmdline.call_count, 3)
+            self.assertEqual(self.runs(), 0)
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+
+    def test_watchdog_cmdline_empty_always_fails_closed(self):
+        # Fresh heartbeat + live PID + cmdline still empty after the
+        # bounded retry is unverified identity: exit 5, no child run,
+        # process never killed.
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self._write_watchdog_heartbeat(sleeper.pid)
+            with mock.patch.object(
+                    sup_mod, "pid_cmdline",
+                    return_value="") as cmdline:
+                code, payload = self.make(
+                    ["event"], sleep=lambda _s: None).run()
+            self.assertEqual(code, 5)
+            self.assertEqual(
+                payload["reason"],
+                "duplicate_watchdog_identity_unverified")
+            self.assertEqual(
+                cmdline.call_count,
+                sup_mod.WATCHDOG_CMDLINE_RETRIES + 1)
+            self.assertTrue(sup_mod.pid_alive(sleeper.pid))
+            self.assertEqual(self.runs(), 0)
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+
+    def test_watchdog_cmdline_verified_non_watchdog_proceeds(self):
+        # Non-empty cmdline without watchdog.py is verified PID
+        # reuse / stale heartbeat: proceed as before (no regression
+        # to fail-closed on every stale heartbeat).
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self._write_watchdog_heartbeat(sleeper.pid)
+            with mock.patch.object(
+                    sup_mod, "pid_cmdline",
+                    return_value="python3 something_else.py"):
+                code, payload = self.make(
+                    ["event"], sleep=lambda _s: None).run()
+            self.assertEqual(code, 0)
+            self.assertEqual(payload["result"], "event")
+            self.assertEqual(self.runs(), 1)
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+
+    def test_watchdog_real_popen_immediate_heartbeat_blocks(self):
+        # Fault injection with a real just-exec'd watchdog: heartbeat
+        # written immediately after Popen, when /proc cmdline may
+        # still read empty. Retry must verify identity and block.
+        fake_dir = os.path.join(self.dir, "fake-race")
+        os.makedirs(fake_dir)
+        with open(os.path.join(fake_dir, "watchdog.py"), "w") as f:
+            f.write("import time\ntime.sleep(30)\n")
+        watchdog = subprocess.Popen(
+            [sys.executable, os.path.join(fake_dir, "watchdog.py")])
+        try:
+            self._write_watchdog_heartbeat(watchdog.pid)
+            code, payload = self.make(["event"]).run()
+            self.assertEqual(code, 5)
+            self.assertIn(payload["reason"], (
+                "duplicate_watchdog_supervise_active",
+                "duplicate_watchdog_identity_unverified"))
             self.assertTrue(sup_mod.pid_alive(watchdog.pid))
             self.assertEqual(self.runs(), 0)
         finally:
