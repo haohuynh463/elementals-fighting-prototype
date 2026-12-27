@@ -151,5 +151,9 @@ deployed sau merge (ngoài target_files của slice này).
 Canonical helper recognizes Flex (`[Flex]`, `agent-events-flex`), provides
 lightweight ACK/CLAIM derivation + segment timestamps and the anti-card
 route allowlist preflight (`route_decision`/`card_incident_trace` in
-`tools/agent_bell/agent_bell.py`). Flex prompt pin (`flex_worker`) stays
-pending until PR #294 is canonical on main — no invented hash.
+`tools/agent_bell/agent_bell.py`). Flex prompt (`flex_worker`) exact bytes
+are pinned from main `696f245` (PR #294 merged) in
+`docs/agents/prompt-registry.json` with
+`pin_status=pinned_exact_bytes_pending_rollout_metadata`: consumer/validator
+recognise the 7-role set, but Flex start/payload stay fail-closed until
+rollout/metadata are chốt — not canonical/ready/canary.

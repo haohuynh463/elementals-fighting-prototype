@@ -279,7 +279,9 @@ checksum và checklist sync một đợt: `docs/agents/deployed-sync-checksum.md
 
 - Flex role: `--role flex`, signature `[Flex]`, bell `agent-events-flex`,
   agent-status token `f`, hook `elementals-flex-signal`, prompt role_id
-  `flex_worker` (pin pending PR #294 canonical on main; no invented hash).
+  `flex_worker` (exact bytes pinned from main `696f245`, PR #294 merged;
+  `pin_status=pinned_exact_bytes_pending_rollout_metadata`, start
+  fail-closed until rollout/metadata chốt — not ready/canary).
   Content1 token `c` unchanged; one active assignment, no self-selected
   or parallel ownership, no self QA-verdict/merge.
 - `lightweight_ack_claim(event_id, role, fence, lease_ttl, assign/status/pr_files)`:
