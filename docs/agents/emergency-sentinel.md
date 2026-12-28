@@ -73,3 +73,27 @@ ordinary restart path with
 reason/age/record_count); `off` disables wiring. Cron fallback stays
 on until canary + QA verdict exact-head + Lead enforce decision per
 role. Spec: `docs/agents/sentinel-liveness-ledger.md`.
+
+Self-supervision (Issue #315, Flex kill-9/restart-gap): root cause measured
+2026-12-29 — Flex child lived ~181s, exited -9 for the 11th consecutive time,
+the supervisor PID also changed at every restart, and the restart gap was
+718–720s (cycle ~901s). `sentinel.py` was a child poller only, so a killed
+child was surfaced and the supervisor exited; restart then waited for the
+next external check plus dead-again (300s) and ledger backoff instead of a
+bounded in-process restart. Who/what sends SIGKILL (VM/process-group
+replacement vs account limit) is still unknown — boot_epoch also changed
+non-monotonically — so no in-repo code claims to prevent the kill itself.
+Fix: `sentinel.py --supervise-self` owns the child lifecycle (flock
+singleton, duplicate supervisor exit 4 with no spawn), restarts abnormal
+exits (killed/error) with bounded backoff 5s doubling to a 60s cap (healthy
+run >=300s resets the ladder; clean rc3 timeout restarts at 0 backoff),
+writes `sentinel-<role>.supervisor.json` heartbeat and
+`sentinel-<role>.restart.jsonl` trace with measured `gap_seconds`, and
+fails closed exit 5 with a BLOCKED trace on a crash loop (>=5 abnormal
+exits in 600s) or invalid state — never a silent loop, never silently
+dead. `--detach` spawns the supervisor with `start_new_session` to escape
+an exec process-group kill. `assess_supervisor_heartbeat` gives hook/check
+callers an explicit live/stale(>90s)/missing/corrupt decision. Hook/cron
+fallback stays on: if the whole VM dies, the external check is still the
+rescuer, and Flex owner sync/canary after QA PASS + Lead merge is a
+separate step (no live wiring in this change).

@@ -528,5 +528,116 @@ check("atom query deny", not sentinel.is_allowed_atom_url("flex", sentinel.BASE 
 check("atom userinfo deny", not sentinel.is_allowed_atom_url("flex", "https://u@github.com/haohuynh463/elementals-fighting-prototype/commits/agent-status.atom"))
 check("atom other role bell deny for flex", not sentinel.is_allowed_atom_url("flex", sentinel.BASE + "/agent-events-content.atom"))
 
+
+# --- Self-supervision fault injection (Issue #315 kill-9/restart gap) ---
+import signal, time as _time
+def _child_cmd(d, body):
+    script = os.path.join(d, "fake_child.py")
+    with open(script, "w") as f:
+        f.write(body)
+    return [sys.executable, script]
+
+# kill -9 child -> bounded restart, measured gap, then event surfaces once
+with tempfile.TemporaryDirectory() as d:
+    counter = os.path.join(d, "count")
+    cmd = _child_cmd(d, f"""
+import json, os, signal
+n = int(open({counter!r}).read()) if os.path.exists({counter!r}) else 0
+open({counter!r}, "w").write(str(n + 1))
+if n == 0:
+    os.kill(os.getpid(), signal.SIGKILL)
+print(json.dumps({{"result": "event", "key": "flex|1"}}))
+""")
+    t0 = _time.time()
+    code, out = sentinel.supervise_self(
+        "flex", d, child_cmd=cmd, backoff_base_s=0.05, heartbeat_s=0.01)
+    elapsed = _time.time() - t0
+    trace = [json.loads(x) for x in open(
+        sentinel.supervisor_paths(d, "flex")["trace"])]
+    restarted = [t for t in trace if t["action"] == "restarted"]
+    check("kill9 child restarted bounded gap event once",
+          code == 0 and out["key"] == "flex|1"
+          and out["restart_count"] == 1 and elapsed < 5
+          and len(restarted) == 1
+          and restarted[0]["gap_seconds"] is not None
+          and restarted[0]["gap_seconds"] < 2
+          and any(t["action"] == "exited" and t["exit_code"] == -9
+                  for t in trace))
+    hb = sentinel.assess_supervisor_heartbeat(d, "flex")
+    check("supervisor heartbeat live after restart",
+          hb["state"] == "live" and hb["restart_count"] == 1)
+
+# crash loop: repeated kill -9 -> fail closed exit 5 + BLOCKED trace, no loop
+with tempfile.TemporaryDirectory() as d:
+    cmd = _child_cmd(d, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)\n")
+    code, out = sentinel.supervise_self(
+        "flex", d, child_cmd=cmd, backoff_base_s=0.01,
+        crash_loop_max=3, heartbeat_s=0.01)
+    err = json.load(open(sentinel.supervisor_paths(d, "flex")["error"]))
+    check("crash loop fail closed blocked trace",
+          code == 5 and out["reason"] == "crash_loop"
+          and err["result"] == "BLOCKED_SYSTEM"
+          and err["abnormal_exits"] == 3)
+
+# duplicate supervisor refused, no spawn
+with tempfile.TemporaryDirectory() as d:
+    import fcntl as _fcntl
+    lf = open(sentinel.supervisor_paths(d, "flex")["lock"], "a+")
+    _fcntl.flock(lf, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+    marker = os.path.join(d, "spawned")
+    cmd = _child_cmd(d, f"open({marker!r}, 'w').write('x')\n")
+    code, out = sentinel.supervise_self("flex", d, child_cmd=cmd)
+    check("duplicate supervisor refused no spawn",
+          code == 4 and out["result"] == "duplicate_supervisor"
+          and not os.path.exists(marker))
+    lf.close()
+
+# stale / missing / corrupt supervisor heartbeat assess
+with tempfile.TemporaryDirectory() as d:
+    check("heartbeat missing explicit",
+          sentinel.assess_supervisor_heartbeat(d, "flex")["state"] == "missing")
+    path = sentinel.supervisor_paths(d, "flex")["heartbeat"]
+    with open(path, "w") as f:
+        json.dump({"supervisor_pid": 1, "child_pid": 2,
+                   "heartbeat_epoch": 1000.0, "restart_count": 7}, f)
+    stale = sentinel.assess_supervisor_heartbeat(d, "flex", now=1000.0 + 720)
+    check("heartbeat stale 720s explicit not healthy",
+          stale["state"] == "stale" and stale["heartbeat_age_s"] == 720.0)
+    with open(path, "w") as f:
+        f.write("not json")
+    check("heartbeat corrupt explicit",
+          sentinel.assess_supervisor_heartbeat(d, "flex")["state"] == "corrupt")
+
+# rc3 clean timeout restarts 0-backoff; invalid_state rc5 never restarts
+with tempfile.TemporaryDirectory() as d:
+    counter = os.path.join(d, "count")
+    cmd = _child_cmd(d, f"""
+import json, os
+n = int(open({counter!r}).read()) if os.path.exists({counter!r}) else 0
+open({counter!r}, "w").write(str(n + 1))
+if n == 0:
+    print(json.dumps({{"result": "no_event_timeout"}})); raise SystemExit(3)
+print(json.dumps({{"result": "event", "key": "flex|2"}}))
+""")
+    code, out = sentinel.supervise_self(
+        "flex", d, child_cmd=cmd, backoff_base_s=30, heartbeat_s=0.01)
+    check("rc3 timeout autorestart no backoff",
+          code == 0 and out["restart_count"] == 1)
+with tempfile.TemporaryDirectory() as d:
+    counter = os.path.join(d, "count")
+    cmd = _child_cmd(d, f"""
+import json, os
+n = int(open({counter!r}).read()) if os.path.exists({counter!r}) else 0
+open({counter!r}, "w").write(str(n + 1))
+print(json.dumps({{"result": "error_budget", "error_kind": "invalid_state"}}))
+raise SystemExit(5)
+""")
+    code, out = sentinel.supervise_self(
+        "flex", d, child_cmd=cmd, backoff_base_s=0.01, heartbeat_s=0.01)
+    check("invalid_state blocked no restart",
+          code == 5 and out["reason"] == "invalid_state"
+          and open(counter).read() == "1")
+
+
 print("ANTI-FLAP FAILURES", fails)
 sys.exit(1 if fails else 0)

@@ -340,3 +340,24 @@ bell `agent-events-flex`, hook `elementals-flex-signal`. Only exact Atom
 URLs (`agent-status.atom`, own `agent-events-<role>.atom`; Lead: all role
 bells) are allowed — query/userinfo/subdomain/redirect mutations deny
 (`is_allowed_atom_url`). No shell/browser fallback.
+
+## Self-supervision: bounded kill-9 restart (Issue #315)
+
+Root cause measured 2026-12-29 (Flex): child lived ~181s, exited -9 for
+the 11th consecutive time, supervisor PID changed at every restart, gap
+718–720s. `sentinel.py` was a child poller only, so restart waited for an
+external check + dead-again/backoff. Who sends SIGKILL is still unknown.
+
+```bash
+python3 ~/.elementals-sentinel/sentinel.py --role <role> --supervise-self
+python3 ~/.elementals-sentinel/sentinel.py --role <role> --supervise-self --detach
+```
+
+`--supervise-self` owns the child lifecycle: flock singleton (duplicate
+supervisor exit 4, no spawn), bounded backoff 5s doubling cap 60s on
+abnormal exit (killed/error), healthy >=300s resets, clean rc3 timeout
+restarts at 0 backoff, heartbeat `sentinel-<role>.supervisor.json`,
+trace `sentinel-<role>.restart.jsonl` with measured `gap_seconds`,
+crash-loop >=5 abnormal/600s or invalid state = exit 5 BLOCKED trace.
+`--detach` uses `start_new_session`. Hook/cron fallback stays on; Flex
+sync/canary after QA PASS + Lead merge is a separate owner step.
