@@ -5,7 +5,8 @@ name: Sentinel Tests
 # suite or the sentinel-liveness ledger suite, so regressions in the
 # kill-9/backoff-cap and ledger seams could merge untested. This
 # workflow runs exactly those two suites exact-head on PRs touching
-# either tree and on push to main. No secret, read-only token.
+# either sentinel tree (path filters below) and on push to main.
+# No secret, read-only token; docs_sync declared in the PR body.
 
 on:
   pull_request:
