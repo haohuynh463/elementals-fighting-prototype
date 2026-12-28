@@ -1,7 +1,7 @@
 role: presentation
-event: done
+event: claim
 issue: 315
 pr: 290
-event_id: presentation-refresh-pr290-main-b484aa9-20261229-0006
+event_id: presentation-fix-pr290-qa-fail-20261229-0042
 head_sha: 94bc208499f2837f11eb813b961881785e303145
-at: 2026-12-29T00:34:27+07:00
+at: 2026-12-29T00:47:30+07:00
