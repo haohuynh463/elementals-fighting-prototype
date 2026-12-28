@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-fix-pr329-docs-sync-20261228-1812
-at=2026-12-28T18:14:37+07:00
+event_id=platform-canary-pr329-merged-906164b-20261228-1828
+at=2026-12-28T18:31:33+07:00
