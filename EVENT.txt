@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=315
-event_id=platform-canary-pr329-merged-906164b-20261228-1828
-at=2026-12-28T18:48:22+07:00
+event_id=platform-canary-pr328-merged-8821184-20261228-1904
+at=2026-12-28T19:22:01+07:00
