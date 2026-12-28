@@ -42,6 +42,19 @@ single source of truth for the 60s hook:
   write + assess log-only, Gameplay shadow-canary first) | enforce
   (check acts on assess) | off. Append fail/corrupt => BLOCKED_SYSTEM,
   ledger never deleted, liveness never claimed on failure.
+- `autostart` is the boot entrypoint: same idempotent alive/restart
+  decision as `check`, but a successful (re)start returns 0 without an
+  AI wake (restart event wake=false), pending wake events are left
+  unacked for the hook/model, and dead-again/restart-in-flight traces
+  from before the current boot (btime) never block the first start
+  after a VM reboot. BLOCKED states still exit 5 + wake event.
+  Registering autostart with the runtime boot mechanism and wiring an
+  off-VM dead-man sender are outside this file; cron fallback stays ON
+  until a real reboot canary passes.
+- Backoff reset: a killed/error restart after a boot-identity change
+  pays 0s (VM downtime was the backoff) and after a >=300s healthy
+  run pays only the 5s first step; same-boot crash loops keep the
+  exponential cap. Ledger chain derives both from identity/timestamps.
 - State dir is shared with sentinel so baseline/seen/max_seq survive a
   restart: a token already handled stays suppressed, a new token pending
   during the restart wakes on the child's first polls (missed=0 by design,
@@ -94,6 +107,23 @@ def pid_alive(pid):
         return True
     except (OSError, ValueError):
         return False
+
+def _boot_epoch_from_stat(text):
+    for line in text.splitlines():
+        if line.startswith("btime "):
+            try:
+                return int(line.split()[1])
+            except (IndexError, ValueError):
+                return None
+    return None
+
+def boot_epoch():
+    """Current boot time epoch from /proc/stat btime, or None."""
+    try:
+        with open("/proc/stat") as f:
+            return _boot_epoch_from_stat(f.read())
+    except OSError:
+        return None
 
 class Paths:
     def __init__(self, state_dir, role):
@@ -469,8 +499,20 @@ def supervise(args):
                                     if r["event_type"] == "restarted") + 1
                 # Deterministic backoff: wait BEFORE spawn so the
                 # restarted gap truthfully covers the required backoff.
+                # Boot-identity change / long healthy prior run reset
+                # it (ledger rule) so VM downtime is not charged twice.
+                prior_run = int(mod.parse_timestamp(
+                    prior_exit["exit_at"]).timestamp()
+                    - mod.parse_timestamp(
+                        prior_exit["started_at"]).timestamp())
+                cur_identity = mod.process_identity(os.getpid())
+                boot_changed = mod.boot_id_of(
+                    prior_exit["supervisor_identity"]) != mod.boot_id_of(
+                    cur_identity)
                 needed = mod.required_backoff_seconds(
-                    prior_exit["exit_reason"], restart_count)
+                    prior_exit["exit_reason"], restart_count,
+                    boot_changed=boot_changed,
+                    prior_run_seconds=max(0, prior_run))
                 prev_epoch = mod.parse_timestamp(
                     prior_exit["exit_at"]).timestamp()
                 wait = prev_epoch + needed - time.time()
@@ -514,7 +556,15 @@ def supervise(args):
                               - mod.parse_timestamp(
                                   prior_exit["exit_at"]).timestamp())
                     needed = mod.required_backoff_seconds(
-                        prior_exit["exit_reason"], restart_count)
+                        prior_exit["exit_reason"], restart_count,
+                        boot_changed=mod.boot_id_of(
+                            prior_exit["supervisor_identity"])
+                        != mod.boot_id_of(sup_identity),
+                        prior_run_seconds=max(0, int(
+                            mod.parse_timestamp(
+                                prior_exit["exit_at"]).timestamp()
+                            - mod.parse_timestamp(
+                                prior_exit["started_at"]).timestamp())))
                     mod.append_record(lpath, dict(
                         common, event_type="restarted",
                         previous_supervisor_pid=prior_exit["supervisor_pid"],
@@ -721,11 +771,12 @@ def check(args):
                 print(json.dumps({"result": "check_lock_timeout"})); return 4
             time.sleep(0.05)
     try:
-        return _check_locked(args, paths)
+        return _check_locked(args, paths,
+                             autostart=getattr(args, "mode", "") == "autostart")
     finally:
         fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
 
-def _check_locked(args, paths):
+def _check_locked(args, paths, autostart=False):
     # Hook assess (read-only) BEFORE ordinary signal logic. Shadow mode:
     # decision is reported in output only, exit semantics unchanged.
     # Enforce: live -> ordinary alive path; restart_pending -> silent
@@ -750,7 +801,9 @@ def _check_locked(args, paths):
                  "heartbeat_age_seconds":
                      decision.get("heartbeat_age_seconds"),
                  "record_count": decision.get("record_count")})
-    pending = unacked_events(paths, wake_only=True)
+    # Autostart never consumes/wakes on a pending event: it only makes
+    # sure a supervisor is running and leaves the event for hook/model.
+    pending = [] if autostart else unacked_events(paths, wake_only=True)
     if pending:
         blocked = pending[0].get("kind") == "blocked"
         print(json.dumps({"result": "BLOCKED_SYSTEM" if blocked else "wake",
@@ -773,10 +826,16 @@ def _check_locked(args, paths):
                           "event_id": ev["event_id"]}))
         return 5
     prev = last_restart(paths)
+    # Traces from before this boot describe a dead VM generation: a
+    # reused PID must not read as restart-in-flight and the dead-again
+    # budget must not block the first autostart after reboot.
+    btime = boot_epoch()
+    if prev and btime and prev.get("epoch", 0) < btime:
+        prev = None
     if prev and pid_alive(prev.get("new_pid")):
         # Restart already in flight/alive: idempotent no-op, not BLOCKED.
         print(json.dumps({"result": "restarting", "new_pid": prev.get("new_pid")}))
-        return 10
+        return 0 if autostart else 10
     if prev and time.time() - prev.get("epoch", 0) < args.dead_again_s:
         write_blocked(paths, "dead_again_within_5min",
                       {"last_restart": prev, "heartbeat_age_s": round(age, 1)})
@@ -815,16 +874,23 @@ def _check_locked(args, paths):
                             stderr=subprocess.DEVNULL, start_new_session=True)
     append_jsonl(paths.restart_log, {
         "at": now_iso(), "action": "restart", "role": args.role,
-        "reason": "heartbeat_stale_or_dead", "heartbeat_age_s": round(age, 1),
+        "reason": "autostart_after_boot" if autostart
+        else "heartbeat_stale_or_dead",
+        "heartbeat_age_s": round(age, 1),
         "old_pid": hb.get("supervisor_pid"), "old_child_pid": hb.get("child_pid"),
-        "new_pid": proc.pid, "epoch": time.time()})
+        "new_pid": proc.pid, "epoch": time.time(), "boot_epoch": btime,
+        "autostart": bool(autostart)})
     append_event(paths, "restart", {"new_pid": proc.pid,
-                                    "heartbeat_age_s": round(age, 1)},
+                                    "heartbeat_age_s": round(age, 1),
+                                    "autostart": bool(autostart)},
                  args.event_max_bytes, args.event_keep)
-    print(json.dumps({"result": "restarted", "new_pid": proc.pid,
+    print(json.dumps({"result": "autostarted" if autostart else "restarted",
+                      "new_pid": proc.pid,
                       "heartbeat_age_s": round(age, 1),
                       "liveness": decision}))
-    return 10
+    # Autostart success must not wake the AI; the hook check path
+    # keeps exit 10 so the model handles the restart exactly once.
+    return 0 if autostart else 10
 
 def events_cmd(args):
     paths = Paths(args.state_dir, args.role)
@@ -855,7 +921,7 @@ def events_cmd(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["supervise", "check", "events", "ack", "consume", "emit"])
+    ap.add_argument("mode", choices=["supervise", "check", "autostart", "events", "ack", "consume", "emit"])
     ap.add_argument("--role", default="presentation")
     ap.add_argument("--state-dir", default=os.path.expanduser("~/.elementals-sentinel"))
     ap.add_argument("--sentinel", default=os.path.expanduser("~/.elementals-sentinel/sentinel.py"))
@@ -883,7 +949,7 @@ def main():
                     help="ledger heartbeat interval, must be <=30")
     args = ap.parse_args()
     if args.mode == "supervise": return supervise(args)
-    if args.mode == "check": return check(args)
+    if args.mode in ("check", "autostart"): return check(args)
     return events_cmd(args)
 
 if __name__ == "__main__":

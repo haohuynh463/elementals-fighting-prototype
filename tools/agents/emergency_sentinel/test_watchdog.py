@@ -457,5 +457,66 @@ with tempfile.TemporaryDirectory() as td:
           r.stdout.strip()[:200])
     holder.kill(); holder.wait(timeout=10)
 
+    # 19 autostart after boot: stale/dead + pre-boot restart trace with
+    # a reused live PID must not block (dead-again/in-flight are from
+    # the old VM generation); success exit0, no AI wake event.
+    st = os.path.join(td, "s19"); os.makedirs(st)
+    json.dump({"supervisor_pid": 999999, "child_pid": 999998,
+               "heartbeat_epoch": time.time() - 600},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    with open(os.path.join(st, "restart.jsonl"), "w") as f:
+        f.write(json.dumps({"at": "2026-12-28T09:00:00+07:00",
+                            "action": "restart", "role": "presentation",
+                            "new_pid": os.getpid(), "epoch": 1}) + "\n")
+    r = run_wd("autostart", st, fake, env={"FAKE_MODE": "alive"})
+    out = json.loads(r.stdout)
+    time.sleep(0.5)
+    log = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    wake = run_wd("events", st, fake)
+    check("autostart after boot ignores pre-boot trace, exit0 no wake",
+          r.returncode == 0 and out["result"] == "autostarted"
+          and log[-1]["reason"] == "autostart_after_boot"
+          and log[-1]["autostart"] is True
+          and [e for e in json.loads(wake.stdout)["events"]
+               if e.get("wake")] == [],
+          r.stdout.strip()[:200])
+    # 20 duplicate autostart while alive: idempotent, no second restart
+    r2 = run_wd("autostart", st, fake, env={"FAKE_MODE": "alive"})
+    log2 = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    check("duplicate autostart idempotent (duplicate=0)",
+          r2.returncode == 0 and len(log2) == len(log),
+          r2.stdout.strip()[:160])
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+    # 21 autostart with pending wake event + dead supervisor: restart
+    # happens and the event stays unacked for hook/model (missed=0).
+    st = os.path.join(td, "s21"); os.makedirs(st)
+    run_wd("emit", st, fake, extra=["--kind", "event",
+                                    "--payload-json", '{"key": "x"}'])
+    json.dump({"supervisor_pid": 999999, "child_pid": 999998,
+               "heartbeat_epoch": time.time() - 600},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    r = run_wd("autostart", st, fake, env={"FAKE_MODE": "alive"})
+    out = json.loads(r.stdout)
+    wake = run_wd("events", st, fake)
+    check("autostart restarts, pending event unacked (missed=0)",
+          r.returncode == 0 and out["result"] == "autostarted"
+          and len([e for e in json.loads(wake.stdout)["events"]
+                   if e.get("wake")]) == 1,
+          r.stdout.strip()[:200])
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+    # 22 boot_epoch parser fail-closed on malformed /proc/stat text
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("wd_mod", WD)
+    wd_mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(wd_mod)
+    check("boot_epoch parser",
+          wd_mod._boot_epoch_from_stat("cpu 1 2\nbtime 1798420000\n")
+          == 1798420000
+          and wd_mod._boot_epoch_from_stat("btime nope\n") is None
+          and wd_mod._boot_epoch_from_stat("") is None)
+
 print(f"\n{sum(results)}/{len(results)} PASS")
 sys.exit(0 if all(results) else 1)

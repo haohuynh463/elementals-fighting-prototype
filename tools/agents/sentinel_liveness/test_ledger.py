@@ -333,6 +333,80 @@ class TestChainFlows(LedgerTestCase):
             ledger.append_record(self.path, restarted(backoff=0, gap=10))
         ledger.append_record(self.path, restarted(backoff=5, gap=10))
 
+    def test_backoff_reset_boot_change_and_healthy_run(self):
+        # VM reboot: downtime was the backoff, no second 300s charge.
+        self.assertEqual(ledger.required_backoff_seconds(
+            "killed", 99, boot_changed=True), 0)
+        self.assertEqual(ledger.required_backoff_seconds(
+            "error", 99, boot_changed=True, prior_run_seconds=10), 0)
+        # Long healthy run breaks the streak -> first step only.
+        self.assertEqual(ledger.required_backoff_seconds(
+            "killed", 99, prior_run_seconds=300), 5)
+        self.assertEqual(ledger.required_backoff_seconds(
+            "killed", 99, prior_run_seconds=299), 300)
+        # Same-boot short crash loop keeps exponential throttle.
+        self.assertEqual(ledger.required_backoff_seconds(
+            "killed", 3, prior_run_seconds=30), 20)
+        for bad in ({"boot_changed": 1}, {"boot_changed": "yes"},
+                    {"prior_run_seconds": True},
+                    {"prior_run_seconds": -1},
+                    {"prior_run_seconds": 1.5}):
+            with self.assertRaises(LedgerError):
+                ledger.required_backoff_seconds("killed", 1, **bad)
+        self.assertEqual(ledger.boot_id_of("bootA:111"), "bootA")
+        self.assertIsNone(ledger.boot_id_of("no-colon"))
+        self.assertIsNone(ledger.boot_id_of(None))
+
+    def test_chain_boot_change_restart_backoff_zero_accepted(self):
+        # Killed on bootA after a short run, restarted on bootB with
+        # gap 10 / backoff 0 / lifetime count 99: chain derives the
+        # boot change from identities, so this is valid (autostart).
+        self.append_all([
+            started(),
+            exited(at="2026-12-27T16:00:30+07:00", reason="killed",
+                   exit_code=-9),
+            restarted(at="2026-12-27T16:00:40+07:00", gap=10, count=99,
+                      backoff=0,
+                      previous_exit_at="2026-12-27T16:00:30+07:00",
+                      supervisor_identity="bootB:333",
+                      child_identity="bootB:444"),
+        ])
+        self.assertEqual(len(ledger.read_ledger(self.path)), 3)
+
+    def test_chain_same_boot_short_run_backoff_zero_rejected(self):
+        # Forging the reset without a boot change / healthy run fails.
+        self.append_all([
+            started(),
+            exited(at="2026-12-27T16:00:30+07:00", reason="killed",
+                   exit_code=-9),
+        ])
+        with self.assertRaises(LedgerError):
+            ledger.append_record(self.path, restarted(
+                at="2026-12-27T16:00:40+07:00", gap=10, count=99,
+                backoff=0,
+                previous_exit_at="2026-12-27T16:00:30+07:00"))
+        self.assertEqual(len(ledger.read_ledger(self.path)), 2)
+
+    def test_deadman_decision_stale_escalates_live_none(self):
+        self.append_all([started(), heartbeat()])
+        d = ledger.assess_liveness(
+            self.path, "2026-12-27T16:00:50+07:00", probe=alive_probe)
+        self.assertTrue(d["live"], d)
+        self.assertEqual(d["deadman"]["action"], "none")
+        self.assertFalse(d["deadman"]["stale"])
+        self.assertEqual(d["deadman"]["stale_threshold_seconds"], 90)
+        # Heartbeat stale >90s: dead-man must escalate, not silence.
+        d = ledger.assess_liveness(
+            self.path, "2026-12-27T16:02:30+07:00", probe=alive_probe)
+        self.assertEqual(d["reason"], "heartbeat_stale")
+        self.assertEqual(d["deadman"]["action"], "escalate")
+        self.assertTrue(d["deadman"]["stale"])
+        # No ledger at all also escalates (missing proof != live).
+        d = ledger.assess_liveness(
+            self.path + ".missing", "2026-12-27T16:02:30+07:00",
+            probe=alive_probe)
+        self.assertEqual(d["deadman"]["action"], "escalate")
+
     def test_ack_without_event_rejected(self):
         self.append_all([started()])
         with self.assertRaises(LedgerError):

@@ -61,10 +61,16 @@ fail-closed.
   xử lý (ack sau restart vẫn hợp lệ, miễn đúng key/identity và
   `acked_at >= exit_at`, ack đúng một lần).
 - `gap_seconds` phải bằng đúng `restarted_at - previous_exit_at`.
-- Backoff xác định: exit sạch (`event|stopped|max_cycles`) restart
-  ngay (`backoff_seconds` được phép 0); exit
-  `error|killed|timeout` phải backoff `5,10,20,...` cap 300 giây theo
-  `restart_count`, và `gap_seconds >= backoff_seconds`.
+- Backoff xác định: exit sạch (`event|stopped|max_cycles|timeout`)
+  restart ngay (`backoff_seconds` được phép 0); exit `error|killed`
+  backoff `5,10,20,...` cap 300 giây theo chuỗi failure liên tiếp,
+  và `gap_seconds >= backoff_seconds`. Hai reset (event
+  `gameplay-sentinel-autostart-20261228-0952`, chain tự suy từ
+  identity/timestamp, writer không tự khai): boot-identity đổi so run
+  trước (VM reboot) thì backoff 0 — downtime đã là backoff, không
+  cộng thêm 300 giây sau VM down; run trước khỏe >=300 giây thì reset
+  về bước đầu 5 giây thay vì `restart_count` cộng dồn trọn đời.
+  Crash loop cùng boot/run ngắn giữ nguyên exponential cap.
 
 ## Strict validation (trước ghi và khi đọc)
 
@@ -149,6 +155,12 @@ Không coercion ở bất kỳ seam nào:
 6. Run chưa quá `max_runtime_seconds + 90` giây (`run_overdue`), đồng
    hồ không lệch ngược (`clock_skew`).
 
+Decision kèm `deadman` máy đọc cho reader ngoài VM:
+`{stale_threshold_seconds: 90, stale, action: none|escalate, reason}`
+— heartbeat stale >90 giây hoặc mọi not-live/escalate đều
+`action=escalate`, live/restart_pending là `none`. Ledger chỉ quyết
+định; sender/host dead-man ngoài VM chưa wiring (residual dưới).
+
 Ngoài live: `no_ledger`, `ledger_corrupt`, `supervisor_exited`, và
 `restart_pending` (event exit sạch trong 90 giây chờ restart — vẫn
 not-live nhưng chưa escalate). Mọi trạng thái not-live trừ
@@ -163,7 +175,7 @@ thì không tự sửa/xóa ledger. Hook wake thành công không đổi decisio
 thành live — chỉ record `started`/`restarted` + heartbeat tươi +
 identity sống trong ledger mới chứng minh được.
 
-## Fault-injection đã phủ (41 test)
+## Fault-injection đã phủ (45 test)
 
 Kill child, timeout restart (+ timeout exit quá sớm bị reject), event
 exit + restart + ack, VM restart gap 3600 giây chưa ack, corrupt giữa
@@ -179,7 +191,8 @@ unhashable ở mọi field của cả 5 event type + corrupt-ledger
 assess/CLI/append zero-write + validate missing/empty fail-closed),
 process
 identity thật trên `/proc` (spawn, kill, probe), CLI một dòng strict
-JSON exit 0/2.
+JSON exit 0/2, backoff reset boot-change/healthy-run + chain reject
+reset giả cùng boot, deadman stale>90 escalate/live none.
 
 ## Residual / chưa tuyên bố
 
@@ -199,6 +212,13 @@ JSON exit 0/2.
   (`shadow` mặc định log-only, `enforce` opt-in từng vai sau
   shadow-canary Gameplay + QA verdict exact-head + Lead quyết).
   Chưa enforce toàn đội, chưa cài cho Flex, cron fallback giữ bật.
+- Autostart/dead-man (event `gameplay-sentinel-autostart-20261228-0952`):
+  `watchdog.py autostart` + backoff reset + `deadman` decision đã có
+  trong code/test; đăng ký autostart ở runtime boot và sender
+  dead-man ngoài VM (host độc lập đọc decision/GitHub, escalate khi
+  VM chết) chưa wiring — cần quyết định Lead/Hào (host/secret/chi
+  phí) rồi canary reboot thật từng vai. Cron fallback giữ bật,
+  không tuyên bố durable wake.
 - Probe identity hiện chỉ Linux `/proc`; nền tảng khác fail-closed
   (not-live) cho tới khi có probe tương đương được Lead giao.
 - `flock` là khóa advisory POSIX: tiến trình không dùng thư viện này
