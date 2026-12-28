@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-watchdog-expectation-trace-20261228-1104
-at=2026-12-28T11:35:48+07:00
+event_id=platform-fix-pr314-malformed-snapshot-20261228-1140
+at=2026-12-28T11:41:12+07:00
