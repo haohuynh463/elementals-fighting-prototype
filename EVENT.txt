@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-fix-pr319-cyclic-preview-20261228-1317
-at=2026-12-28T13:25:14+07:00
+event_id=platform-debug-seq-recovery-20261228-1330
+at=2026-12-28T13:31:28+07:00
