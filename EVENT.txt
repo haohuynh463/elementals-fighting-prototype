@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-flex-sentinel-kill9-cycle4-20261229-0455
-at=2026-12-29T06:18:15+07:00
+event_id=platform-ci-wiring-sentinel-tests-20261229-0622
+at=2026-12-29T06:31:49+07:00
