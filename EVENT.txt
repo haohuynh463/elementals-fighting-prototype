@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=pr
 issue=315
-event_id=platform-fix-pr253-docs33-20261228-2228
-at=2026-12-28T23:17:48+07:00
+event_id=platform-flex-sentinel-kill9-rootcause-20261229-0138
+at=2026-12-29T01:59:26+07:00
