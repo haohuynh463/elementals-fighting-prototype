@@ -1,5 +1,5 @@
 role=presentation
-event=done
+event=claim
 issue=259
-event_id=presentation-sentinel-sync-cf576d4-20261228-1050
-at=2026-12-28T10:56:39+07:00
+event_id=presentation-pickup-head-main-20261228-1104
+at=2026-12-28T11:06:18+07:00
