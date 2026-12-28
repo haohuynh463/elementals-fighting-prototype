@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=done
 issue=315
 event_id=qa-reverdict-pr320-05fd2a0-20261228-1352
-at=2026-12-28T13:53:42+07:00
+at=2026-12-28T13:57:20+07:00
