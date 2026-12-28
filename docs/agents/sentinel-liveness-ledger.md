@@ -244,3 +244,4 @@ reset giả cùng boot, deadman stale>90 escalate/live none.
   đi qua `append_record`.
 - Không tự merge/self-verdict; QA verdict exact-head trước merge.
   `official_percent` null/NOT_PUBLISHABLE; không merge PR #200/#293.
+- Heartbeat coalesce at cap keeps the latest heartbeat fresh without growing the segment; exited/acked appends may exceed cap by a bounded amount so reconcile never deadlocks.
