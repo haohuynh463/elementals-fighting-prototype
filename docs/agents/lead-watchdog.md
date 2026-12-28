@@ -93,10 +93,16 @@ registry into the Lead watchdog loop is a separate Lead assignment.
 Companion contract in `tools/lead_automation/lead_automation.py`:
 canonical coordination inbox is Issue #315; legacy locked inboxes
 #141/#259 are refused before any expectation/seq reservation. A
-one-seq checkpoint gap with registry proof of a reserved-but-
-unpublished seq (STATUS 2247 vs checkpoint 2248) recovers at
-`known_max + 1` with the failed event's expectations still armed;
-all other regressions fail closed. Stale-STATUS reconcile/fetch
+checkpoint gap with registry proof every seq in it was
+reserved-but-unpublished (STATUS 2247 vs checkpoint 2248, and
+bounded multi-seq gaps from successive failures/retries) recovers
+at `known_max + 1` with the failed events' expectations still
+armed; a completed-event tombstone in the gap is not publication
+proof. All other regressions fail closed with a structured
+`seq_regression_diagnostic` (blockers, proven/unproven seqs,
+next_step) in audit/alert/error, plus a read-only
+`seq-regression-diagnostic` CLI for the deployed registry.
+Dry-run assigns reserve nothing. Stale-STATUS reconcile/fetch
 skips carry a deduped `alert` payload so the watchdog path is not
 silent about a regressed STATUS.
 

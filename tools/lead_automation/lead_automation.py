@@ -91,8 +91,22 @@ that memory dependency:
    tombstone at/above it) -- the recovering assign writes
    known_max+1, never a seq at or below the checkpoint, and the
    failed event's expectations stay armed so the watchdog still
-   alerts on it. Any other regression (gap > 1, published proof, or
-   no reservation proof) still fails closed with zero writes.
+   alerts on it. Follow-up 28/12/2026 13:30+07 (assign Flex still
+   refused after the one-seq fix merged): every seq in a bounded
+   multi-seq gap must carry the same reserved-but-unpublished proof
+   (repeated comment-step failures / same-event retries reserve
+   successive seqs, and upsert now preserves the reservation
+   history instead of overwriting it); a completed-event tombstone
+   at the checkpoint is not publication proof (complete_event
+   tombstones at the checkpoint max, whatever STATUS published),
+   so it no longer blocks a fully proven gap. Dry-run assigns
+   write no registry/checkpoint at all. Any other regression
+   (unproven seq in the gap, published proof, corrupt registry)
+   still fails closed with zero writes and a structured
+   seq_regression_diagnostic (seq/checkpoint/gap/blockers/proven
+   seqs/next_step) in the audit, the alert and the raised
+   ValueError, plus a read-only `seq-regression-diagnostic` CLI
+   Lead can run on the deployed registry without sharing secrets.
    Reconcile/fetch stale-STATUS skips also return a deduped
    `alert` payload so the hook/watchdog caller cannot stay silent
    about a regressed or stale STATUS.
@@ -861,6 +875,7 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         # prove the event finished (it may predate the assign).
         "assign_phase": assign_phase,
         "assign_status_seq": assign_status_seq,
+        "reserved_status_seqs": [],
         "comment_id": comment_id,
         # Idempotency identity of the work (not of this attempt):
         # a second assign for the same work-key under a different
@@ -913,7 +928,33 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         if existing.get("last_progress_fingerprint"):
             exp["last_progress_fingerprint"] = \
                 existing["last_progress_fingerprint"]
+        # Reservation proof must survive upserts that carry no phase/seq
+        # (manual expect, reconcile recreation): erasing it turned a
+        # proven reserved-but-unpublished gap into an unproven one and
+        # re-deadlocked assign (28/12/2026 13:30+07). History is kept
+        # so successive reservations by retries stay provable.
+        _reserved = []
+        for _v in (existing.get("reserved_status_seqs") or []):
+            if isinstance(_v, int) and not isinstance(_v, bool) \
+                    and _v not in _reserved:
+                _reserved.append(_v)
+        _old_seq = existing.get("assign_status_seq")
+        if isinstance(_old_seq, int) and not isinstance(_old_seq, bool) \
+                and _old_seq not in _reserved:
+            _reserved.append(_old_seq)
+        if isinstance(assign_status_seq, int) \
+                and not isinstance(assign_status_seq, bool) \
+                and assign_status_seq not in _reserved:
+            _reserved.append(assign_status_seq)
+        exp["reserved_status_seqs"] = _reserved[-32:]
+        if not assign_phase and existing.get("assign_phase"):
+            exp["assign_phase"] = existing["assign_phase"]
+        if assign_status_seq is None and _old_seq is not None:
+            exp["assign_status_seq"] = _old_seq
         exp["ack_rearmed"] = False
+    if existing is None and isinstance(assign_status_seq, int) \
+            and not isinstance(assign_status_seq, bool):
+        exp["reserved_status_seqs"] = [assign_status_seq]
     exps.append(exp)
     data["expectations"] = exps
     return exp
@@ -1113,7 +1154,7 @@ def reconcile(body: str, *, now: int | None = None,
             return {"skipped": "stale_status_seq", "created": [],
                     "cleared": [], "seq": st["seq"],
                     "known_max_status_seq": known_max,
-                    "alert": _stale_status_alert(st["seq"], known_max),
+                    "alert": _stale_status_alert(st["seq"], known_max, data),
                     "active_events": sorted(active_events)}
         created, cleared = [], []
         known = {(e.get("event_id"), e.get("kind")) for e in data["expectations"]}
@@ -1744,48 +1785,129 @@ def _amendment_trace_state(data: dict, st: dict, role: str,
     return None
 
 
-def _seq_regression_recoverable(data: dict, st_seq, known_max) -> bool:
-    """True only for a reserved-but-unpublished one-seq checkpoint gap.
+MAX_RECOVERABLE_SEQ_GAP = 16
+_PRE_STATUS_PHASES = ("expectations_written", "comment_posted")
 
-    Incident 28/12/2026: STATUS seq=2247, checkpoint 2248 reserved by
-    an assign that died at the comment step (locked inbox #259) before
-    STATUS was written. Recovery is safe only with positive registry
-    proof of exactly that shape; every other regression stays
-    fail-closed (A4: checkpoint 1800 vs body 1754, no reservation
-    proof, still refused).
+
+def _reserved_seqs(exp: dict) -> list:
+    seqs = []
+    values = list(exp.get("reserved_status_seqs") or []) \
+        if isinstance(exp.get("reserved_status_seqs"), list) else []
+    values.append(exp.get("assign_status_seq"))
+    for value in values:
+        if isinstance(value, int) and not isinstance(value, bool) \
+                and value not in seqs:
+            seqs.append(value)
+    return seqs
+
+
+def seq_regression_diagnostic(data: dict, st_seq, known_max) -> dict:
+    """Structured, secret-free diagnosis of a STATUS seq regression.
+
+    Names exactly why recovery is or is not safe, so a refused assign
+    is actionable from the audit/alert/error alone and Lead can run
+    the read-only CLI on the deployed registry instead of sharing
+    the whole file. Recoverable only when every seq in a bounded
+    gap (st_seq, known_max] is proven reserved-but-unpublished:
+    an expectation reserved it and is still pre-STATUS, with no
+    STATUS-reached phase and no reconcile status_seen in the gap.
+    A completed-event tombstone in the gap is recorded but is not
+    publication proof (complete_event tombstones at the checkpoint
+    max regardless of what STATUS published).
     """
+    diag = {"kind": "status_seq_regression", "seq": st_seq,
+            "checkpoint_seq": known_max, "gap": None,
+            "recoverable": False, "blockers": [],
+            "proven_reserved_seqs": [], "unproven_seqs": [],
+            "tombstone_seqs": [], "phases_at_checkpoint": [],
+            "recovered_seq": None,
+            "next_step": ""}
+    if not isinstance(data, dict):
+        diag["blockers"] = ["registry_not_dict"]
+        diag["next_step"] = "registry is not a dict; restore/fix it, do not assign"
+        return diag
     if not isinstance(st_seq, int) or isinstance(st_seq, bool) \
             or not isinstance(known_max, int) \
             or isinstance(known_max, bool):
-        return False
-    if known_max - st_seq != 1:
-        return False
+        diag["blockers"] = ["seq_or_checkpoint_not_strict_int"]
+        diag["next_step"] = ("STATUS seq / checkpoint missing or not a "
+                             "strict int; verify STATUS #15 body and "
+                             "registry checkpoint, do not assign")
+        return diag
+    gap = known_max - st_seq
+    diag["gap"] = gap
+    if gap <= 0:
+        diag["blockers"] = ["not_a_regression"]
+        diag["next_step"] = "seq is not below checkpoint; no recovery needed"
+        return diag
+    if gap > MAX_RECOVERABLE_SEQ_GAP:
+        diag["blockers"].append("gap_too_large")
     checkpoint = _checkpoint(data)
-    for value in checkpoint["completed_events"].values():
-        if isinstance(value, int) and not isinstance(value, bool) \
-                and value >= known_max:
-            return False  # a tombstone proves seq >= known_max was seen
-    reserved = False
-    for exp in data.get("expectations", []):
+    diag["tombstone_seqs"] = sorted(
+        v for v in checkpoint["completed_events"].values()
+        if isinstance(v, int) and not isinstance(v, bool)
+        and st_seq < v <= known_max)
+    proven = set()
+    phases_at_checkpoint = set()
+    expectations = data.get("expectations", [])
+    if not isinstance(expectations, list):
+        diag["blockers"].append("expectations_not_list")
+        expectations = []
+    for exp in expectations:
         if not isinstance(exp, dict):
-            return False
+            diag["blockers"].append("corrupt_expectation_record")
+            continue
+        phase = exp.get("assign_phase")
+        if exp.get("assign_status_seq") == known_max:
+            phases_at_checkpoint.add(str(phase))
         for field in ("assign_status_seq", "status_seen_seq"):
             value = exp.get(field)
             if isinstance(value, int) and not isinstance(value, bool) \
                     and value > known_max:
-                return False
-        if exp.get("assign_status_seq") == known_max:
-            if exp.get("assign_phase") in STATUS_REACHED_PHASES:
-                return False  # STATUS was published at known_max: stale body
-            if exp.get("assign_phase") in ("expectations_written",
-                                           "comment_posted"):
-                reserved = True
-        if exp.get("status_seen_seq") == known_max:
-            return False  # reconcile saw STATUS at known_max: stale body
-    return reserved
+                diag["blockers"].append("expectation_beyond_checkpoint")
+        seen = exp.get("status_seen_seq")
+        if isinstance(seen, int) and not isinstance(seen, bool) \
+                and st_seq < seen <= known_max:
+            # Reconcile actually saw STATUS published inside the gap:
+            # the body in hand is stale, recovery would resurrect it.
+            diag["blockers"].append("status_seen_in_gap")
+        for value in _reserved_seqs(exp):
+            if not (st_seq < value <= known_max):
+                continue
+            if phase in STATUS_REACHED_PHASES:
+                diag["blockers"].append("status_reached_phase_in_gap")
+            elif phase in _PRE_STATUS_PHASES:
+                proven.add(value)
+    diag["proven_reserved_seqs"] = sorted(proven)
+    diag["unproven_seqs"] = [v for v in range(st_seq + 1, known_max + 1)
+                             if v not in proven]
+    if diag["unproven_seqs"]:
+        diag["blockers"].append("unproven_reserved_seq")
+    diag["phases_at_checkpoint"] = sorted(phases_at_checkpoint)
+    diag["blockers"] = sorted(set(diag["blockers"]))
+    diag["recoverable"] = not diag["blockers"]
+    if diag["recoverable"]:
+        diag["recovered_seq"] = known_max + 1
+        diag["next_step"] = (
+            f"recover at seq={known_max + 1} (never at/below "
+            f"checkpoint {known_max}); failed events stay armed")
+    else:
+        diag["next_step"] = (
+            "fail-closed zero writes; Lead runs "
+            "seq-regression-diagnostic on the deployed registry and "
+            "reports this diagnostic on the canonical inbox; do not "
+            "hand-edit STATUS/checkpoint. Unproven seqs need their "
+            "reservation proof (expectations_written/comment_posted) "
+            "or a Lead decision recorded on the inbox")
+    return diag
 
 
-def _stale_status_alert(seq, known_max) -> dict:
+def _seq_regression_recoverable(data: dict, st_seq, known_max) -> bool:
+    """True only for a fully proven reserved-but-unpublished gap."""
+    return seq_regression_diagnostic(data, st_seq, known_max)["recoverable"]
+
+
+def _stale_status_alert(seq, known_max, data=None) -> dict:
     """Deduped alert payload for a regressed/stale STATUS skip.
 
     The hook/watchdog caller alerts once per dedupe_key; repeated
@@ -1796,6 +1918,8 @@ def _stale_status_alert(seq, known_max) -> dict:
             "known_max_status_seq": known_max,
             "dedupe_key": f"status_seq_regression:{seq}:{known_max}",
             "canonical_inbox_issue": CANONICAL_INBOX_ISSUE,
+            "diagnostic": (seq_regression_diagnostic(data, seq, known_max)
+                           if isinstance(data, dict) else None),
             "next_step": "STATUS seq regressed/stale: verify STATUS "
                          "#15 and checkpoint; do not assign from the "
                          "stale body; report Lead/Hao if it persists"}
@@ -2395,20 +2519,22 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 and st["seq"] < known_max:
             _retry = any(
                 e.get("event_id") == event_id
-                and e.get("assign_status_seq") == known_max
-                and e.get("assign_phase") in (
-                    "expectations_written", "comment_posted")
-                for e in data.get("expectations", []))
-            if not _retry and not _seq_regression_recoverable(
-                    data, st["seq"], known_max):
+                and known_max in _reserved_seqs(e)
+                and e.get("assign_phase") in _PRE_STATUS_PHASES
+                for e in data.get("expectations", [])
+                if isinstance(e, dict))
+            _diag = seq_regression_diagnostic(data, st["seq"], known_max)
+            if not _retry and not _diag["recoverable"]:
                 audit("assign_failed_before_expectations",
                       event_id=event_id, role=role, issue=issue,
                       reason="status_seq_regression",
                       status_seq=st["seq"], known_max_seq=known_max,
-                      alert=_stale_status_alert(st["seq"], known_max))
+                      diagnostic=_diag,
+                      alert=_stale_status_alert(st["seq"], known_max, data))
                 raise ValueError(
                     "STATUS seq regressed below checkpointed seq; "
-                    "refusing to assign from a stale STATUS body")
+                    "refusing to assign from a stale STATUS body; "
+                    "diagnostic=" + json.dumps(_diag, sort_keys=True))
             if not _retry:
                 # Reserved-but-unpublished gap (28/12/2026): proceed
                 # at seq=known_max+1 (already computed above, never
@@ -2417,8 +2543,8 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 audit("assign_seq_regression_recovered",
                       event_id=event_id, role=role, issue=issue,
                       status_seq=st["seq"], known_max_seq=known_max,
-                      recovered_seq=seq,
-                      alert=_stale_status_alert(st["seq"], known_max))
+                      recovered_seq=seq, diagnostic=_diag,
+                      alert=_stale_status_alert(st["seq"], known_max, data))
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
         for exp_kind, exp_threshold, exp_next in (
@@ -2454,7 +2580,11 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 or seq > checkpoint["max_status_seq"]:
             checkpoint["max_status_seq"] = seq
         _store_checkpoint(data, checkpoint)
-        save_registry(data)
+        if not dry_run:
+            save_registry(data)
+        # dry_run reserves nothing: persisting expectations/checkpoint
+        # for a canary poisoned the checkpoint ahead of STATUS and
+        # deadlocked the next real assign (28/12/2026).
         timings["expectations_ms"] = int(
             (time.perf_counter() - t_start) * 1000)
         audit("expectations_written", event_id=event_id, role=role,
@@ -2712,6 +2842,12 @@ def main() -> int:
     e.add_argument("--threshold-s", type=int, default=300)
     e.add_argument("--next", default="")
 
+    sd = sub.add_parser(
+        "seq-regression-diagnostic",
+        help="read-only structured diagnosis of STATUS seq vs "
+             "registry checkpoint (no secrets, no writes)")
+    sd.add_argument("--status-seq", type=int, required=True)
+
     sub.add_parser("list")
     args = p.parse_args()
 
@@ -2795,6 +2931,13 @@ def main() -> int:
             save_registry(data)
             audit("expect", event_id=args.event_id, kind=args.kind)
         print(json.dumps(exp, ensure_ascii=False))
+        return 0
+    if args.cmd == "seq-regression-diagnostic":
+        data = load_registry()
+        known_max = _checkpoint(data)["max_status_seq"]
+        print(json.dumps(
+            seq_regression_diagnostic(data, args.status_seq, known_max),
+            ensure_ascii=False, sort_keys=True))
         return 0
     if args.cmd == "list":
         print(json.dumps(load_registry(), ensure_ascii=False, indent=2))
