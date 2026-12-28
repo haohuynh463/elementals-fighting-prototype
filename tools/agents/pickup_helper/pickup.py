@@ -142,9 +142,11 @@ def validate_assignment(obj, expect_role=None, expect_event=None,
     if not isinstance(obj, dict):
         raise FailClosed("wrong_type:assignment")
     keys = set(obj.keys())
-    if keys != ASSIGNMENT_KEYS:
+    # "base" (merge base SHA) is optional: QA verdict ASSIGNs carry
+    # head: + base:; sync ASSIGNs may carry neither base nor pr.
+    if not ASSIGNMENT_KEYS <= keys <= ASSIGNMENT_KEYS | {"base"}:
         missing = sorted(ASSIGNMENT_KEYS - keys)
-        extra = sorted(keys - ASSIGNMENT_KEYS)
+        extra = sorted(keys - ASSIGNMENT_KEYS - {"base"})
         raise FailClosed(f"schema_keys:missing={missing},extra={extra}")
     role = _strict_str(obj["role"], "role", 40)
     if role not in ROLE_LABELS:
@@ -171,6 +173,11 @@ def validate_assignment(obj, expect_role=None, expect_event=None,
     head = _strict_str(obj["head"], "head", 40)
     if not HEAD_RE.match(head):
         raise FailClosed("bad_head")
+    base = None
+    if "base" in obj:
+        base = _strict_str(obj["base"], "base", 40)
+        if not HEAD_RE.match(base):
+            raise FailClosed("bad_base")
     checkpoint = parse_ts(obj["checkpoint"], "checkpoint")
     deadline = parse_ts(obj["deadline"], "deadline")
     assign_at = parse_ts(obj["assign_at"], "assign_at")
@@ -179,19 +186,57 @@ def validate_assignment(obj, expect_role=None, expect_event=None,
     assign_comment_id = _strict_int(
         obj["assign_comment_id"], 1, 10**15, "assign_comment_id")
     target_files = validate_target_files(obj["target_files"])
-    return {
+    result = {
         "role": role, "issue": issue, "event_id": event_id,
         "work_key": work_key, "fence": fence, "head": head,
         "checkpoint": checkpoint, "deadline": deadline,
         "assign_at": assign_at, "assign_comment_id": assign_comment_id,
         "target_files": target_files,
     }
+    if base is not None:
+        result["base"] = base
+    return result
+
+
+def _strict_sha(value, field):
+    value = _strict_str(value, field, 40)
+    if not HEAD_RE.match(value):
+        raise FailClosed(f"bad_{field}")
+    return value
+
+
+def assert_exact_head_base(expected_head, actual_head,
+                           expected_base=None, actual_base=None):
+    """Assert exact head SHA and merge base before a verdict/write.
+
+    Any changed head or base, a missing base when one is expected,
+    or a malformed SHA fails closed; callers must not write (zero
+    writes) when this raises. Returns the asserted pair.
+    """
+    expected_head = _strict_sha(expected_head, "expected_head")
+    actual_head = _strict_sha(actual_head, "actual_head")
+    if actual_head != expected_head:
+        raise FailClosed(
+            f"exact_head_mismatch:expected={expected_head},"
+            f"actual={actual_head}")
+    if expected_base is not None:
+        expected_base = _strict_sha(expected_base, "expected_base")
+        if actual_base is None:
+            raise FailClosed("merge_base_missing")
+        actual_base = _strict_sha(actual_base, "actual_base")
+        if actual_base != expected_base:
+            raise FailClosed(
+                f"merge_base_mismatch:expected={expected_base},"
+                f"actual={actual_base}")
+    elif actual_base is not None:
+        actual_base = _strict_sha(actual_base, "actual_base")
+    return {"head": actual_head, "base": actual_base}
 
 
 _FIELD_RE = {
     name: re.compile(rf"^{name}:\s*(\S+)\s*$", re.MULTILINE)
     for name in ("event_id", "work_key", "assignment_key", "head",
-                 "main", "fence", "checkpoint", "deadline")
+                 "main", "base", "fence", "checkpoint", "deadline")
 }
 _ROLE_LINE_RE = re.compile(r"^role:\s*(.+?)\s*$", re.MULTILINE)
 _TARGET_LINE_RE = re.compile(r"^target_files:\s*\[(.*)\]\s*$", re.MULTILINE)
@@ -214,7 +259,8 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
     fields = {}
     for name, pattern in _FIELD_RE.items():
         matches = pattern.findall(body)
-        if name in ("work_key", "assignment_key", "head", "main"):
+        if name in ("work_key", "assignment_key", "head", "main",
+                    "base"):
             # Current Lead ASSIGNs may carry assignment_key instead of
             # work_key (e.g. 8123160442), or both with different
             # values. At most one of each; resolved below.
@@ -286,7 +332,7 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
             target_files = list(target_files_fallback)
         else:
             raise FailClosed("missing:target_files")
-    return {
+    parsed = {
         "role": role, "issue": issue, "event_id": fields["event_id"],
         "work_key": work_key, "fence": fence,
         "head": fields["head"], "checkpoint": fields["checkpoint"],
@@ -294,6 +340,9 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
         "assign_comment_id": assign_comment_id,
         "assign_at": assign_at_iso,
     }
+    if "base" in fields:
+        parsed["base"] = fields["base"]
+    return parsed
 
 
 def _strip_quoted_and_fenced(body):
@@ -614,7 +663,8 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
                wake_at=None, wake_source="unknown", current_step="",
                dry_run=False, lock_path=None, now_fn=None,
                helper_started_at=None, expect_fence=None,
-               target_files_fallback=None, work_key_fallback=None):
+               target_files_fallback=None, work_key_fallback=None,
+               expect_head=None, expect_base=None):
     """Run one claim. Returns a result dict; raises FailClosed/CardStop."""
     now_fn = now_fn or (lambda: datetime.now(timezone.utc))
     started = time.monotonic()
@@ -644,6 +694,14 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
         assignment = validate_assignment(
             parsed, expect_role=role, expect_event=event_id,
             expect_issue=issue, expect_fence=expect_fence)
+        if expect_head is not None or expect_base is not None:
+            # Exact head/base assert before any write: a changed
+            # head or merge base fails closed with zero writes.
+            assert_exact_head_base(
+                expect_head if expect_head is not None
+                else assignment["head"],
+                assignment["head"], expected_base=expect_base,
+                actual_base=assignment.get("base"))
         if wake_at is not None:
             segments["assign_to_wake"] = (
                 wake_at - assignment["assign_at"]).total_seconds()
@@ -782,8 +840,41 @@ def main(argv=None):
                        help="canonical work_key from pointer/STATUS when "
                             "the ASSIGN body has neither work_key nor "
                             "assignment_key")
+    claim.add_argument("--expect-head", default=None,
+                       help="exact head SHA the ASSIGN must carry; "
+                            "a changed head fails closed, zero writes")
+    claim.add_argument("--expect-base", default=None,
+                       help="exact merge base SHA the ASSIGN must "
+                            "carry; a changed/missing base fails "
+                            "closed, zero writes")
     claim.add_argument("--dry-run", action="store_true")
+    assert_cmd = sub.add_parser(
+        "assert-head-base",
+        help="zero-write exact head SHA + merge base assert "
+             "before a QA verdict")
+    assert_cmd.add_argument("--expected-head", required=True)
+    assert_cmd.add_argument("--actual-head", required=True)
+    assert_cmd.add_argument("--expected-base", default=None)
+    assert_cmd.add_argument("--actual-base", default=None)
     args = parser.parse_args(argv)
+    if args.command == "assert-head-base":
+        try:
+            asserted = assert_exact_head_base(
+                args.expected_head, args.actual_head,
+                expected_base=args.expected_base,
+                actual_base=args.actual_base)
+        except FailClosed as exc:
+            print(json.dumps({
+                "result": "fail_closed", "reason": exc.reason,
+                "writes": 0, "duplicate": 0, "missed": 0},
+                allow_nan=False, sort_keys=True))
+            return 2
+        print(json.dumps({
+            "result": "exact_head_base_ok", "head": asserted["head"],
+            "base": asserted["base"], "writes": 0,
+            "duplicate": 0, "missed": 0},
+            allow_nan=False, sort_keys=True))
+        return 0
     helper_started_at = datetime.now(timezone.utc)
     try:
         if args.role not in ROLE_LABELS:
@@ -800,7 +891,9 @@ def main(argv=None):
             target_files_fallback=(
                 [p.strip() for p in args.target_files.split(",")
                  if p.strip()] if args.target_files else None),
-            work_key_fallback=args.work_key)
+            work_key_fallback=args.work_key,
+            expect_head=args.expect_head,
+            expect_base=args.expect_base)
         print(json.dumps(result, allow_nan=False, sort_keys=True))
         if result.get("result") == "card_stop":
             return 3

@@ -83,7 +83,18 @@ not recover, `writes` is reported as `"unknown"`, never 0.
   8125424350 carry `main:` only), or as both lines with the same SHA
   (real ASSIGN 8138617550): the value is strict-validated as a
   40-hex head; both lines with different SHAs, neither, a duplicate,
-  or a malformed value fails closed with zero writes. `--expect-fence` from the
+  or a malformed value fails closed with zero writes. An optional
+  `base:` merge-base SHA is parsed and strict-validated the same
+  way. Before a QA verdict (or any write keyed to a PR head), the
+  zero-write `assert-head-base --expected-head <sha> --actual-head
+  <sha> [--expected-base <sha> --actual-base <sha>]` subcommand, or
+  `--expect-head` / `--expect-base` on claim, asserts the exact
+  head SHA and merge base: a changed head or base, or a missing
+  base when one is expected, fails closed with zero writes
+  (`exact_head_mismatch` / `merge_base_mismatch` /
+  `merge_base_missing`). This is the canonical exact-SHA/base
+  assert (AMEND 8138714333, merged from the QA helper slice whose
+  `qa_helper` module does not exist at main cf576d4). `--expect-fence` from the
   pointer/STATUS rejects a stale-fence assignment before any write.
 - Truncated Composio payloads (`data_preview` / `remote_file_info`
   anywhere in the response envelope, including at the result/response
@@ -175,7 +186,10 @@ two live-canary defects from DONE 8125305549: real ASSIGN with `main:`
 instead of `head:` (fixture 8125424350, neither/duplicate/malformed
 fail closed, full flow claims once), and both `head:` and `main:`
 with the same SHA accepted while different SHAs fail closed with
-zero writes (fixture 8138617550, full flow claims once / writes 0), and dedupe truncation
+zero writes (fixture 8138617550, full flow claims once / writes 0),
+and the exact head/base assert (changed head, changed/missing/
+malformed base fail closed zero-write in claim flow and in the
+`assert-head-base` CLI), and dedupe truncation
 (small-page full coverage over an 18-comment tail, 100-comment scope
 bound, truncated page restarting at per_page 2 then 1, truncation at
 per_page=1 failing closed clearly, pagination-inconsistent ids

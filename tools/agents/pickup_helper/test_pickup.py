@@ -803,5 +803,107 @@ class QaFailFixTests(unittest.TestCase):
             pickup.subprocess.run = original
 
 
+class ExactHeadBaseAssertTests(unittest.TestCase):
+    HEAD = "3bf88968229aff6c6a739e47932a7f58dc36f890"
+    BASE = "cf576d442996536229721f5eaefb21da8f546e75"
+
+    def test_exact_head_base_ok(self):
+        asserted = pickup.assert_exact_head_base(
+            self.HEAD, self.HEAD, expected_base=self.BASE,
+            actual_base=self.BASE)
+        self.assertEqual(asserted,
+                         {"head": self.HEAD, "base": self.BASE})
+        # Head-only assert (no base expected) also passes.
+        self.assertEqual(
+            pickup.assert_exact_head_base(self.HEAD, self.HEAD),
+            {"head": self.HEAD, "base": None})
+
+    def test_changed_head_or_base_fails_closed(self):
+        for kwargs, reason in (
+                ({"expected_head": self.HEAD,
+                  "actual_head": "a" * 40}, "exact_head_mismatch"),
+                ({"expected_head": self.HEAD,
+                  "actual_head": self.HEAD,
+                  "expected_base": self.BASE,
+                  "actual_base": "b" * 40}, "merge_base_mismatch"),
+                ({"expected_head": self.HEAD,
+                  "actual_head": self.HEAD,
+                  "expected_base": self.BASE},
+                 "merge_base_missing"),
+                ({"expected_head": "short",
+                  "actual_head": self.HEAD}, "bad_expected_head"),
+                ({"expected_head": self.HEAD,
+                  "actual_head": self.HEAD.upper()},
+                 "bad_actual_head")):
+            with self.assertRaises(pickup.FailClosed) as ctx:
+                pickup.assert_exact_head_base(**kwargs)
+            self.assertTrue(
+                ctx.exception.reason.startswith(reason),
+                ctx.exception.reason)
+
+    def test_assign_base_parsed_and_asserted_in_claim_flow(self):
+        body = ASSIGN_BODY.replace(
+            "head: 696f245c64f7748f81273726a174c167959802b7",
+            "head: 696f245c64f7748f81273726a174c167959802b7\n"
+            "base: cf576d442996536229721f5eaefb21da8f546e75")
+        parsed = pickup.parse_assign_body(
+            body, 259, 8117521268, "2026-12-27T10:00:48Z")
+        self.assertEqual(parsed["base"], self.BASE)
+        assignment = pickup.validate_assignment(parsed)
+        self.assertEqual(assignment["base"], self.BASE)
+        # Matching expect-head/base claims exactly once.
+        transport = FakeTransport(body=body)
+        result = run_flow(
+            transport,
+            expect_head="696f245c64f7748f81273726a174c167959802b7",
+            expect_base=self.BASE)
+        self.assertEqual(result["result"], "claimed")
+        self.assertEqual(transport.writes, 1)
+        # Changed head or base: fail closed, zero writes.
+        for extra in ({"expect_head": "a" * 40},
+                      {"expect_base": "b" * 40}):
+            transport = FakeTransport(body=body)
+            with self.assertRaises(pickup.FailClosed):
+                run_flow(transport, **extra)
+            self.assertEqual(transport.writes, 0)
+        # Expected base but ASSIGN carries none: zero writes.
+        transport = FakeTransport()
+        with self.assertRaises(pickup.FailClosed) as ctx:
+            run_flow(transport, expect_base=self.BASE)
+        self.assertEqual(ctx.exception.reason, "merge_base_missing")
+        self.assertEqual(transport.writes, 0)
+        # Malformed/duplicate base fails closed at parse/validate.
+        bad = body.replace(self.BASE, "cf576d4")
+        parsed = pickup.parse_assign_body(
+            bad, 259, 8117521268, "2026-12-27T10:00:48Z")
+        with self.assertRaises(pickup.FailClosed):
+            pickup.validate_assignment(parsed)
+        with self.assertRaises(pickup.FailClosed):
+            pickup.parse_assign_body(
+                body + f"base: {self.BASE}\n", 259, 8117521268,
+                "2026-12-27T10:00:48Z")
+
+    def test_assert_head_base_cli_zero_write(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = pickup.main([
+                "assert-head-base", "--expected-head", self.HEAD,
+                "--actual-head", self.HEAD,
+                "--expected-base", self.BASE,
+                "--actual-base", self.BASE])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.getvalue())["result"],
+                         "exact_head_base_ok")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = pickup.main([
+                "assert-head-base", "--expected-head", self.HEAD,
+                "--actual-head", "a" * 40])
+        self.assertEqual(rc, 2)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["result"], "fail_closed")
+        self.assertEqual(payload["writes"], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

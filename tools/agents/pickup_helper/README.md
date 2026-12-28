@@ -28,7 +28,12 @@ python3 tools/agents/pickup_helper/pickup.py claim \
   line exists, and `--work-key` supplies it when neither line exists.
   `head:` and/or `main:` give the exact head: both present with the
   same SHA is accepted (real ASSIGN 8138617550); different SHAs,
-  neither, duplicate or malformed fails closed with zero writes. Dedupe pages at
+  neither, duplicate or malformed fails closed with zero writes.
+  An optional `base:` merge-base SHA is parsed and strict-validated;
+  `--expect-head` / `--expect-base` on claim, or the zero-write
+  `assert-head-base` subcommand before a QA verdict, fail closed
+  (`exact_head_mismatch` / `merge_base_mismatch` /
+  `merge_base_missing`) when the head or base changed. Dedupe pages at
   per_page=5 (bounded 100 comments), restarting smaller (2, then 1)
   on a truncated page; truncated Composio payloads fail closed with a
   clear `truncated_response:*` reason, never masked as unparsable. A fetch/dedupe timeout
