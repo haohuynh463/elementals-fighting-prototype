@@ -1009,7 +1009,18 @@ stale. Rules now enforced in `lead_automation.py`:
   bounded multi-seq gaps (<= 16) recover when every seq is proven
   as above, and `upsert_expectation` preserves
   `reserved_status_seqs` history plus phase/seq instead of erasing
-  the proof. A completed-event tombstone inside the gap is not
+  the proof, with the phase recorded per seq
+  (`reserved_status_seq_phases`): a seq that reached STATUS
+  (`status_updated`/`signal_emitted`/`status_seen_in_reconcile`)
+  stays published proof forever and a later pre-STATUS retry at a
+  newer seq never launders it into unpublished proof; legacy
+  history seqs without a recorded phase are unproven. Corrupt
+  registry shapes (non-list/non-record expectations, corrupt
+  `reserved_status_seqs`/phase history, wrong-typed upsert args)
+  fail closed: the diagnostic returns structured blockers and
+  `upsert_expectation` raises `ValueError` before any mutation --
+  never `AttributeError`/`TypeError`. A completed-event tombstone
+  inside the gap is not
   publication proof (`complete_event` tombstones at the checkpoint
   max whatever STATUS published) and no longer blocks a fully
   proven gap. Dry-run assigns write no registry/checkpoint.
@@ -1031,6 +1042,8 @@ Fault injection: `test_seq315_*` in `test_lead_automation.py` replays
 emit and next assign, same-event retry reservation history,
 tombstone-at-checkpoint, diagnostic blockers with zero writes,
 dry-run reserving nothing, upsert preserving proof,
+corrupt-registry diagnostic/CLI, corrupt upsert history,
+published-seq-not-laundered-by-retry,
 published/unproven gaps, legacy-inbox refusal, comment-step
 failure then recovery, and stale-reconcile alert dedupe.
 Residual: deployed Lead copy sync/canary after QA PASS + Lead merge

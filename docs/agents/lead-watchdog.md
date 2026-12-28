@@ -98,7 +98,12 @@ reserved-but-unpublished (STATUS 2247 vs checkpoint 2248, and
 bounded multi-seq gaps from successive failures/retries) recovers
 at `known_max + 1` with the failed events' expectations still
 armed; a completed-event tombstone in the gap is not publication
-proof. All other regressions fail closed with a structured
+proof. Phase proof is recorded per seq
+(`reserved_status_seq_phases`): a published seq is never laundered
+into unpublished proof by a later pre-STATUS retry, and corrupt
+registry/upsert shapes fail closed with structured blockers /
+`ValueError`, never a crash. All other regressions fail closed
+with a structured
 `seq_regression_diagnostic` (blockers, proven/unproven seqs,
 next_step) in audit/alert/error, plus a read-only
 `seq-regression-diagnostic` CLI for the deployed registry.

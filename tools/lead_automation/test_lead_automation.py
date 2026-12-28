@@ -2340,6 +2340,122 @@ class TokenPreservationTest(unittest.TestCase):
             la.load_registry(), 2247, 2248)
         self.assertTrue(diag["recoverable"], diag)
 
+    def test_seq315_diagnostic_corrupt_registry_fail_closed(self):
+        # QA FAIL PR #320 (1): corrupt expectations crashed
+        # _checkpoint with AttributeError before the structured
+        # blockers. Every corrupt shape must return a diagnostic.
+        valid = {"event_id": "evt-x", "kind": "done",
+                 "assign_phase": "comment_posted",
+                 "assign_status_seq": 2248,
+                 "reserved_status_seqs": [2248]}
+        cases = [
+            ({"expectations": [valid, "junk"],
+              "reconcile_checkpoint": {"max_status_seq": 2248,
+                                       "completed_events": {}}},
+             "corrupt_expectation_record"),
+            ({"expectations": "junk"}, "expectations_not_list"),
+            ({"expectations": None}, "expectations_not_list"),
+            ({"expectations": [dict(valid, assign_phase=["x"])]},
+             "corrupt_assign_phase"),
+            ({"expectations": [dict(valid, reserved_status_seqs=2248)]},
+             "corrupt_reserved_status_seqs"),
+            ({"expectations": [dict(
+                valid, reserved_status_seq_phases={"2248": 123})]},
+             "corrupt_reserved_status_seqs"),
+            ("junk", "registry_not_dict"),
+        ]
+        for data, blocker in cases:
+            with self.subTest(blocker=blocker):
+                diag = la.seq_regression_diagnostic(data, 2247, 2248)
+                self.assertFalse(diag["recoverable"], diag)
+                self.assertIn(blocker, diag["blockers"])
+        # CLI on a corrupt deployed registry: structured JSON,
+        # exit 0, no traceback, no writes.
+        data = {"expectations": [valid, "junk"],
+                "reconcile_checkpoint": {"max_status_seq": 2248,
+                                         "completed_events": {}}}
+        la.save_registry(data)
+        before = la.EXPECTATIONS.read_bytes()
+        proc = subprocess.run(
+            [sys.executable, str(Path(la.__file__)),
+             "seq-regression-diagnostic", "--status-seq", "2247"],
+            capture_output=True, text=True,
+            env={**os.environ, "LEAD_AUTOMATION_HOME": str(la.BASE),
+                 "LEAD_AUTOMATION_EXPECTATIONS":
+                 str(la.EXPECTATIONS)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        diag = json.loads(proc.stdout)
+        self.assertFalse(diag["recoverable"], diag)
+        self.assertIn("corrupt_expectation_record", diag["blockers"])
+        self.assertEqual(la.EXPECTATIONS.read_bytes(), before)
+
+    def test_seq315_upsert_corrupt_reserved_history_fail_closed(self):
+        # QA FAIL PR #320 (2): reserved_status_seqs=2248 (int)
+        # crashed preserve-history with TypeError. Every corrupt
+        # shape / arg type raises ValueError, registry untouched.
+        for bad in (2248, "2248", [2248.0], [True], [None],
+                    {"a": 1}, [float("nan")]):
+            with self.subTest(bad=repr(bad)):
+                data = {"expectations": [{
+                    "event_id": "evt-x", "kind": "done",
+                    "reserved_status_seqs": bad}]}
+                before = json.dumps(data, sort_keys=True, default=str)
+                with self.assertRaises(ValueError):
+                    la.upsert_expectation(
+                        data, event_id="evt-x", role="qa", issue=315,
+                        kind="done", threshold_s=60)
+                self.assertEqual(
+                    json.dumps(data, sort_keys=True, default=str),
+                    before)
+        for kw in (dict(event_id=1), dict(role=None),
+                   dict(issue="315"), dict(issue=True),
+                   dict(threshold_s=1.5),
+                   dict(assign_status_seq="2248"),
+                   dict(assign_phase=3),
+                   dict(last_trace_epoch=float("inf"))):
+            with self.subTest(kw=kw):
+                base = dict(event_id="evt-y", role="qa", issue=315,
+                            kind="done", threshold_s=60)
+                base.update(kw)
+                with self.assertRaises(ValueError):
+                    la.upsert_expectation({"expectations": []}, **base)
+
+    def test_seq315_published_seq_not_laundered_by_retry(self):
+        # QA FAIL PR #320 (3): status_updated@2248 then retry
+        # comment_posted@2249 must not prove 2248 unpublished.
+        data = {"expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-pub", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="status_updated", assign_status_seq=2248)
+        la.upsert_expectation(
+            data, event_id="evt-pub", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2249)
+        exp = data["expectations"][0]
+        self.assertEqual(exp["reserved_status_seqs"], [2248, 2249])
+        self.assertEqual(exp["reserved_status_seq_phases"],
+                         {"2248": "status_updated",
+                          "2249": "comment_posted"})
+        diag = la.seq_regression_diagnostic(data, 2247, 2249)
+        self.assertFalse(diag["recoverable"], diag)
+        self.assertNotIn(2248, diag["proven_reserved_seqs"])
+        self.assertIn("status_reached_phase_in_gap", diag["blockers"])
+        # Legit all-pre-STATUS multi-seq history still recovers.
+        data = {"expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-pre", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2248)
+        la.upsert_expectation(
+            data, event_id="evt-pre", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="expectations_written",
+            assign_status_seq=2249)
+        diag = la.seq_regression_diagnostic(data, 2247, 2249)
+        self.assertTrue(diag["recoverable"], diag)
+        self.assertEqual(diag["recovered_seq"], 2250)
+
 
     # -- HEADROOM: inbox rotation (Issue #315) -----------------------
     def test_headroom_levels_and_measured_rate_eta(self):

@@ -753,6 +753,8 @@ def _checkpoint(data: dict) -> dict:
     itself is O(1) (one int compare + dict lookups); the derivation
     scan runs only until the checkpoint is first persisted.
     """
+    if not isinstance(data, dict):
+        return {"max_status_seq": None, "completed_events": {}}
     raw = data.get("reconcile_checkpoint")
     max_seq = None
     completed: dict = {}
@@ -760,8 +762,10 @@ def _checkpoint(data: dict) -> dict:
         if isinstance(raw.get("completed_events"), dict):
             completed = {str(k): v for k, v in
                          raw["completed_events"].items()
-                         if isinstance(v, int) or v is None}
-        if isinstance(raw.get("max_status_seq"), int):
+                         if (isinstance(v, int)
+                             and not isinstance(v, bool)) or v is None}
+        if isinstance(raw.get("max_status_seq"), int) \
+                and not isinstance(raw.get("max_status_seq"), bool):
             max_seq = raw["max_status_seq"]
     # SR-1 (incident 02:02-02:12+07 23/12/2026, seq=352/353 vs assign
     # seq=354): the checkpoint is a floor, never a ceiling. A writer
@@ -773,13 +777,20 @@ def _checkpoint(data: dict) -> dict:
     # this scan is bounded; correctness beats the old O(1) hot path
     # that let seq=353 reconcile delete seq=354 expectations and
     # recreate an already-DONE event.
-    for exp in data.get("expectations", []):
-        for field in ("assign_status_seq", "status_seen_seq"):
-            value = exp.get(field)
-            if isinstance(value, int) and (max_seq is None or value > max_seq):
-                max_seq = value
+    expectations = data.get("expectations", [])
+    if isinstance(expectations, list):
+        for exp in expectations:
+            if not isinstance(exp, dict):
+                continue
+            for field in ("assign_status_seq", "status_seen_seq"):
+                value = exp.get(field)
+                if isinstance(value, int) \
+                        and not isinstance(value, bool) \
+                        and (max_seq is None or value > max_seq):
+                    max_seq = value
     for value in completed.values():
-        if isinstance(value, int) and (max_seq is None or value > max_seq):
+        if isinstance(value, int) and not isinstance(value, bool) \
+                and (max_seq is None or value > max_seq):
             max_seq = value
     return {"max_status_seq": max_seq, "completed_events": completed}
 
@@ -847,6 +858,43 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
                        comment_id=None, work_key=None, head=None,
                        semantic_key=None, action=None, target=None,
                        fence=1, assignment_key=None) -> dict:
+    # Fail-closed on corrupt registry/args (QA FAIL PR #320): a
+    # corrupt existing record must raise ValueError before any
+    # mutation, never TypeError/AttributeError mid-preserve.
+    if not isinstance(data, dict) \
+            or not isinstance(data.get("expectations"), list) \
+            or any(not isinstance(e, dict)
+                   for e in data["expectations"]):
+        raise ValueError("corrupt registry: expectations must be a "
+                         "list of records")
+    for _name, _val in (("event_id", event_id), ("role", role),
+                        ("kind", kind), ("source", source),
+                        ("assign_phase", assign_phase),
+                        ("next_step", next_step),
+                        ("baseline_bell_id", baseline_bell_id)):
+        if not isinstance(_val, str):
+            raise ValueError(f"corrupt upsert arg: {_name} must be str")
+    for _name, _val in (("issue", issue),
+                        ("threshold_s", threshold_s)):
+        if not isinstance(_val, int) or isinstance(_val, bool) \
+                or _val < 0:
+            raise ValueError(
+                f"corrupt upsert arg: {_name} must be a strict int")
+    if assign_status_seq is not None and (
+            not isinstance(assign_status_seq, int)
+            or isinstance(assign_status_seq, bool)
+            or assign_status_seq < 0):
+        raise ValueError("corrupt upsert arg: assign_status_seq "
+                         "must be a strict int or None")
+    for _name, _val in (("last_trace_epoch", last_trace_epoch),
+                        ("lease_until_epoch", lease_until_epoch)):
+        if _val is not None and (isinstance(_val, bool)
+                                 or not isinstance(_val, (int, float))
+                                 or _val != _val
+                                 or _val in (float("inf"),
+                                             float("-inf"))):
+            raise ValueError(
+                f"corrupt upsert arg: {_name} must be finite")
     now = now_epoch()
     last_trace = int(last_trace_epoch or now)
     existing = next(
@@ -876,6 +924,7 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         "assign_phase": assign_phase,
         "assign_status_seq": assign_status_seq,
         "reserved_status_seqs": [],
+        "reserved_status_seq_phases": {},
         "comment_id": comment_id,
         # Idempotency identity of the work (not of this attempt):
         # a second assign for the same work-key under a different
@@ -933,28 +982,64 @@ def upsert_expectation(data: dict, *, event_id, role, issue, kind, threshold_s,
         # proven reserved-but-unpublished gap into an unproven one and
         # re-deadlocked assign (28/12/2026 13:30+07). History is kept
         # so successive reservations by retries stay provable.
+        _raw_reserved = existing.get("reserved_status_seqs")
+        if _raw_reserved is not None and (
+                not isinstance(_raw_reserved, list)
+                or any(not isinstance(_v, int)
+                       or isinstance(_v, bool) or _v < 0
+                       for _v in _raw_reserved)):
+            raise ValueError("corrupt expectation: "
+                             "reserved_status_seqs must be a list "
+                             "of strict ints")
+        _raw_phases = existing.get("reserved_status_seq_phases")
+        if _raw_phases is not None and (
+                not isinstance(_raw_phases, dict)
+                or any(not isinstance(_k, str) or not _k.isdigit()
+                       or not isinstance(_v, str)
+                       for _k, _v in _raw_phases.items())):
+            raise ValueError("corrupt expectation: "
+                             "reserved_status_seq_phases must map "
+                             "seq strings to phase strings")
         _reserved = []
-        for _v in (existing.get("reserved_status_seqs") or []):
-            if isinstance(_v, int) and not isinstance(_v, bool) \
-                    and _v not in _reserved:
+        for _v in (_raw_reserved or []):
+            if _v not in _reserved:
                 _reserved.append(_v)
+        # Per-seq phase history (QA FAIL PR #320): the current phase
+        # describes only the current assign_status_seq. A seq that
+        # reached STATUS stays published proof forever; a later
+        # pre-STATUS retry at a newer seq must not launder it into
+        # reserved-but-unpublished proof.
+        _phases = dict(_raw_phases or {})
         _old_seq = existing.get("assign_status_seq")
-        if isinstance(_old_seq, int) and not isinstance(_old_seq, bool) \
-                and _old_seq not in _reserved:
-            _reserved.append(_old_seq)
-        if isinstance(assign_status_seq, int) \
-                and not isinstance(assign_status_seq, bool) \
-                and assign_status_seq not in _reserved:
-            _reserved.append(assign_status_seq)
+        _old_phase = existing.get("assign_phase")
+        if isinstance(_old_seq, int) and not isinstance(_old_seq, bool):
+            if _old_seq not in _reserved:
+                _reserved.append(_old_seq)
+            if isinstance(_old_phase, str) and _old_phase:
+                _phases[str(_old_seq)] = _old_phase
+        _seen = existing.get("status_seen_seq")
+        if isinstance(_seen, int) and not isinstance(_seen, bool):
+            _phases[str(_seen)] = "status_seen_in_reconcile"
+        if assign_status_seq is not None:
+            if assign_status_seq not in _reserved:
+                _reserved.append(assign_status_seq)
+            if assign_phase:
+                _phases[str(assign_status_seq)] = assign_phase
         exp["reserved_status_seqs"] = _reserved[-32:]
+        exp["reserved_status_seq_phases"] = {
+            str(_v): _phases[str(_v)]
+            for _v in exp["reserved_status_seqs"]
+            if str(_v) in _phases}
         if not assign_phase and existing.get("assign_phase"):
             exp["assign_phase"] = existing["assign_phase"]
         if assign_status_seq is None and _old_seq is not None:
             exp["assign_status_seq"] = _old_seq
         exp["ack_rearmed"] = False
-    if existing is None and isinstance(assign_status_seq, int) \
-            and not isinstance(assign_status_seq, bool):
+    if existing is None and assign_status_seq is not None:
         exp["reserved_status_seqs"] = [assign_status_seq]
+        if assign_phase:
+            exp["reserved_status_seq_phases"] = {
+                str(assign_status_seq): assign_phase}
     exps.append(exp)
     data["expectations"] = exps
     return exp
@@ -1404,9 +1489,22 @@ def _mark_assign_phase(event_id: str, phase: str, *,
                        comment_id=None) -> None:
     """Persist assign progress on its expectations (retention proof)."""
     data = load_registry()
-    for exp in data["expectations"]:
-        if exp.get("event_id") == event_id and exp.get("source") == "assign":
+    expectations = data.get("expectations") \
+        if isinstance(data, dict) else None
+    if not isinstance(expectations, list):
+        return
+    for exp in expectations:
+        if isinstance(exp, dict) \
+                and exp.get("event_id") == event_id \
+                and exp.get("source") == "assign":
             exp["assign_phase"] = phase
+            _seq = exp.get("assign_status_seq")
+            if isinstance(_seq, int) and not isinstance(_seq, bool):
+                _phases = exp.get("reserved_status_seq_phases")
+                if not isinstance(_phases, dict):
+                    _phases = {}
+                _phases[str(_seq)] = phase
+                exp["reserved_status_seq_phases"] = _phases
             if comment_id is not None:
                 exp["comment_id"] = comment_id
     save_registry(data)
@@ -1848,6 +1946,7 @@ def seq_regression_diagnostic(data: dict, st_seq, known_max) -> dict:
         if isinstance(v, int) and not isinstance(v, bool)
         and st_seq < v <= known_max)
     proven = set()
+    published = set()
     phases_at_checkpoint = set()
     expectations = data.get("expectations", [])
     if not isinstance(expectations, list):
@@ -1858,6 +1957,9 @@ def seq_regression_diagnostic(data: dict, st_seq, known_max) -> dict:
             diag["blockers"].append("corrupt_expectation_record")
             continue
         phase = exp.get("assign_phase")
+        if not isinstance(phase, str):
+            diag["blockers"].append("corrupt_assign_phase")
+            phase = ""
         if exp.get("assign_status_seq") == known_max:
             phases_at_checkpoint.add(str(phase))
         for field in ("assign_status_seq", "status_seen_seq"):
@@ -1871,13 +1973,44 @@ def seq_regression_diagnostic(data: dict, st_seq, known_max) -> dict:
             # Reconcile actually saw STATUS published inside the gap:
             # the body in hand is stale, recovery would resurrect it.
             diag["blockers"].append("status_seen_in_gap")
+        _raw_reserved = exp.get("reserved_status_seqs")
+        _raw_phases = exp.get("reserved_status_seq_phases")
+        _corrupt_reserved = (
+            (_raw_reserved is not None
+             and (not isinstance(_raw_reserved, list)
+                  or any(not isinstance(_v, int)
+                         or isinstance(_v, bool) or _v < 0
+                         for _v in _raw_reserved)))
+            or (_raw_phases is not None
+                and (not isinstance(_raw_phases, dict)
+                     or any(not isinstance(_k, str)
+                            or not _k.isdigit()
+                            or not isinstance(_v, str)
+                            for _k, _v in _raw_phases.items()))))
+        if _corrupt_reserved:
+            diag["blockers"].append("corrupt_reserved_status_seqs")
+            continue
+        _phases = _raw_phases or {}
         for value in _reserved_seqs(exp):
             if not (st_seq < value <= known_max):
                 continue
-            if phase in STATUS_REACHED_PHASES:
+            # Per-seq phase wins; the current phase describes only
+            # the current assign_status_seq. Legacy history seqs
+            # without a recorded phase are unproven (fail-closed):
+            # a published-then-retry record must not launder the
+            # published seq into unpublished proof.
+            _seq_phase = _phases.get(str(value))
+            if _seq_phase is None \
+                    and value == exp.get("assign_status_seq"):
+                _seq_phase = phase
+            if _seq_phase in STATUS_REACHED_PHASES:
                 diag["blockers"].append("status_reached_phase_in_gap")
-            elif phase in _PRE_STATUS_PHASES:
+                proven.discard(value)
+                published.add(value)
+            elif _seq_phase in _PRE_STATUS_PHASES \
+                    and value not in published:
                 proven.add(value)
+    proven -= published
     diag["proven_reserved_seqs"] = sorted(proven)
     diag["unproven_seqs"] = [v for v in range(st_seq + 1, known_max + 1)
                              if v not in proven]
