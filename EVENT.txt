@@ -1,5 +1,5 @@
 role=gameplay
 event=done
-issue=259
-event_id=gameplay-flex-ledger-role-20261228-1100
-at=2026-12-28T11:15:08+07:00
+issue=315
+event_id=gameplay-pickup-ack-audit-20261228-1203
+at=2026-12-28T12:10:46+07:00
