@@ -1,5 +1,5 @@
 role=content
-event=blocked
+event=claim
 issue=315
-event_id=content-docs-vakra-ossar-20261228-1203
-at=2026-12-28T12:06:23+07:00
+event_id=content-docs-vakra-ossar-20261228-1618
+at=2026-12-28T16:21:02+07:00
