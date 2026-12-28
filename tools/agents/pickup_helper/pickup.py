@@ -11,6 +11,14 @@ Canonical interface (frozen in docs/agents/pickup-helper-pilot.md):
         [--target-files <path,path,...>] [--dry-run]
 
 Design rules:
+- ACK-first: the ``ack`` subcommand posts a skeleton ACK from the
+  pointer alone (one fetch, scoped dedupe) before any deep read
+  (STATUS body, issue tail, topic/contract); the canonical CLAIM
+  addendum follows within 180 seconds of the assignment. Audit
+  2026-12-28 (Issue #315): wake was 22-66s but event->CLAIM
+  145-180s because deep reads preceded CLAIM, and parallel
+  triggers produced duplicate CLAIM attempts; ACK-first plus
+  the shared lock/dedupe makes the first trigger win visibly.
 - Fetch exactly the assignment comment by pointer id (one request), never
   scan the whole issue as the normal path. Dedupe is scoped to comments
   since the assignment timestamp, bounded pages.
@@ -72,6 +80,7 @@ MAX_DEDUPE_COMMENTS = 100
 # truncated page the scan restarts at a smaller size, bounded.
 DEDUPE_PAGE_SIZES = (5, 2, 1)
 PICKUP_THRESHOLD_S = 60
+ACK_ADDENDUM_S = 180
 
 
 class FailClosed(Exception):
@@ -368,17 +377,9 @@ def _strip_quoted_and_fenced(body):
     return kept
 
 
-def find_existing_claim(comments, role, event_id, fence=None):
-    """Structured-marker dedupe only (R1).
-
-    A comment counts as an existing CLAIM only when its first non-empty
-    line (outside quotes/code fences) is the canonical
-    ``[Label] CLAIM`` header and a later bare line is exactly
-    ``event_id: <event>``. Quoted, fenced or DONE-quoting-CLAIM text
-    never matches, and there is no substring matching.
-    """
+def _find_existing_marker(comments, role, event_id, marker, fence=None):
     label = ROLE_LABELS[role]
-    header_re = re.compile(rf"^\[{re.escape(label)}\] CLAIM\b")
+    header_re = re.compile(rf"^\[{re.escape(label)}\] {marker}\b")
     event_re = re.compile(rf"^event_id:\s*{re.escape(event_id)}\s*$")
     fence_re = re.compile(r"^fence:\s*(\d+)\s*$")
     for comment in comments:
@@ -400,6 +401,51 @@ def find_existing_claim(comments, role, event_id, fence=None):
                 continue
         return comment
     return None
+
+
+def find_existing_claim(comments, role, event_id, fence=None):
+    """Structured-marker dedupe only (R1).
+
+    A comment counts as an existing CLAIM only when its first non-empty
+    line (outside quotes/code fences) is the canonical
+    ``[Label] CLAIM`` header and a later bare line is exactly
+    ``event_id: <event>``. Quoted, fenced or DONE-quoting-CLAIM text
+    never matches, and there is no substring matching.
+    """
+    return _find_existing_marker(comments, role, event_id, "CLAIM", fence)
+
+
+def find_existing_ack(comments, role, event_id):
+    """Existing skeleton ACK for the same role/event, or None."""
+    return _find_existing_marker(comments, role, event_id, "ACK")
+
+
+def render_ack(role, issue, event_id, assign_comment_id, wake_source,
+               pickup_seconds):
+    """Skeleton ACK posted before any deep read (ACK-first).
+
+    Deliberately carries only pointer facts the wake already has:
+    no target_files/head/fence claim, so it can never be mistaken
+    for the canonical CLAIM addendum that must follow within
+    ACK_ADDENDUM_S seconds of the assignment.
+    """
+    label = ROLE_LABELS[role]
+    lines = [
+        f"[{label}] ACK \u2014 Issue #{issue}",
+        "",
+        f"event_id: {event_id}",
+        f"role: {label}",
+        f"assign_comment: {assign_comment_id}",
+        f"wake_source: {wake_source}",
+        f"pickup_seconds: {pickup_seconds}",
+        "ack_kind: skeleton_before_deep_reads",
+        f"claim_addendum_due_seconds: {ACK_ADDENDUM_S}",
+    ]
+    if pickup_seconds > PICKUP_THRESHOLD_S:
+        lines.append(
+            "LATE_PICKUP_REPORT: skeleton ACK over 60s threshold; "
+            "full segments follow in the CLAIM addendum")
+    return "\n".join(lines) + "\n"
 
 
 def render_claim(assignment, wake_at, wake_source, current_step,
@@ -817,6 +863,107 @@ def claim_flow(transport, role, issue, event_id, assign_comment_id,
             lock_fh.close()
 
 
+def ack_flow(transport, role, issue, event_id, assign_comment_id,
+             wake_source="unknown", dry_run=False, lock_path=None,
+             now_fn=None):
+    """Post the skeleton ACK before deep reads; at most one write.
+
+    Only the assignment pointer comment is fetched (one request) and
+    only its structured ``event_id:`` line is checked -- no STATUS
+    body, no issue tail, no topic/contract deep read happens before
+    this returns. Dedupe is the same scoped scan as claim_flow: an
+    existing CLAIM returns ``already_claimed`` and an existing ACK
+    returns ``already_acked``, both zero-write, so concurrent wake
+    triggers (Sentinel/hook/cron) post at most one ACK. The full
+    CLAIM addendum (claim_flow) must follow within ACK_ADDENDUM_S.
+    """
+    now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+    metrics = {"pages": 0, "comments_read": 0}
+    lock_fh = None
+    if not dry_run:
+        lock_fh = _acquire_lock(
+            lock_path or default_lock_path(role, issue, event_id))
+    try:
+        raw = transport.get_comment(assign_comment_id)
+        if not isinstance(raw, dict) or raw.get("id") != assign_comment_id:
+            raise FailClosed("assign_pointer_mismatch")
+        body = raw.get("body")
+        if not isinstance(body, str) or not body:
+            raise FailClosed("empty_assign_body")
+        lines = _strip_quoted_and_fenced(body)
+        event_re = re.compile(rf"^event_id:\s*{re.escape(event_id)}\s*$")
+        if not any(event_re.match(ln.strip()) for ln in lines):
+            raise FailClosed("wrong_event")
+        assign_at = parse_ts(raw.get("created_at"), "assign_at")
+        probe = {"issue": issue, "assign_at": assign_at}
+        comments = _dedupe_scan(transport, probe, metrics)
+        now = now_fn()
+        pickup_seconds = int(round((now - assign_at).total_seconds()))
+        if pickup_seconds < 0:
+            raise FailClosed("clock_skew:pickup_negative")
+        base = {
+            "role": role, "issue": issue, "event_id": event_id,
+            "assign_comment_id": assign_comment_id,
+            "pickup_seconds": pickup_seconds, "metrics": metrics,
+            "requests": getattr(transport, "requests", None),
+            "bytes_read": getattr(transport, "bytes_read", None),
+            "duplicate": 0, "missed": 0, "card_count_routine": 0,
+            "claim_addendum_due_seconds": ACK_ADDENDUM_S,
+        }
+        existing_claim = find_existing_claim(comments, role, event_id)
+        if existing_claim is not None:
+            return {**base, "result": "already_claimed",
+                    "claim_comment_id": existing_claim.get("id"),
+                    "writes": 0}
+        existing_ack = find_existing_ack(comments, role, event_id)
+        if existing_ack is not None:
+            return {**base, "result": "already_acked",
+                    "ack_comment_id": existing_ack.get("id"), "writes": 0}
+        ack_body = render_ack(role, issue, event_id, assign_comment_id,
+                              wake_source, pickup_seconds)
+        if dry_run:
+            return {**base, "result": "dry_run", "writes": 0,
+                    "rendered_ack": ack_body}
+        try:
+            created = transport.create_comment(issue, ack_body)
+        except (UnknownOutcome, FailClosed, CardStop) as exc:
+            try:
+                comments = _dedupe_scan(transport, probe, metrics)
+                existing_ack = find_existing_ack(comments, role, event_id)
+            except Exception:
+                existing_ack = None
+                recheck_failed = True
+            else:
+                recheck_failed = False
+            if existing_ack is not None:
+                return {**base, "result": "acked_recovered",
+                        "ack_comment_id": existing_ack.get("id"),
+                        "writes": 1,
+                        "recovered_after": type(exc).__name__}
+            if isinstance(exc, CardStop):
+                return {**base, "result": "card_stop", "writes": "unknown",
+                        "on_confirmation_required":
+                            "stop_no_retry_other_route",
+                        "recheck_failed": recheck_failed}
+            if isinstance(exc, FailClosed):
+                return {**base, "result": "fail_closed_after_create",
+                        "reason": exc.reason, "writes": "unknown",
+                        "recheck_failed": recheck_failed}
+            return {**base, "result": "unknown_outcome_no_retry",
+                    "writes": "unknown", "recheck_failed": recheck_failed}
+        ack_id = created.get("id") if isinstance(created, dict) else None
+        if not isinstance(ack_id, int) or isinstance(ack_id, bool):
+            return {**base, "result": "unknown_outcome_no_retry",
+                    "writes": "unknown", "recheck_failed": False,
+                    "recovered_after": "malformed_create_id"}
+        return {**base, "result": "acked", "ack_comment_id": ack_id,
+                "writes": 1}
+    finally:
+        if lock_fh is not None:
+            fcntl.flock(lock_fh, fcntl.LOCK_UN)
+            lock_fh.close()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="pickup.py")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -848,6 +995,18 @@ def main(argv=None):
                             "carry; a changed/missing base fails "
                             "closed, zero writes")
     claim.add_argument("--dry-run", action="store_true")
+    ack = sub.add_parser(
+        "ack",
+        help="skeleton ACK before deep reads (pointer fetch only)")
+    ack.add_argument("--role", required=True)
+    ack.add_argument("--issue", required=True, type=int)
+    ack.add_argument("--event-id", required=True)
+    ack.add_argument("--assign-comment-id", required=True, type=int)
+    ack.add_argument("--owner", default="haohuynh463")
+    ack.add_argument("--repo", default="elementals-fighting-prototype")
+    ack.add_argument("--wake-source", default="unknown")
+    ack.add_argument("--lock-path", default=None)
+    ack.add_argument("--dry-run", action="store_true")
     assert_cmd = sub.add_parser(
         "assert-head-base",
         help="zero-write exact head SHA + merge base assert "
@@ -879,8 +1038,20 @@ def main(argv=None):
     try:
         if args.role not in ROLE_LABELS:
             raise FailClosed("unknown_role")
-        wake_at = parse_ts(args.wake_at, "wake_at") if args.wake_at else None
         transport = ComposioTransport(args.owner, args.repo)
+        if args.command == "ack":
+            result = ack_flow(
+                transport, args.role, args.issue, args.event_id,
+                args.assign_comment_id, wake_source=args.wake_source,
+                dry_run=args.dry_run, lock_path=args.lock_path)
+            print(json.dumps(result, allow_nan=False, sort_keys=True))
+            if result.get("result") == "card_stop":
+                return 3
+            if result.get("result") in ("fail_closed_after_create",
+                                         "unknown_outcome_no_retry"):
+                return 2
+            return 0
+        wake_at = parse_ts(args.wake_at, "wake_at") if args.wake_at else None
         result = claim_flow(
             transport, args.role, args.issue, args.event_id,
             args.assign_comment_id, wake_at=wake_at,

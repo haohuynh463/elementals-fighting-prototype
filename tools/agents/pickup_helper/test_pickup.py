@@ -905,5 +905,85 @@ class ExactHeadBaseAssertTests(unittest.TestCase):
         self.assertEqual(payload["writes"], 0)
 
 
+
+class AckFlowTests(unittest.TestCase):
+    """ACK-first skeleton before deep reads (Issue #315 audit)."""
+
+    def run_ack(self, transport, pickup_s=30, **extra):
+        now = ASSIGN_AT + timedelta(seconds=pickup_s)
+        return pickup.ack_flow(
+            transport, "presentation", 259, EVENT, 8117521268,
+            wake_source="sentinel", now_fn=lambda: now, **extra)
+
+    def test_ack_posts_skeleton_once(self):
+        transport = FakeTransport()
+        result = self.run_ack(transport)
+        self.assertEqual(result["result"], "acked")
+        self.assertEqual(result["writes"], 1)
+        self.assertEqual(result["pickup_seconds"], 30)
+        body = transport.comments[-1]["body"]
+        self.assertTrue(body.startswith("[Dev-Presentation] ACK"))
+        self.assertIn("ack_kind: skeleton_before_deep_reads", body)
+        self.assertNotIn("target_files:", body)
+
+    def test_ack_duplicate_trigger_already_acked_zero_write(self):
+        transport = FakeTransport()
+        self.run_ack(transport)
+        writes = transport.writes
+        result = self.run_ack(transport, pickup_s=40)
+        self.assertEqual(result["result"], "already_acked")
+        self.assertEqual(result["writes"], 0)
+        self.assertEqual(transport.writes, writes)
+
+    def test_ack_after_claim_already_claimed_zero_write(self):
+        transport = FakeTransport()
+        run_flow(transport, pickup_s=70)
+        writes = transport.writes
+        result = self.run_ack(transport, pickup_s=80)
+        self.assertEqual(result["result"], "already_claimed")
+        self.assertEqual(transport.writes, writes)
+
+    def test_claim_after_ack_still_claims(self):
+        transport = FakeTransport()
+        self.run_ack(transport)
+        result = run_flow(transport, pickup_s=70)
+        self.assertEqual(result["result"], "claimed")
+        self.assertEqual(transport.writes, 2)
+
+    def test_ack_wrong_event_fail_closed_zero_write(self):
+        transport = FakeTransport(body="[Lead] ASSIGN\n\n"
+                                  "event_id: other-event-1\n")
+        with self.assertRaises(pickup.FailClosed):
+            self.run_ack(transport)
+        self.assertEqual(transport.writes, 0)
+
+    def test_ack_dry_run_zero_write(self):
+        transport = FakeTransport()
+        result = self.run_ack(transport, dry_run=True)
+        self.assertEqual(result["result"], "dry_run")
+        self.assertEqual(transport.writes, 0)
+        self.assertIn("rendered_ack", result)
+
+    def test_ack_late_over_threshold_marks_report(self):
+        transport = FakeTransport()
+        result = self.run_ack(transport, pickup_s=90)
+        self.assertEqual(result["result"], "acked")
+        self.assertIn("LATE_PICKUP_REPORT",
+                      transport.comments[-1]["body"])
+
+    def test_ack_timeout_after_post_recovers_no_duplicate(self):
+        transport = FakeTransport(post_behavior="timeout_after_post")
+        result = self.run_ack(transport)
+        self.assertEqual(result["result"], "acked_recovered")
+        self.assertEqual(transport.writes, 1)
+
+    def test_ack_quoted_ack_text_not_dedupe(self):
+        quoted = {"id": 8001, "body": "> [Dev-Presentation] ACK\n"
+                  "> event_id: " + EVENT + "\n"}
+        transport = FakeTransport(comments=[quoted])
+        result = self.run_ack(transport)
+        self.assertEqual(result["result"], "acked")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
