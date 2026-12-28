@@ -150,19 +150,35 @@ restart, không restart, BLOCKED_SYSTEM + trace, hook wake;
 4 = lỗi tạm thời lock/duplicate/timeout, backoff + trace, hook đi tiếp
 signal, không bị chặn vô hạn.
 
+`watchdog.py autostart` là entrypoint sau boot (event
+`gameplay-sentinel-autostart-20261228-0952`): cùng quyết định
+alive/restart idempotent như `check` nhưng restart thành công exit 0
+không wake AI (restart event `wake=false`), pending wake event để
+nguyên chưa ack cho hook/model (missed=0), trace restart từ trước boot
+hiện tại (`btime` trong `/proc/stat`) không chặn lần start đầu sau VM
+reboot (PID reuse/dead-again của thế hệ VM cũ bị bỏ qua); BLOCKED vẫn
+exit 5 + wake event escalate. Backoff reset: restart sau khi
+boot-identity đổi trả 0 giây (downtime VM đã là backoff, không cộng
+thêm 300 giây), sau run khỏe >=300 giây chỉ trả bước đầu 5 giây;
+crash loop cùng boot/run ngắn giữ exponential cap 300 giây. Đăng ký
+autostart với runtime boot + sender dead-man ngoài VM nằm ngoài file
+này (quyết định Lead/Hào về host/secret); cron fallback giữ BẬT tới
+khi canary reboot thật đạt, không tuyên bố durable wake.
+
 Event file `events-<role>.jsonl`: stdout supervisor ghi JSONL dưới
 flock + fsync, mỗi event có `event_id` uuid chống trùng; ack qua
 `acks-<role>.jsonl` (`watchdog.py ack --event-id <id>` hoặc `consume`),
 unacked event wake lại ở lượt check sau, acked không wake lại; rotation
 1 MiB keep 3, reader đọc file xoay cũ→mới; stdout thô của child chỉ vào
 `sentinel-<role>.stdout.log`. Fault-injection:
-`python3 test_watchdog.py` (31 ca: alive, kill/stale restart 1 lần,
+`python3 test_watchdog.py` (36 ca: alive, kill/stale restart 1 lần,
 duplicate lock, dead-again BLOCKED, corrupt exit 5 không restart, mạng
 backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
 ack/consume, rotation, concurrent append 8×25, concurrent check đúng
 1 restart, ledger wiring event+ack/heartbeat assess live/kill+restart
 gap-backoff/corrupt zero-write/duplicate supervisor/enforce
-restart_pending+corrupt+stale). Chưa nhân rộng toàn đội trước QA
+restart_pending+corrupt+stale, autostart sau boot bỏ trace
+pre-boot/duplicate idempotent/pending event missed=0/boot parser). Chưa nhân rộng toàn đội trước QA
 verdict exact-head + Lead merge; bản local pilot giữ rollback tới khi
 Lead ACCEPT.
 
