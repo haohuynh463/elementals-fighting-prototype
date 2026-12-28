@@ -1016,3 +1016,28 @@ Fault injection: `test_seq315_*` in `test_lead_automation.py` replays
 comment-step failure then recovery, and stale-reconcile alert dedupe.
 Residual: deployed Lead copy sync/canary after QA PASS + Lead merge
 is a separate step; merging alone does not deploy this.
+
+## Inbox rotation headroom (Issue #315)
+
+Coordination inboxes lock at 2,500 comments (#141, #259). Headroom
+helpers in `lead_automation.py`: `inbox_headroom` levels ok < 2,000,
+warn >= 2,000, rotate >= 2,300, locked >= 2,500, with measured
+comments/hour and ETA to the ceiling from caller-supplied samples
+(malformed counts/samples fail closed). `inbox_rotation_alert`
+names owner, recipient and deadline and dedupes per
+`inbox_headroom:<issue>:<generation>:<level>`.
+`claim_inbox_rotation` lets exactly one successor win a generation
+(winner replay idempotent, loser learns the winning successor,
+stale generation refused). The canonical pointer carries
+generation + version; stale-generation or wrong-version pointers
+fail closed. `assign(..., inbox_comment_count=...)` runs
+`inbox_preflight` before any expectation/seq reservation: rotate,
+locked, legacy or stale-pointer inboxes refuse with an audit
+record instead of failing at the comment step.
+
+Fault injection: `test_headroom_*` covers levels, measured
+rate/ETA, alert owner/recipient/deadline/dedupe, stale pointer,
+one-successor-wins, and preflight refusal with zero writes.
+Residual: caller must supply the live comment count/samples and the
+rotation owner must create the successor; deployed Lead copy
+sync/canary after QA PASS + Lead merge is a separate step.

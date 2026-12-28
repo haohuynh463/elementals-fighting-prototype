@@ -2203,5 +2203,116 @@ class TokenPreservationTest(unittest.TestCase):
         self.assertTrue(self.armed("evt-comment-boom"))
 
 
+    # -- HEADROOM: inbox rotation (Issue #315) -----------------------
+    def test_headroom_levels_and_measured_rate_eta(self):
+        self.assertEqual(la.inbox_headroom(1999)["level"], "ok")
+        self.assertEqual(la.inbox_headroom(2000)["level"], "warn")
+        self.assertEqual(la.inbox_headroom(2300)["level"], "rotate")
+        self.assertEqual(la.inbox_headroom(2500)["level"], "locked")
+        # Measured rate: 100 comments in one hour at 2400 -> 1h to cap.
+        h = la.inbox_headroom(2400, samples=[(0, 2300), (3600, 2400)])
+        self.assertEqual(h["comments_per_hour"], 100.0)
+        self.assertEqual(h["eta_to_ceiling_s"], 3600.0)
+        self.assertEqual(h["remaining"], 100)
+        for bad in (True, -1, "2000", 2000.5, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                la.inbox_headroom(bad)
+        for bad_samples in ([(0, 1)], [(0, 10), (0, 20)],
+                            [(0, 20), (60, 10)], [(0, 1), ("x", 2)]):
+            with self.subTest(samples=bad_samples), \
+                    self.assertRaises(ValueError):
+                la.inbox_headroom(100, samples=bad_samples)
+
+    def test_headroom_alert_names_owner_recipient_deadline_dedupe(self):
+        h = la.inbox_headroom(2350, samples=[(0, 2250), (3600, 2350)])
+        alert = la.inbox_rotation_alert(
+            h, issue=315, generation=3, owner="platform",
+            recipient="lead", deadline_epoch=T0 + 3600)
+        self.assertEqual(alert["dedupe_key"], "inbox_headroom:315:3:rotate")
+        self.assertEqual(alert["owner"], "platform")
+        self.assertEqual(alert["recipient"], "lead")
+        self.assertEqual(alert["deadline_epoch"], T0 + 3600)
+        self.assertEqual(alert["pointer"],
+                         {"issue": 315, "generation": 3, "version": 1})
+        self.assertIsNone(la.inbox_rotation_alert(
+            la.inbox_headroom(10), issue=315, generation=3,
+            owner="platform", recipient="lead", deadline_epoch=T0))
+        with self.assertRaises(ValueError):
+            la.inbox_rotation_alert(
+                h, issue=315, generation=3, owner="",
+                recipient="lead", deadline_epoch=T0)
+
+    def test_headroom_pointer_stale_generation_and_version_rejected(self):
+        pointer = la.inbox_pointer(315, 3)
+        self.assertEqual(
+            la.validate_inbox_pointer(pointer, current_generation=3),
+            pointer)
+        with self.assertRaises(ValueError):
+            la.validate_inbox_pointer(pointer, current_generation=4)
+        with self.assertRaises(ValueError):
+            la.inbox_pointer(315, 3, version=99)
+        with self.assertRaises(ValueError):
+            la.inbox_pointer(259, 3)
+        with self.assertRaises(ValueError):
+            la.validate_inbox_pointer(
+                {"issue": 315, "generation": 3}, current_generation=3)
+
+    def test_headroom_one_successor_wins_idempotent_loser_learns(self):
+        data = {}
+        first = la.claim_inbox_rotation(
+            data, generation=3, successor_issue=400,
+            owner="platform", now=T0)
+        self.assertTrue(first["won"])
+        replay = la.claim_inbox_rotation(
+            data, generation=3, successor_issue=400,
+            owner="platform", now=T0 + 60)
+        self.assertTrue(replay["won"] and replay["idempotent"])
+        loser = la.claim_inbox_rotation(
+            data, generation=3, successor_issue=401,
+            owner="qa", now=T0 + 120)
+        self.assertFalse(loser["won"])
+        self.assertEqual(loser["successor_issue"], 400)
+        self.assertEqual(data["inbox_rotation"]["successor_issue"], 400)
+        with self.assertRaises(ValueError):
+            la.claim_inbox_rotation(
+                data, generation=2, successor_issue=402,
+                owner="qa", now=T0)
+        with self.assertRaises(ValueError):
+            la.claim_inbox_rotation(
+                {}, generation=3, successor_issue=259,
+                owner="qa", now=T0)
+
+    def test_headroom_preflight_fails_closed_before_assign_writes(self):
+        ok = la.inbox_preflight(315, 2100)
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["headroom"]["level"], "warn")
+        for kwargs in (dict(comment_count=2300),
+                       dict(comment_count=2500),
+                       dict(comment_count=100, locked=True)):
+            with self.subTest(**kwargs), self.assertRaises(ValueError):
+                la.inbox_preflight(315, **kwargs)
+        with self.assertRaises(ValueError):
+            la.inbox_preflight(
+                315, 100, pointer=la.inbox_pointer(315, 2),
+                current_generation=3)
+        # Wired into assign: rotate inbox refuses with zero coord calls
+        # and no armed expectation / seq reservation.
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        with self.assertRaises(ValueError):
+            self.do_assign(
+                coord, role="gameplay", event_id="evt-headroom",
+                status_line="Dev-Gameplay: state:assigned; "
+                            "assigned:#315; "
+                            "event_id:evt-headroom; next:claim",
+                inbox_comment_count=2350)
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(self.armed("evt-headroom"), [])
+        audits = [json.loads(line) for line in
+                  la.AUDIT.read_text().splitlines()
+                  if json.loads(line).get("reason")
+                  == "inbox_headroom_preflight"]
+        self.assertEqual(len(audits), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
