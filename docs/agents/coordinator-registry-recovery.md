@@ -48,3 +48,8 @@ locked). `chunked_sync.recovery_next_seq` is the pure contract:
 Real STATUS update + token `f` emission + Flex ACCEPT require the
 Lead-machine coordinator/registry (or its published successor) to run
 the assign; no role edits STATUS by hand or fakes a Flex canary.
+
+Preview validation in `chunked_sync.reject_preview` is iterative
+with depth/node bounds and ancestor cycle detection, so cyclic or
+deeply nested payloads (including inside a manifest) fail closed
+with `ChunkedSyncError` instead of `RecursionError`.

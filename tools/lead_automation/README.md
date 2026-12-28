@@ -1065,3 +1065,7 @@ resume/retry, fail-closed zero writes. The coordinator/registry
 recovery contract (published seq 2247, checkpoint 2248, recovery
 2249) lives in `docs/agents/coordinator-registry-recovery.md`;
 the real coordinator must be published to Git by Lead.
+Preview rejection is iterative and bounded (depth/node caps plus
+ancestor cycle detection): cyclic, deeply nested or oversized
+payloads raise `ChunkedSyncError`, never `RecursionError`
+(QA FAIL 8141268462).

@@ -29,6 +29,8 @@ import hashlib
 import json
 
 MAX_CHUNKS = 4096
+MAX_PREVIEW_DEPTH = 32
+MAX_PREVIEW_NODES = 10000
 DEFAULT_CHUNK_SIZE = 32768
 DEFAULT_MAX_RETRIES = 3
 
@@ -55,20 +57,56 @@ def sha256_hex(data: bytes) -> str:
 
 
 def reject_preview(payload) -> None:
-    """Reject Composio data_preview / truncated payloads fail-closed."""
-    if isinstance(payload, dict):
-        if "data_preview" in payload:
+    """Reject Composio data_preview / truncated payloads fail-closed.
+
+    Iterative bounded traversal (QA FAIL 8141268462): cyclic, deeply
+    nested or oversized structures raise ChunkedSyncError instead of
+    RecursionError/hang. Depth and total visited nodes are capped;
+    a container already on the current ancestor path is a cycle.
+    Shared acyclic substructures are allowed but still count toward
+    the node bound, so exponential DAG expansion cannot hang either.
+    """
+    # Stack items: (node, depth, is_exit_marker).
+    stack = [(payload, 0, False)]
+    ancestors = set()
+    nodes = 0
+    while stack:
+        node, depth, is_exit = stack.pop()
+        if is_exit:
+            ancestors.discard(id(node))
+            continue
+        nodes += 1
+        if nodes > MAX_PREVIEW_NODES:
             raise ChunkedSyncError(
-                "data_preview payload is truncated; use raw-content fetch, "
-                "never assemble a preview")
-        for value in payload.values():
-            reject_preview(value)
-    elif isinstance(payload, (list, tuple)):
-        for value in payload:
-            reject_preview(value)
-    elif isinstance(payload, str):
-        if payload.endswith("...") and len(payload) > 64:
-            raise ChunkedSyncError("truncated string payload (ellipsis suffix)")
+                f"payload exceeds node bound {MAX_PREVIEW_NODES}; "
+                "fail closed")
+        if depth > MAX_PREVIEW_DEPTH:
+            raise ChunkedSyncError(
+                f"payload exceeds depth bound {MAX_PREVIEW_DEPTH}; "
+                "fail closed")
+        if isinstance(node, dict):
+            if "data_preview" in node:
+                raise ChunkedSyncError(
+                    "data_preview payload is truncated; use raw-content "
+                    "fetch, never assemble a preview")
+            if id(node) in ancestors:
+                raise ChunkedSyncError("cyclic payload; fail closed")
+            ancestors.add(id(node))
+            stack.append((node, depth, True))
+            for key, value in node.items():
+                stack.append((key, depth + 1, False))
+                stack.append((value, depth + 1, False))
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            if id(node) in ancestors:
+                raise ChunkedSyncError("cyclic payload; fail closed")
+            ancestors.add(id(node))
+            stack.append((node, depth, True))
+            for value in node:
+                stack.append((value, depth + 1, False))
+        elif isinstance(node, str):
+            if node.endswith("...") and len(node) > 64:
+                raise ChunkedSyncError(
+                    "truncated string payload (ellipsis suffix)")
 
 
 def verify_exact(data, expected_bytes, expected_sha256) -> bytes:
@@ -163,6 +201,9 @@ def assemble(manifest, chunks):
         items = list(chunks)
     else:
         raise ChunkedSyncError("chunks must be dict or list of pairs")
+    if len(items) > MAX_CHUNKS:
+        raise ChunkedSyncError(
+            f"chunk item count {len(items)} exceeds bound {MAX_CHUNKS}")
     seen = {}
     for item in items:
         if not isinstance(item, (list, tuple)) or len(item) != 2:

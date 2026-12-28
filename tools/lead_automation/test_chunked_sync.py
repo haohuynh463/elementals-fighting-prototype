@@ -65,6 +65,66 @@ class ChunkedSyncTests(unittest.TestCase):
             cs.reject_preview({"content": {"content": "A" * 100 + "..."}})
         cs.reject_preview({"content": {"size": 133354}})  # no raise
 
+    def test_preview_cyclic_fail_closed(self):
+        cyclic_dict = {}
+        cyclic_dict["self"] = cyclic_dict
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(cyclic_dict)
+        cyclic_list = []
+        cyclic_list.append(cyclic_list)
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(cyclic_list)
+        left, right = {}, []
+        left["right"] = right
+        right.append(left)  # mutual cycle
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(left)
+        # Cyclic manifest through assemble: same fail-closed error.
+        manifest = cs.make_manifest(b"x" * 10, chunk_size=10)
+        manifest["note"] = manifest
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.assemble(manifest, {0: b"x" * 10})
+
+    def test_preview_deep_and_wide_fail_closed(self):
+        deep = current = []
+        for _ in range(5000):
+            nxt = []
+            current.append(nxt)
+            current = nxt
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(deep)
+        deep_dict = current = {}
+        for _ in range(5000):
+            nxt = {}
+            current["n"] = nxt
+            current = nxt
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(deep_dict)
+        manifest = cs.make_manifest(b"x" * 10, chunk_size=10)
+        manifest["note"] = deep
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.assemble(manifest, {0: b"x" * 10})
+        wide = list(range(cs.MAX_PREVIEW_NODES + 1))
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(wide)
+
+    def test_preview_marker_deep_and_valid_nested(self):
+        nested = {"a": [{"b": ({"data_preview": "x"},)}]}
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(nested)
+        truncated = {"a": ["x" * 100 + "..."]}
+        with self.assertRaises(cs.ChunkedSyncError):
+            cs.reject_preview(truncated)
+        # Valid nested within bounds, incl. shared acyclic substructure.
+        shared = {"size": 133354}
+        cs.reject_preview({"a": [shared, {"b": shared}], "c": (1, "ok")})
+        at_bound = current = []
+        for _ in range(cs.MAX_PREVIEW_DEPTH - 1):
+            nxt = []
+            current.append(nxt)
+            current = nxt
+        cs.reject_preview(at_bound)  # no raise
+
     def test_verify_exact(self):
         data = b"exact"
         digest = hashlib.sha256(data).hexdigest()
