@@ -1,5 +1,5 @@
 role=gameplay
-event=blocked
+event=claim
 issue=259
 event_id=gameplay-sentinel-restore-20261228-0809
-at=2026-12-28T08:13:54+07:00
+at=2026-12-28T08:19:16.104054+07:00
