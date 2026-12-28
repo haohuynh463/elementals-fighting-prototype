@@ -14,8 +14,8 @@
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/README.md",
-      "sha256": "e0b4d9089dfb34b95e8b33db3c98e325b0f1983bcdf011492ba26f1d1dd1ad0e",
-      "bytes": 19661
+      "sha256": "cc7beb89a288eab6aea52fc6a1f8c8e23bd3bf9d69c5b32559aba2ec050055bf",
+      "bytes": 20790
     },
     {
       "repo_path": "docs/agents/emergency-sentinel.md",
@@ -24,13 +24,13 @@
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/watchdog.py",
-      "sha256": "338ec42b6310aaa1e0c5bcb16fc06f31a4dad28b0b95f43dd5b173cd3d42974a",
-      "bytes": 43776
+      "sha256": "decb4f4128734336455f330170aac136fb3c542ceb36a8acd50c481fb629c9a0",
+      "bytes": 47261
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/test_watchdog.py",
-      "sha256": "056cfd6a94b18dfe8e662b2646306391d1a0a1cde138be48edb195ddee8c6c75",
-      "bytes": 24750
+      "sha256": "51f140e4d2c638f5fc930b4d92bf770488345ab213732cb2b75cc1e72155389a",
+      "bytes": 28012
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/supervisor.py",
@@ -44,13 +44,13 @@
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/ledger.py",
-      "sha256": "914912b28aa3a84b11726c5d38ee2c91ce8c2336178b33bb97dfc923f20b4653",
-      "bytes": 38310
+      "sha256": "f816332ffcf9a37c523c6adee0e1966ec1566f6408138d51b583ccc1d219abb9",
+      "bytes": 42044
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/test_ledger.py",
-      "sha256": "730796d0d864339fb2e10d6afdb9e499d21048ab7d9b2e8e51ab0120b967eb37",
-      "bytes": 33424
+      "sha256": "cef5c347e927866bef02bba220548bc9ab0052bc3faa88659965ba33f2898c77",
+      "bytes": 37195
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/README.md",
@@ -59,8 +59,8 @@
     },
     {
       "repo_path": "docs/agents/sentinel-liveness-ledger.md",
-      "sha256": "5536f391b70db0665585c78ecf1a089717aa6e60597d933052c66c2a573796b0",
-      "bytes": 12664
+      "sha256": "981d26e02ae0efec898f65784bc6647c9724ed99df8c77068aedc98607ee6ccc",
+      "bytes": 14072
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/hook-check.sh",
