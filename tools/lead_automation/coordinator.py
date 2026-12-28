@@ -16,7 +16,16 @@ Durability contract:
   seq. Recovery never re-publishes a reserved seq and never writes a
   seq <= checkpoint; an unproven gap fails closed.
 - Legacy locked inboxes (#141/#259) and stale inbox pointers are
-  refused before any write. Token emission is idempotent per event.
+  refused before any write: a new assign must target the canonical
+  inbox issue currently in the registry (a matching generation alone
+  does not revive a rotated-away inbox). Token emission is
+  idempotent per event.
+- Registry invariants fail closed on load/save: reserved seqs are
+  unique, a published expectation's seq is <= published_seq, and
+  every token names an existing expectation of the same role with
+  seq == that expectation's reserved_seq (hence <= checkpoint).
+  Wrong-typed role/phase/event values raise CoordinatorError, never
+  a bare TypeError from a membership test.
 No secrets are read, stored, or logged.
 """
 import fcntl
@@ -43,6 +52,14 @@ class CoordinatorError(ValueError):
 def _strict_int(value, name, minimum=0):
     if type(value) is not int or value < minimum:
         raise CoordinatorError(f"{name} must be int >= {minimum}: {value!r}")
+    return value
+
+
+def _strict_role(value, name="role"):
+    # Type before membership: `[] in ROLES` raises TypeError
+    # (unhashable), which must surface as CoordinatorError instead.
+    if not isinstance(value, str) or value not in ROLES:
+        raise CoordinatorError(f"invalid {name} {value!r}")
     return value
 
 
@@ -86,22 +103,47 @@ def _validate_state(state):
     if not isinstance(state["expectations"], dict) or \
             not isinstance(state["tokens"], dict):
         raise CoordinatorError("corrupt registry maps")
+    seen_reserved = set()
     for event_id, exp in state["expectations"].items():
         if not isinstance(event_id, str) or not _EVENT_RE.match(event_id) \
                 or not isinstance(exp, dict) or set(exp) != {
                     "role", "issue", "phase", "reserved_seq"}:
             raise CoordinatorError("corrupt expectation record")
-        if exp["role"] not in ROLES or exp["phase"] not in _PHASES:
-            raise CoordinatorError("corrupt expectation role/phase")
+        # Type before membership so []/{} raise CoordinatorError,
+        # not TypeError: unhashable type.
+        _strict_role(exp["role"], "expectation role")
+        if not isinstance(exp["phase"], str) or \
+                exp["phase"] not in _PHASES:
+            raise CoordinatorError("corrupt expectation phase")
         _strict_int(exp["issue"], "issue", 1)
+        if exp["issue"] in LEGACY_LOCKED_INBOXES:
+            raise CoordinatorError("expectation at legacy locked inbox")
         _strict_int(exp["reserved_seq"], "reserved_seq", 1)
         if exp["reserved_seq"] > state["checkpoint_seq"]:
             raise CoordinatorError("reserved seq beyond checkpoint")
+        if exp["reserved_seq"] in seen_reserved:
+            raise CoordinatorError("duplicate reserved seq; fail closed")
+        seen_reserved.add(exp["reserved_seq"])
+        if exp["phase"] == "published" and \
+                exp["reserved_seq"] > state["published_seq"]:
+            raise CoordinatorError(
+                "published expectation beyond published_seq")
     for role, tok in state["tokens"].items():
-        if role not in ROLES or not isinstance(tok, dict) or \
-                set(tok) != {"event_id", "seq"}:
+        _strict_role(role, "token role")
+        if not isinstance(tok, dict) or set(tok) != {"event_id", "seq"}:
             raise CoordinatorError("corrupt token record")
         _strict_int(tok["seq"], "token seq", 1)
+        if tok["seq"] > state["checkpoint_seq"]:
+            raise CoordinatorError("token seq beyond checkpoint")
+        if not isinstance(tok["event_id"], str) or \
+                not _EVENT_RE.match(tok["event_id"]):
+            raise CoordinatorError("corrupt token event_id")
+        exp = state["expectations"].get(tok["event_id"])
+        if exp is None:
+            raise CoordinatorError("token for unknown event; fail closed")
+        if exp["role"] != role or tok["seq"] != exp["reserved_seq"]:
+            raise CoordinatorError(
+                "token role/seq inconsistent with expectation")
     inbox = state["inbox"]
     if not isinstance(inbox, dict) or set(inbox) != {
             "issue", "generation", "version"}:
@@ -200,8 +242,7 @@ class Coordinator:
         """
         if not isinstance(event_id, str) or not _EVENT_RE.match(event_id):
             raise CoordinatorError(f"invalid event_id {event_id!r}")
-        if role not in ROLES:
-            raise CoordinatorError(f"invalid role {role!r}")
+        _strict_role(role)
         _strict_int(issue, "issue", 1)
         _strict_int(published_seq, "published_seq")
         if issue in LEGACY_LOCKED_INBOXES:
@@ -222,6 +263,15 @@ class Coordinator:
                          "issue": issue, "seq": existing["reserved_seq"],
                          "phase": existing["phase"],
                          "idempotent": True}, False)
+            # New assignments only on the canonical inbox currently
+            # in the registry. After rotate_inbox, the old inbox is
+            # stale even when the caller omits inbox_generation or
+            # passes the current generation with the old issue.
+            if issue != state["inbox"]["issue"]:
+                raise CoordinatorError(
+                    f"stale inbox #{issue}; canonical inbox is "
+                    f"#{state['inbox']['issue']} generation "
+                    f"{state['inbox']['generation']}")
             checkpoint = state["checkpoint_seq"]
             published = max(published_seq, state["published_seq"])
             if checkpoint == 0 and not state["expectations"]:
@@ -272,8 +322,7 @@ class Coordinator:
 
     def emit_token(self, *, role, event_id):
         """Emit wake token for an assigned event; deduped per event."""
-        if role not in ROLES:
-            raise CoordinatorError(f"invalid role {role!r}")
+        _strict_role(role)
         if not isinstance(event_id, str) or not _EVENT_RE.match(event_id):
             raise CoordinatorError(f"invalid event_id {event_id!r}")
 
