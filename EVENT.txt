@@ -1,5 +1,5 @@
 role=qa
-event=blocked
+event=claim
 issue=259
-event_id=qa-exact-sha-base-assert-20261228-1104
-at=2026-12-28T11:08:16+07:00
+event_id=qa-verdict-pr312-54b9e2b-20261228-1115
+at=2026-12-28T11:17:47+07:00
