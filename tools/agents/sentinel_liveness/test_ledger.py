@@ -212,11 +212,17 @@ class TestChainFlows(LedgerTestCase):
         self.assertTrue(d["escalate"])
 
     def test_timeout_exit_and_restart_with_backoff(self):
+        # Timeout is the clean idle cycle: backoff capped at 0s so
+        # supervise autorestarts without an AI wake or stale window.
+        self.assertEqual(ledger.required_backoff_seconds("timeout", 1), 0)
+        self.assertEqual(ledger.required_backoff_seconds("timeout", 99), 0)
+        self.assertEqual(ledger.required_backoff_seconds("error", 1), 5)
+        self.assertEqual(ledger.required_backoff_seconds("killed", 99), 300)
         self.append_all([
             started(),
             exited(at="2026-12-27T16:25:00+07:00", reason="timeout",
-                   exit_code=124),
-            restarted(at="2026-12-27T16:25:10+07:00", gap=10, backoff=5,
+                   exit_code=3),
+            restarted(at="2026-12-27T16:25:01+07:00", gap=1, backoff=0,
                       previous_exit_at="2026-12-27T16:25:00+07:00"),
         ])
         records = ledger.read_ledger(self.path)

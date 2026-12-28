@@ -29,8 +29,13 @@ restart-loop silently.
 
 Watchdog + event file (Issue #259): `watchdog.py supervise` runs the
 canonical sentinel as a child with a 10s atomic heartbeat and flock
-singleton; the 60s hook runs `timeout 10 watchdog.py check` before the
-normal signal check. Stale heartbeat (>90s) or dead PID restarts at
+singleton; the 60s hook runs canonical `hook-check.sh`
+(`timeout 10 watchdog.py check --ledger-mode enforce`) before the
+normal signal check. A max-runtime timeout exit 3 autorestarts a
+fresh supervise process with no wake event and no AI wake (ledger
+exited(timeout) -> restarted, backoff capped at 0s, clean idle
+cycle; early rc3 surfaces). Stale heartbeat (>90s) or dead PID,
+detected by that hook check, restarts at
 most once per 300s window with a `restart.jsonl` trace; corrupt state
 or a second death exits 5 with BLOCKED_SYSTEM and no restart; network
 error_budget traces, backs off, and uses the single restart. `check`

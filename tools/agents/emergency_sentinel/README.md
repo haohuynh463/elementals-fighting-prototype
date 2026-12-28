@@ -156,7 +156,7 @@ flock + fsync, mỗi event có `event_id` uuid chống trùng; ack qua
 unacked event wake lại ở lượt check sau, acked không wake lại; rotation
 1 MiB keep 3, reader đọc file xoay cũ→mới; stdout thô của child chỉ vào
 `sentinel-<role>.stdout.log`. Fault-injection:
-`python3 test_watchdog.py` (27 ca: alive, kill/stale restart 1 lần,
+`python3 test_watchdog.py` (31 ca: alive, kill/stale restart 1 lần,
 duplicate lock, dead-again BLOCKED, corrupt exit 5 không restart, mạng
 backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
 ack/consume, rotation, concurrent append 8×25, concurrent check đúng
@@ -203,9 +203,16 @@ ledger làm bằng chứng.
 ## Durable supervision (`supervisor.py`, Issue #259)
 
 `watchdog.py supervise` là lớp in-turn/hook-check (heartbeat 10 giây,
-event/ack file, tối đa 1 restart trong ngân sách, event/timeout trả về
-model rearm; child bị kill/crash thì surface `child_exit`, không tự
-restart). `supervisor.py` là lớp durable/startup bổ sung, không thay
+event/ack file, tối đa 1 restart `error_budget` trong ngân sách, event
+trả về model rearm; timeout max-runtime exit 3 tự restart supervise
+mới không wake AI/không wake event, ledger
+`exited(timeout) -> restarted` backoff 0 vì timeout là chu kỳ idle
+sạch; child bị kill/crash thì surface `child_exit`, không tự
+restart). Hook 60 giây phải gọi canonical `hook-check.sh` (watchdog
+`check --ledger-mode enforce`) trước signal thường: heartbeat
+stale >90 giây/PID chết bị phát hiện tại đây, restart một lần exit 10
+wake model hoặc BLOCKED exit 5 escalate; alive/restart_pending exit 0
+đi tiếp signal, transient exit 4 đi tiếp và poll sau thử lại. `supervisor.py` là lớp durable/startup bổ sung, không thay
 watchdog và không sửa `sentinel.py` (anti-flap/baseline giữ nguyên):
 nó giữ sentinel sống qua wrapper/process chết, VM restart/replacement
 và crash loop có giới hạn. Hai lớp không được supervise cùng

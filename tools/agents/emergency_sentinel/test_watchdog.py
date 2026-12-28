@@ -20,6 +20,14 @@ if mode == "event":
 if mode == "network":
     print(json.dumps({"result": "error_budget", "errors": 8}))
     sys.exit(5)
+if mode == "timeout_once":
+    counter = os.path.join(state_dir, "timeout-count.txt")
+    n = int(open(counter).read()) if os.path.exists(counter) else 0
+    open(counter, "w").write(str(n + 1))
+    if n == 0:
+        time.sleep(1.2)
+        print(json.dumps({"result": "no_event_timeout"})); sys.exit(3)
+    time.sleep(30)
 if mode == "token":
     # wake when token file differs from handled baseline in state
     handled = json.load(open(os.path.join(state_dir, "sentinel-presentation.json")))["baseline"]
@@ -404,6 +412,50 @@ with tempfile.TemporaryDirectory() as td:
     try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
     except Exception: pass
 
+
+    # 17 timeout exit3 autorestart without AI wake: fresh supervise,
+    # no wake event appended, ledger exited(timeout)->restarted chain
+    st = os.path.join(td, "s17"); os.makedirs(st)
+    json.dump({"baseline": "presentation|0",
+               "status_title": "agent-status s7 g=0"},
+              open(os.path.join(st, "sentinel-presentation.json"), "w"))
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "timeout_once"},
+               extra=["--poll-seconds", "1", "--max-runtime-seconds", "2",
+                      "--ledger-heartbeat-s", "0.1"])
+    out = json.loads(r.stdout)
+    time.sleep(0.8)
+    recs = ledger_records(st)
+    kinds = [x["event_type"] for x in recs]
+    wake = run_wd("events", st, fake)
+    check("timeout exit3 autorestart no wake event, chain restarted",
+          r.returncode == 0 and out["result"] == "autorestarted_timeout"
+          and out["new_pid"] and json.loads(wake.stdout)["count"] == 0
+          and "restarted" in kinds
+          and [x["exit_reason"] for x in recs
+               if x["event_type"] == "exited"] == ["timeout"]
+          and [x["backoff_seconds"] for x in recs
+               if x["event_type"] == "restarted"] == [0],
+          f"{r.stdout.strip()[:160]} kinds={kinds}")
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+    # 18 stale heartbeat + lock held (supervise in backoff) -> BLOCKED
+    # escalate exit5, never transient 4 silent on stale >90s
+    st = os.path.join(td, "s18"); os.makedirs(st)
+    json.dump({"supervisor_pid": 999999, "child_pid": 999998,
+               "heartbeat_epoch": time.time() - 200},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl,sys,time; f=open(sys.argv[1],'a+');"
+         "fcntl.flock(f,fcntl.LOCK_EX); time.sleep(30)",
+         os.path.join(st, "watchdog-presentation.lock")])
+    time.sleep(0.5)
+    r = run_wd("check", st, fake, extra=["--ledger-mode", "enforce"])
+    check("stale+lock-held -> BLOCKED escalate exit5 (not silent 4)",
+          r.returncode == 5 and "heartbeat_stale_lock_held" in r.stdout,
+          r.stdout.strip()[:200])
+    holder.kill(); holder.wait(timeout=10)
 
 print(f"\n{sum(results)}/{len(results)} PASS")
 sys.exit(0 if all(results) else 1)

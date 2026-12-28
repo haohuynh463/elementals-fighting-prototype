@@ -22,7 +22,11 @@ single source of truth for the 60s hook:
   new_pid}. A second death within DEAD_AGAIN_S=300s of that restart writes
   BLOCKED_SYSTEM.json and exits 5 without restarting (no loop).
 - Exit classification of the child:
-  * 0 event / 3 timeout: surface as-is (model rearms), no restart.
+  * 0 event: surface as-is (model rearms), no restart.
+  * 3 timeout (max-runtime no-event): supervise autorestarts a fresh
+    supervise process itself, no wake event and no AI wake; the
+    ledger chain records exited(timeout) -> restarted (backoff 0,
+    clean idle cycle). Early rc3 (stopped) surfaces, no autorestart.
   * 4 duplicate_sentinel: no restart, exit 4 (lock already held elsewhere).
   * 5 invalid_state (corrupt): NO restart; write BLOCKED_SYSTEM.json with
     the sentinel error trace, exit 5. Corrupt state must be fixed by hand.
@@ -393,6 +397,27 @@ def _reconcile_dead_active(mod, path, records):
     return records, mod.validate_chain(records)
 
 
+def _supervise_cmd(args, restarts_used):
+    cmd = [sys.executable, os.path.abspath(__file__), "supervise",
+           "--role", args.role, "--state-dir", args.state_dir,
+           "--sentinel", args.sentinel,
+           "--poll-seconds", str(args.poll_seconds),
+           "--max-runtime-seconds", str(args.max_runtime_seconds),
+           "--heartbeat-s", str(args.heartbeat_s),
+           "--stale-s", str(args.stale_s),
+           "--dead-again-s", str(args.dead_again_s),
+           "--backoff-s", str(args.backoff_s),
+           "--lock-timeout-s", str(args.lock_timeout_s),
+           "--event-max-bytes", str(args.event_max_bytes),
+           "--event-keep", str(args.event_keep),
+           "--ledger-mode", args.ledger_mode,
+           "--ledger-heartbeat-s", str(args.ledger_heartbeat_s),
+           "--restarts-used", str(restarts_used)]
+    if args.ledger_path: cmd += ["--ledger-path", args.ledger_path]
+    if args.ledger_module: cmd += ["--ledger-module", args.ledger_module]
+    return cmd
+
+
 def supervise(args):
     paths = Paths(args.state_dir, args.role)
     os.makedirs(args.state_dir, exist_ok=True)
@@ -614,26 +639,43 @@ def supervise(args):
             # forwards its exit code. Lock released first; the new
             # process re-acquires it (duplicate guard still applies).
             fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
-            cmd = [sys.executable, os.path.abspath(__file__), "supervise",
-                   "--role", args.role, "--state-dir", args.state_dir,
-                   "--sentinel", args.sentinel,
-                   "--poll-seconds", str(args.poll_seconds),
-                   "--max-runtime-seconds", str(args.max_runtime_seconds),
-                   "--heartbeat-s", str(args.heartbeat_s),
-                   "--stale-s", str(args.stale_s),
-                   "--dead-again-s", str(args.dead_again_s),
-                   "--backoff-s", str(args.backoff_s),
-                   "--lock-timeout-s", str(args.lock_timeout_s),
-                   "--event-max-bytes", str(args.event_max_bytes),
-                   "--event-keep", str(args.event_keep),
-                   "--ledger-mode", args.ledger_mode,
-                   "--ledger-heartbeat-s", str(args.ledger_heartbeat_s),
-                   "--restarts-used", str(restarts_used)]
-            if args.ledger_path: cmd += ["--ledger-path", args.ledger_path]
-            if args.ledger_module:
-                cmd += ["--ledger-module", args.ledger_module]
-            return subprocess.run(cmd).returncode
-        # 0 event, 3 timeout, 4 duplicate, other: surface via event file.
+            return subprocess.run(
+                _supervise_cmd(args, restarts_used)).returncode
+        if rc == 3 and payload.get("result") == "no_event_timeout" and \
+                time.time() - started >= \
+                args.max_runtime_seconds - args.poll_seconds:
+            # Max-runtime idle timeout: autorestart without AI wake.
+            # Spawn a fresh detached supervise (new supervisor identity
+            # for the ledger chain), release the lock first so it can
+            # re-acquire; no wake event is appended, so hook/check and
+            # the model are not woken for a clean cycle. Spawn failure
+            # is BLOCKED + wake event, never silent death.
+            fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
+            try:
+                proc = subprocess.Popen(
+                    _supervise_cmd(args, 0), stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, start_new_session=True)
+            except Exception as exc:
+                ev = append_event(
+                    paths, "blocked",
+                    {"reason": "timeout_autorestart_failed",
+                     "error": type(exc).__name__},
+                    args.event_max_bytes, args.event_keep)
+                print(json.dumps({"result": "BLOCKED_SYSTEM",
+                                  "reason": "timeout_autorestart_failed",
+                                  "event_id": ev["event_id"],
+                                  "role": args.role, "at": now_iso()}))
+                return 5
+            append_jsonl(paths.restart_log, {
+                "at": now_iso(), "action": "autorestart_timeout",
+                "role": args.role, "old_pid": child.pid,
+                "new_pid": proc.pid, "epoch": time.time()})
+            print(json.dumps({"result": "autorestarted_timeout",
+                              "kind": "timeout", "returncode": rc,
+                              "new_pid": proc.pid, "role": args.role,
+                              "at": now_iso()}))
+            return 0
+        # 0 event, early 3 stopped, 4 duplicate, other: surface.
         kind = {0: "event", 3: "timeout"}.get(rc, "child_exit")
         ev = append_event(paths, kind, {"returncode": rc, "payload": payload},
                           args.event_max_bytes, args.event_keep)
@@ -747,6 +789,14 @@ def _check_locked(args, paths):
     try:
         fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        if age > args.stale_s:
+            # Lock held (e.g. supervise waiting out a killed/error
+            # backoff) but heartbeat already stale >90s: escalate,
+            # never return transient 4 silently on a stale heartbeat.
+            return _ledger_blocked(
+                paths, args, "heartbeat_stale_lock_held",
+                {"heartbeat_age_seconds": round(age, 1),
+                 "liveness_reason": (decision or {}).get("reason")})
         print(json.dumps({"result": "duplicate_watchdog"}))
         return 4
     # Spawn detached supervisor; it re-acquires the lock itself, so release.
