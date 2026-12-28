@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-chunked-sync-coordinator-recovery-20261228-1306
-at=2026-12-28T13:13:13+07:00
+event_id=platform-fix-pr319-cyclic-preview-20261228-1317
+at=2026-12-28T13:18:37+07:00
