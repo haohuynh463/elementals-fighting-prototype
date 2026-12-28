@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Canonical self-sync/verify bootstrap for agent_bell + watchdog (#141).
 
-Every worker role (gameplay/presentation/platform/qa/content) and Lead run
+Every worker role (gameplay/presentation/platform/qa/content/flex) and Lead run
 this at the start of a turn instead of relying on the agent remembering to
 sync. It compares the deployed local copies against
 ``tools/agent_bell/CANONICAL_MANIFEST.json`` on ``main`` (version + sha256
@@ -62,7 +62,8 @@ from datetime import datetime, timezone, timedelta
 RAW_BASE = ("https://raw.githubusercontent.com/haohuynh463/"
             "elementals-fighting-prototype/main/")
 MANIFEST_REPO_PATH = "tools/agent_bell/CANONICAL_MANIFEST.json"
-ROLES = ("gameplay", "presentation", "platform", "qa", "content", "lead")
+ROLES = ("gameplay", "presentation", "platform", "qa", "content", "lead",
+         "flex")
 
 LOCK_NAME = ".bootstrap-sync.lock"
 STATE_NAME = ".bootstrap-sync-state.json"

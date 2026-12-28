@@ -341,7 +341,7 @@ docs/agents/deployed-sync-manifest.json --canonical-root <checkout>
 watchdog/helper/coordinator/lead_automation canonical với bản
 deployed từng vai mà không fetch/ghi/sinh thẻ; manifest cũ lệch
 canonical bị từ chối fail-closed. Manifest canonical của thư mục này
-đã refresh version 1.4.5 (sha256 `bootstrap_sync.py`/
+đã refresh version 1.5.1 (sha256 `bootstrap_sync.py`/
 `test_bootstrap_sync.py` sau PR #234 + dry-run). Chi tiết, bảng
 checksum và checklist sync một đợt: `docs/agents/deployed-sync-checksum.md`.
 
