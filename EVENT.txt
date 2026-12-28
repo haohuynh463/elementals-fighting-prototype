@@ -1,5 +1,5 @@
 role=qa
-event=claim
+event=blocked
 issue=259
 event_id=qa-exact-sha-base-assert-20261228-1104
-at=2026-12-28T11:07:22+07:00
+at=2026-12-28T11:08:16+07:00
