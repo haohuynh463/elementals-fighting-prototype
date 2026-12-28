@@ -44,7 +44,7 @@ restart/rearm:
 3. Corrupt state fails closed exit 5 and writes sentinel-<role>.error.json
    trace; the supervisor must surface BLOCKED, not restart-loop silently.
 """
-import argparse, fcntl, hashlib, json, os, re, sys, time
+import argparse, fcntl, hashlib, json, os, re, subprocess, sys, time
 import urllib.error, urllib.request
 from datetime import datetime, timezone, timedelta
 
@@ -455,6 +455,198 @@ def run(role, state_dir, poll_s=20, max_runtime_s=1500, fetcher=fetch,
                        "waited_s": round(clock() - started, 1), "at": now_iso()}
         sleep(poll_s)
 
+
+# --- Self-supervision (Issue #315, Flex kill-9/restart-gap root cause) ---
+# Evidence 2026-12-29: Flex child lived ~181s, exited -9 (11th consecutive),
+# supervisor PID also changed every restart, and the restart gap was
+# 718-720s (cycle ~901s). sentinel.py was a child poller only: a killed
+# child (rc<0) was surfaced by the external watchdog and the supervisor
+# exited, so restart waited for the next external check plus dead-again
+# (300s) and ledger backoff instead of a bounded in-process restart.
+# supervise_self closes that gap inside the canonical sentinel: it owns
+# the child lifecycle, restarts abnormal exits with bounded backoff,
+# writes a supervisor heartbeat + restart trace with measured gap, and
+# fails closed (exit 5 + BLOCKED trace) on a crash loop instead of
+# silently looping or silently staying dead. It does not replace the
+# hook/cron fallback: if the whole VM/process group dies, the external
+# check remains the rescuer; --detach (start_new_session) only escapes
+# an exec process-group kill.
+SUPERVISOR_BACKOFF_BASE_S = 5
+SUPERVISOR_BACKOFF_CAP_S = 60
+SUPERVISOR_CRASH_LOOP_MAX = 5      # abnormal exits inside the window
+SUPERVISOR_CRASH_LOOP_WINDOW_S = 600
+SUPERVISOR_HEALTHY_RESET_S = 300   # healthy run resets backoff/window
+SUPERVISOR_HEARTBEAT_STALE_S = 90
+
+def _atomic_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f)
+    os.replace(tmp, path)
+
+def _append_jsonl(path, obj):
+    with open(path, "a") as f:
+        f.write(json.dumps(obj) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+def supervisor_paths(state_dir, role):
+    return {
+        "lock": os.path.join(state_dir, f"sentinel-{role}.supervisor.lock"),
+        "heartbeat": os.path.join(state_dir, f"sentinel-{role}.supervisor.json"),
+        "trace": os.path.join(state_dir, f"sentinel-{role}.restart.jsonl"),
+        "error": os.path.join(state_dir, f"sentinel-{role}.error.json"),
+    }
+
+def assess_supervisor_heartbeat(state_dir, role, now=None,
+                                stale_s=SUPERVISOR_HEARTBEAT_STALE_S):
+    """Read-only supervisor liveness for hook/check callers.
+
+    Returns {state: live|stale|missing|corrupt, heartbeat_age_s, ...}.
+    A stale heartbeat is an explicit restart/escalate signal, never a
+    silent healthy result.
+    """
+    now = time.time() if now is None else now
+    path = supervisor_paths(state_dir, role)["heartbeat"]
+    try:
+        with open(path) as f:
+            hb = json.load(f)
+    except FileNotFoundError:
+        return {"state": "missing", "role": role, "heartbeat_age_s": None}
+    except Exception as e:
+        return {"state": "corrupt", "role": role,
+                "heartbeat_age_s": None, "error": repr(e)[:200]}
+    epoch = hb.get("heartbeat_epoch") if isinstance(hb, dict) else None
+    if not isinstance(epoch, (int, float)) or isinstance(epoch, bool):
+        return {"state": "corrupt", "role": role, "heartbeat_age_s": None,
+                "error": "heartbeat_epoch missing/not numeric"}
+    age = now - epoch
+    return {"state": "live" if age <= stale_s else "stale", "role": role,
+            "heartbeat_age_s": round(age, 1),
+            "supervisor_pid": hb.get("supervisor_pid"),
+            "child_pid": hb.get("child_pid"),
+            "restart_count": hb.get("restart_count")}
+
+def supervise_self(role, state_dir, child_cmd=None, poll_s=20,
+                   max_runtime_s=1500,
+                   backoff_base_s=SUPERVISOR_BACKOFF_BASE_S,
+                   backoff_cap_s=SUPERVISOR_BACKOFF_CAP_S,
+                   crash_loop_max=SUPERVISOR_CRASH_LOOP_MAX,
+                   crash_loop_window_s=SUPERVISOR_CRASH_LOOP_WINDOW_S,
+                   healthy_reset_s=SUPERVISOR_HEALTHY_RESET_S,
+                   heartbeat_s=1.0, sleep=time.sleep, clock=time.monotonic,
+                   wall=time.time):
+    """Own the sentinel child lifecycle with bounded restart.
+
+    Exit: 0 event (child payload surfaced), 4 duplicate supervisor,
+    5 crash-loop/invalid-state fail-closed with BLOCKED trace.
+    Abnormal child exit (killed rc<0, error_budget, other) restarts
+    after min(cap, base * 2**n) backoff; a healthy run >=
+    healthy_reset_s resets the ladder. Restart gap (exit -> respawn)
+    is measured and traced, so the gap is bounded by backoff + spawn,
+    not by an external check cadence.
+    """
+    os.makedirs(state_dir, exist_ok=True)
+    paths = supervisor_paths(state_dir, role)
+    lock_f = open(paths["lock"], "a+")
+    try:
+        fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock_f.close()
+        return 4, {"result": "duplicate_supervisor", "role": role,
+                   "at": now_iso()}
+    if child_cmd is None:
+        child_cmd = [sys.executable, os.path.abspath(__file__),
+                     "--role", role, "--state-dir", state_dir,
+                     "--poll-seconds", str(poll_s),
+                     "--max-runtime-seconds", str(max_runtime_s)]
+    restart_count = 0
+    abnormal = []  # wall epochs of abnormal exits inside the window
+    last_exit_wall = None
+    try:
+        while True:
+            child = subprocess.Popen(child_cmd, stdout=subprocess.PIPE,
+                                     text=True, start_new_session=True)
+            started_wall, started_mono = wall(), clock()
+            gap = None if last_exit_wall is None else round(
+                started_wall - last_exit_wall, 3)
+            _append_jsonl(paths["trace"], {
+                "at": now_iso(), "action": "started" if restart_count == 0
+                else "restarted", "role": role,
+                "supervisor_pid": os.getpid(), "child_pid": child.pid,
+                "restart_count": restart_count, "gap_seconds": gap})
+            while child.poll() is None:
+                _atomic_json(paths["heartbeat"], {
+                    "role": role, "supervisor_pid": os.getpid(),
+                    "child_pid": child.pid, "started_at": now_iso(),
+                    "heartbeat_at": now_iso(), "heartbeat_epoch": wall(),
+                    "restart_count": restart_count})
+                sleep(heartbeat_s)
+            out = (child.stdout.read() or "").strip() if child.stdout else ""
+            try:
+                payload = json.loads(out) if out else {}
+            except Exception:
+                payload = {"raw": out[:200]}
+            rc = child.returncode
+            ran_s = clock() - started_mono
+            last_exit_wall = wall()
+            _append_jsonl(paths["trace"], {
+                "at": now_iso(), "action": "exited", "role": role,
+                "supervisor_pid": os.getpid(), "child_pid": child.pid,
+                "exit_code": rc, "ran_seconds": round(ran_s, 3),
+                "restart_count": restart_count})
+            if rc == 0:
+                return 0, dict(payload, result=payload.get("result", "event"),
+                               role=role, restart_count=restart_count)
+            if rc == 4:
+                return 4, {"result": "duplicate_sentinel", "role": role,
+                           "restart_count": restart_count, "at": now_iso()}
+            if rc == 5 and payload.get("error_kind") == "invalid_state":
+                trace = {"result": "BLOCKED_SYSTEM",
+                         "reason": "invalid_state", "role": role,
+                         "payload": payload, "at": now_iso(),
+                         "action": "surface BLOCKED; do not restart-loop"}
+                _atomic_json(paths["error"], trace)
+                _append_jsonl(paths["trace"], dict(
+                    trace, action="blocked", exit_code=rc))
+                return 5, trace
+            # rc3 clean max-runtime timeout restarts with 0 backoff and
+            # is not a crash; everything else abnormal pays backoff.
+            if rc == 3 and payload.get("result") == "no_event_timeout":
+                restart_count += 1
+                continue
+            if ran_s >= healthy_reset_s:
+                abnormal = []
+            abnormal = [t for t in abnormal
+                        if last_exit_wall - t < crash_loop_window_s]
+            abnormal.append(last_exit_wall)
+            if len(abnormal) >= crash_loop_max:
+                trace = {"result": "BLOCKED_SYSTEM",
+                         "reason": "crash_loop", "role": role,
+                         "abnormal_exits": len(abnormal),
+                         "window_s": crash_loop_window_s,
+                         "last_exit_code": rc, "at": now_iso(),
+                         "action": "surface BLOCKED; hook/cron fallback "
+                                   "rescues; fix root cause, no silent loop"}
+                _atomic_json(paths["error"], trace)
+                _append_jsonl(paths["trace"], dict(
+                    trace, action="blocked", exit_code=rc))
+                return 5, trace
+            backoff = min(backoff_cap_s,
+                          backoff_base_s * (2 ** (len(abnormal) - 1)))
+            _append_jsonl(paths["trace"], {
+                "at": now_iso(), "action": "backoff", "role": role,
+                "exit_code": rc, "backoff_seconds": backoff,
+                "abnormal_exits": len(abnormal)})
+            sleep(backoff)
+            restart_count += 1
+    finally:
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+        except Exception:
+            pass
+        lock_f.close()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--role", required=True, choices=sorted(ROLE_TOKEN))
@@ -464,6 +656,12 @@ def main():
     ap.add_argument("--max-runtime-seconds", type=int, default=1500)
     ap.add_argument("--rearm-key", default=None,
                     help="write explicit rearm marker for key and exit")
+    ap.add_argument("--supervise-self", action="store_true",
+                    help="own child lifecycle: bounded restart/backoff, "
+                         "heartbeat+trace, crash-loop fail-closed")
+    ap.add_argument("--detach", action="store_true",
+                    help="with --supervise-self: spawn detached "
+                         "(start_new_session) supervisor and exit")
     a = ap.parse_args()
     if a.rearm_key:
         os.makedirs(a.state_dir, exist_ok=True)
@@ -475,6 +673,25 @@ def main():
         return 0
     if not (15 <= a.poll_seconds <= 30):
         ap.error("--poll-seconds must be 15..30")
+    if a.supervise_self and a.detach and \
+            os.environ.get("SENTINEL_SUPERVISOR_DETACHED") != "1":
+        env = dict(os.environ, SENTINEL_SUPERVISOR_DETACHED="1")
+        proc = subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "--role", a.role,
+             "--state-dir", a.state_dir, "--poll-seconds",
+             str(a.poll_seconds), "--max-runtime-seconds",
+             str(a.max_runtime_seconds), "--supervise-self"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, env=env)
+        print(json.dumps({"result": "supervisor_detached", "role": a.role,
+                          "supervisor_pid": proc.pid, "at": now_iso()}))
+        return 0
+    if a.supervise_self:
+        code, payload = supervise_self(a.role, a.state_dir,
+                                       poll_s=a.poll_seconds,
+                                       max_runtime_s=a.max_runtime_seconds)
+        print(json.dumps(payload, ensure_ascii=False))
+        return code
     code, payload = run(a.role, a.state_dir, a.poll_seconds, a.max_runtime_seconds)
     print(json.dumps(payload, ensure_ascii=False))
     return code
