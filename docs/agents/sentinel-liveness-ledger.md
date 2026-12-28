@@ -33,8 +33,10 @@ hook/cron wake **không tự chứng minh** Sentinel live.
 - Không ghi secret/token/credential vào bất kỳ field nào; field lạ
   (kể cả field tên secret/token) bị reject vì exact field set, giá trị
   chứa marker secret (`ghp_`, `password`, `api_key`, ...) bị reject.
-- Role enum: `gameplay|presentation|platform|qa|content|lead`, cố định
-  trong toàn bộ chain của một ledger.
+- Role enum: `gameplay|presentation|platform|qa|content|lead|flex`, cố định
+  trong toàn bộ chain của một ledger (`flex` thêm 2026-12-28 sau khi
+  Flex Sentinel heartbeat tươi nhưng ledger enforce BLOCKED_SYSTEM
+  `invalid_record` vì enum thiếu `flex`; role lạ vẫn fail-closed).
 
 ## Event model
 
