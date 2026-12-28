@@ -230,15 +230,19 @@ def parse_assign_body(body, issue, assign_comment_id, assign_at_iso,
                 or work_key_fallback)
     if not work_key:
         raise FailClosed("missing:work_key")
-    # Exact head: exactly one of head:/main: (real sync ASSIGNs such
-    # as 8125223889 carry main: only). Both, neither, or a duplicate
-    # of either is ambiguous and fails closed; the value itself is
+    # Exact head: head: and/or main: (real sync ASSIGNs such as
+    # 8125223889 carry main: only; current Lead ASSIGNs such as
+    # 8138617550 carry both). Both present with the same SHA is
+    # accepted as that exact head; both present with different
+    # SHAs, neither, or a duplicate of either is ambiguous and
+    # fails closed with zero writes; the value itself is
     # strict-validated as a 40-hex head by validate_assignment.
     head_values = [fields[name] for name in ("head", "main")
                    if name in fields]
-    if len(head_values) != 1:
-        raise FailClosed(
-            f"assign_field_count:head_main={len(head_values)}")
+    if not head_values:
+        raise FailClosed("assign_field_count:head_main=0")
+    if len(set(head_values)) != 1:
+        raise FailClosed("head_main_mismatch")
     fields["head"] = head_values[0]
     role_matches = _ROLE_LINE_RE.findall(body)
     if len(role_matches) != 1:
