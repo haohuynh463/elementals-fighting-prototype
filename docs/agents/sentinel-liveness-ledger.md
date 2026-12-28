@@ -9,7 +9,7 @@ không cài cho Flex/vai khác, không tuyên bố rollout/production-closed
 trước QA PASS exact-head + merge main SHA + sync/canary từng vai.
 
 Code: `tools/agents/sentinel_liveness/ledger.py` +
-`test_ledger.py` (33 test). Cách chạy ở
+`test_ledger.py` (49 test). Cách chạy ở
 `tools/agents/sentinel_liveness/README.md`. Spec này là nguồn sự thật;
 code lệch spec là bug của code.
 
@@ -126,9 +126,36 @@ Không coercion ở bất kỳ seam nào:
   4 archive `<path>.1` (mới nhất) .. `<path>.N` (cũ nhất); đọc nối
   cũ→mới thành một chain. Rotation **chỉ tại biên run**: segment bị
   niêm phong phải kết thúc ở trạng thái exited/acked và segment mới
-  mở bằng `started`/`restarted`; cap chạm giữa run thì append bị từ
-  chối `rotation_blocked_active` (nâng cap hoặc chờ exit) thay vì cắt
-  chain. Rotation không bao giờ xóa archive cũ nhất nếu nó còn chứa
+  mở bằng `started`/`restarted`, thay vì cắt chain giữa run. Nhưng cap
+  không bao giờ được deadlock chính run đang sống (event
+  `flex-ledger-rotation-20261228-1415`: heartbeat 20 giây lấp segment
+  ~5 giờ < max-runtime 6 giờ, heartbeat giữa run bị
+  `rotation_blocked_active` khiến watchdog giết child, rồi `exited`
+  reconcile của run đã chết cũng bị từ chối — BLOCKED lặp ~5 giờ).
+  Ba quy tắc phá deadlock, không đổi schema/retention:
+  1. `heartbeat` chạm cap: **coalesce-compact** segment hiện tại
+     trong khóa — bỏ heartbeat đã bị heartbeat sau thay thế (chỉ giữ
+     heartbeat mới nhất của mỗi run), giữ nguyên mọi
+     `started`/`restarted`/`exited`/`acked`, validate lại đúng chain
+     sẽ nằm trên đĩa rồi thay file nguyên tử (temp cùng thư mục +
+     fsync + `os.replace` + fsync thư mục; crash để lại bản cũ hoặc
+     bản mới hoàn chỉnh, archive không đụng). Heartbeat tươi luôn
+     ghi được nên bằng chứng live không stale chỉ vì segment đầy;
+     bằng chứng unacked/acked/gap/backoff không mất vì chỉ heartbeat
+     thừa bị bỏ. Nếu segment đầy toàn bằng chứng non-heartbeat không
+     được bỏ, heartbeat đó bị coalesce-bỏ qua (trả record count không
+     đổi, zero-write) thay vì BLOCKED.
+  2. `exited`/`acked` **miễn cap**: luôn append dù vượt cap — vượt
+     có giới hạn (một `exited` mỗi run; mỗi `acked` khớp một event
+     chưa ack đã có trong ledger), rotation ở biên run kế tiếp niêm
+     phong segment vượt cap. Reconcile run chết vì thế luôn đóng
+     được chain.
+  3. Nâng cap đơn thuần bị loại (chỉ trì hoãn: poll 1 giây /
+     max-runtime 24 giờ vẫn tràn, cap caller truyền không đổi);
+     rotation giữa run bị loại (retention xóa archive cũ nhất sẽ làm
+     đầu chain dangling/mất unacked — deadlock dời lại sau); bỏ qua
+     heartbeat đơn thuần bị loại (stale >90 giây gây giết oan).
+  Rotation không bao giờ xóa archive cũ nhất nếu nó còn chứa
   event exit chưa ack hoặc bằng chứng gap bất thường
   (`gap_seconds > 300`) chưa ack xong
   (`rotation_blocked_unacked`), và không xóa nếu việc xóa làm đầu
@@ -177,15 +204,19 @@ thì không tự sửa/xóa ledger. Hook wake thành công không đổi decisio
 thành live — chỉ record `started`/`restarted` + heartbeat tươi +
 identity sống trong ledger mới chứng minh được.
 
-## Fault-injection đã phủ (45 test)
+## Fault-injection đã phủ (49 test)
 
 Kill child, timeout restart (+ timeout exit quá sớm bị reject), event
 exit + restart + ack, VM restart gap 3600 giây chưa ack, corrupt giữa
 file, truncated tail, blank line, duplicate supervisor (kể cả đua 8
 tiến trình đúng một thắng), PID sống nhưng heartbeat stale/hung, PID
 reuse identity mismatch, probe exception, restart loop 5 lần, backoff
-dưới mức yêu cầu, rotation tại biên + retention, rotation giữa run bị
-từ chối, rotation không xóa bằng chứng chưa ack, concurrent append
+dưới mức yêu cầu, rotation tại biên + retention, segment đầy giữa
+run: heartbeat coalesce-compact không BLOCKED + vẫn live, reconcile
+`exited(killed)` run chết và `acked` vượt cap, unacked sống sót qua
+compaction, cap đầy toàn bằng chứng non-heartbeat thì heartbeat bỏ
+qua zero-write rồi `exited` vẫn append (deadlock rotation
+2026-12-28), rotation không xóa bằng chứng chưa ack, concurrent append
 16 heartbeat không rách dòng, malformed record mọi seam (missing/
 extra/secret field, bool/float/NaN/Infinity/huge/âm, naive timestamp,
 gap mismatch, same-identity restart, duplicate JSON key, list/dict

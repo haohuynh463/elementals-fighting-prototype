@@ -568,15 +568,131 @@ class TestRotation(LedgerTestCase):
         self.assertEqual(len(records), 6)
         ledger.validate_chain(records)
 
-    def test_rotation_mid_run_refused(self):
+    def test_rotation_mid_run_heartbeat_coalesced_not_blocked(self):
+        # Regression (flex-ledger-rotation-20261228-1415): a segment
+        # filling mid-run used to refuse the heartbeat with
+        # rotation_blocked_active; the watchdog then killed the child
+        # and the reconcile exited was refused too (deadlock). Now
+        # superseded heartbeats coalesce away and the fresh heartbeat
+        # always lands, so liveness proof stays fresh past the cap.
         self.append_all([started()], max_bytes=1024, retention=2)
-        with self.assertRaises(LedgerError) as ctx:
-            for i in range(10):
-                ledger.append_record(
-                    self.path,
-                    heartbeat(at="2026-12-27T16:0%d:20+07:00" % i),
-                    max_bytes=1024, retention=2)
-        self.assertEqual(ctx.exception.code, "rotation_blocked_active")
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i),
+                max_bytes=1024, retention=2)
+        self.assertLessEqual(os.path.getsize(self.path), 1024)
+        records = ledger.read_ledger(self.path, retention=2)
+        ledger.validate_chain(records)
+        # Coalescing actually happened: fewer records than appended.
+        self.assertLess(len(records), 11)
+        self.assertEqual(records[0]["event_type"], "started")
+        self.assertEqual(records[-1]["heartbeat_at"],
+                         "2026-12-27T16:09:20+07:00")
+        d = ledger.assess_liveness(
+            self.path, "2026-12-27T16:09:50+07:00", probe=alive_probe)
+        self.assertTrue(d["live"], d)
+
+    def test_full_segment_dead_run_reconcile_not_blocked(self):
+        # Fault injection: segment full mid-run, heartbeat after cap,
+        # then the run dies and reconcile appends exited(killed) and
+        # acked past the cap; boundary restarted then rotates and no
+        # exited/acked/unacked evidence is lost.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started()], **kw)
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i), **kw)
+        # Dead-active reconcile: exited appends even though the
+        # segment is at/over the cap (here: cap below current size).
+        count = ledger.append_record(self.path, exited(
+            at="2026-12-27T16:10:00+07:00", reason="killed",
+            exit_code=-9), max_bytes=1024, retention=2)
+        records = ledger.read_ledger(self.path, retention=2)
+        self.assertEqual(count, len(records))
+        self.assertEqual(records[-1]["exit_reason"], "killed")
+        # Boundary restarted rotates the sealed segment; chain intact.
+        ledger.append_record(self.path, restarted(
+            at="2026-12-27T16:10:10+07:00", gap=10, backoff=5,
+            previous_exit_at="2026-12-27T16:10:00+07:00"), **kw)
+        self.assertTrue(os.path.exists(self.path + ".1"))
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "active")
+        self.assertEqual(records[-1]["event_type"], "restarted")
+
+    def test_full_segment_event_exit_ack_over_cap_unacked_preserved(self):
+        # Event exit + ack past the cap; an unacked event survives
+        # heartbeat coalescing compaction untouched.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started(), exited()], **kw)  # unacked event
+        ledger.append_record(self.path, restarted(), **kw)
+        new_run = dict(supervisor_pid=2001, supervisor_identity="bootA:333",
+                       child_pid=2002, child_identity="bootA:444")
+        for i in range(10):  # fill + compact the new segment mid-run
+            ledger.append_record(self.path, heartbeat(
+                at="2026-12-27T16:%02d:30+07:00" % (5 + i),
+                **new_run), **kw)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertIn(("gameplay:27708", 1932), summary["unacked"])
+        # Ack past the cap clears it; nothing else is lost.
+        ledger.append_record(
+            self.path, acked(at="2026-12-27T16:16:00+07:00"),
+            max_bytes=1024, retention=2)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["unacked"], {})
+        keys = [r.get("event_key") for r in records]
+        self.assertIn("gameplay:27708", keys)
+
+    def test_heartbeat_skipped_when_cap_full_of_evidence_then_exit(self):
+        # Worst case: cap full of non-heartbeat evidence, compaction
+        # cannot free space -> heartbeat coalesces away (unchanged
+        # count, zero-write, no BLOCKED), and the dead run's exited
+        # still appends past the cap so reconcile cannot deadlock.
+        self.append_all([
+            started(), exited(), acked(), restarted(),
+            exited(at="2026-12-27T16:10:00+07:00",
+                   started_at="2026-12-27T16:05:10+07:00",
+                   supervisor_pid=2001, supervisor_identity="bootA:333",
+                   child_pid=2002, child_identity="bootA:444",
+                   event_key="gameplay:27709", event_seq=1933),
+            acked(at="2026-12-27T16:10:05+07:00",
+                  supervisor_pid=2001, supervisor_identity="bootA:333",
+                  event_key="gameplay:27709", event_seq=1933),
+            restarted(at="2026-12-27T16:10:10+07:00", gap=10,
+                      previous_supervisor_pid=2001,
+                      previous_supervisor_identity="bootA:333",
+                      previous_child_pid=2002,
+                      previous_child_identity="bootA:444",
+                      previous_exit_at="2026-12-27T16:10:00+07:00",
+                      supervisor_pid=3001, supervisor_identity="bootA:555",
+                      child_pid=3002, child_identity="bootA:666"),
+        ])
+        self.assertGreater(os.path.getsize(self.path), 1024)
+        with open(self.path, "rb") as handle:
+            before = handle.read()
+        count = ledger.append_record(self.path, heartbeat(
+            at="2026-12-27T16:10:30+07:00", supervisor_pid=3001,
+            supervisor_identity="bootA:555", child_pid=3002,
+            child_identity="bootA:666"), max_bytes=1024, retention=2)
+        self.assertEqual(count, 7)  # coalesced away, not blocked
+        with open(self.path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
+        # Reconcile exited for the dead active run appends past cap.
+        count = ledger.append_record(self.path, exited(
+            at="2026-12-27T16:11:00+07:00", reason="killed", exit_code=-9,
+            started_at="2026-12-27T16:10:10+07:00",
+            supervisor_pid=3001, supervisor_identity="bootA:555",
+            child_pid=3002, child_identity="bootA:666"),
+            max_bytes=1024, retention=2)
+        self.assertEqual(count, 8)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "exited")
+        self.assertEqual(summary["unacked"], {})
 
     def test_rotation_never_deletes_unacked_evidence(self):
         # retention=1: second rotation would drop the archive holding

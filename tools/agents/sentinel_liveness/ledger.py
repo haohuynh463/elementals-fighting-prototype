@@ -6,7 +6,9 @@ Canonical spec: docs/agents/sentinel-liveness-ledger.md (schema_version 1).
 Append-only JSONL ledger proving whether a role's Sentinel supervisor is
 actually live: strict-validated records, inter-process locked append with
 flush/fsync, boundary-only rotation with retention that never silently
-deletes unacknowledged gap evidence, and a machine-readable live decision
+deletes unacknowledged gap evidence, heartbeat coalescing compaction and
+a terminal-record cap exemption so a segment that fills mid-run can never
+deadlock the run's own exit/ack, and a machine-readable live decision
 that fails closed (not-live + escalate) on stale heartbeat, dead/reused
 PID, abnormal unacknowledged gap, restart loop, or a corrupt ledger.
 
@@ -709,12 +711,62 @@ def _rotate(path, retention, current_records):
     _fsync_dir(os.path.dirname(os.path.abspath(path)))
 
 
+def _coalesce_heartbeats(records):
+    """Drop superseded heartbeats, keep everything else in order.
+
+    A heartbeat is superseded when the next record is also a heartbeat:
+    only the latest heartbeat of each run carries liveness/seq evidence,
+    so dropping the earlier ones preserves the chain state machine,
+    unacked/acked event evidence, restart/gap/backoff derivation, and
+    the last heartbeat timestamp/seq exactly. Non-heartbeat records
+    (started/restarted/exited/acked) are never dropped.
+    """
+    kept = []
+    for index, record in enumerate(records):
+        if record["event_type"] == "heartbeat" \
+                and index + 1 < len(records) \
+                and records[index + 1]["event_type"] == "heartbeat":
+            continue
+        kept.append(record)
+    return kept
+
+
+def _atomic_replace_segment(path, payload):
+    """Replace the current segment with payload atomically.
+
+    Caller holds the lock. The temp file is written and fsynced in the
+    same directory before os.replace, so a crash leaves either the old
+    or the new complete segment, never a torn one; a leftover temp
+    file from a crash is overwritten by the next compaction.
+    """
+    tmp = path + ".compact.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            view = memoryview(payload)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    _fsync_dir(os.path.dirname(os.path.abspath(path)))
+
+
 def append_record(path, record, max_bytes=DEFAULT_MAX_BYTES,
                   retention=DEFAULT_RETENTION):
     """Validate + append one record atomically under the ledger lock.
 
     Zero-write on any validation/chain/corruption/rotation failure.
-    Returns the new total record count.
+    Returns the new total record count; a heartbeat coalesced away at
+    a cap full of non-heartbeat evidence (see below) returns the
+    unchanged count instead of raising, so it never blocks the caller.
     """
     _check_path(path)
     line = serialize_record(record)  # validate before touching the file
@@ -730,19 +782,63 @@ def append_record(path, record, max_bytes=DEFAULT_MAX_BYTES,
         validate_chain(records + [record])      # chain break -> zero-write
         current_size = os.path.getsize(path) if os.path.exists(path) else 0
         if current_size and current_size + len(line) > max_bytes:
-            # Rotation only at a run boundary: the segment being sealed
-            # must end exited/acked and the new segment must open with a
-            # fresh run, so every segment stays chain-readable.
-            summary = validate_chain(records)
-            if summary["state"] == "active" \
-                    or record["event_type"] not in ("started", "restarted"):
-                raise LedgerError(
-                    "rotation_blocked_active",
-                    "size cap reached mid-run; raise cap or wait for exit")
-            if record["event_type"] == "restarted" and retention < 1:
-                raise LedgerError("rotation_blocked", "retention disabled")
-            _rotate(path, retention, records)
-            current_size = 0
+            # Cap reached. Rotation stays boundary-only (below), but
+            # the cap must never deadlock the live run itself: a 20s
+            # heartbeat fills a segment in ~5h, inside a 6h max-runtime,
+            # and refusing the heartbeat made the watchdog kill the
+            # child, after which the reconcile `exited` for the dead
+            # run was refused too -- an unrecoverable BLOCKED loop.
+            kind = record["event_type"]
+            if kind == "heartbeat":
+                # Coalesce: compact superseded heartbeats out of the
+                # current segment (archives untouched), then append
+                # the fresh heartbeat so liveness proof never goes
+                # stale merely because the segment filled. If the
+                # segment is full of non-heartbeat evidence that must
+                # not be dropped, skip this heartbeat (unchanged
+                # count, zero-write) rather than block: the run's
+                # exited/acked below still append, and the next
+                # boundary rotation frees the segment.
+                current_records = _read_segment_records(path)
+                kept = _coalesce_heartbeats(current_records)
+                kept_bytes = b"".join(
+                    serialize_record(item) for item in kept)
+                if len(kept_bytes) + len(line) > max_bytes:
+                    return len(records)
+                archive_records = records[
+                    :len(records) - len(current_records)]
+                # Re-validate the exact chain that will exist on disk
+                # before replacing anything (fail-closed, zero-write
+                # on any break).
+                validate_chain(archive_records + kept + [record])
+                _atomic_replace_segment(path, kept_bytes)
+            elif kind in ("exited", "acked"):
+                # Terminal evidence is exempt from the cap and appends
+                # past it: bounded overshoot (one exited per run; each
+                # acked matches a prior unacked exited already in the
+                # ledger), and rotation at the next run boundary seals
+                # the oversized segment. Refusing these is what made
+                # dead-run reconcile unrecoverable.
+                pass
+            else:
+                # Rotation only at a run boundary: the segment being
+                # sealed must end exited/acked and the new segment
+                # must open with a fresh run, so every segment stays
+                # chain-readable. (started/restarted while active, or
+                # any other kind here, already failed chain validation
+                # above; this stays as a fail-closed guard.)
+                summary = validate_chain(records)
+                if summary["state"] == "active" \
+                        or kind not in ("started", "restarted"):
+                    raise LedgerError(
+                        "rotation_blocked_active",
+                        "size cap reached mid-run; raise cap or wait "
+                        "for exit")
+                if kind == "restarted" and retention < 1:
+                    raise LedgerError(
+                        "rotation_blocked", "retention disabled")
+                _rotate(path, retention, records)
+                current_size = 0
         created = not os.path.exists(path)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         try:
