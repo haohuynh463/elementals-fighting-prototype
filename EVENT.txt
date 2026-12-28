@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=315
 event_id=gameplay-ledger-cap-fix-20261228-1600
-at=2026-12-28T15:58:07+07:00
+at=2026-12-28T16:03:08+07:00
