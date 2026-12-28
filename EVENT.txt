@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-fix-pr314-malformed-snapshot-20261228-1140
-at=2026-12-28T11:46:49+07:00
+event_id=platform-status-seq-regression-20261228-1155
+at=2026-12-28T11:57:27+07:00
