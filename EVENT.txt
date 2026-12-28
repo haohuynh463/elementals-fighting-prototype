@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-flex-ledger-cap-fix-20261228-1925
-at=2026-12-28T20:22:36+07:00
+event_id=platform-update-pr253-main-514828f-20261228-2201
+at=2026-12-28T22:15:10+07:00
