@@ -196,6 +196,30 @@ per_page=1 failing closed clearly, pagination-inconsistent ids
 failing closed, envelope-level `data_preview` reported as
 `truncated_response`, never masked as unparsable).
 
+## ACK-first audit (2026-12-28, Issue #315)
+
+Dev-Gameplay pickup/CLAIM-duplicate audit samples: wake met the
+threshold (assign->Sentinel event 22s PR #301, 25s PR #299 refresh,
+41s wiring, 47s restore) while event->CLAIM took 145-180s and total
+pickup 202-235s, because the wake run deep-read STATUS, issue tail
+and topic/contract before CLAIM. Parallel triggers (Sentinel + hook
++ cron) also produced duplicate CLAIM attempts (wiring-prep
+duplicate 17s after canonical, PR #299 update duplicate, PR #255
+duplicate) that dedupe caught only after posting.
+
+Machine enforcement added here: `pickup.py ack` posts a skeleton ACK
+from the pointer alone -- one assignment fetch, structured event_id
+check, scoped dedupe, shared role/issue/event lock -- before any
+deep read. First trigger wins visibly (`acked`); later triggers
+return `already_acked`/`already_claimed` zero-write and exit
+silently. The canonical CLAIM addendum (`pickup.py claim`) must
+follow within 180 seconds of assignment; ACK carries no
+target_files/head/fence, so it never substitutes for CLAIM.
+Wake-path wiring (hook/Sentinel/cron invoking `ack` as the first
+action) and the 3-assignment CLAIM-first pilot measurement remain
+Lead-gated; this slice does not claim pickup improvement before a
+live canary, and does not touch Dev-Platform seq-regression targets.
+
 ## Residuals
 
 - Bell wiring (exactly once after CLAIM) is production work, not pilot.

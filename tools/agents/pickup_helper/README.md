@@ -4,6 +4,20 @@ One-command CLAIM pickup pilot. See `docs/agents/pickup-helper-pilot.md`
 for the frozen interface, baseline measurements, fault-injection list and
 residuals.
 
+ACK-first (before any deep read):
+
+```text
+python3 tools/agents/pickup_helper/pickup.py ack \
+    --role gameplay --issue 315 \
+    --event-id <event> --assign-comment-id <id> \
+    [--wake-source <text>] [--lock-path <path>] [--dry-run]
+```
+
+Posts a skeleton ACK from the pointer alone (one fetch, scoped
+dedupe, shared lock); existing ACK/CLAIM returns
+`already_acked`/`already_claimed` with zero writes. The canonical
+CLAIM addendum below must follow within 180 seconds.
+
 ```text
 python3 tools/agents/pickup_helper/pickup.py claim \
     --role presentation --issue 259 \
