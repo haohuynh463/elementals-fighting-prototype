@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-status-seq-regression-20261228-1155
-at=2026-12-28T11:57:27+07:00
+at=2026-12-28T12:09:40+07:00
