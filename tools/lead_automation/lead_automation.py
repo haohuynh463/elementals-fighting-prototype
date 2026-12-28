@@ -73,6 +73,30 @@ that memory dependency:
    not blocked. A corrupt registry or invalid STATUS/action/target
    fails closed before any write, with the reason audit-logged.
 
+7. STATUS seq regression recovery + canonical inbox (incident
+   28/12/2026 11:21-11:55+07, STATUS seq=2247 vs checkpoint 2248):
+   `assign` reserves/checkpoints the next seq BEFORE the comment step,
+   so an assign that then fails at the comment step (the coordination
+   inbox Issue #259 had just been locked at 2,500 comments) left the
+   checkpoint one seq ahead of the published STATUS. The regression
+   guard then refused every later assign under a different event_id --
+   a permanent deadlock, with STATUS stale and no new assignment able
+   to land. Two fail-safe rules close it without weakening the stale
+   guard: (a) assign to a legacy locked inbox (#141/#259) is refused
+   before any expectation/seq reservation, pointing at the canonical
+   inbox Issue #315; (b) a one-seq gap is recoverable only when the
+   registry proves the checkpointed seq was reserved but never
+   published (expectations at that seq still in
+   expectations_written/comment_posted, no STATUS-reached phase, no
+   tombstone at/above it) -- the recovering assign writes
+   known_max+1, never a seq at or below the checkpoint, and the
+   failed event's expectations stay armed so the watchdog still
+   alerts on it. Any other regression (gap > 1, published proof, or
+   no reservation proof) still fails closed with zero writes.
+   Reconcile/fetch stale-STATUS skips also return a deduped
+   `alert` payload so the hook/watchdog caller cannot stay silent
+   about a regressed or stale STATUS.
+
 Expectations live in the shared watchdog registry
 (../lead-watchdog/expectations.json); the hook watchdog alerts after two
 consecutive overdue polls (ACK 60s, first-progress/heartbeat 180-300s,
@@ -111,6 +135,13 @@ ROLE_LABEL = {
 }
 ROLE_KEY = {"gameplay": "g", "presentation": "p", "platform": "t",
             "qa": "q", "content": "c", "flex": "f"}
+# Canonical coordination inbox. #141 locked 26/12/2026 and #259 locked
+# 28/12/2026 (2,500 comments each); #315 is the successor inbox.
+# Assigning into a locked inbox fails at the comment step AFTER the
+# seq reservation, which poisoned the checkpoint (see point 7 above),
+# so legacy inboxes are refused before any write.
+CANONICAL_INBOX_ISSUE = 315
+LEGACY_LOCKED_INBOX_ISSUES = frozenset({141, 259})
 ACTIVE_STATE_RE = re.compile(
     r"state:(assigned|working|claimed|blocked|needs-help|ready)",
     re.I)
@@ -1059,6 +1090,7 @@ def reconcile(body: str, *, now: int | None = None,
             return {"skipped": "stale_status_seq", "created": [],
                     "cleared": [], "seq": st["seq"],
                     "known_max_status_seq": known_max,
+                    "alert": _stale_status_alert(st["seq"], known_max),
                     "active_events": sorted(active_events)}
         created, cleared = [], []
         known = {(e.get("event_id"), e.get("kind")) for e in data["expectations"]}
@@ -1260,7 +1292,8 @@ def fetch_status_and_reconcile(url: str, cache_file, etag_file, *,
             # layer, this keeps the cache itself monotonic (REC-1).
             return {"source": "lead_automation_reconcile",
                     "skipped": "stale_status_seq", "http_code": 200,
-                    "seq": body_seq, "known_max_status_seq": cached_seq}
+                    "seq": body_seq, "known_max_status_seq": cached_seq,
+                    "alert": _stale_status_alert(body_seq, cached_seq)}
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
         tmp.write_text(body, encoding="utf-8")
@@ -1688,6 +1721,63 @@ def _amendment_trace_state(data: dict, st: dict, role: str,
     return None
 
 
+def _seq_regression_recoverable(data: dict, st_seq, known_max) -> bool:
+    """True only for a reserved-but-unpublished one-seq checkpoint gap.
+
+    Incident 28/12/2026: STATUS seq=2247, checkpoint 2248 reserved by
+    an assign that died at the comment step (locked inbox #259) before
+    STATUS was written. Recovery is safe only with positive registry
+    proof of exactly that shape; every other regression stays
+    fail-closed (A4: checkpoint 1800 vs body 1754, no reservation
+    proof, still refused).
+    """
+    if not isinstance(st_seq, int) or isinstance(st_seq, bool) \
+            or not isinstance(known_max, int) \
+            or isinstance(known_max, bool):
+        return False
+    if known_max - st_seq != 1:
+        return False
+    checkpoint = _checkpoint(data)
+    for value in checkpoint["completed_events"].values():
+        if isinstance(value, int) and not isinstance(value, bool) \
+                and value >= known_max:
+            return False  # a tombstone proves seq >= known_max was seen
+    reserved = False
+    for exp in data.get("expectations", []):
+        if not isinstance(exp, dict):
+            return False
+        for field in ("assign_status_seq", "status_seen_seq"):
+            value = exp.get(field)
+            if isinstance(value, int) and not isinstance(value, bool) \
+                    and value > known_max:
+                return False
+        if exp.get("assign_status_seq") == known_max:
+            if exp.get("assign_phase") in STATUS_REACHED_PHASES:
+                return False  # STATUS was published at known_max: stale body
+            if exp.get("assign_phase") in ("expectations_written",
+                                           "comment_posted"):
+                reserved = True
+        if exp.get("status_seen_seq") == known_max:
+            return False  # reconcile saw STATUS at known_max: stale body
+    return reserved
+
+
+def _stale_status_alert(seq, known_max) -> dict:
+    """Deduped alert payload for a regressed/stale STATUS skip.
+
+    The hook/watchdog caller alerts once per dedupe_key; repeated
+    polls of the same regression collapse to one alert instead of
+    silence or spam.
+    """
+    return {"kind": "status_seq_regression", "seq": seq,
+            "known_max_status_seq": known_max,
+            "dedupe_key": f"status_seq_regression:{seq}:{known_max}",
+            "canonical_inbox_issue": CANONICAL_INBOX_ISSUE,
+            "next_step": "STATUS seq regressed/stale: verify STATUS "
+                         "#15 and checkpoint; do not assign from the "
+                         "stale body; report Lead/Hao if it persists"}
+
+
 def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
            comment_body, status_lines, open_pr_count, coord=None,
            dry_run=False, work_key=None, head=None, action=None,
@@ -1729,6 +1819,19 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
             raise ValueError(
                 "invalid role/event_id/supersede/comment_body; "
                 "refusing to assign (fail-closed preflight)")
+        if isinstance(issue, bool) or not isinstance(issue, int) \
+                or issue <= 0 or issue in LEGACY_LOCKED_INBOX_ISSUES:
+            # Locked-inbox assign would fail at the comment step after
+            # reserving a seq and poison the checkpoint (28/12/2026).
+            audit("assign_failed_before_expectations", event_id=event_id,
+                  role=role, issue=issue,
+                  reason="legacy_locked_inbox",
+                  canonical_inbox_issue=CANONICAL_INBOX_ISSUE)
+            raise ValueError(
+                f"issue {issue!r} is not an assignable inbox "
+                f"(legacy locked inbox or invalid); canonical inbox "
+                f"is Issue #{CANONICAL_INBOX_ISSUE}; refusing to "
+                "assign before any expectation/seq reservation")
         # Input validation before any expectation/GitHub write: an
         # invalid head must never reach the STATUS line (injection /
         # false prefix-match), and status_lines must carry this role's
@@ -1963,14 +2066,26 @@ def assign(*, role, issue, event_id, kind, threshold_s, ack_threshold_s,
                 and e.get("assign_phase") in (
                     "expectations_written", "comment_posted")
                 for e in data.get("expectations", []))
-            if not _retry:
+            if not _retry and not _seq_regression_recoverable(
+                    data, st["seq"], known_max):
                 audit("assign_failed_before_expectations",
                       event_id=event_id, role=role, issue=issue,
                       reason="status_seq_regression",
-                      status_seq=st["seq"], known_max_seq=known_max)
+                      status_seq=st["seq"], known_max_seq=known_max,
+                      alert=_stale_status_alert(st["seq"], known_max))
                 raise ValueError(
                     "STATUS seq regressed below checkpointed seq; "
                     "refusing to assign from a stale STATUS body")
+            if not _retry:
+                # Reserved-but-unpublished gap (28/12/2026): proceed
+                # at seq=known_max+1 (already computed above, never
+                # at/below the checkpoint). The failed event's
+                # expectations stay armed for the watchdog.
+                audit("assign_seq_regression_recovered",
+                      event_id=event_id, role=role, issue=issue,
+                      status_seq=st["seq"], known_max_seq=known_max,
+                      recovered_seq=seq,
+                      alert=_stale_status_alert(st["seq"], known_max))
         # 1) Expectations BEFORE any GitHub write: a crash after this point
         #    still leaves the watchdog armed.
         for exp_kind, exp_threshold, exp_next in (

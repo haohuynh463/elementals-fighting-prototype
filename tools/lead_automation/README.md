@@ -980,3 +980,39 @@ both tokens preserved) before this is production-closed; merging
 alone does not close the incident. Overhead: one dict validation
 over six keys per assign, no extra GitHub request; measured
 `timings_ms` in the assign result/audit remains the overhead record.
+
+## STATUS seq regression recovery + canonical inbox #315 (28/12/2026)
+
+STATUS #15 stood at `seq=2247` (updated 11:21+07) while the registry
+checkpoint was 2248: an assign had reserved/checkpointed seq 2248
+before its comment step, then failed there (coordination inbox Issue
+#259 had just been locked at 2,500 comments), so STATUS was never
+written at 2248. The regression guard then refused every later assign
+under a different `event_id`, deadlocking assignment with STATUS
+stale. Rules now enforced in `lead_automation.py`:
+
+- Canonical inbox is Issue #315 (`CANONICAL_INBOX_ISSUE`). Assign to
+  a legacy locked inbox (#141/#259), or a non-positive/non-int issue,
+  is refused before any expectation or seq reservation, audit-logged
+  as `legacy_locked_inbox` with the canonical inbox named.
+- A one-seq checkpoint gap (`known_max = status_seq + 1`) recovers
+  only with registry proof the checkpointed seq was reserved but
+  never published: expectations at that seq still in
+  `expectations_written`/`comment_posted`, no STATUS-reached phase,
+  no tombstone at/above it, no `status_seen_seq` at it. The recovering
+  assign writes `known_max + 1`, never a seq at or below the
+  checkpoint; the failed event's expectations stay armed so the
+  watchdog still alerts on it. Audit:
+  `assign_seq_regression_recovered`.
+- Every other regression (gap > 1, published proof, no reservation
+  proof, duplicate seq handling unchanged) still fails closed with
+  zero writes. Reconcile/fetch stale-STATUS skips return a deduped
+  `alert` payload (`status_seq_regression:<seq>:<known_max>`) so the
+  hook/watchdog caller alerts once per regression instead of staying
+  silent; equal seq reconciles normally.
+
+Fault injection: `test_seq315_*` in `test_lead_automation.py` replays
+2247/2248 recovery, published/unproven gaps, legacy-inbox refusal,
+comment-step failure then recovery, and stale-reconcile alert dedupe.
+Residual: deployed Lead copy sync/canary after QA PASS + Lead merge
+is a separate step; merging alone does not deploy this.
