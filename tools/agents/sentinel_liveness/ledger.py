@@ -30,7 +30,8 @@ except ImportError:  # pragma: no cover - non-POSIX platform
     fcntl = None
 
 SCHEMA_VERSION = 1
-ROLES = ("gameplay", "presentation", "platform", "qa", "content", "lead")
+ROLES = ("gameplay", "presentation", "platform", "qa", "content", "lead",
+         "flex")
 EXIT_REASONS = ("event", "timeout", "error", "stopped", "max_cycles", "killed")
 STALE_AFTER_SECONDS = 90
 ABNORMAL_GAP_SECONDS = 300

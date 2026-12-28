@@ -118,6 +118,24 @@ class TestLiveDecision(LedgerTestCase):
         self.assertFalse(d["escalate"])
         self.assertEqual(d["hook_action"], "none")
 
+    def test_flex_role_append_and_assess_live(self):
+        # Regression (Issue #259, 2026-12-28): Flex Sentinel heartbeat was
+        # fresh but ledger enforce BLOCKED_SYSTEM invalid_record because
+        # ROLES had no "flex". Flex must append/assess like other roles,
+        # while an unknown role stays fail-closed.
+        self.assertIn("flex", ledger.ROLES)
+        self.append_all([started(role="flex"), heartbeat(role="flex")])
+        d = ledger.assess_liveness(
+            self.path, "2026-12-27T16:00:50+07:00", probe=alive_probe)
+        self.assertTrue(d["live"])
+        self.assertEqual(d["reason"], "live")
+        self.assertEqual(d["role"], "flex")
+        self.assertFalse(d["escalate"])
+        size = os.path.getsize(self.path)
+        with self.assertRaises(LedgerError):
+            ledger.append_record(self.path, started(role="unknown"))
+        self.assertEqual(os.path.getsize(self.path), size)
+
     def test_heartbeat_stale_over_90s_not_live(self):
         self.append_all([started(), heartbeat()])
         d = ledger.assess_liveness(
