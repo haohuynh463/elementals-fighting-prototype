@@ -45,8 +45,19 @@ HEALTHY_RUN_SECONDS = 300
 BACKOFF_BASE_SECONDS = 5
 BACKOFF_CAP_SECONDS = 300
 MAX_LINE_BYTES = 8192
-DEFAULT_MAX_BYTES = 262144
+# 4 MiB default segment cap (Issue #315 Flex incident 2026-12-28): the
+# old 256 KiB cap filled mid-run on a long-lived role (Flex ledger
+# 262046B/931 records, 98B headroom), so every restarted append hit
+# rotation_blocked_active zero-write and heartbeat stopped advancing.
+# 4 MiB holds ~16x the records before boundary rotation is needed;
+# retention is unchanged. Existing ledgers below the new cap need no
+# delete/rotate: restarted/heartbeat appends simply proceed.
+DEFAULT_MAX_BYTES = 4 * 1024 * 1024
 DEFAULT_RETENTION = 4
+# Early-warning threshold: at/above this fraction of the cap,
+# cap_status()/assess_liveness() surface cap_warning so a filling
+# segment is visible long before it can block a boundary append.
+CAP_WARNING_RATIO = 0.8
 
 MAX_PID = 4194304
 MAX_SEQ = 9007199254740991  # 2**53 - 1, exact in every JSON reader
@@ -745,6 +756,34 @@ def _coalesce_last_heartbeat(path, line):
     return True
 
 
+def cap_status(path, max_bytes=DEFAULT_MAX_BYTES):
+    """Size-cap status for the current segment (read-only, no lock).
+
+    Returns {size_bytes, max_bytes, headroom_bytes, utilization,
+    warning}: warning is True at/above CAP_WARNING_RATIO of the cap,
+    so callers (assess/hook/watchdog) can surface a filling segment
+    before it reaches the cap mid-run (Issue #315). A missing ledger
+    reports size 0. Never raises for a missing/unreadable file size;
+    invalid max_bytes raises LedgerError like append_record.
+    """
+    _check_path(path)
+    if not _is_int(max_bytes) or max_bytes < 1024 \
+            or max_bytes > 67108864:
+        raise LedgerError("invalid_argument", "max_bytes out of domain")
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    return {
+        "size_bytes": size,
+        "max_bytes": max_bytes,
+        "headroom_bytes": max_bytes - size,
+        "utilization": round(size / max_bytes, 6) if max_bytes else 0.0,
+        "warning": size >= CAP_WARNING_RATIO * max_bytes,
+        "warning_ratio": CAP_WARNING_RATIO,
+    }
+
+
 def append_record(path, record, max_bytes=DEFAULT_MAX_BYTES,
                   retention=DEFAULT_RETENTION):
     """Validate + append one record atomically under the ledger lock.
@@ -878,7 +917,8 @@ def default_probe(pid, identity):
     return process_identity(pid) == identity
 
 
-def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION):
+def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION,
+                    max_bytes=DEFAULT_MAX_BYTES):
     """Machine-readable live decision. Never raises for ledger content.
 
     `now` is a strict ISO8601+tz string or tz-aware datetime. `probe`
@@ -921,7 +961,19 @@ def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION):
             "action": "escalate",
             "reason": "unknown",
         },
+        # Size-cap early warning (Issue #315): present on every
+        # decision, including corrupt/no-ledger, so a segment filling
+        # toward the cap is never silent. cap_warning alone does not
+        # change live/escalate; it is a maintenance signal.
+        "cap": None,
+        "cap_warning": False,
     }
+    try:
+        decision["cap"] = cap_status(path, max_bytes=max_bytes)
+        decision["cap_warning"] = decision["cap"]["warning"]
+    except Exception:
+        decision["cap"] = None
+        decision["cap_warning"] = False
 
     def finish(reason, live=False, escalate=True):
         decision["reason"] = reason
@@ -1046,6 +1098,8 @@ def main(argv=None):
     assess.add_argument("--path", required=True)
     assess.add_argument("--now", required=True)
     assess.add_argument("--retention", type=int, default=DEFAULT_RETENTION)
+    assess.add_argument("--max-bytes", type=int,
+                        default=DEFAULT_MAX_BYTES)
     validate = sub.add_parser("validate")
     validate.add_argument("--path", required=True)
     validate.add_argument("--retention", type=int,
@@ -1054,7 +1108,8 @@ def main(argv=None):
     try:
         if args.command == "assess":
             decision = assess_liveness(args.path, args.now,
-                                       retention=args.retention)
+                                       retention=args.retention,
+                                       max_bytes=args.max_bytes)
             print(json.dumps(decision, sort_keys=True, allow_nan=False))
             return 0 if decision["live"] else 2
         records = read_ledger(args.path, args.retention)

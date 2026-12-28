@@ -122,7 +122,10 @@ Không coercion ở bất kỳ seam nào:
 - Crash giữa append để lại tail không có `\n` cuối hoặc JSON dở:
   đọc ra `ledger_corrupt` (truncated tail), append tiếp bị từ chối
   zero-write; record hợp lệ trước đó không mất/không đọc sai.
-- Size cap mặc định 262144 byte (tối thiểu 1024), retention mặc định
+- Size cap mặc định 4194304 byte / 4MiB (tối thiểu 1024; nâng từ
+  262144 sau sự cố Flex Issue #315 2026-12-28: ledger 262046B/931
+  records, headroom 98B, append biên bị `rotation_blocked_active`
+  zero-write và heartbeat đứng yên), retention mặc định
   4 archive `<path>.1` (mới nhất) .. `<path>.N` (cũ nhất); đọc nối
   cũ→mới thành một chain. Rotation **chỉ tại biên run**: segment bị
   niêm phong phải kết thúc ở trạng thái exited/acked và segment mới
@@ -143,6 +146,18 @@ Không coercion ở bất kỳ seam nào:
     một exit mỗi run, một ack mỗi event), nên reconcile run chết
     giữa segment đầy và ack bằng chứng không bao giờ bị cap từ chối;
     `started`/`restarted` kế tiếp sẽ rotate tại biên.
+  Cảnh báo sớm cap: `cap_status(path, max_bytes=4194304)` trả
+  `size_bytes`/`headroom_bytes`/`utilization`/`warning`, với
+  `warning=True` từ 80% cap (`CAP_WARNING_RATIO=0.8`); mọi decision
+  của `assess_liveness` (kể cả corrupt/no-ledger) kèm `cap` +
+  `cap_warning` để segment sắp đầy được surface trước khi chạm cap
+  giữa run. `cap_warning` một mình không đổi live/escalate — là tín
+  hiệu bảo trì. Ledger hiện hữu dưới cap mới không cần xóa/rotate
+  tay: append `exited` reconcile/`restarted`/heartbeat đi tiếp.
+  Sau merge, Flex owner: sync bản mới, một controlled restart duy
+  nhất, verify append `restarted` + heartbeat tiến + ack backlog,
+  quyết autostart; không xóa/rotate ledger Flex bằng tay, không
+  restart loop.
   Rotation không bao giờ xóa archive cũ nhất nếu nó còn chứa
   event exit chưa ack hoặc bằng chứng gap bất thường
   (`gap_seconds > 300`) chưa ack xong
@@ -192,14 +207,16 @@ thì không tự sửa/xóa ledger. Hook wake thành công không đổi decisio
 thành live — chỉ record `started`/`restarted` + heartbeat tươi +
 identity sống trong ledger mới chứng minh được.
 
-## Fault-injection đã phủ (45 test)
+## Fault-injection đã phủ (52 test)
 
 Kill child, timeout restart (+ timeout exit quá sớm bị reject), event
 exit + restart + ack, VM restart gap 3600 giây chưa ack, corrupt giữa
 file, truncated tail, blank line, duplicate supervisor (kể cả đua 8
 tiến trình đúng một thắng), PID sống nhưng heartbeat stale/hung, PID
 reuse identity mismatch, probe exception, restart loop 5 lần, backoff
-dưới mức yêu cầu, rotation tại biên + retention, heartbeat coalesce
+dưới mức yêu cầu, rotation tại biên + retention, Flex-sized ledger >262144B
+restart append ở cap mặc định 4MiB không rotate/xóa, cap warning
+80% surface trong assess, rotation sau exit, heartbeat coalesce
 khi segment đầy giữa run + reconcile dead-active/event-exit/ack
 vượt cap không mất unacked, rotation không xóa bằng chứng chưa ack, concurrent append
 16 heartbeat không rách dòng, malformed record mọi seam (missing/
