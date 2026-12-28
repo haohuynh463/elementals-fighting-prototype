@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-coordinator-registry-durable-20261228-1604
-at=2026-12-28T16:06:02+07:00
+at=2026-12-28T16:12:05+07:00
