@@ -13,6 +13,8 @@ merge not flagged.
 """
 
 import copy
+import hashlib
+import shutil
 import json
 import os
 import subprocess
@@ -81,6 +83,90 @@ class ContractValidationTest(unittest.TestCase):
             lambda c: c.update(
                 roles=[r for r in c["roles"] if r["id"] != "qa"]))
         self.assertInvalid(contract, "missing required role 'qa'")
+
+    def test_missing_flex_worker_role_fails(self):
+        contract = mutated(
+            lambda c: c.update(
+                roles=[r for r in c["roles"] if r["id"] != "flex_worker"]))
+        self.assertInvalid(contract, "missing required role 'flex_worker'")
+
+    def test_unknown_role_fails(self):
+        def mutate(c):
+            evil = copy.deepcopy(c["roles"][-1])
+            evil.update(id="evil", comment_label="[Evil]",
+                        status_token_key="e",
+                        bell_branch="agent-events-evil")
+            c["roles"].append(evil)
+        self.assertInvalid(mutated(mutate), "unknown role 'evil'")
+
+    def test_duplicate_flex_worker_role_fails(self):
+        def mutate(c):
+            dup = copy.deepcopy(
+                next(r for r in c["roles"] if r["id"] == "flex_worker"))
+            dup.update(comment_label="[Flex2]", status_token_key="x",
+                       bell_branch="agent-events-flex2")
+            c["roles"].append(dup)
+        self.assertInvalid(mutated(mutate), "duplicate value 'flex_worker'")
+
+    def _metadata_root(self, registry_roles):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = tmp.name
+        os.makedirs(os.path.join(root, "docs", "agents", "prompts"))
+        os.makedirs(os.path.join(root, "tools", "agent_helper"))
+        shutil.copyfile(
+            os.path.join(REPO_ROOT, "tools", "agent_helper",
+                         "agent_helper.py"),
+            os.path.join(root, "tools", "agent_helper", "agent_helper.py"))
+        with open(os.path.join(root, "docs", "agents",
+                               "prompt-registry.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"roles": registry_roles}, fh)
+        return root
+
+    def test_prompt_metadata_registry_missing_flex_fails(self):
+        roles = {rid: {"prompt_file": f"docs/agents/prompts/{rid}.md",
+                       "prompt_version": "v3.1.0",
+                       "prompt_hash": "sha256:" + "0" * 64}
+                 for rid in checker.REQUIRED_ROLE_IDS if rid != "flex_worker"}
+        errors = checker.check_prompt_metadata_files(
+            load_contract(), self._metadata_root(roles))
+        self.assertTrue(any("registry roles" in e for e in errors), errors)
+
+    def test_prompt_metadata_pending_pre_canonical_flex_recognised(self):
+        roles = {rid: {"prompt_file": f"docs/agents/prompts/{rid}.md",
+                       "prompt_version": "v3.1.0",
+                       "prompt_hash": "sha256:" + "0" * 64}
+                 for rid in checker.REQUIRED_ROLE_IDS}
+        roles["flex_worker"] = {
+            "prompt_file": "docs/agents/prompts/flex-worker.md",
+            "prompt_version": None, "prompt_hash": None,
+            "pin_status": "pending_pr294_canonical_on_main_no_invented_hash"}
+        errors = checker.check_prompt_metadata_files(
+            load_contract(), self._metadata_root(roles))
+        self.assertFalse(
+            any("flex_worker" in e for e in errors), errors)
+
+    def test_prompt_metadata_pinned_pending_hash_mismatch_fails(self):
+        roles = {rid: {"prompt_file": f"docs/agents/prompts/{rid}.md",
+                       "prompt_version": "v3.1.0",
+                       "prompt_hash": "sha256:" + "0" * 64}
+                 for rid in checker.REQUIRED_ROLE_IDS}
+        roles["flex_worker"] = {
+            "prompt_file": "docs/agents/prompts/flex-worker.md",
+            "prompt_version": "draft-pending-registry-pin",
+            "prompt_hash": "sha256:" + hashlib.sha256(b"x").hexdigest(),
+            "pin_status": "pinned_exact_bytes_pending_rollout_metadata"}
+        root = self._metadata_root(roles)
+        with open(os.path.join(root, "docs", "agents", "prompts",
+                               "flex-worker.md"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("# flex prompt tampered\n")
+        errors = checker.check_prompt_metadata_files(
+            load_contract(), root)
+        self.assertTrue(
+            any("flex_worker" in e and "hash mismatch" in e
+                for e in errors), errors)
 
     def test_duplicate_status_token_fails(self):
         def mutate(c):

@@ -62,6 +62,30 @@ when the PR comment source was not read for a tick
 runs no ping/escalate/takeover ladder -- unread PR traces must never
 be reported as worker silence.
 
+Takeover/duplicate fence (Issue #259, event
+gameplay-fault-injection-takeover-duplicate-20261226-2137): the
+duplicate-fence winner slots are only claimed by traces carrying the
+coordinator's current fence (and, for CLAIM/DONE, the assignment
+owner). A stale/future-fence or wrong-owner CLAIM/DONE arriving after
+a takeover is rejected at the source and never poisons the winner
+slot, so the replacement run's CLAIM/DONE still wins; a verdict whose
+fence is stale, future, or missing after a takeover (missing counts
+as the legacy fence 1) is likewise rejected and never becomes
+``verdict_official``. Malformed records (non-integer fence, non-finite
+or boolean ``at``, unhashable/wrong-typed ids) are rejected
+fail-closed as ``reject_malformed_record`` instead of crashing ingest.
+
+Stale-hook gate (Issue #259, PR #261): when the tick is given a
+hook/watchdog snapshot (``stale_hook_snapshot`` / CLI
+``--stale-hook-snapshot``), ``tools/agents/stale_hook_audit`` classifies
+it before any ingest or ladder step. Anything but ``fresh`` (stale
+payload age/seq lag/main mismatch, or an invalid snapshot) blocks the
+whole tick fail-closed with a single ``stale_hook_gate_blocked``
+action and zero writes: no ingest, no state save, no ping/escalate/
+takeover, and the emitted-action dedupe set is untouched, so a later
+fresh tick can still ping exactly once. A snapshot that cannot even
+be parsed/loaded is invalid, never silently skipped.
+
 This module posts no comments and wakes no worker by itself; it emits
 the action records the hook/Lead acts on (ping/escalate/takeover).
 """
@@ -69,6 +93,7 @@ the action records the hook/Lead acts on (ping/escalate/takeover).
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -87,6 +112,8 @@ COMMENT_SOURCES = ("issue", "pr")
 ACT_DUPLICATE_NON_OFFICIAL = "duplicate_non_official"
 ACT_VERDICT_OFFICIAL = "verdict_official"
 ACT_UNKNOWN_DEGRADED = "unknown_degraded"
+ACT_STALE_HOOK_BLOCKED = "stale_hook_gate_blocked"
+ACT_MALFORMED_TICK_BLOCKED = "malformed_tick_input_blocked"
 
 
 def sha256_hex(data: bytes) -> str:
@@ -171,6 +198,87 @@ def parse_comment_trace(comment: dict, source: str) -> dict | None:
         # keep the empty-heartbeat guard for structured records only.
         record["progress"] = first
     return record
+
+
+def _stale_hook_classify(snapshot) -> dict:
+    """Classify a stale-hook snapshot; any failure is invalid.
+
+    The validator lives in ``tools/agents/stale_hook_audit`` relative
+    to the repo root. Import is lazy so a deployed copy without the
+    snapshot argument keeps working; with a snapshot, a missing or
+    broken validator fails closed instead of skipping the gate.
+    """
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        audit_dir = os.path.normpath(os.path.join(
+            here, "..", "agents", "stale_hook_audit"))
+        if audit_dir not in sys.path:
+            sys.path.insert(0, audit_dir)
+        from validate_stale_hook_audit import classify
+        result = classify(snapshot)
+    except Exception as exc:  # gate unavailable == invalid, zero-write
+        return {"classification": "invalid",
+                "errors": ["gate_unavailable", type(exc).__name__],
+                "writes": 0}
+    if (not isinstance(result, dict)
+            or result.get("classification") not in ("fresh", "stale",
+                                                    "invalid")):
+        return {"classification": "invalid",
+                "errors": ["gate_result"], "writes": 0}
+    return result
+
+
+def _stale_hook_blocked_action(now, result) -> dict:
+    return {"action": ACT_STALE_HOOK_BLOCKED, "event_id": None,
+            "owner": None, "fence": None, "new_fence": None,
+            "at": float(now), "ping_count": 0,
+            "classification": result["classification"],
+            "errors": list(result.get("errors", [])),
+            "reason": "stale_hook_gate_not_fresh_zero_write",
+            "writes": 0}
+
+
+def validate_tick_inputs(records, issue_comments=None,
+                         pr_comments=None, sources_read=None):
+    """Strict shape check for tick inputs (QA FAIL PR #271, #259).
+
+    Returns a list of error strings (empty = valid). ``records`` and
+    the comment lists must be lists of dicts; ``sources_read`` must
+    be a list of exact ``"issue"``/``"pr"`` tokens. A bare string
+    such as ``"xprx"``/``"pr"`` is malformed, never substring-matched
+    into "PR source read" -- that bypass manufactured a silence ping
+    from an unread PR source.
+    """
+    errors = []
+    if not isinstance(records, list):
+        errors.append("records_not_list")
+    elif any(not isinstance(item, dict) for item in records):
+        errors.append("records_element_not_object")
+    for name, comments in (("issue_comments", issue_comments),
+                           ("pr_comments", pr_comments)):
+        if comments is None:
+            continue
+        if not isinstance(comments, list):
+            errors.append(f"{name}_not_list")
+        elif any(not isinstance(item, dict) for item in comments):
+            errors.append(f"{name}_element_not_object")
+    if sources_read is not None:
+        if not isinstance(sources_read, list):
+            errors.append("sources_read_not_list")
+        elif any(not isinstance(item, str)
+                 or item not in COMMENT_SOURCES
+                 for item in sources_read):
+            errors.append("sources_read_invalid_token")
+    return errors
+
+
+def _malformed_tick_blocked_action(now, errors) -> dict:
+    return {"action": ACT_MALFORMED_TICK_BLOCKED, "event_id": None,
+            "owner": None, "fence": None, "new_fence": None,
+            "at": float(now), "ping_count": 0,
+            "classification": "invalid", "errors": list(errors),
+            "reason": "malformed_tick_input_zero_write",
+            "writes": 0}
 
 
 class WatchdogTakeover:
@@ -299,6 +407,33 @@ class WatchdogTakeover:
                 entry["work_key"] = record["work_key"]
             return None
         if kind == "verdict":
+            # Fence fail-closed: a verdict from a taken-over (stale
+            # fence), not-yet-issued (future fence) or fence-less
+            # (legacy fence 1) run must not become official after a
+            # takeover moved the coordinator to a newer fence.
+            tracked = self.coordinator.tracked.get(record["event_id"])
+            if tracked is not None:
+                fence = record.get("fence", 1)
+                if fence != tracked.fence:
+                    if fence < tracked.fence:
+                        tracked.stale_fence_rejections += 1
+                    self.counters["records_rejected"] += 1
+                    return {"accepted": False,
+                            "action": "reject_stale_fence"
+                            if fence < tracked.fence
+                            else "reject_unknown_fence",
+                            "event_id": record["event_id"],
+                            "kind": kind, "source": source,
+                            "comment_id": record.get("comment_id"),
+                            "fence": fence,
+                            "current_fence": tracked.fence,
+                            "expectation_complete":
+                                entry["expectation_complete"],
+                            "reason": "verdict_fence_missing"
+                            if "fence" not in record
+                            else "verdict_fence_stale"
+                            if fence < tracked.fence
+                            else "verdict_fence_future"}
             # Fail-closed (QA FAIL PR #219, comment 8066063684): when
             # the assignment carries an expected work_key/head, a
             # verdict missing that field is rejected exactly like a
@@ -358,6 +493,52 @@ class WatchdogTakeover:
                     "reason": "official_verdict_winner"}
         if kind in ("claim", "done") \
                 and record.get("comment_id") is not None:
+            # Only a trace carrying the current fence (and the
+            # assignment owner) may claim the winner slot. Checking
+            # here, before the slot is set, stops a stale/future-fence
+            # or wrong-owner trace after a takeover from poisoning
+            # the slot and turning the replacement run's legitimate
+            # CLAIM/DONE into duplicate_non_official. An unknown event
+            # likewise sets no winner; the coordinator rejects it.
+            tracked = self.coordinator.tracked.get(record["event_id"])
+            if tracked is None:
+                return None
+            fence = record.get("fence", 0)
+            if fence != tracked.fence:
+                if fence < tracked.fence:
+                    tracked.stale_fence_rejections += 1
+                self.counters["records_rejected"] += 1
+                return {"accepted": False,
+                        "action": "reject_stale_fence"
+                        if fence < tracked.fence
+                        else "reject_unknown_fence",
+                        "event_id": record["event_id"], "kind": kind,
+                        "source": source,
+                        "comment_id": record.get("comment_id"),
+                        "fence": fence,
+                        "current_fence": tracked.fence,
+                        "state": tracked.assignment.state,
+                        "expectation_complete":
+                            entry["expectation_complete"],
+                        "reason":
+                            "stale_fence_run_already_taken_over"
+                            if fence < tracked.fence
+                            else "fence_ahead_of_coordinator"}
+            owner = record.get("owner")
+            if owner is not None and owner != tracked.owner:
+                self.counters["records_rejected"] += 1
+                return {"accepted": False,
+                        "action": "reject_owner_mismatch",
+                        "event_id": record["event_id"], "kind": kind,
+                        "source": source,
+                        "comment_id": record.get("comment_id"),
+                        "fence": fence,
+                        "current_fence": tracked.fence,
+                        "state": tracked.assignment.state,
+                        "expectation_complete":
+                            entry["expectation_complete"],
+                        "reason":
+                            f"owner {owner!r} != {tracked.owner!r}"}
             slot = "claim_winner" if kind == "claim" else "done_winner"
             winner = entry[slot]
             if winner is not None \
@@ -393,16 +574,69 @@ class WatchdogTakeover:
         Required fields: trace_id, event_id, kind, at (epoch seconds).
         ``assign`` also needs owner; worker traces need fence.
         """
+        if not isinstance(record, dict):
+            self.counters["records_rejected"] += 1
+            return {"accepted": False, "action": "reject_malformed_record",
+                    "event_id": None, "kind": None,
+                    "reason": "record_not_a_dict"}
         trace_id = record.get("trace_id")
         event_id = record.get("event_id")
         kind = record.get("kind")
         at = record.get("at")
-        if not trace_id or not event_id or kind not in RECORD_KINDS \
-                or not isinstance(at, (int, float)):
+        # Fail-closed on malformed field types instead of crashing
+        # ingest (unhashable ids, int(None/list/NaN/Inf) fence, ...)
+        # or accepting a boolean/NaN/Inf timestamp that would poison
+        # winner/ladder comparisons. A malformed record is not marked
+        # processed, so a corrected re-delivery can still land.
+        malformed = None
+        if not isinstance(trace_id, (str, int)) \
+                or isinstance(trace_id, bool) or not trace_id:
+            malformed = "trace_id_missing_or_not_a_scalar"
+        elif not isinstance(event_id, str) or not event_id:
+            malformed = "event_id_missing_or_not_a_string"
+        elif kind not in RECORD_KINDS:
+            malformed = "kind_missing_or_unknown"
+        elif isinstance(at, bool) \
+                or not isinstance(at, (int, float)) \
+                or (isinstance(at, int)
+                    and abs(at) > sys.float_info.max) \
+                or (isinstance(at, float)
+                    and not math.isfinite(at)):
+            # int timestamps compare exactly against the float range:
+            # math.isfinite(huge_int) itself raises OverflowError
+            # converting to float (QA FAIL PR #268, at=+-10**400).
+            malformed = "at_missing_or_not_finite"
+        elif "fence" in record and (
+                isinstance(record["fence"], bool)
+                or not isinstance(record["fence"], int)
+                or record["fence"] < 0
+                or (kind == "assign" and record["fence"] < 1)):
+            malformed = "fence_not_a_non_negative_integer"
+        elif record.get("comment_id") is not None and (
+                isinstance(record["comment_id"], bool)
+                or not isinstance(record["comment_id"], (str, int))):
+            malformed = "comment_id_not_a_scalar"
+        elif any(record.get(field) is not None
+                 and not isinstance(record[field], str)
+                 for field in ("owner", "source", "head", "work_key",
+                               "result")):
+            malformed = "owner/source/head/work_key/result_not_a_string"
+        elif kind in ("claim", "done", "verdict") \
+                and not record.get("owner"):
+            # A worker trace without an owner must not claim the
+            # winner slot: owner=None previously slipped past the
+            # owner-mismatch check and poisoned the slot so the
+            # legitimate owner's CLAIM was suppress_duplicate
+            # (QA FAIL PR #268). Fail closed before any winner or
+            # processed marking, so a corrected record can land.
+            malformed = "owner_missing_for_worker_trace"
+        if malformed is not None:
             self.counters["records_rejected"] += 1
             return {"accepted": False, "action": "reject_malformed_record",
-                    "event_id": event_id, "kind": kind,
-                    "reason": "missing trace_id/event_id/kind/at"}
+                    "event_id": event_id
+                    if isinstance(event_id, str) else None,
+                    "kind": kind if isinstance(kind, str) else None,
+                    "reason": malformed}
         comment_id = record.get("comment_id")
         if comment_id is not None \
                 and comment_id in self.processed_comment_ids:
@@ -470,7 +704,8 @@ class WatchdogTakeover:
     # -- tick -----------------------------------------------------------
     def tick(self, now: float, *, status_updated_at: float | None = None,
              trace_lag_s: float = 0.0,
-             pr_source_read: bool = True) -> list:
+             pr_source_read: bool = True,
+             stale_hook_snapshot=None) -> list:
         """One watchdog tick; returns newly emitted action dicts only.
 
         Stale STATUS (older than ``status_stale_s``) reconciles and
@@ -480,7 +715,17 @@ class WatchdogTakeover:
         CLAIM/PASS may exist only on the PR (the PR #214 false-ping
         class), so the tick reports ``unknown_degraded`` per live
         event instead of asserting worker silence.
+
+        Stale-hook gate: with ``stale_hook_snapshot`` given, a
+        stale/invalid snapshot blocks the tick before any ladder
+        step and mutates nothing (zero-write); only ``fresh``
+        proceeds. Duplicate/superseded/fence handling below is
+        unchanged once the gate passes.
         """
+        if stale_hook_snapshot is not None:
+            gate = _stale_hook_classify(stale_hook_snapshot)
+            if gate["classification"] != "fresh":
+                return [_stale_hook_blocked_action(now, gate)]
         if not pr_source_read:
             degraded = []
             for tracked in self.coordinator.tracked.values():
@@ -534,13 +779,56 @@ class WatchdogTakeover:
 
     def run_tick(self, records, now: float, *,
                  status_updated_at: float | None = None,
-                 sources_read=None) -> dict:
+                 sources_read=None, stale_hook_snapshot=None,
+                 issue_comments=None, pr_comments=None) -> dict:
+        # Validate first (QA FAIL PR #271): malformed records /
+        # comments / sources_read fail closed zero-write -- no
+        # ingest, no ladder, no crash, and a string sources_read
+        # never substring-matches into "PR source read".
+        errors = validate_tick_inputs(records, issue_comments,
+                                      pr_comments, sources_read)
+        if errors:
+            return {"ingest": [],
+                    "actions": [_malformed_tick_blocked_action(
+                        now, errors)],
+                    "counters": dict(self.counters),
+                    "malformed_input": {"errors": errors},
+                    "writes": 0}
+        # Gate first: a stale/invalid hook snapshot must not ingest
+        # records or advance any ladder (zero-write tick).
+        gate = None
+        if stale_hook_snapshot is not None:
+            gate = _stale_hook_classify(stale_hook_snapshot)
+            if gate["classification"] != "fresh":
+                return {"ingest": [],
+                        "actions": [_stale_hook_blocked_action(now, gate)],
+                        "counters": dict(self.counters),
+                        "stale_hook_gate": gate, "writes": 0}
         results = [self.ingest(record) for record in records]
+        # Production wiring (Issue #259): the live tick ingests raw
+        # Issue+PR comments through ingest_comment (idempotent across
+        # sources), not only pre-structured records. When comment
+        # sources are supplied, sources_read derives from which lists
+        # were actually read, so an unread PR source yields
+        # unknown_degraded instead of a false silence ping.
+        for comments, source in ((issue_comments, "issue"),
+                                 (pr_comments, "pr")):
+            for comment in comments or []:
+                results.append(self.ingest_comment(comment, source))
+        if sources_read is None and (issue_comments is not None
+                                     or pr_comments is not None):
+            sources_read = [name for name, comments in
+                            (("issue", issue_comments),
+                             ("pr", pr_comments))
+                            if comments is not None]
         pr_read = sources_read is None or "pr" in sources_read
         actions = self.tick(now, status_updated_at=status_updated_at,
                             pr_source_read=pr_read)
-        return {"ingest": results, "actions": actions,
-                "counters": dict(self.counters)}
+        report = {"ingest": results, "actions": actions,
+                  "counters": dict(self.counters)}
+        if gate is not None:
+            report["stale_hook_gate"] = gate
+        return report
 
 
 # -- deployed sync ------------------------------------------------------
@@ -682,21 +970,21 @@ def simulate_production(scenario: str,
         tick(d.ack_s + 1 + d.ping_interval_s)
         tick(d.ack_s + 1 + 2 * d.ping_interval_s)
     elif scenario == "ping_no_wake":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         now = 30.0 + d.heartbeat_s + 1
         tick(now)
         tick(now + d.ping_interval_s)
         tick(now + 2 * d.ping_interval_s)
     elif scenario == "duplicate_claim_pr":
-        ingest("t-claim", "claim", 30.0, fence=1)
-        ingest("t-claim", "claim", 40.0, fence=1)          # same trace_id
-        ingest("t-claim-2", "claim", 50.0, fence=1)        # duplicate kind
-        ingest("t-done", "done", 60.0, fence=1)
-        ingest("t-done", "done", 70.0, fence=1)            # duplicate DONE
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
+        ingest("t-claim", "claim", 40.0, fence=1, owner="Dev-Gameplay")          # same trace_id
+        ingest("t-claim-2", "claim", 50.0, fence=1, owner="Dev-Gameplay")        # duplicate kind
+        ingest("t-done", "done", 60.0, fence=1, owner="Dev-Gameplay")
+        ingest("t-done", "done", 70.0, fence=1, owner="Dev-Gameplay")            # duplicate DONE
         tick(10 ** 6)
     elif scenario == "stale_status":
-        ingest("t-claim", "claim", 30.0, fence=1)
-        ingest("t-done", "done", 60.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
+        ingest("t-done", "done", 60.0, fence=1, owner="Dev-Gameplay")
         # Stale STATUS must not delete the DONE expectation or
         # re-create the event; a fresh tick stays quiet (terminal).
         tick(d.done_s + 9999, status_updated_at=0.0)
@@ -704,30 +992,30 @@ def simulate_production(scenario: str,
                owner="Dev-Gameplay")
         tick(d.done_s + 10001)
     elif scenario == "empty_heartbeat":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         ingest("t-hb-empty", "heartbeat", 800.0, fence=1, progress="  ")
         now = 30.0 + d.heartbeat_s + 1
         tick(now)
         tick(now + d.ping_interval_s)
         tick(now + 2 * d.ping_interval_s)
     elif scenario == "end_without_terminal":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         ingest("t-end", "run_ended", 300.0, fence=1,
                blocked_internally=True)
         tick(360.0)
         tick(420.0)  # incident must not repeat for the dead run
     elif scenario == "stale_fence_returns":
-        ingest("t-claim", "claim", 30.0, fence=1)
+        ingest("t-claim", "claim", 30.0, fence=1, owner="Dev-Gameplay")
         now = 30.0 + d.heartbeat_s + 1
         tick(now)
         tick(now + d.ping_interval_s)
         tick(now + 2 * d.ping_interval_s)  # takeover fence 2
         ingest("t-old-done", "done", now + 2 * d.ping_interval_s + 10,
-               fence=1)
+               fence=1, owner="Dev-Gameplay")
         ingest("t-new-claim", "claim", now + 2 * d.ping_interval_s + 20,
-               fence=2)
+               fence=2, owner="Dev-Gameplay")
         ingest("t-new-done", "done", now + 2 * d.ping_interval_s + 30,
-               fence=2)
+               fence=2, owner="Dev-Gameplay")
     elif scenario == "pr_only_claim_pass":
         # Replay PR #214 class: QA CLAIM/PASS exist only on the PR;
         # ingesting PR comments means no false ping/escalate.
@@ -795,6 +1083,39 @@ def simulate_production(scenario: str,
                source="pr", comment_id=214031, owner="QA",
                result="pass", head="abc1234")
         tick(10 ** 6)
+    elif scenario == "stale_hook_gate":
+        # Stale hook snapshot blocks the ping ladder zero-write; the
+        # same tick with a fresh snapshot pings exactly once, and a
+        # duplicate tick does not re-ping.
+        sha = "a" * 40
+        stale_snapshot = {
+            "hook": {"polled_at": "2026-12-26T13:00:00+07:00",
+                     "status_seq": 100, "main_sha": sha,
+                     "reason": "watchdog"},
+            "observed": {"checked_at": "2026-12-26T13:24:00+07:00",
+                         "status_seq": 1268, "main_sha": sha,
+                         "open_prs": 20},
+            "thresholds": {"max_payload_age_s": 600,
+                           "max_seq_lag": 10}}
+        fresh_snapshot = {
+            "hook": {"polled_at": "2026-12-26T13:24:00+07:00",
+                     "status_seq": 1268, "main_sha": sha,
+                     "reason": "watchdog"},
+            "observed": {"checked_at": "2026-12-26T13:24:00+07:00",
+                         "status_seq": 1268, "main_sha": sha,
+                         "open_prs": 20},
+            "thresholds": {"max_payload_age_s": 600,
+                           "max_seq_lag": 10}}
+        for snapshot in (stale_snapshot, fresh_snapshot,
+                         fresh_snapshot):
+            actions = adapter.tick(
+                d.ack_s + 1, stale_hook_snapshot=snapshot)
+            for action in actions:
+                timeline.append({"at": d.ack_s + 1,
+                                 "action": action["action"],
+                                 "fence": action["fence"],
+                                 "new_fence": action["new_fence"],
+                                 "ping_count": action["ping_count"]})
     else:
         raise ValueError(f"unknown scenario {scenario!r}")
 
@@ -817,7 +1138,8 @@ SCENARIOS = ("dead_claim", "ping_no_wake", "duplicate_claim_pr",
              "stale_fence_returns", "pr_only_claim_pass",
              "duplicate_verdict_after_winner",
              "pr_source_unread_no_false_ping",
-             "out_of_order_pr_before_issue_done", "wrong_head_verdict")
+             "out_of_order_pr_before_issue_done", "wrong_head_verdict",
+             "stale_hook_gate")
 
 
 def measure_overhead(n_assignments: int = 200, rounds: int = 20) -> dict:
@@ -861,6 +1183,14 @@ def main(argv=None) -> int:
     tick_parser.add_argument("--events", help="JSON list of records")
     tick_parser.add_argument("--now", type=float, default=None)
     tick_parser.add_argument("--status-updated-at", type=float, default=None)
+    tick_parser.add_argument(
+        "--sources-read",
+        help="comma list of comment sources actually read "
+             "(issue,pr); omitted PR source degrades fail-closed")
+    tick_parser.add_argument(
+        "--stale-hook-snapshot",
+        help="JSON hook/watchdog snapshot; stale/invalid blocks the "
+             "tick fail-closed with zero writes (no state save)")
 
     sync_parser = sub.add_parser("sync")
     sync_parser.add_argument("--manifest", required=True)
@@ -875,14 +1205,93 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "tick":
-        adapter = WatchdogTakeover.load(args.state)
-        records = []
-        if args.events:
-            with open(args.events, encoding="utf-8") as handle:
-                records = json.load(handle)
         now = args.now if args.now is not None else time.time()
+        snapshot = None
+        if args.stale_hook_snapshot:
+            # Parse + classify before touching state: an unreadable,
+            # unparseable, stale or invalid snapshot is a zero-write
+            # blocked tick (exit 2, state file untouched).
+            try:
+                here = os.path.dirname(os.path.abspath(__file__))
+                audit_dir = os.path.normpath(os.path.join(
+                    here, "..", "agents", "stale_hook_audit"))
+                if audit_dir not in sys.path:
+                    sys.path.insert(0, audit_dir)
+                from validate_stale_hook_audit import (
+                    parse_snapshot_text)
+                with open(args.stale_hook_snapshot,
+                          encoding="utf-8") as handle:
+                    snapshot = parse_snapshot_text(handle.read())
+            except Exception as exc:
+                gate = {"classification": "invalid",
+                        "errors": ["snapshot_unreadable",
+                                   type(exc).__name__], "writes": 0}
+                print(json.dumps(
+                    {"ingest": [],
+                     "actions": [_stale_hook_blocked_action(now, gate)],
+                     "stale_hook_gate": gate, "writes": 0},
+                    sort_keys=True))
+                return 2
+            gate = _stale_hook_classify(snapshot)
+            if gate["classification"] != "fresh":
+                print(json.dumps(
+                    {"ingest": [],
+                     "actions": [_stale_hook_blocked_action(now, gate)],
+                     "stale_hook_gate": gate, "writes": 0},
+                    sort_keys=True))
+                return 2
+        # Parse + validate events before touching state (QA FAIL
+        # PR #271): a malformed payload is a JSON blocked tick
+        # (exit 2, zero writes, state untouched), never a traceback
+        # and never a manufactured silence ping.
+        records = []
+        issue_comments = pr_comments = None
+        sources_read = None
+        if args.sources_read:
+            sources_read = [item.strip() for item in
+                            args.sources_read.split(",") if item.strip()]
+        if args.events:
+            try:
+                with open(args.events, encoding="utf-8") as handle:
+                    payload = json.load(handle)
+            except Exception as exc:
+                errors = ["events_unreadable", type(exc).__name__]
+                print(json.dumps(
+                    {"ingest": [],
+                     "actions": [_malformed_tick_blocked_action(
+                         now, errors)],
+                     "malformed_input": {"errors": errors},
+                     "writes": 0}, sort_keys=True))
+                return 2
+            if isinstance(payload, dict):
+                records = payload.get("records", [])
+                issue_comments = payload.get("issue_comments")
+                pr_comments = payload.get("pr_comments")
+                if sources_read is None:
+                    sources_read = payload.get("sources_read")
+            elif isinstance(payload, list):
+                records = payload
+            else:
+                records = payload  # validator rejects non-list below
+        errors = validate_tick_inputs(records, issue_comments,
+                                      pr_comments, sources_read)
+        if errors:
+            print(json.dumps(
+                {"ingest": [],
+                 "actions": [_malformed_tick_blocked_action(
+                     now, errors)],
+                 "malformed_input": {"errors": errors},
+                 "writes": 0}, sort_keys=True))
+            return 2
+        adapter = WatchdogTakeover.load(args.state)
         report = adapter.run_tick(
-            records, now, status_updated_at=args.status_updated_at)
+            records, now, status_updated_at=args.status_updated_at,
+            sources_read=sources_read,
+            stale_hook_snapshot=snapshot,
+            issue_comments=issue_comments, pr_comments=pr_comments)
+        if report.get("malformed_input"):
+            print(json.dumps(report, sort_keys=True))
+            return 2
         adapter.save(args.state)
         print(json.dumps(report, sort_keys=True))
         return 0

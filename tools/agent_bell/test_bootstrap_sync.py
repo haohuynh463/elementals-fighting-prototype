@@ -120,6 +120,23 @@ class BootstrapSyncTest(unittest.TestCase):
         with self.assertRaises(bs.BootstrapBlocked):
             bs.sync(self.dir, "nobody", fetch=make_fetch(FILES))
 
+    def test_flex_role_is_valid_worker_without_watchdog(self):
+        # Flex (Worker Da Nhiem, Issue #315) is a worker role: it syncs
+        # the helper like the other workers and never gets the
+        # lead_only watchdog.
+        self.assertIn("flex", bs.ROLES)
+        report = bs.sync(self.dir, "flex", fetch=make_fetch(FILES))
+        self.assertEqual(report["result"], "synced")
+        self.assertEqual({f["local_name"] for f in report["files"]},
+                         {"agent_bell.py"})
+        self.assertEqual(self.read("agent_bell.py"), HELPER)
+
+    def test_existing_roles_unchanged(self):
+        self.assertEqual(
+            bs.ROLES,
+            ("gameplay", "presentation", "platform", "qa", "content",
+             "lead", "flex"))
+
 
 def counting_fetch(files, **kw):
     inner = make_fetch(files, **kw)

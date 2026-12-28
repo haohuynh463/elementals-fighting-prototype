@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only Lead decision gate (Issue #141).
+"""Read-only Lead decision gate (Issue #141, production slice #259).
 
 Lead calls this gate before issuing a signal or assigning work. It
 consumes two supplied JSON inputs and prints one machine-readable
-decision object. It never sends a signal, never assigns work and never
-overrides the breaker; it only decides.
+decision object. It never sends a signal and never assigns work; it
+only decides, including whether an explicit Lead breaker override is
+valid enough for the caller to use.
 
 Inputs:
 
@@ -37,19 +38,48 @@ Inputs:
          "worker_id": "Dev-Gameplay",          // optional string
          "idle_seconds": 120,                  // required int >= 0
          "backlog_ready": true,                // required bool
-         "backlog_ready_count": 2              // optional int >= 0,
+         "backlog_ready_count": 2,             // optional int >= 0,
                                                // must agree with
                                                // backlog_ready
+         "signal_kind": "controlled",          // optional; controlled
+                                               // (default) |
+                                               // experimental |
+                                               // essential
+         "override": {                         // optional, see below
+           "approved_by": "Lead",
+           "explicit": true,
+           "attempt_budget": 1,
+           "breaker_before": {"remaining": 19,
+                              "github_attempts": 12},
+           "breaker_after": {"remaining": 18,
+                             "github_attempts": 13}
+         }
        }
 
 Decision rules (boundary values themselves do not trigger):
 
-  * ``deny``     -- breaker ``remaining`` < 20 or ``github_attempts``
-    > 80. There is no override: an ``override`` field in either input
-    is ignored (reported as ``override_ignored``) and never changes a
-    deny. Deny takes precedence over escalate.
+  * ``deny``     -- for ``controlled``/``experimental`` signals,
+    breaker ``remaining`` < 20 of 200 or ``github_attempts`` > 80 of
+    100. Deny takes precedence over escalate. An ``essential`` signal
+    is not denied by the breaker thresholds alone, but the breach is
+    still reported and alerted (``report_to_hao``/``actionable``).
+  * Override     -- a breaker deny may only be overridden by an
+    explicit Lead override in the worker/request input carrying a
+    positive ``attempt_budget`` plus ``breaker_before`` matching the
+    observer exactly and projected ``breaker_after``
+    (remaining decreases and github_attempts increases by exactly the
+    budget). A valid override yields ``allow`` with
+    ``override_applied``/``breaker_overridden`` true; the caller must
+    still record the actual before/after when it sends. Any other
+    override (bare ``true``, non-Lead, missing budget/before/after,
+    stale before, inconsistent after, budget above remaining) is
+    rejected fail-closed (``override_rejected``, exit 2), never
+    silently ignored. An ``override`` field in the observer report
+    alone never authorizes anything (``override_ignored``).
   * ``escalate`` -- oldest queue age > 60s, or worker idle > 900s while
-    backlog is ready.
+    backlog is ready. Queue age > 60s also sets the machine alert
+    ``report_to_hao``/``actionable`` (top level and under ``alert``).
+    A valid breaker override does not waive a queue escalate.
   * ``allow``    -- none of the above.
 
 Fail-closed (exit 2, decision ``fail_closed``): unreadable/corrupt
@@ -73,7 +103,11 @@ from datetime import datetime, timezone
 
 SCHEMA_VERSION = 1
 REMAINING_DENY_BELOW = 20
+REMAINING_LIMIT = 200
 GITHUB_DENY_ABOVE = 80
+GITHUB_LIMIT = 100
+SIGNAL_KINDS = ("controlled", "experimental", "essential")
+BREAKER_DENIED_SIGNAL_KINDS = ("controlled", "experimental")
 QUEUE_AGE_ESCALATE_ABOVE_SECONDS = 60
 IDLE_ESCALATE_ABOVE_SECONDS = 900
 DEFAULT_MAX_AGE_SECONDS = 300
@@ -224,6 +258,12 @@ def validate_observer(data, now, max_age_seconds, skew_seconds):
                                 minimum=1)
     github_attempts = _require_int(breaker, "github_attempts",
                                    "observer.breaker", minimum=0)
+    if limit != REMAINING_LIMIT or github_limit != GITHUB_LIMIT:
+        raise FailClosed(
+            "inconsistent_observer_report",
+            "observer.breaker limits remaining=%s/%s github=%s/%s, "
+            "production gate requires 20/200 and 80/100"
+            % (remaining, limit, github_attempts, github_limit))
     breaker_age = _require_age(breaker, "observed_age_seconds",
                                "observer.breaker", max_age_seconds)
 
@@ -287,6 +327,10 @@ def validate_worker(data, now, max_age_seconds, skew_seconds):
     backlog_ready = data.get("backlog_ready")
     if not isinstance(backlog_ready, bool):
         raise FailClosed("missing_or_invalid_field", "worker.backlog_ready")
+    signal_kind = data.get("signal_kind", "controlled")
+    if signal_kind not in SIGNAL_KINDS:
+        raise FailClosed("missing_or_invalid_field",
+                         "worker.signal_kind=%r" % (signal_kind,))
     backlog_ready_count = None
     if "backlog_ready_count" in data:
         backlog_ready_count = _require_int(
@@ -302,6 +346,89 @@ def validate_worker(data, now, max_age_seconds, skew_seconds):
         "backlog_ready": backlog_ready,
         "backlog_ready_count": backlog_ready_count,
         "observed_age_seconds": age,
+        "signal_kind": signal_kind,
+        "override": data.get("override"),
+    }
+
+
+def _override_snapshot(value, field):
+    if not isinstance(value, dict):
+        raise FailClosed("override_rejected",
+                         "worker.override.%s missing or not an object"
+                         % field)
+    remaining = value.get("remaining")
+    github_attempts = value.get("github_attempts")
+    if not _is_int(remaining) or not 0 <= remaining <= REMAINING_LIMIT:
+        raise FailClosed("override_rejected",
+                         "worker.override.%s.remaining" % field)
+    if not _is_int(github_attempts) or github_attempts < 0:
+        raise FailClosed("override_rejected",
+                         "worker.override.%s.github_attempts" % field)
+    return {"remaining": remaining, "github_attempts": github_attempts}
+
+
+def validate_override(raw, observer):
+    """Return the validated override dict, or None if absent.
+
+    Any present-but-invalid override is rejected fail-closed: an
+    override that cannot prove explicit Lead approval, an attempt
+    budget and breaker before/after must never degrade into a silent
+    ignore that a caller could misread as approval.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise FailClosed("override_rejected",
+                         "worker.override must be an object with "
+                         "approved_by/explicit/attempt_budget/"
+                         "breaker_before/breaker_after")
+    if raw.get("approved_by") != "Lead" or raw.get("explicit") is not True:
+        raise FailClosed("override_rejected",
+                         "worker.override requires approved_by='Lead' "
+                         "and explicit=true")
+    budget = raw.get("attempt_budget")
+    if not _is_int(budget) or budget < 1:
+        raise FailClosed("override_rejected",
+                         "worker.override.attempt_budget must be a "
+                         "positive int")
+    before = _override_snapshot(raw.get("breaker_before"),
+                                "breaker_before")
+    after = _override_snapshot(raw.get("breaker_after"),
+                               "breaker_after")
+    if (before["remaining"] != observer["remaining"]
+            or before["github_attempts"] != observer["github_attempts"]):
+        raise FailClosed("override_rejected",
+                         "worker.override.breaker_before=%r does not "
+                         "match observer remaining=%s "
+                         "github_attempts=%s (stale override)"
+                         % (before, observer["remaining"],
+                            observer["github_attempts"]))
+    if budget > before["remaining"]:
+        raise FailClosed("override_rejected",
+                         "worker.override.attempt_budget=%s exceeds "
+                         "breaker remaining=%s"
+                         % (budget, before["remaining"]))
+    expected_after = {
+        "remaining": before["remaining"] - budget,
+        "github_attempts": before["github_attempts"] + budget,
+    }
+    if after != expected_after:
+        raise FailClosed("override_rejected",
+                         "worker.override.breaker_after=%r must equal "
+                         "projected %r for attempt_budget=%s"
+                         % (after, expected_after, budget))
+    reason = raw.get("reason")
+    if reason is not None and (not isinstance(reason, str)
+                               or not reason.strip()):
+        raise FailClosed("override_rejected",
+                         "worker.override.reason")
+    return {
+        "approved_by": "Lead",
+        "explicit": True,
+        "attempt_budget": budget,
+        "breaker_before": before,
+        "breaker_after": after,
+        "reason": reason,
     }
 
 
@@ -314,14 +441,28 @@ def decide(observer_data, worker_data, now,
                                  skew_seconds)
     worker = validate_worker(worker_data, now, max_age_seconds,
                              skew_seconds)
-    override_ignored = bool(observer_data.get("override")
-                            or worker_data.get("override"))
+    # An override in the read-only observer report never authorizes
+    # anything; only a validated Lead override in the request does.
+    override_ignored = bool(observer_data.get("override"))
+    override = validate_override(worker.pop("override"), observer)
+    signal_kind = worker["signal_kind"]
+
+    breaker_breach_reasons = []
+    if observer["remaining"] < REMAINING_DENY_BELOW:
+        breaker_breach_reasons.append("remaining_below_threshold")
+    if observer["github_attempts"] > GITHUB_DENY_ABOVE:
+        breaker_breach_reasons.append("github_attempts_above_threshold")
 
     deny_reasons = []
-    if observer["remaining"] < REMAINING_DENY_BELOW:
-        deny_reasons.append("remaining_below_threshold")
-    if observer["github_attempts"] > GITHUB_DENY_ABOVE:
-        deny_reasons.append("github_attempts_above_threshold")
+    overridden_reasons = []
+    override_applied = False
+    if breaker_breach_reasons and \
+            signal_kind in BREAKER_DENIED_SIGNAL_KINDS:
+        if override is not None:
+            override_applied = True
+            overridden_reasons = list(breaker_breach_reasons)
+        else:
+            deny_reasons = list(breaker_breach_reasons)
 
     escalate_reasons = []
     if observer["queue_oldest_age_seconds"] > \
@@ -341,24 +482,53 @@ def decide(observer_data, worker_data, now,
         decision, exit_code = "allow", 0
         reasons = []
 
+    if decision != "allow":
+        # A queue/idle escalate is not waived by a breaker override;
+        # do not report the override as applied to a signal the
+        # caller must not send yet.
+        override_applied = False
+
+    alert_reasons = []
+    if "queue_age_above_threshold" in escalate_reasons:
+        alert_reasons.append("queue_age_above_threshold")
+    if override_applied:
+        alert_reasons.append("breaker_override_applied")
+    if breaker_breach_reasons and signal_kind == "essential":
+        alert_reasons.append("essential_signal_breaker_breach")
+    report_to_hao = bool(alert_reasons)
+
     report = {
         "decision": decision,
         "reasons": reasons,
         "deny_reasons": deny_reasons,
         "escalate_reasons": escalate_reasons,
+        "breaker_breach_reasons": breaker_breach_reasons,
+        "overridden_reasons": overridden_reasons,
+        "signal_kind": signal_kind,
         "thresholds": {
             "remaining_deny_below": REMAINING_DENY_BELOW,
+            "remaining_limit": REMAINING_LIMIT,
             "github_attempts_deny_above": GITHUB_DENY_ABOVE,
+            "github_limit": GITHUB_LIMIT,
             "queue_age_escalate_above_seconds":
                 QUEUE_AGE_ESCALATE_ABOVE_SECONDS,
             "idle_escalate_above_seconds": IDLE_ESCALATE_ABOVE_SECONDS,
         },
         "observer": observer,
         "worker": worker,
+        "override": override,
+        "override_applied": override_applied,
         "override_ignored": override_ignored,
+        "alert": {
+            "report_to_hao": report_to_hao,
+            "actionable": report_to_hao,
+            "reasons": alert_reasons,
+        },
+        "report_to_hao": report_to_hao,
+        "actionable": report_to_hao,
         "read_only": True,
         "signal_sent": False,
-        "breaker_overridden": False,
+        "breaker_overridden": override_applied,
     }
     return decision, exit_code, report
 
@@ -382,6 +552,8 @@ class _FailClosedArgumentParser(argparse.ArgumentParser):
             "decision": "fail_closed",
             "reason": reason,
             "detail": message,
+            "report_to_hao": True,
+            "actionable": True,
             "read_only": True,
             "signal_sent": False,
             "breaker_overridden": False,
@@ -460,6 +632,8 @@ def main(argv=None):
             "decision": "fail_closed",
             "reason": exc.reason,
             "detail": exc.detail,
+            "report_to_hao": True,
+            "actionable": True,
             "read_only": True,
             "signal_sent": False,
             "breaker_overridden": False,

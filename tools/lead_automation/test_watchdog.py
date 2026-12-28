@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """Fault-injection tests for watchdog P1 ack_rearmed/trace-ingest (#141)."""
+import json
+import subprocess
+import sys
+import tempfile
+import types
 import unittest
+from pathlib import Path
 
 from tools.lead_automation.watchdog import (
-    apply_amendment, benchmark, complete_lead_ping_step,
+    apply_amendment, benchmark, cmd_comments_to_traces,
+    cmd_prune_pending, comments_payload_to_traces, complete_lead_ping_step,
     continuation_gate, coordinator_step, dry_run_replay, evaluate,
     evaluate_with_expectations, ingest_traces, lead_ping_decision,
+    prune_pending_alerts,
     reserve_lead_ping, trace_from_comment, validate_heartbeat,
 )
 
@@ -1325,6 +1333,76 @@ class LeadPingIdempotency(unittest.TestCase):
                          assign + 28)
 
 
+
+class FlexSignLabelAlias(unittest.TestCase):
+    """Fault injection: Flex signs [Worker Đa Nhiệm], not [Flex].
+
+    Regression Issue #315 2026-12-28: ROLE_MARKERS lacked the alias,
+    so Flex CLAIM/HEARTBEAT/DONE parsed to None, expectations never
+    ingested them, and the watchdog raised false overdue alerts.
+    """
+
+    FLEX_EVENT = "flex-fix-pr321-docs-sync-20261228-1448"
+
+    def _comment(self, kind, event=None, label="Worker Đa Nhiệm",
+                 created_at=None):
+        return {"id": 8143553642,
+                "created_at": NOW - 60 if created_at is None
+                else created_at,
+                "body": (f"[{label}] {kind} — Issue #315\n"
+                         f"event_id: {event or self.FLEX_EVENT}\n"
+                         "role: Flex\nfence: 1\n"
+                         "progress: docs_sync updated, CI checking\n"
+                         "target_files: [tools/lead_automation/README.md]\n"
+                         "current_step: verify CI exact-head\n"
+                         "evidence: head e9c1c9c\n"
+                         "next_step: DONE after CI\n"
+                         "next_checkpoint_at: "
+                         "2027-01-15T16:00:00+07:00\n"
+                         "blocker: none\n")}
+
+    def test_alias_claim_heartbeat_done_parse_as_flex(self):
+        for kind, want in [("CLAIM", "claim"),
+                           ("HEARTBEAT", "heartbeat"),
+                           ("DONE", "done")]:
+            with self.subTest(kind=kind):
+                trace = trace_from_comment(self._comment(kind))
+                self.assertIsNotNone(trace)
+                self.assertEqual(trace["role"], "flex")
+                self.assertEqual(trace["kind"], want)
+                self.assertEqual(trace["event_id"], self.FLEX_EVENT)
+                self.assertEqual(trace["fence"], 1)
+
+    def test_alias_heartbeat_ingests_and_no_false_alert(self):
+        heartbeat_exp = exp(event_id=self.FLEX_EVENT, role="flex",
+                            kind="heartbeat", state="working",
+                            progress_rank=2)
+        trace = trace_from_comment(
+            self._comment("HEARTBEAT", created_at=NOW - 200))
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [heartbeat_exp], {}, {}, NOW - 100, traces=[trace])
+        self.assertEqual(alerts, [])
+        self.assertIn("trace_ingested", results(obs))
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 200)
+        # Second poll past the old deadline still raises nothing.
+        alerts2, _, _, _ = evaluate_with_expectations(
+            exps, state, {}, NOW + 120)
+        self.assertEqual(alerts2, [])
+
+    def test_canonical_flex_label_still_parses(self):
+        trace = trace_from_comment(
+            self._comment("HEARTBEAT", label="Flex"))
+        self.assertEqual(trace["role"], "flex")
+
+    def test_unknown_and_quoted_labels_stay_fail_closed(self):
+        self.assertIsNone(trace_from_comment(
+            self._comment("HEARTBEAT", label="Worker La")))
+        quoted = self._comment("HEARTBEAT")
+        quoted["body"] = "> " + quoted["body"]
+        self.assertIsNone(trace_from_comment(quoted))
+        lead = self._comment("PING HEARTBEAT overdue", label="Lead")
+        self.assertIsNone(trace_from_comment(lead))
+
 class OverheadAndReplay(unittest.TestCase):
     def test_benchmark_measurable_no_network(self):
         out = benchmark(items=20, rounds=20)
@@ -1341,6 +1419,176 @@ class OverheadAndReplay(unittest.TestCase):
         self.assertEqual(alerts, [])
         self.assertIn("candidate_first_confirmation", results(observations))
 
+
+
+class TraceIngest315Subcommands(unittest.TestCase):
+    """Issue #315: inbox #315 trace-ingest + hook subcommands."""
+
+    EVENT315 = "platform-watchdog-trace315-subcommands-20261228-1727"
+    FLEX_EVENT = "flex-manifest-bootstrap-role-20261228-1722"
+
+    def _comment(self, kind, event=None, created_at=NOW - 240,
+                 label="Dev-Platform", body_extra=""):
+        return {"id": abs(hash((kind, event, created_at))) % 10**9,
+                "created_at": created_at,
+                "body": (f"[{label}] {kind} — Issue #315\n"
+                         f"event_id: {event or self.EVENT315}\n"
+                         f"fence: 1\n{body_extra}")}
+
+    def _heartbeat_comment(self, created_at=NOW - 120):
+        body = heartbeat_body(event_id=self.EVENT315)
+        return self._comment("HEARTBEAT", created_at=created_at,
+                             body_extra=body + "\n")
+
+    def test_315_claim_heartbeat_done_ingest_no_false_alert(self):
+        comments = [
+            self._comment("CLAIM", created_at=NOW - 240),
+            self._heartbeat_comment(),
+            self._comment("DONE", created_at=NOW - 60),
+            {"id": 1, "created_at": NOW - 30,
+             "body": "[Lead] PING HEARTBEAT overdue\n"
+                     f"event_id: {self.EVENT315}"},
+        ]
+        traces = comments_payload_to_traces({"issue_comments": comments})
+        self.assertEqual([t["kind"] for t in traces],
+                         ["claim", "heartbeat", "done"])
+        heartbeat_exp = exp(event_id=self.EVENT315, issue=315,
+                            kind="heartbeat", state="working",
+                            progress_rank=2, last_trace_epoch=NOW - 300,
+                            threshold_s=120)
+        alerts, obs, _state, exps = evaluate_with_expectations(
+            [heartbeat_exp], {}, {}, NOW, traces=traces)
+        self.assertEqual(alerts, [])
+        alerts2, _, _, _ = evaluate_with_expectations(
+            exps, _state, {}, NOW + 600, traces=[])
+        self.assertEqual(alerts2, [])
+
+    def test_flex_without_claim_still_alerts_actionable(self):
+        flex_exp = exp(event_id=self.FLEX_EVENT, role="flex", issue=315,
+                       kind="ack", state="assigned",
+                       assigned_at_epoch=NOW - 600,
+                       last_trace_epoch=NOW - 600, threshold_s=120)
+        traces = comments_payload_to_traces([self._comment("CLAIM")])
+        alerts, _obs, state, exps = evaluate_with_expectations(
+            [flex_exp], {}, {}, NOW, traces=traces)
+        self.assertEqual(alerts, [])  # first confirmation only
+        alerts, _obs, _state, _exps = evaluate_with_expectations(
+            exps, state, {}, NOW + 60, traces=traces)
+        self.assertEqual(len(alerts), 1)
+        self.assertTrue(alerts[0]["actionable"])
+        self.assertTrue(alerts[0]["report_to_hao"])
+        self.assertEqual(alerts[0]["event_id"], self.FLEX_EVENT)
+
+    def test_malformed_comments_fail_closed_out_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comments_file = Path(tmp) / "comments.json"
+            out = Path(tmp) / "traces.json"
+            out.write_text('{"traces": [{"event_id": "keep-me"}]}')
+            for payload in ('{"issue_comments": [{"body": 123}]}',
+                            '{"issue_comments": "junk"}',
+                            'not json', '{"comments": [42]}'):
+                comments_file.write_text(payload)
+                rc = cmd_comments_to_traces(types.SimpleNamespace(
+                    comments_file=str(comments_file), out=str(out)))
+                self.assertEqual(rc, 2, payload)
+                self.assertIn("keep-me", out.read_text())
+
+    def test_comments_to_traces_cli_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comments_file = Path(tmp) / "comments.json"
+            out = Path(tmp) / "traces.json"
+            comments_file.write_text(json.dumps(
+                [self._comment("CLAIM")]))
+            rc = cmd_comments_to_traces(types.SimpleNamespace(
+                comments_file=str(comments_file), out=str(out)))
+            self.assertEqual(rc, 0)
+            traces = json.loads(out.read_text())["traces"]
+            self.assertEqual(traces[0]["kind"], "claim")
+            self.assertEqual(traces[0]["event_id"], self.EVENT315)
+
+    def _pending(self, event, deadline=NOW - 300, generation=1):
+        return {"alert_key": f"{event}:heartbeat:{deadline}:f{generation}",
+                "event_id": event, "role": "platform",
+                "kind": "heartbeat", "generation": generation,
+                "deadline_epoch": deadline, "report_to_hao": True,
+                "actionable": True}
+
+    def test_prune_done_and_newer_trace_keep_actionable(self):
+        pending = [self._pending("done-event"),
+                   self._pending(self.EVENT315),
+                   self._pending(self.FLEX_EVENT)]
+        expectations = [exp(event_id="done-event", state="done"),
+                        exp(event_id=self.EVENT315, state="working"),
+                        exp(event_id=self.FLEX_EVENT, role="flex",
+                            state="assigned")]
+        traces = [
+            {"id": "t1", "event_id": self.EVENT315, "role": "platform",
+             "kind": "claim", "timestamp_epoch": NOW - 60, "fence": 1},
+        ]
+        fresh = [self._pending(self.FLEX_EVENT),
+                 self._pending("fresh-event", deadline=NOW - 60)]
+        kept, pruned, added = prune_pending_alerts(
+            pending, expectations, traces, fresh)
+        self.assertEqual([e["event_id"] for e in kept],
+                         [self.FLEX_EVENT, "fresh-event"])
+        self.assertEqual({p["event_id"] for p in pruned},
+                         {"done-event", self.EVENT315})
+        self.assertEqual(added, [fresh[1]["alert_key"]])
+
+    def test_prune_invalid_heartbeat_and_old_generation_keep(self):
+        pending = [self._pending(self.EVENT315, generation=2)]
+        traces = [
+            {"id": "t1", "event_id": self.EVENT315, "role": "platform",
+             "kind": "heartbeat", "timestamp_epoch": NOW - 60,
+             "fence": 2, "body": "one line heartbeat"},
+            {"id": "t2", "event_id": self.EVENT315, "role": "platform",
+             "kind": "done", "timestamp_epoch": NOW - 30, "fence": 1},
+        ]
+        kept, pruned, _added = prune_pending_alerts(
+            pending, [], traces, [])
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(pruned, [])
+
+    def test_prune_pending_corrupt_input_fail_closed_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pending = Path(tmp) / "pending.json"
+            expectations = Path(tmp) / "expectations.json"
+            fresh = Path(tmp) / "fresh.json"
+            original = json.dumps([self._pending(self.FLEX_EVENT)])
+            pending.write_text(original)
+            expectations.write_text('{"expectations": []}')
+            fresh.write_text('{"alerts": []}')
+            # Corrupt expectations: pending must not be rewritten.
+            expectations.write_text('{"expectations": "junk"}')
+            rc = cmd_prune_pending(types.SimpleNamespace(
+                pending=str(pending), expectations=str(expectations),
+                traces_file=None, fresh_alerts_file=str(fresh)))
+            self.assertEqual(rc, 2)
+            self.assertEqual(pending.read_text(), original)
+            # Corrupt pending itself: also untouched.
+            pending.write_text('[{"no_alert_key": true}]')
+            expectations.write_text('{"expectations": []}')
+            rc = cmd_prune_pending(types.SimpleNamespace(
+                pending=str(pending), expectations=str(expectations),
+                traces_file=None, fresh_alerts_file=str(fresh)))
+            self.assertEqual(rc, 2)
+            self.assertEqual(pending.read_text(),
+                             '[{"no_alert_key": true}]')
+
+    def test_hook_calls_only_existing_subcommands_inbox_315(self):
+        here = Path(__file__).resolve().parent
+        hook = (here / "elementals-status-hook-pilot.sh").read_text()
+        self.assertIn('INBOX_ISSUES:-315', hook)
+        self.assertIn("watchdog_subcommand_missing", hook)
+        help_out = subprocess.run(
+            [sys.executable, str(here / "watchdog.py"), "--help"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(help_out.returncode, 0, help_out.stderr)
+        for subcommand in ("comments-to-traces", "prune-pending"):
+            self.assertIn(subcommand, hook)
+            self.assertIn(subcommand, help_out.stdout)
+        # Trace file is passed into check (ingest before alert).
+        self.assertIn("--traces-file", hook)
 
 if __name__ == "__main__":
     unittest.main()

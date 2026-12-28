@@ -73,6 +73,27 @@ class FakeCoord:
         self.calls.append(("status", seq, tok))
         if self.fail_status:
             raise RuntimeError("status boom")
+        # Simulate the deployed coordinator rewriting STATUS: seq and
+        # the token map it was handed become the next read's body, and
+        # supplied role lines replace the old ones. Missing token
+        # keys would become 0 here, exactly like production.
+        import re as _re
+        full = {k: tok.get(k, 0) for k in "gptqcl"}
+        body = _re.sub(
+            r"agent-status: seq=\d+ g=\d+ p=\d+ t=\d+ q=\d+ c=\d+ l=\d+",
+            f"agent-status: seq={seq} g={full['g']} p={full['p']} "
+            f"t={full['t']} q={full['q']} c={full['c']} l={full['l']}",
+            self.body)
+        for label, line in (lines or {}).items():
+            if not isinstance(line, str):
+                continue
+            if _re.search(rf"^{_re.escape(label)}:", body, _re.M):
+                body = _re.sub(rf"^{_re.escape(label)}:.*$",
+                               line.replace("\\", "\\\\"), body,
+                               count=1, flags=_re.M)
+            else:
+                body = body.rstrip() + "\n" + line + "\n"
+        self.body = body
         return "9d79e26"
 
     def signal(self, seq, tok):
@@ -117,7 +138,8 @@ class LeadAutomationTest(unittest.TestCase):
         role = kw.pop("role", "platform")
         label = la.ROLE_LABEL[role]
         return la.assign(
-            role=role, issue=141, event_id=event_id, kind=kind,
+            role=role, issue=kw.pop("issue", la.CANONICAL_INBOX_ISSUE),
+            event_id=event_id, kind=kind,
             threshold_s=600, ack_threshold_s=60, comment_body="work",
             status_lines={label: kw.pop(
                 "status_line",
@@ -189,7 +211,7 @@ class LeadAutomationTest(unittest.TestCase):
     def test_assign_writes_expectations_before_signal_and_distinct_token(self):
         coord = FakeCoord()
         result = la.assign(
-            role="platform", issue=141, event_id="evt-1", kind="done",
+            role="platform", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-1", kind="done",
             threshold_s=600, ack_threshold_s=60, comment_body="work",
             status_lines={"Dev-Platform": "Dev-Platform: state:assigned; "
                               "assigned:#141; event_id:evt-1",
@@ -207,7 +229,7 @@ class LeadAutomationTest(unittest.TestCase):
     def test_assign_failure_keeps_expectation_armed(self):
         coord = FakeCoord(fail_signal=True)
         with self.assertRaises(RuntimeError):
-            la.assign(role="qa", issue=141, event_id="evt-2", kind="verdict",
+            la.assign(role="qa", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-2", kind="verdict",
                       threshold_s=600, ack_threshold_s=60, comment_body="v",
                       status_lines={"QA": "QA: state:assigned; assigned:#141; "
                                     "event_id:evt-2", "Lead": "y"},
@@ -367,6 +389,12 @@ class LeadAutomationTest(unittest.TestCase):
                 self.assert_two_poll_alert()
                 data = la.load_registry()
                 data["expectations"] = []
+                # Fresh fixture for the next subTest: the checkpoint
+                # from the seq=241 assign must not make the seq=240
+                # fixture body a seq regression (A4 fail-closed).
+                data.pop("reconcile_checkpoint", None)
+                data.pop("role_leases", None)
+                data.pop("fencing", None)
                 la.save_registry(data)
 
     def test_pr153_f3c_complete_clears_only_that_event_idempotent(self):
@@ -627,7 +655,7 @@ class LeadAutomationTest(unittest.TestCase):
         second = self.do_assign(coord, event_id="evt-b")
         self.assertTrue(second["duplicate_existing"])
         self.assertEqual(second["event_id"], "evt-a")
-        self.assertEqual(second["work_key"], "platform:141:done")
+        self.assertEqual(second["work_key"], "platform:315:done")
         self.assertEqual([c[0] for c in coord.calls],
                          ["comment", "status", "signal"])
 
@@ -664,7 +692,7 @@ class LeadAutomationTest(unittest.TestCase):
         # Dòng STATUS cũ chưa có work_key nhưng trùng role+issue+head:
         # caller legacy (key derive) vẫn bị chặn dạng duplicate_existing.
         body = status_body(
-            259, "Dev-Platform: state:assigned-fix; assigned:#141; "
+            259, "Dev-Platform: state:assigned-fix; assigned:#315; "
                  "event_id:evt-existing; head:c49c8e3ba6e3; next:claim")
         coord = FakeCoord(body=body)
         result = self.do_assign(
@@ -781,10 +809,10 @@ class LeadAutomationTest(unittest.TestCase):
             action="update-branch", target="pr232")
         self.assertNotIn("duplicate_existing", first)
         self.assertEqual(first["semantic_key"],
-                         "presentation:141:update-branch:pr232")
+                         "presentation:315:update-branch:pr232")
         armed = self.armed("evt-pr232-a")
         self.assertTrue(all(
-            e["semantic_key"] == "presentation:141:update-branch:pr232"
+            e["semantic_key"] == "presentation:315:update-branch:pr232"
             and e["action"] == "update-branch" and e["target"] == "pr232"
             for e in armed))
         calls_after_first = list(coord.calls)
@@ -802,7 +830,7 @@ class LeadAutomationTest(unittest.TestCase):
         dup_audit = [r for r in self.audit_records()
                      if r["event"] == "assign_duplicate_existing"]
         self.assertEqual(dup_audit[-1]["semantic_key"],
-                         "presentation:141:update-branch:pr232")
+                         "presentation:315:update-branch:pr232")
         self.assertEqual(dup_audit[-1]["reason"], "same_semantic_target")
         self.assertLess(second["timings_ms"]["guard_ms"], 1000)
 
@@ -810,10 +838,10 @@ class LeadAutomationTest(unittest.TestCase):
         # Registry mất/rỗng nhưng STATUS còn sem:: vẫn chặn trùng ngữ
         # nghĩa dù work_key khác hẳn.
         body = status_body(
-            1115, "Dev-Presentation: state:assigned; assigned:#141; "
+            1115, "Dev-Presentation: state:assigned; assigned:#315; "
                   "event_id:evt-pr232-a; "
                   "work_key:presentation:pr232-branch-update:v1; "
-                  "sem:presentation:141:update-branch:pr232; next:claim")
+                  "sem:presentation:315:update-branch:pr232; next:claim")
         coord = FakeCoord(body=body)
         result = self.do_assign(
             coord, role="presentation", event_id="evt-pr232-b",
@@ -854,7 +882,7 @@ class LeadAutomationTest(unittest.TestCase):
         events = {e["event_id"]
                   for e in la.load_registry()["expectations"]
                   if e.get("semantic_key")
-                  == "presentation:141:update-branch:pr232"}
+                  == "presentation:315:update-branch:pr232"}
         self.assertEqual(events, {"evt-d"})
         cleared = [r for r in self.audit_records()
                    if r["event"] == "assign_cleared_stale_work_key"]
@@ -871,7 +899,7 @@ class LeadAutomationTest(unittest.TestCase):
         events = {e["event_id"]
                   for e in la.load_registry()["expectations"]
                   if e.get("semantic_key")
-                  == "presentation:141:update-branch:pr232"}
+                  == "presentation:315:update-branch:pr232"}
         self.assertEqual(events, {"evt-e"})
 
     def test_sem3_corrupt_registry_and_bad_inputs_fail_closed(self):
@@ -990,7 +1018,7 @@ class LeadAutomationTest(unittest.TestCase):
         # enforce label trước mọi write.
         coord = FakeCoord(body=OLD_STATUS)
         with self.assertRaises(ValueError):
-            la.assign(role="platform", issue=141, event_id="evt-nolabel",
+            la.assign(role="platform", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-nolabel",
                       kind="done", threshold_s=600, ack_threshold_s=60,
                       comment_body="work",
                       status_lines={"Lead": "Lead: state:production"},
@@ -998,7 +1026,7 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertEqual(coord.calls, [])
         self.assertEqual(la.load_registry()["expectations"], [])
         with self.assertRaises(ValueError):
-            la.assign(role="platform", issue=141, event_id="evt-nolabel2",
+            la.assign(role="platform", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-nolabel2",
                       kind="done", threshold_s=600, ack_threshold_s=60,
                       comment_body="work",
                       status_lines={"Dev-Platform": "x", "Lead": "y"},
@@ -1014,7 +1042,7 @@ class LeadAutomationTest(unittest.TestCase):
         for kind in ("ack", "heartbeat", "done"):
             la.upsert_expectation(
                 data, event_id="presentation-fix-pr157-af3-20261222-1823",
-                role="presentation", issue=141, kind=kind, threshold_s=600,
+                role="presentation", issue=la.CANONICAL_INBOX_ISSUE, kind=kind, threshold_s=600,
                 source="assign", assign_phase="signal_emitted",
                 assign_status_seq=271)
         if with_checkpoint:
@@ -1121,7 +1149,7 @@ class LeadAutomationTest(unittest.TestCase):
         # Legacy registry: no checkpoint key at all.
         data = {"version": 1, "expectations": []}
         la.upsert_expectation(
-            data, event_id="evt-legacy", role="platform", issue=141,
+            data, event_id="evt-legacy", role="platform", issue=la.CANONICAL_INBOX_ISSUE,
             kind="ack", threshold_s=60, source="assign",
             assign_phase="signal_emitted", assign_status_seq=249)
         la.save_registry(data)
@@ -1143,7 +1171,7 @@ class LeadAutomationTest(unittest.TestCase):
         # Corrupt checkpoint shape: derive from expectations, still guard.
         data = la.load_registry()
         la.upsert_expectation(
-            data, event_id="evt-legacy2", role="platform", issue=141,
+            data, event_id="evt-legacy2", role="platform", issue=la.CANONICAL_INBOX_ISSUE,
             kind="ack", threshold_s=60, source="assign",
             assign_phase="signal_emitted", assign_status_seq=250)
         data["reconcile_checkpoint"] = "garbage"
@@ -1209,7 +1237,7 @@ class LeadAutomationTest(unittest.TestCase):
         for kind in ("ack", "heartbeat", "done"):
             la.upsert_expectation(
                 data, event_id="platform-fix-stale-reconcile-20261223-0210",
-                role="platform", issue=141, kind=kind, threshold_s=600,
+                role="platform", issue=la.CANONICAL_INBOX_ISSUE, kind=kind, threshold_s=600,
                 source="assign", assign_phase="signal_emitted",
                 assign_status_seq=354)
         data["reconcile_checkpoint"] = {
@@ -1275,6 +1303,1364 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertIn(
             "evt-amend",
             la.load_registry()["reconcile_checkpoint"]["completed_events"])
+
+
+class RoleBusyLeasePingFenceTests(unittest.TestCase):
+    """PR #255 G1-G3 + fencing F1-F8 (Issue #259)."""
+
+    setUp = LeadAutomationTest.setUp
+    tearDown = LeadAutomationTest.tearDown
+    do_assign = LeadAutomationTest.do_assign
+    armed = LeadAutomationTest.armed
+
+    def test_role_busy_zero_write_and_supersede(self):
+        act = [{"role": "platform", "event_id": "e1", "state": "working"}]
+        r = la.role_busy_gate(act, "platform", "e2")
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+        self.assertTrue(
+            la.role_busy_gate(act, "platform", "e2", supersede=True)["ok"])
+        self.assertTrue(la.role_busy_gate(act, "qa", "e2")["ok"])
+
+    def test_ping_cooldown(self):
+        self.assertFalse(la.ping_gate(1000, 1017)["ok"])
+        self.assertEqual(la.ping_gate(1000, 1017)["writes"], 0)
+        self.assertTrue(la.ping_gate(1000, 1180)["ok"])
+        self.assertFalse(la.ping_gate(None, 100, cooldown_s=60)["ok"])
+
+    def test_g1_surrogate_control_event_id_never_role_free(self):
+        for bad in ("e\ud800x", "e\udfff", "e\x01x", "e\x7fx",
+                    "e\u00e9x", "e x", "", " e1", "-e1", "e" * 129):
+            r = la.role_busy_gate([], "platform", bad)
+            self.assertFalse(r["ok"], repr(bad))
+            self.assertEqual(r["writes"], 0)
+            act = [{"role": "platform", "event_id": bad,
+                    "state": "working"}]
+            r = la.role_busy_gate(act, "platform", "e2")
+            self.assertFalse(r["ok"], repr(bad))
+            self.assertEqual(r["reason"], "corrupt_expectation")
+
+    def test_g2_huge_int_ping_gate_never_raises(self):
+        import math
+        for args in ((10 ** 400, 1000), (0, 10 ** 400),
+                     (0, 1000, 10 ** 400), (-(10 ** 400), 1000),
+                     (True, 1000), (math.nan, 1000), (math.inf, 1000),
+                     (2000, 1000), (-1, 1000)):
+            r = la.ping_gate(*args)
+            self.assertFalse(r["ok"], args)
+            self.assertEqual(r["writes"], 0)
+        r = la.ping_gate(1000, 1179)
+        self.assertEqual(r["retry_after_s"], 1)
+
+    def test_corrupt_expectation_variants_fail_closed(self):
+        for bad in ([{}],
+                    [{"role": "platform", "event_id": "e1"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "Working"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "bogus"}],
+                    [{"role": 123, "event_id": "e1", "state": "working"}],
+                    [{"role": ["platform"], "event_id": "e1",
+                      "state": "working"}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "working", "fence": True}],
+                    [{"role": "platform", "event_id": "e1",
+                      "state": "working", "fence": 10 ** 400}]):
+            r = la.role_busy_gate(bad, "platform", "e2")
+            self.assertFalse(r["ok"], bad); self.assertEqual(r["writes"], 0)
+        done = [{"role": "platform", "event_id": "e1", "state": "done"}]
+        self.assertTrue(la.role_busy_gate(done, "platform", "e2")["ok"])
+        for bad_sup in ("false", "true", 1, 0, None, []):
+            act = [{"role": "platform", "event_id": "e1",
+                    "state": "working"}]
+            r = la.role_busy_gate(act, "platform", "e2",
+                                  supersede=bad_sup)
+            self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+
+    def test_assign_role_busy_and_duplicate_ping_zero_github_write(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        first = self.do_assign(coord, event_id="evt-a", work_key="wk-a")
+        self.assertEqual(first["fence"], 1)
+        calls = list(coord.calls)
+        busy = self.do_assign(coord, event_id="evt-b", work_key="wk-b")
+        self.assertTrue(busy["role_busy"])
+        self.assertEqual(busy["existing_event_id"], "evt-a")
+        self.assertEqual(busy["writes"], 0)
+        self.assertEqual(coord.calls, calls)
+        ping = self.do_assign(coord, event_id="evt-a", work_key="wk-a")
+        self.assertTrue(ping["ping_cooldown"])
+        self.assertEqual(ping["writes"], 0)
+        self.assertEqual(coord.calls, calls)
+        # Explicit supersede bumps fence before the GitHub write.
+        sup = self.do_assign(coord, event_id="evt-b", work_key="wk-b",
+                             supersede=True)
+        self.assertEqual(sup["fence"], 2)
+        self.assertTrue(all(e["fence"] == 2 for e in self.armed("evt-b")))
+
+    def test_fence_takeover_stale_complete_and_merge_gate(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-x",
+                       head="abc1234")
+        sup = self.do_assign(coord, event_id="evt-b", work_key="wk-x",
+                             head="def5678", supersede=True)
+        self.assertEqual(sup["fence"], 2)
+        key = sup["assignment_key"]
+        data = la.load_registry()
+        # Stale / missing / future / malformed / wrong head reject.
+        for fence, head, reason in (
+                (1, "def5678", "stale_fence"),
+                (None, "def5678", "missing_fence"),
+                (3, "def5678", "future_fence"),
+                (True, "def5678", "malformed_fence"),
+                (10 ** 400, "def5678", "malformed_fence"),
+                (2, "abc1234", "wrong_head")):
+            r = la.fence_check(data, assignment_key=key,
+                               event_id="evt-b", fence=fence, head=head)
+            self.assertFalse(r["ok"], (fence, head))
+            self.assertEqual(r["reason"], reason)
+        self.assertTrue(la.merge_fence_gate(
+            data, assignment_key=key, event_id="evt-b", fence=2,
+            head="def5678")["ok"])
+        self.assertFalse(la.merge_fence_gate(
+            data, assignment_key=key, event_id="evt-b", fence=None,
+            head="def5678")["ok"])
+        # Old-generation worker wakes up: stale DONE clears nothing.
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-a", fence=1, assignment_key=key)
+        self.assertTrue(self.armed("evt-b"))
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-b", assignment_key=key)
+        self.assertTrue(self.armed("evt-b"))
+        # Current generation completes; duplicate terminal rejects;
+        # fencing record persists across reload (restart).
+        self.assertEqual(la.complete_event(
+            "evt-b", fence=2, assignment_key=key, head="def5678"), 3)
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-b", fence=2, assignment_key=key)
+        rec = la.load_registry()["fencing"]["assignments"][key]
+        self.assertEqual(rec["generation"], 2)
+        self.assertEqual(rec["state"], "completed")
+
+    def test_reconcile_never_resets_bumped_fence(self):
+        coord = FakeCoord(body=OLD_STATUS)
+        self.do_assign(coord, event_id="evt-a", work_key="wk-y")
+        self.do_assign(coord, event_id="evt-b", work_key="wk-y",
+                       supersede=True)
+        data = la.load_registry()
+        la.clear_expectations(data, "evt-b")
+        la.save_registry(data)
+        body = status_body(
+            999, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:evt-b; work_key:wk-y; fence:2; next:claim")
+        result = la.reconcile(body, now=T0)
+        self.assertEqual(result["created"], ["evt-b"])
+        self.assertEqual(self.armed("evt-b")[0]["fence"], 2)
+
+    def test_two_process_atomic_lease_and_ping(self):
+        script = (
+            "import json,sys;"
+            "sys.path.insert(0,sys.argv[1]);"
+            "import lead_automation as la;"
+            "from pathlib import Path;"
+            "base=Path(sys.argv[2]);"
+            "la.BASE=base;la.EXPECTATIONS=base/'expectations.json';"
+            "la.AUDIT=base/'audit.jsonl';la.LOCK=base/'lead.lock';"
+            "fn=getattr(la,sys.argv[3]);"
+            "kw=json.loads(sys.argv[4]);"
+            "print(json.dumps(fn(**kw)))")
+        here = str(Path(__file__).resolve().parent)
+
+        def spawn(fn, kw):
+            return subprocess.Popen(
+                [sys.executable, "-c", script, here, str(self.base),
+                 fn, json.dumps(kw)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True)
+
+        procs = [spawn("atomic_claim_role_lease",
+                       {"role": "platform", "event_id": f"evt-{i}",
+                        "assignment_key": "wk-race", "now": T0})
+                 for i in (1, 2)]
+        results = [json.loads(p.communicate(timeout=30)[0])
+                   for p in procs]
+        self.assertEqual(sorted(r["ok"] for r in results), [False, True])
+        loser = [r for r in results if not r["ok"]][0]
+        self.assertEqual(loser["reason"], "role_busy")
+        self.assertEqual(loser["writes"], 0)
+        winner = la.load_registry()["role_leases"]["platform"]["event_id"]
+        procs = [spawn("atomic_ping_role_lease",
+                       {"role": "platform", "event_id": winner,
+                        "now": T0 + 1000}) for _ in range(2)]
+        results = [json.loads(p.communicate(timeout=30)[0])
+                   for p in procs]
+        self.assertEqual(sorted(r["ok"] for r in results), [False, True])
+        self.assertEqual(
+            [r for r in results if not r["ok"]][0]["reason"],
+            "ping_cooldown")
+
+    def test_atomic_claim_invalid_arguments_zero_write(self):
+        # QA FAIL PR #255 exact-head 13f952a (G1 residual): the
+        # atomic lease path must validate role/event_id/head before
+        # any mutation/persist, with and without an existing lease.
+        import copy
+        bad_roles = ("bogus", "", ["platform"], {"r": 1}, True,
+                     None, 123, b"platform")
+        bad_events = ("", " ", " e1", "e 1", "e\x01x", "e\x7fx",
+                      "e\ud800x", "e\u00e9x", "-e1", "e" * 129,
+                      ["e1"], {"e": 1}, True, None, 123)
+        bad_heads = ("", "abc12", "zzzzzzz", "abc123g", "abc 123",
+                     "a" * 41, ["abc1234"], {"h": 1}, True, 123,
+                     10 ** 400)
+        variants = (
+            [{"role": r} for r in bad_roles]
+            + [{"event_id": e} for e in bad_events]
+            + [{"head": h} for h in bad_heads]
+            + [{"supersede": "true"}, {"assignment_key": "wk x"},
+               {"assignment_key": ["wk"]}])
+        for existing in (False, True):
+            for override in variants:
+                data = {}
+                if existing:
+                    ok = la.claim_role_lease(
+                        data, role="platform", event_id="evt-live",
+                        assignment_key="wk-live", head="abc1234",
+                        now=T0)
+                    self.assertTrue(ok["ok"], ok)
+                before = copy.deepcopy(data)
+                before_bytes = json.dumps(data, sort_keys=True)
+                kw = {"role": "platform", "event_id": "evt-new",
+                      "assignment_key": "wk-new", "head": "def5678",
+                      "now": T0}
+                kw.update(override)
+                r = la.claim_role_lease(data, **kw)
+                self.assertFalse(r["ok"], (existing, override, r))
+                self.assertEqual(r["reason"], "invalid_input",
+                                 (existing, override, r))
+                self.assertEqual(r["writes"], 0)
+                self.assertEqual(data, before, (existing, override))
+                self.assertEqual(json.dumps(data, sort_keys=True),
+                                 before_bytes, (existing, override))
+        # Valid exact/prefix/None heads still claim; role_free only
+        # for fully valid arguments.
+        for head in (None, "abc1234", "ABC1234",
+                     "a" * 40):
+            data = {}
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-ok",
+                assignment_key="wk-ok", head=head, now=T0)
+            self.assertTrue(r["ok"], (head, r))
+            self.assertEqual(r["writes"], 1)
+        # Atomic wrapper: invalid values and missing/unknown kwargs
+        # reject invalid_input zero-write, registry file untouched.
+        seed = {"expectations": []}
+        la.save_registry(seed)
+        before_bytes = la.EXPECTATIONS.read_bytes()
+        for kw in ({"role": ["platform"], "event_id": "evt-x",
+                    "assignment_key": "wk-x", "now": T0},
+                   {"role": "platform", "event_id": "e\x01x",
+                    "assignment_key": "wk-x", "now": T0},
+                   {"role": "platform", "event_id": "evt-x",
+                    "assignment_key": "wk-x", "head": "nope!",
+                    "now": T0},
+                   {"role": "platform", "event_id": "evt-x"},
+                   {"role": "platform", "event_id": "evt-x",
+                    "assignment_key": "wk-x", "bogus": 1}):
+            r = la.atomic_claim_role_lease(**kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, kw)
+
+    def test_merge_gate_record_head_null_rejects(self):
+        # QA FAIL PR #255 exact-head 13f952a (F7 residual): an
+        # issued record with head null/missing must not pass the
+        # merge gate on fence+event alone.
+        for rec in ({"generation": 1, "event_id": "evt-a",
+                     "head": None},
+                    {"generation": 1, "event_id": "evt-a"},
+                    {"generation": 2, "event_id": "evt-a",
+                     "head": None}):
+            data = {"fencing": {"assignments": {"wk-h": rec}}}
+            r = la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=rec["generation"], head="abc1234")
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "missing_record_head", rec)
+            self.assertEqual(r["writes"], 0)
+            r = la.fence_check(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=rec["generation"], head="abc1234")
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "missing_record_head", rec)
+        # Issued record with head: exact and prefix match pass,
+        # wrong head / stale / future / wrong event still reject.
+        data = {"fencing": {"assignments": {"wk-h": {
+            "generation": 2, "event_id": "evt-a",
+            "head": "abc1234def5678"}}}}
+        for head in ("abc1234def5678", "abc1234",
+                     "abc1234def5678" + "0" * 24):
+            self.assertTrue(la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id="evt-a",
+                fence=2, head=head)["ok"], head)
+        for fence, event_id, head, reason in (
+                (2, "evt-a", "def5678", "wrong_head"),
+                (1, "evt-a", "abc1234", "stale_fence"),
+                (3, "evt-a", "abc1234", "future_fence"),
+                (2, "evt-b", "abc1234", "wrong_event")):
+            r = la.merge_fence_gate(
+                data, assignment_key="wk-h", event_id=event_id,
+                fence=fence, head=head)
+            self.assertFalse(r["ok"], (fence, event_id, head))
+            self.assertEqual(r["reason"], reason)
+            self.assertEqual(r["writes"], 0)
+
+
+    def test_corrupt_fencing_record_fail_closed(self):
+        # QA FAIL PR #255 exact-head 60c7b8e (F1): a corrupt
+        # fencing record must reject corrupt_fencing writes: 0 with
+        # the registry unchanged -- never reset generation to 1,
+        # never bump/overwrite the corrupt record.
+        import copy
+        good = {"generation": 5, "event_id": "evt-old",
+                "head": "abc1234"}
+        variants = [
+            None, "junk", 123, ["generation"], True,
+            {**good, "generation": "7"},
+            {**good, "generation": True},
+            {**good, "generation": 10 ** 400},
+            {**good, "generation": 0},
+            {**good, "generation": 5.0},
+            {k: v for k, v in good.items() if k != "generation"},
+            {**good, "event_id": "e\x01x"},
+            {**good, "event_id": "e\ud800x"},
+            {**good, "event_id": ""},
+            {**good, "event_id": 123},
+            {**good, "head": "nope!"},
+            {**good, "head": 123},
+            {**good, "head": ["abc1234"]},
+            {**good, "bogus": 1},
+            {**good, "updated_at_epoch": "soon"},
+            {**good, "updated_at_epoch": 10 ** 400},
+            {**good, "state": "working"},
+        ]
+        for rec in variants:
+            data = {"expectations": [],
+                    "fencing": {"assignments": {"wk-x": rec}}}
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "corrupt_fencing", rec)
+            self.assertEqual(r["writes"], 0, rec)
+            self.assertEqual(data, before, rec)
+            # Atomic wrapper: registry file byte-for-byte unchanged.
+            # (A lone-surrogate event_id cannot be persisted by
+            # save_registry's ensure_ascii=False dump at all; the
+            # direct-path assertion above covers that variant.)
+            try:
+                la.save_registry(copy.deepcopy(data))
+            except UnicodeEncodeError:
+                continue
+            before_bytes = la.EXPECTATIONS.read_bytes()
+            r = la.atomic_claim_role_lease(
+                role="qa", event_id="evt-x", assignment_key="wk-x",
+                head="abc1234", now=T0)
+            self.assertFalse(r["ok"], rec)
+            self.assertEqual(r["reason"], "corrupt_fencing", rec)
+            self.assertEqual(r["writes"], 0, rec)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, rec)
+        # Valid records still work: same event does not churn,
+        # new event bumps, completed record re-claims with a bump.
+        data = {"fencing": {"assignments": {"wk-x": {
+            "generation": 5, "event_id": "evt-x",
+            "head": "abc1234", "updated_at_epoch": T0}}}}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 5)
+        data = {"fencing": {"assignments": {"wk-x": {
+            "generation": 5, "event_id": "evt-old",
+            "head": "abc1234", "state": "completed",
+            "updated_at_epoch": T0}}}}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 6)
+
+    def test_present_null_fencing_corrupt_every_entrypoint(self):
+        # Residual PR #255 (head 58d35ab): a present null fencing
+        # record/container is corrupt_fencing writes: 0 at every
+        # entrypoint -- never absent, never generation reset to 1.
+        # Absence remains the only legacy path.
+        import copy
+        containers = [
+            {"fencing": None}, {"fencing": "junk"}, {"fencing": 123},
+            {"fencing": []}, {"fencing": True}, {"fencing": {}},
+            {"fencing": {"assignments": None}},
+            {"fencing": {"assignments": "junk"}},
+            {"fencing": {"assignments": [], }},
+            {"fencing": {"assignments": {}, "bogus": 1}},
+            {"fencing": {"bogus": {}}},
+        ]
+        records = [None, "junk", 123, [], True, 5.0]
+        variants = containers + [
+            {"fencing": {"assignments": {"wk-x": rec}}}
+            for rec in records]
+        for variant in variants:
+            data = {"expectations": [], **copy.deepcopy(variant)}
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], variant)
+            self.assertEqual(r["reason"], "corrupt_fencing", variant)
+            self.assertEqual(r["writes"], 0, variant)
+            self.assertEqual(data, before, variant)
+            for gate in (la.fence_check, la.merge_fence_gate):
+                r = gate(data, assignment_key="wk-x",
+                         event_id="evt-x", fence=1, head="abc1234")
+                self.assertFalse(r["ok"], (gate, variant))
+                self.assertEqual(r["reason"], "corrupt_fencing",
+                                 (gate, variant))
+                self.assertEqual(r["writes"], 0, (gate, variant))
+            # Atomic wrapper + complete: registry file unchanged,
+            # complete clears nothing.
+            seeded = {"expectations": [{
+                "event_id": "evt-x", "kind": "done",
+                "assignment_key": "wk-x"}], **copy.deepcopy(variant)}
+            la.save_registry(copy.deepcopy(seeded))
+            before_bytes = la.EXPECTATIONS.read_bytes()
+            r = la.atomic_claim_role_lease(
+                role="qa", event_id="evt-x", assignment_key="wk-x",
+                head="abc1234", now=T0)
+            self.assertFalse(r["ok"], variant)
+            self.assertEqual(r["reason"], "corrupt_fencing", variant)
+            self.assertEqual(r["writes"], 0, variant)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, variant)
+            with self.assertRaises(ValueError):
+                la.complete_event("evt-x", fence=1,
+                                  assignment_key="wk-x",
+                                  head="abc1234")
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, variant)
+            self.assertTrue(self.armed("evt-x"), variant)
+        # Present-null lease container/record: corrupt_lease.
+        for variant in ({"role_leases": None},
+                        {"role_leases": "junk"},
+                        {"role_leases": {"qa": None}},
+                        {"role_leases": {"qa": "junk"}}):
+            data = copy.deepcopy(variant)
+            before = copy.deepcopy(data)
+            r = la.claim_role_lease(
+                data, role="qa", event_id="evt-x",
+                assignment_key="wk-x", head="abc1234", now=T0)
+            self.assertFalse(r["ok"], variant)
+            self.assertEqual(r["reason"], "corrupt_lease", variant)
+            self.assertEqual(r["writes"], 0, variant)
+            self.assertEqual(data, before, variant)
+        # Absent fencing/lease stays the legacy generation-1 path;
+        # merge gate still requires an issued record.
+        data = {}
+        r = la.claim_role_lease(
+            data, role="qa", event_id="evt-x",
+            assignment_key="wk-x", head="abc1234", now=T0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["fence"], 1)
+        self.assertTrue(la.fence_check(
+            {}, assignment_key="wk-x", event_id="evt-x")["ok"])
+        r = la.merge_fence_gate(
+            {}, assignment_key="wk-x", event_id="evt-x", fence=1,
+            head="abc1234")
+        self.assertEqual(r["reason"], "unissued_fence")
+        # Reconcile never recreates an expectation at generation 1
+        # over a present-null fencing record.
+        la.save_registry({
+            "expectations": [],
+            "fencing": {"assignments": {"wk-y": None}}})
+        body = status_body(
+            999, "Dev-Platform: state:working; assigned:#141; "
+                 "event_id:evt-b; work_key:wk-y; next:claim")
+        result = la.reconcile(body, now=T0)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(self.armed("evt-b"), [])
+
+    def test_atomic_ping_kwargs_invalid_input(self):
+        # QA FAIL PR #255 exact-head 60c7b8e (F2): missing/unknown
+        # kwargs reject invalid_input writes: 0, never TypeError,
+        # registry file untouched.
+        la.save_registry({"expectations": []})
+        before_bytes = la.EXPECTATIONS.read_bytes()
+        for kw in ({}, {"role": "qa"}, {"event_id": "evt-x"},
+                   {"role": "qa", "event_id": "evt-x", "bogus": 1},
+                   {"role": "qa", "event_id": "evt-x",
+                    "assignment_key": "wk-x"}):
+            r = la.atomic_ping_role_lease(**kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0, kw)
+            self.assertEqual(la.EXPECTATIONS.read_bytes(),
+                             before_bytes, kw)
+        # Well-formed kwargs still reach the ping gate.
+        r = la.atomic_ping_role_lease(
+            role="qa", event_id="evt-x", now=T0)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["reason"], "no_lease", r)
+        self.assertEqual(r["writes"], 0, r)
+
+    def test_preflight_common_input_boundary(self):
+        cases = [
+            (b'{"a":1,"a":2}', "duplicate_key"),
+            (b'{"a":"\\ud800"}', "control_or_surrogate"),
+            (b'{"a":"x\\u0001y"}', "control_or_surrogate"),
+            (b'{"a":' + b'9' * 400 + b'}', "huge_int"),
+            (b'{"a":NaN}', "non_finite"),
+            (b'{"a":Infinity}', "non_finite"),
+            (b'[' * 40 + b']' * 40, "deep_nesting"),
+            (b'{"a":"../secret"}', "path_traversal"),
+            (b'{"a":"x/../../y"}', "path_traversal"),
+            (b'not json', "invalid_json"),
+            (b'\xff\xfe{}', "invalid_utf8"),
+            (b'', "invalid_json"),
+            (b'{"a":{"b":1,"b":2}}', "duplicate_key"),
+            (b'{"a":"x\\u007fy"}', "control_or_surrogate"),
+            (b'{"a":"x\\u0085y"}', "control_or_surrogate"),
+            (b'{"a":"x\\u009fy"}', "control_or_surrogate"),
+            (b'{"\\u0085":1}', "control_or_surrogate"),
+            (b'{"a":1e999}', "non_finite"),
+            (b'{"a":-Infinity}', "non_finite"),
+            (b'{"a":9223372036854775808}', "huge_int"),
+            (b'{"a":-9223372036854775808}', "huge_int"),
+            (b'{"a":"./secret"}', "path_traversal"),
+            (b'{"a":"x/./y"}', "path_traversal"),
+            (b'{"a":"x/."}', "path_traversal"),
+            (b'{"a":"."}', "path_traversal"),
+            (b'{"a":"..\\\\secret"}', "path_traversal"),
+        ]
+        for raw, reason in cases:
+            r = la.preflight_json_bytes(raw)
+            self.assertFalse(r["ok"], raw)
+            self.assertEqual(r["reason"], reason, raw)
+            self.assertEqual(r["writes"], 0)
+        r = la.preflight_json_bytes(b'{"a":1,"b":2}',
+                                    allowed_fields=["a"])
+        self.assertEqual(r["reason"], "unknown_field")
+        r = la.preflight_json_bytes(b'[1,2]', allowed_fields=["a"])
+        self.assertEqual(r["reason"], "wrong_type")
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":[1,2.5,"x",true,null]}',
+            allowed_fields=["a"])["ok"])
+        # Boundary values pass; one past the boundary rejects.
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":9223372036854775807}')["ok"])
+        self.assertTrue(la.preflight_json_bytes(
+            b'{"a":"docs/agents/x.md"}')["ok"])
+        exact = b'{"a":"' + b'x' * 65528 + b'"}'
+        self.assertEqual(len(exact), 65536)
+        self.assertTrue(la.preflight_json_bytes(exact)["ok"])
+        r = la.preflight_json_bytes(exact + b' ')
+        self.assertFalse(r["ok"]); self.assertEqual(r["writes"], 0)
+        self.assertTrue(la.preflight_json_bytes(
+            b'[' * 33 + b']' * 33)["ok"])
+        r = la.preflight_json_bytes(b'[' * 34 + b']' * 34)
+        self.assertEqual(r["reason"], "deep_nesting")
+        # Wrong-typed parameters reject, never raise.
+        for kw in ({"allowed_fields": "a"},
+                   {"allowed_fields": 123},
+                   {"allowed_fields": [["a"]]},
+                   {"allowed_fields": [123]},
+                   {"max_bytes": "65536"}, {"max_bytes": True},
+                   {"max_bytes": -1}, {"max_depth": 1.5},
+                   {"max_depth": None}, {"max_depth": -1}):
+            r = la.preflight_json_bytes(b'{"a":1}', **kw)
+            self.assertFalse(r["ok"], kw)
+            self.assertEqual(r["reason"], "invalid_input", kw)
+            self.assertEqual(r["writes"], 0, kw)
+        for raw in ("{\"a\":1}", None, 123, ["x"]):
+            r = la.preflight_json_bytes(raw)
+            self.assertFalse(r["ok"], raw)
+            self.assertEqual(r["writes"], 0, raw)
+
+
+class TokenPreservationTest(unittest.TestCase):
+    """Incident 27/12/2026 seq1754-1756: assigning one role zeroed
+    another active role's token (q=27654 -> q=0) because assign passed
+    only {key: token} and the coordinator defaults missing keys to 0.
+    A1-A5 fault-injection through the real assign() path."""
+
+    setUp = LeadAutomationTest.setUp
+    tearDown = LeadAutomationTest.tearDown
+    do_assign = LeadAutomationTest.do_assign
+    armed = LeadAutomationTest.armed
+
+    class LiveCoord(FakeCoord):
+        """Coordinator double that rewrites STATUS from the token map
+        it is handed, exactly like the deployed coordinator: missing
+        keys would become 0, so preservation is observable."""
+
+        def update_status(self, seq, tok, lines, open_pr_count=None):
+            super().update_status(seq, tok, lines, open_pr_count)
+            full = {k: tok.get(k, 0) for k in "gptqcl"}
+            role_lines = "\n".join(
+                v for v in lines.values() if isinstance(v, str))
+            self.body = (
+                "updated: 2026-12-27T10:25:07+07:00\nmain: 406c5a8\n"
+                f"open_PRS: 1\nagent-status: seq={seq} "
+                f"g={full['g']} p={full['p']} t={full['t']} "
+                f"q={full['q']} c={full['c']} l={full['l']}\n\n"
+                f"{role_lines}\n")
+            return "406c5a8"
+
+    def body_with_tokens(self, seq=1754, g=0, p=0, t=0, q=27654, c=0,
+                         l=0):
+        return ("updated: 2026-12-27T10:19:15+07:00\nmain: 406c5a8\n"
+                f"open_PRS: 1\nagent-status: seq={seq} g={g} p={p} "
+                f"t={t} q={q} c={c} l={l}\n\n"
+                "QA: state:assigned; assigned:#259; "
+                "event_id:qa-verdict-pr262-pr264-20261227-1020; "
+                "next:claim\n"
+                "Dev-Gameplay: state:idle; assigned:none; next:wait\n"
+                "Lead: state:production; last:x; next:wait\n")
+
+    def test_a1_assign_preserves_other_active_token(self):
+        coord = self.LiveCoord(body=self.body_with_tokens())
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-gameplay-sync",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gameplay-sync; next:claim")
+        status_call = [c for c in coord.calls if c[0] == "status"][0]
+        signal_call = [c for c in coord.calls if c[0] == "signal"][0]
+        # A5: both writes carry the same preserved full map.
+        self.assertEqual(status_call[2], signal_call[2])
+        self.assertEqual(status_call[2]["q"], 27654)
+        self.assertNotEqual(status_call[2]["g"], 0)
+        self.assertNotEqual(status_call[2]["g"], 27654)
+        self.assertEqual(status_call[1], 1755)
+        self.assertEqual(result["tokens"], status_call[2])
+        st = la.parse_status(coord.body)
+        self.assertEqual(st["tokens"]["q"], 27654)
+        self.assertEqual(st["seq"], 1755)
+
+    def test_a1_consecutive_assigns_keep_both_tokens(self):
+        coord = self.LiveCoord(body=self.body_with_tokens(q=0))
+        r1 = self.do_assign(coord, role="qa", event_id="evt-qa-1",
+                            kind="verdict",
+                            status_line="QA: state:assigned; "
+                                        "assigned:#259; "
+                                        "event_id:evt-qa-1; next:claim")
+        r2 = self.do_assign(
+            coord, role="gameplay", event_id="evt-gp-1",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gp-1; next:claim")
+        self.assertLess(r1["seq"], r2["seq"])
+        self.assertEqual(r2["tokens"]["q"], r1["token"])
+        self.assertEqual(r2["tokens"]["g"], r2["token"])
+        self.assertNotEqual(r1["token"], r2["token"])
+
+    def test_a2_ping_preserves_other_active_token(self):
+        coord = self.LiveCoord(body=self.body_with_tokens())
+        first = self.do_assign(
+            coord, role="gameplay", event_id="evt-gp-ping",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gp-ping; next:claim")
+        la.now_epoch = lambda: T0 + 181  # past ping cooldown
+        ping = self.do_assign(
+            coord, role="gameplay", event_id="evt-gp-ping",
+            status_line="Dev-Gameplay: state:assigned; assigned:#259; "
+                        "event_id:evt-gp-ping; next:claim")
+        self.assertEqual(ping["tokens"]["q"], 27654)
+        self.assertEqual(ping["fence"], first["fence"])
+        self.assertGreater(ping["seq"], first["seq"])
+
+    def test_a3_complete_isolation_and_wrong_fence(self):
+        coord = self.LiveCoord(body=self.body_with_tokens(q=0))
+        self.do_assign(coord, role="qa", event_id="evt-qa-done",
+                       kind="verdict",
+                       status_line="QA: state:assigned; assigned:#259; "
+                                   "event_id:evt-qa-done; next:claim")
+        self.do_assign(coord, role="gameplay", event_id="evt-gp-live",
+                       status_line="Dev-Gameplay: state:assigned; "
+                                   "assigned:#259; "
+                                   "event_id:evt-gp-live; next:claim")
+        calls_before = list(coord.calls)
+        with self.assertRaises(ValueError):
+            la.complete_event("evt-qa-done", fence=99)
+        self.assertTrue(self.armed("evt-qa-done"))
+        self.assertTrue(self.armed("evt-gp-live"))
+        la.complete_event("evt-qa-done", fence=1)
+        self.assertEqual(self.armed("evt-qa-done"), [])
+        self.assertTrue(self.armed("evt-gp-live"))
+        # Complete writes no STATUS/signal: it cannot zero tokens.
+        self.assertEqual(coord.calls, calls_before)
+
+    def test_a4_malformed_status_fails_closed_no_writes(self):
+        bad_bodies = [
+            self.body_with_tokens().replace(" l=0", ""),       # missing l
+            self.body_with_tokens().replace("q=27654", "q=-1"),
+            self.body_with_tokens().replace("q=27654", "q=abc"),
+            self.body_with_tokens().replace(
+                "agent-status: seq=1754 g=0 p=0 t=0 q=27654 c=0 l=0",
+                "agent-status: seq=1754"),
+        ]
+        for body in bad_bodies:
+            with self.subTest(body=body.splitlines()[3]):
+                coord = self.LiveCoord(body=body)
+                with self.assertRaises(ValueError):
+                    self.do_assign(
+                        coord, role="gameplay", event_id="evt-bad",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#259; event_id:evt-bad; "
+                                    "next:claim")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-bad"), [])
+
+    def test_a4_preserved_token_map_rejects_bool_and_negative(self):
+        st = {"seq": 10, "tokens": {"g": 0, "p": 0, "t": 0, "q": 5,
+                                    "c": 0, "l": 0}}
+        self.assertEqual(
+            la.preserved_token_map(st, "gameplay", 7)["q"], 5)
+        for bad in (True, -1, "7", 0, None):
+            with self.assertRaises(ValueError):
+                la.preserved_token_map(st, "gameplay", bad)
+        st_bool = {"seq": 10, "tokens": dict(st["tokens"], q=True)}
+        with self.assertRaises(ValueError):
+            la.preserved_token_map(st_bool, "gameplay", 7)
+
+    def test_flex_token_f_parse_and_preserve(self):
+        # Flex (Issue #259): f= between c= and l=; Content c unchanged;
+        # legacy body without f= parses f=0; assign Flex preserves c
+        # and assign Content preserves f (no cross-role overwrite).
+        body = ("updated: 2026-12-27T13:00:00+07:00\n"
+                "agent-status: seq=1900 g=1 p=2 t=3 q=4 c=55 f=77 l=0\n"
+                "Flex: state:assigned; assigned:#259; "
+                "event_id:flex-evt; fence:1\n"
+                "Character/Content: state:assigned; assigned:#259; "
+                "event_id:content-evt; fence:1\n")
+        st = la.parse_status(body)
+        self.assertEqual(st["tokens"]["f"], 77)
+        self.assertEqual(st["tokens"]["c"], 55)
+        self.assertIn("flex", st["roles"])
+        legacy = la.parse_status(body.replace(" f=77", ""))
+        self.assertEqual(legacy["tokens"]["f"], 0)
+        self.assertEqual(legacy["tokens"]["c"], 55)
+        out = la.preserved_token_map(st, "flex", 99)
+        self.assertEqual((out["f"], out["c"]), (99, 55))
+        out = la.preserved_token_map(st, "content", 66)
+        self.assertEqual((out["f"], out["c"]), (77, 66))
+        legacy_map = {"seq": 10, "tokens": {"g": 0, "p": 0, "t": 0,
+                                             "q": 5, "c": 55, "l": 0}}
+        out = la.preserved_token_map(legacy_map, "flex", 99)
+        self.assertEqual((out["f"], out["c"], out["q"]), (99, 55, 5))
+        with self.assertRaises(ValueError):
+            la.preserved_token_map(
+                {"seq": 10, "tokens": dict(legacy_map["tokens"], f=True)},
+                "flex", 99)
+
+    def test_a4_seq_regression_fails_closed_no_writes(self):
+        data = la.load_registry()
+        data["reconcile_checkpoint"] = {"max_status_seq": 1800,
+                                        "completed_events": {}}
+        la.save_registry(data)
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=1754))
+        with self.assertRaises(ValueError):
+            self.do_assign(coord, role="gameplay", event_id="evt-stale",
+                           status_line="Dev-Gameplay: state:assigned; "
+                                       "assigned:#259; "
+                                       "event_id:evt-stale; next:claim")
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(self.armed("evt-stale"), [])
+
+
+    # -- SEQ315: seq regression recovery + canonical inbox -----------
+    def _seed_reserved_gap(self, phase="expectations_written",
+                           seq=2248, tombstone=None):
+        data = la.load_registry()
+        for kind in ("ack", "heartbeat", "done"):
+            la.upsert_expectation(
+                data, event_id="evt-locked-inbox", role="qa", issue=259,
+                kind=kind, threshold_s=60, source="assign",
+                assign_phase=phase, assign_status_seq=seq)
+        data["reconcile_checkpoint"] = {
+            "max_status_seq": seq,
+            "completed_events": tombstone or {}}
+        la.save_registry(data)
+
+    def test_seq315_legacy_locked_inbox_refused_before_reservation(self):
+        for legacy in (141, 259, True, 0, -1, "315"):
+            with self.subTest(issue=legacy):
+                coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+                with self.assertRaises(ValueError):
+                    self.do_assign(
+                        coord, role="gameplay", issue=legacy,
+                        event_id="evt-legacy",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#315; "
+                                    "event_id:evt-legacy; next:claim")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-legacy"), [])
+                checkpoint = la._checkpoint(la.load_registry())
+                self.assertNotEqual(checkpoint["max_status_seq"], 2248)
+        audits = [json.loads(line) for line in
+                  la.AUDIT.read_text().splitlines()
+                  if json.loads(line).get("reason")
+                  == "legacy_locked_inbox"]
+        self.assertEqual(len(audits), 6)
+        self.assertTrue(all(
+            r["canonical_inbox_issue"] == 315 for r in audits))
+
+    def test_seq315_reserved_gap_2248_recovers_at_2249(self):
+        # Incident replay: STATUS 2247, checkpoint 2248 reserved by an
+        # assign that died at the comment step; a different event must
+        # recover at 2249, never write <=2248, failed event stays armed.
+        self._seed_reserved_gap()
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-recovery",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-recovery; next:claim")
+        self.assertEqual(result["seq"], 2249)
+        self.assertEqual(
+            [c for c in coord.calls if c[0] == "status"][0][1], 2249)
+        self.assertTrue(self.armed("evt-locked-inbox"))
+        self.assertTrue(self.armed("evt-recovery"))
+        audits = [json.loads(line) for line in
+                  la.AUDIT.read_text().splitlines()
+                  if json.loads(line)["event"]
+                  == "assign_seq_regression_recovered"]
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(audits[0]["alert"]["dedupe_key"],
+                         "status_seq_regression:2247:2248")
+
+    def test_seq315_published_or_unproven_gap_still_fails_closed(self):
+        cases = [
+            # STATUS actually published at 2248: body 2247 is stale.
+            dict(phase="signal_emitted"),
+            dict(phase="status_updated"),
+            # Reservation at a different seq than the checkpoint.
+            dict(seq=2249),
+        ]
+        for kw in cases:
+            with self.subTest(**kw):
+                self._seed_reserved_gap(**kw)
+                coord = self.LiveCoord(
+                    body=self.body_with_tokens(seq=2247))
+                with self.assertRaises(ValueError):
+                    self.do_assign(
+                        coord, role="gameplay", event_id="evt-blocked",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#315; "
+                                    "event_id:evt-blocked; next:claim")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-blocked"), [])
+                data = la.load_registry()
+                data["expectations"] = []
+                data.pop("reconcile_checkpoint", None)
+                data.pop("role_leases", None)
+                data.pop("fencing", None)
+                la.save_registry(data)
+
+    def test_seq315_duplicate_seq_and_stale_reconcile_alert_dedupe(self):
+        self._seed_reserved_gap()
+        body = self.body_with_tokens(seq=2247)
+        first = la.reconcile(body, now=T0)
+        second = la.reconcile(body, now=T0 + 60)
+        for result in (first, second):
+            self.assertEqual(result["skipped"], "stale_status_seq")
+            self.assertEqual(result["alert"]["dedupe_key"],
+                             "status_seq_regression:2247:2248")
+        # Expectations untouched by the stale reconcile (no silence:
+        # alert payload present, armed expectations retained).
+        self.assertTrue(self.armed("evt-locked-inbox"))
+        # Equal seq is not a regression: reconciles normally.
+        equal = la.reconcile(self.body_with_tokens(seq=2248), now=T0)
+        self.assertNotEqual(equal.get("skipped"), "stale_status_seq")
+
+    def test_seq315_comment_failure_then_recovery_not_deadlock(self):
+        # Full fault injection: assign to canonical inbox dies at the
+        # comment step (locked-inbox class failure), reserving 2248;
+        # the next assign for another role/event recovers at 2249.
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        coord.fail_comment = True
+        with self.assertRaises(RuntimeError):
+            self.do_assign(
+                coord, role="qa", event_id="evt-comment-boom",
+                kind="verdict",
+                status_line="QA: state:assigned; assigned:#315; "
+                            "event_id:evt-comment-boom; next:claim")
+        self.assertTrue(self.armed("evt-comment-boom"))
+        coord.fail_comment = False
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-boom",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-boom; next:claim")
+        self.assertEqual(result["seq"], 2249)
+        self.assertTrue(self.armed("evt-comment-boom"))
+
+
+    def test_seq315_tombstone_at_checkpoint_not_publication_proof(self):
+        # complete_event tombstones at checkpoint max whatever STATUS
+        # published; with reserved proof present recovery must proceed
+        # (28/12/2026 13:30 assign Flex still refused).
+        self._seed_reserved_gap(tombstone={"evt-done": 2248})
+        diag = la.seq_regression_diagnostic(
+            la.load_registry(), 2247, 2248)
+        self.assertTrue(diag["recoverable"], diag)
+        self.assertEqual(diag["tombstone_seqs"], [2248])
+        self.assertEqual(diag["recovered_seq"], 2249)
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-tombstone",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-tombstone; next:claim")
+        self.assertEqual(result["seq"], 2249)
+
+    def test_seq315_multi_seq_reserved_gap_recovers_flex_token_f(self):
+        # Successive comment-step failures reserve 2248 and 2249;
+        # Flex assign on #315 recovers at 2250 and emits token f,
+        # next assign lands 2251.
+        self._seed_reserved_gap(seq=2248)
+        data = la.load_registry()
+        la.upsert_expectation(
+            data, event_id="evt-locked-2", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2249)
+        data["reconcile_checkpoint"] = {
+            "max_status_seq": 2249, "completed_events": {}}
+        la.save_registry(data)
+        body = self.body_with_tokens(seq=2247).replace(
+            " c=0 l=0", " c=0 f=0 l=0")
+        coord = self.LiveCoord(body=body)
+        result = self.do_assign(
+            coord, role="flex", event_id="flex-canary-20261228-1152",
+            status_line="Flex: state:assigned; assigned:#315; "
+                        "event_id:flex-canary-20261228-1152; next:claim")
+        self.assertEqual(result["seq"], 2250)
+        self.assertGreater(result["tokens"]["f"], 0)
+        # Deployed coordinator preserves f= in the rewritten body
+        # (LiveCoord double drops it; preserved_token_map is covered
+        # by test_flex_token_f_parse_and_preserve).
+        coord.body = coord.body.replace(
+            " c=0 l=0", f" c=0 f={result['tokens']['f']} l=0")
+        # STATUS now published at 2250; next assign is 2251, no gap.
+        result2 = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-flex",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-flex; next:claim")
+        self.assertEqual(result2["seq"], 2251)
+        self.assertEqual(result2["tokens"]["f"], result["tokens"]["f"])
+
+    def test_seq315_same_event_retry_reservation_history_proves_gap(self):
+        # Same event retries reserve successive seqs; upsert must keep
+        # history so the gap stays provable for a different event.
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        coord.fail_comment = True
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                self.do_assign(
+                    coord, role="qa", event_id="evt-retry-boom",
+                    kind="verdict",
+                    status_line="QA: state:assigned; assigned:#315; "
+                                "event_id:evt-retry-boom; next:claim")
+        exps = self.armed("evt-retry-boom")
+        self.assertTrue(all(
+            e["reserved_status_seqs"] == [2248, 2249] for e in exps))
+        coord.fail_comment = False
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-retry",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-retry; next:claim")
+        self.assertEqual(result["seq"], 2250)
+
+    def test_seq315_diagnostic_names_blockers_and_zero_writes(self):
+        cases = [
+            # no reservation proof at all
+            (dict(seq=2248, phase=""), "unproven_reserved_seq"),
+            (dict(phase="status_seen_in_reconcile"),
+             "status_reached_phase_in_gap"),
+            (dict(seq=2265), "gap_too_large"),
+        ]
+        for kw, blocker in cases:
+            with self.subTest(blocker=blocker):
+                self._seed_reserved_gap(**kw)
+                if kw.get("phase") == "status_seen_in_reconcile":
+                    data = la.load_registry()
+                    for e in data["expectations"]:
+                        e["status_seen_seq"] = 2248
+                    la.save_registry(data)
+                coord = self.LiveCoord(
+                    body=self.body_with_tokens(seq=2247))
+                with self.assertRaises(ValueError) as ctx:
+                    self.do_assign(
+                        coord, role="gameplay", event_id="evt-diag",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#315; "
+                                    "event_id:evt-diag; next:claim")
+                self.assertIn("diagnostic=", str(ctx.exception))
+                self.assertIn(blocker, str(ctx.exception))
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-diag"), [])
+                data = la.load_registry()
+                data["expectations"] = []
+                data.pop("reconcile_checkpoint", None)
+                data.pop("role_leases", None)
+                data.pop("fencing", None)
+                la.save_registry(data)
+
+    def test_seq315_dry_run_reserves_nothing(self):
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-dry", dry_run=True,
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-dry; next:claim")
+        self.assertEqual(result["seq"], 2248)
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(self.armed("evt-dry"), [])
+        checkpoint = la._checkpoint(la.load_registry())
+        self.assertNotEqual(checkpoint["max_status_seq"], 2248)
+        # Real assign after dry-run lands at 2248, not a poisoned gap.
+        result2 = self.do_assign(
+            coord, role="gameplay", event_id="evt-real-after-dry",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-real-after-dry; next:claim")
+        self.assertEqual(result2["seq"], 2248)
+
+    def test_seq315_upsert_preserves_reservation_proof(self):
+        self._seed_reserved_gap()
+        data = la.load_registry()
+        # Manual expect upsert with no phase/seq must not erase proof.
+        la.upsert_expectation(
+            data, event_id="evt-locked-inbox", role="qa", issue=315,
+            kind="done", threshold_s=60, source="manual-expect")
+        la.save_registry(data)
+        diag = la.seq_regression_diagnostic(
+            la.load_registry(), 2247, 2248)
+        self.assertTrue(diag["recoverable"], diag)
+
+    def test_seq315_diagnostic_corrupt_registry_fail_closed(self):
+        # QA FAIL PR #320 (1): corrupt expectations crashed
+        # _checkpoint with AttributeError before the structured
+        # blockers. Every corrupt shape must return a diagnostic.
+        valid = {"event_id": "evt-x", "kind": "done",
+                 "assign_phase": "comment_posted",
+                 "assign_status_seq": 2248,
+                 "reserved_status_seqs": [2248]}
+        cases = [
+            ({"expectations": [valid, "junk"],
+              "reconcile_checkpoint": {"max_status_seq": 2248,
+                                       "completed_events": {}}},
+             "corrupt_expectation_record"),
+            ({"expectations": "junk"}, "expectations_not_list"),
+            ({"expectations": None}, "expectations_not_list"),
+            ({"expectations": [dict(valid, assign_phase=["x"])]},
+             "corrupt_assign_phase"),
+            ({"expectations": [dict(valid, reserved_status_seqs=2248)]},
+             "corrupt_reserved_status_seqs"),
+            ({"expectations": [dict(
+                valid, reserved_status_seq_phases={"2248": 123})]},
+             "corrupt_reserved_status_seqs"),
+            ("junk", "registry_not_dict"),
+        ]
+        for data, blocker in cases:
+            with self.subTest(blocker=blocker):
+                diag = la.seq_regression_diagnostic(data, 2247, 2248)
+                self.assertFalse(diag["recoverable"], diag)
+                self.assertIn(blocker, diag["blockers"])
+        # CLI on a corrupt deployed registry: structured JSON,
+        # exit 0, no traceback, no writes.
+        data = {"expectations": [valid, "junk"],
+                "reconcile_checkpoint": {"max_status_seq": 2248,
+                                         "completed_events": {}}}
+        la.save_registry(data)
+        before = la.EXPECTATIONS.read_bytes()
+        proc = subprocess.run(
+            [sys.executable, str(Path(la.__file__)),
+             "seq-regression-diagnostic", "--status-seq", "2247"],
+            capture_output=True, text=True,
+            env={**os.environ, "LEAD_AUTOMATION_HOME": str(la.BASE),
+                 "LEAD_AUTOMATION_EXPECTATIONS":
+                 str(la.EXPECTATIONS)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        diag = json.loads(proc.stdout)
+        self.assertFalse(diag["recoverable"], diag)
+        self.assertIn("corrupt_expectation_record", diag["blockers"])
+        self.assertEqual(la.EXPECTATIONS.read_bytes(), before)
+
+    def test_seq315_upsert_corrupt_reserved_history_fail_closed(self):
+        # QA FAIL PR #320 (2): reserved_status_seqs=2248 (int)
+        # crashed preserve-history with TypeError. Every corrupt
+        # shape / arg type raises ValueError, registry untouched.
+        for bad in (2248, "2248", [2248.0], [True], [None],
+                    {"a": 1}, [float("nan")]):
+            with self.subTest(bad=repr(bad)):
+                data = {"expectations": [{
+                    "event_id": "evt-x", "kind": "done",
+                    "reserved_status_seqs": bad}]}
+                before = json.dumps(data, sort_keys=True, default=str)
+                with self.assertRaises(ValueError):
+                    la.upsert_expectation(
+                        data, event_id="evt-x", role="qa", issue=315,
+                        kind="done", threshold_s=60)
+                self.assertEqual(
+                    json.dumps(data, sort_keys=True, default=str),
+                    before)
+        for kw in (dict(event_id=1), dict(role=None),
+                   dict(issue="315"), dict(issue=True),
+                   dict(threshold_s=1.5),
+                   dict(assign_status_seq="2248"),
+                   dict(assign_phase=3),
+                   dict(last_trace_epoch=float("inf"))):
+            with self.subTest(kw=kw):
+                base = dict(event_id="evt-y", role="qa", issue=315,
+                            kind="done", threshold_s=60)
+                base.update(kw)
+                with self.assertRaises(ValueError):
+                    la.upsert_expectation({"expectations": []}, **base)
+
+    def test_seq315_published_seq_not_laundered_by_retry(self):
+        # QA FAIL PR #320 (3): status_updated@2248 then retry
+        # comment_posted@2249 must not prove 2248 unpublished.
+        data = {"expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-pub", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="status_updated", assign_status_seq=2248)
+        la.upsert_expectation(
+            data, event_id="evt-pub", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2249)
+        exp = data["expectations"][0]
+        self.assertEqual(exp["reserved_status_seqs"], [2248, 2249])
+        self.assertEqual(exp["reserved_status_seq_phases"],
+                         {"2248": "status_updated",
+                          "2249": "comment_posted"})
+        diag = la.seq_regression_diagnostic(data, 2247, 2249)
+        self.assertFalse(diag["recoverable"], diag)
+        self.assertNotIn(2248, diag["proven_reserved_seqs"])
+        self.assertIn("status_reached_phase_in_gap", diag["blockers"])
+        # Legit all-pre-STATUS multi-seq history still recovers.
+        data = {"expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-pre", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2248)
+        la.upsert_expectation(
+            data, event_id="evt-pre", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="expectations_written",
+            assign_status_seq=2249)
+        diag = la.seq_regression_diagnostic(data, 2247, 2249)
+        self.assertTrue(diag["recoverable"], diag)
+        self.assertEqual(diag["recovered_seq"], 2250)
+
+
+    # -- HEADROOM: inbox rotation (Issue #315) -----------------------
+    def test_headroom_levels_and_measured_rate_eta(self):
+        self.assertEqual(la.inbox_headroom(1999)["level"], "ok")
+        self.assertEqual(la.inbox_headroom(2000)["level"], "warn")
+        self.assertEqual(la.inbox_headroom(2300)["level"], "rotate")
+        self.assertEqual(la.inbox_headroom(2500)["level"], "locked")
+        # Measured rate: 100 comments in one hour at 2400 -> 1h to cap.
+        h = la.inbox_headroom(2400, samples=[(0, 2300), (3600, 2400)])
+        self.assertEqual(h["comments_per_hour"], 100.0)
+        self.assertEqual(h["eta_to_ceiling_s"], 3600.0)
+        self.assertEqual(h["remaining"], 100)
+        for bad in (True, -1, "2000", 2000.5, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                la.inbox_headroom(bad)
+        for bad_samples in ([(0, 1)], [(0, 10), (0, 20)],
+                            [(0, 20), (60, 10)], [(0, 1), ("x", 2)]):
+            with self.subTest(samples=bad_samples), \
+                    self.assertRaises(ValueError):
+                la.inbox_headroom(100, samples=bad_samples)
+
+    def test_headroom_alert_names_owner_recipient_deadline_dedupe(self):
+        h = la.inbox_headroom(2350, samples=[(0, 2250), (3600, 2350)])
+        alert = la.inbox_rotation_alert(
+            h, issue=315, generation=3, owner="platform",
+            recipient="lead", deadline_epoch=T0 + 3600)
+        self.assertEqual(alert["dedupe_key"], "inbox_headroom:315:3:rotate")
+        self.assertEqual(alert["owner"], "platform")
+        self.assertEqual(alert["recipient"], "lead")
+        self.assertEqual(alert["deadline_epoch"], T0 + 3600)
+        self.assertEqual(alert["pointer"],
+                         {"issue": 315, "generation": 3, "version": 1})
+        self.assertIsNone(la.inbox_rotation_alert(
+            la.inbox_headroom(10), issue=315, generation=3,
+            owner="platform", recipient="lead", deadline_epoch=T0))
+        with self.assertRaises(ValueError):
+            la.inbox_rotation_alert(
+                h, issue=315, generation=3, owner="",
+                recipient="lead", deadline_epoch=T0)
+
+    def test_headroom_pointer_stale_generation_and_version_rejected(self):
+        pointer = la.inbox_pointer(315, 3)
+        self.assertEqual(
+            la.validate_inbox_pointer(pointer, current_generation=3),
+            pointer)
+        with self.assertRaises(ValueError):
+            la.validate_inbox_pointer(pointer, current_generation=4)
+        with self.assertRaises(ValueError):
+            la.inbox_pointer(315, 3, version=99)
+        with self.assertRaises(ValueError):
+            la.inbox_pointer(259, 3)
+        with self.assertRaises(ValueError):
+            la.validate_inbox_pointer(
+                {"issue": 315, "generation": 3}, current_generation=3)
+
+    def test_headroom_one_successor_wins_idempotent_loser_learns(self):
+        data = {}
+        first = la.claim_inbox_rotation(
+            data, generation=3, successor_issue=400,
+            owner="platform", now=T0)
+        self.assertTrue(first["won"])
+        replay = la.claim_inbox_rotation(
+            data, generation=3, successor_issue=400,
+            owner="platform", now=T0 + 60)
+        self.assertTrue(replay["won"] and replay["idempotent"])
+        loser = la.claim_inbox_rotation(
+            data, generation=3, successor_issue=401,
+            owner="qa", now=T0 + 120)
+        self.assertFalse(loser["won"])
+        self.assertEqual(loser["successor_issue"], 400)
+        self.assertEqual(data["inbox_rotation"]["successor_issue"], 400)
+        with self.assertRaises(ValueError):
+            la.claim_inbox_rotation(
+                data, generation=2, successor_issue=402,
+                owner="qa", now=T0)
+        with self.assertRaises(ValueError):
+            la.claim_inbox_rotation(
+                {}, generation=3, successor_issue=259,
+                owner="qa", now=T0)
+
+    def test_headroom_preflight_fails_closed_before_assign_writes(self):
+        ok = la.inbox_preflight(315, 2100)
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["headroom"]["level"], "warn")
+        for kwargs in (dict(comment_count=2300),
+                       dict(comment_count=2500),
+                       dict(comment_count=100, locked=True)):
+            with self.subTest(**kwargs), self.assertRaises(ValueError):
+                la.inbox_preflight(315, **kwargs)
+        with self.assertRaises(ValueError):
+            la.inbox_preflight(
+                315, 100, pointer=la.inbox_pointer(315, 2),
+                current_generation=3)
+        # Wired into assign: rotate inbox refuses with zero coord calls
+        # and no armed expectation / seq reservation.
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        with self.assertRaises(ValueError):
+            self.do_assign(
+                coord, role="gameplay", event_id="evt-headroom",
+                status_line="Dev-Gameplay: state:assigned; "
+                            "assigned:#315; "
+                            "event_id:evt-headroom; next:claim",
+                inbox_comment_count=2350)
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(self.armed("evt-headroom"), [])
+        audits = [json.loads(line) for line in
+                  la.AUDIT.read_text().splitlines()
+                  if json.loads(line).get("reason")
+                  == "inbox_headroom_preflight"]
+        self.assertEqual(len(audits), 1)
+
+    def test_headroom_corrupt_existing_rotation_fails_closed(self):
+        # QA FAIL 8140384974 F1: corrupt existing record must raise
+        # ValueError zero-write, never won=False/successor=None or a
+        # legacy/string successor returned as the winner.
+        good = {"generation": 3, "successor_issue": 400,
+                "owner": "platform",
+                "pointer": la.inbox_pointer(400, 3),
+                "claimed_at": T0}
+        corrupt = [
+            {"generation": 3},
+            {**good, "successor_issue": 259,
+             "pointer": {"issue": 259, "generation": 3, "version": 1}},
+            {**good, "successor_issue": "400"},
+            {**good, "successor_issue": True},
+            {**good, "generation": True},
+            {**good, "generation": 3.0},
+            {**good, "owner": ""},
+            {**good, "owner": 7},
+            {**good, "claimed_at": "now"},
+            {**good, "claimed_at": True},
+            {**good, "claimed_at": -1},
+            {**good, "pointer": la.inbox_pointer(401, 3)},
+            {**good, "pointer": {"issue": 400, "generation": 3,
+                                 "version": True}},
+            {**good, "extra": 1},
+            {k: v for k, v in good.items() if k != "owner"},
+            "not-a-dict", 3, [],
+        ]
+        for record in corrupt:
+            data = {"inbox_rotation": record}
+            snapshot = json.dumps(data, sort_keys=True, default=str)
+            with self.subTest(record=record), \
+                    self.assertRaises(ValueError):
+                la.claim_inbox_rotation(
+                    data, generation=3, successor_issue=400,
+                    owner="platform", now=T0)
+            self.assertEqual(
+                json.dumps(data, sort_keys=True, default=str), snapshot)
+        for bad_now in (True, "now", float("nan"), float("inf"), -1):
+            with self.subTest(now=bad_now), self.assertRaises(ValueError):
+                la.claim_inbox_rotation(
+                    {}, generation=3, successor_issue=400,
+                    owner="platform", now=bad_now)
+
+    def test_headroom_malformed_alert_record_fails_closed(self):
+        # QA FAIL 8140384974 F2: malformed headroom raises ValueError,
+        # never KeyError and never silently None.
+        good = la.inbox_headroom(2350, samples=[(0, 2250), (3600, 2350)])
+        corrupt = [
+            {"level": "rotate"}, None, "rotate", [],
+            {**good, "level": "ok"},
+            {**good, "level": "bogus"},
+            {**good, "comment_count": True},
+            {**good, "comment_count": "2350"},
+            {**good, "remaining": 999},
+            {**good, "ceiling": True},
+            {**good, "comments_per_hour": float("nan")},
+            {**good, "comments_per_hour": float("inf")},
+            {**good, "eta_to_ceiling_s": None},
+            {**good, "eta_to_ceiling_s": 1.0},
+            {**good, "extra": 1},
+            {k: v for k, v in good.items() if k != "remaining"},
+        ]
+        for record in corrupt:
+            with self.subTest(record=record), \
+                    self.assertRaises(ValueError):
+                la.inbox_rotation_alert(
+                    record, issue=315, generation=3, owner="platform",
+                    recipient="lead", deadline_epoch=T0 + 3600)
+        # Valid ok headroom still returns None; valid rotate alerts.
+        self.assertIsNone(la.inbox_rotation_alert(
+            la.inbox_headroom(10), issue=315, generation=3,
+            owner="platform", recipient="lead", deadline_epoch=T0))
+        self.assertEqual(la.inbox_rotation_alert(
+            good, issue=315, generation=3, owner="platform",
+            recipient="lead", deadline_epoch=T0)["level"], "rotate")
+
+    def test_headroom_pointer_version_strict_int(self):
+        # QA FAIL 8140384974 F3: version=True == 1 must not pass.
+        for bad in (True, False, 1.0, "1", None, float("nan"),
+                    float("inf"), -1, 0, 2):
+            with self.subTest(version=bad), self.assertRaises(ValueError):
+                la.inbox_pointer(315, 3, version=bad)
+            with self.subTest(version=bad), self.assertRaises(ValueError):
+                la.validate_inbox_pointer(
+                    {"issue": 315, "generation": 3, "version": bad},
+                    current_generation=3)
+        for bad in (True, 3.0, "3", None, float("nan"), -1):
+            with self.subTest(generation=bad), \
+                    self.assertRaises(ValueError):
+                la.inbox_pointer(315, bad)
+            with self.subTest(issue=bad), self.assertRaises(ValueError):
+                la.inbox_pointer(bad, 3)
+
 
 
 if __name__ == "__main__":

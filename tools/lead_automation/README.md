@@ -752,3 +752,416 @@ stale-fence/closed suppressions with `ack_rearmed: false`, ping
 budget, coordinator ledger race, malformed ledger fail-safe, and
 the short ACK+CLAIM comment replay with no false alert) and
 `watchdog.py --dry-run` (CG-5 replay case included).
+
+Role-busy lease + ping idempotency + fencing (PR #255 G1-G3/F1-F8):
+`assign` claims the role lease atomically under the same lock and
+persists lease + `last_ping_at` + fencing generation in the registry
+before any GitHub write; a busy role or duplicate ping (180s
+cooldown, no trace progress) returns `role_busy`/`ping_cooldown`
+with zero GitHub writes. `event_id` is a strict ASCII slug
+(surrogate/control/non-ASCII rejects, never `role_free`);
+`claim_role_lease`/`atomic_claim_role_lease` validate role enum
+(type-checked, unhashable included), strict `event_id` and
+None-or-hex `head` before any mutation/persist, so invalid
+arguments return `invalid_input` `writes: 0` with the registry
+unchanged (`atomic_ping_role_lease` validates missing/unknown
+kwargs the same way, never `TypeError`); a corrupt fencing
+record (present null/junk, string/bool/huge generation, corrupt
+event_id/head, unknown field) or present null/wrong-typed
+`fencing`/`assignments` container rejects `corrupt_fencing`
+`writes: 0` registry-unchanged at claim/atomic/assign,
+`fence_check`, merge gate, complete (zero clears) and reconcile
+(no generation-1 recreation) -- absence is the only legacy path,
+never reset/bumped/overwritten; present null lease likewise
+rejects `corrupt_lease`;
+and `ping_gate` range-checks huge ints before float
+conversion (never `OverflowError`). Supersede/takeover bumps
+the generation for the assignment_key before the write; ping/amendment of the same event
+does not churn it; the fence is written to expectations, the Lead
+comment and the STATUS line, and reconcile never resets a bumped
+fence. `complete --fence N` rejects stale/missing-after-takeover/
+future/malformed/wrong-event/wrong-head and duplicate-terminal
+completes with zero clears; `fence-check --assignment-key K
+--event-id E --fence N --head H` is the authoritative merge gate
+(a PR trailer alone is not; an issued record with head
+null/missing rejects `missing_record_head`, never passes on
+fence+event alone). `preflight --file F
+[--allowed-fields a,b]` strict-JSON-checks input (duplicate key,
+surrogate/control, huge int, NaN/Inf, deep nesting, wrong type,
+path traversal/alias segment, C1 control, unknown field; exact
+byte/depth/int64 boundaries pass, one past rejects; wrong-typed
+parameters reject without raising) with exit 2 and one-line ASCII
+JSON on reject. Detail: `docs/agents/lead-automation-role-busy-lease.md`.
+
+## Alert enforcement (Issue #259)
+
+`alert_enforcement.py` is wired into `watchdog.py:evaluate_with_expectations`
+(shared stale classifier, `report_to_hao` alerts, generation-scoped
+dedupe, 900s escalation, `pending_alerts` queue) and
+`lead_automation.upsert_expectation` (ping/decision reuse never resets
+`last_trace`/fence/progress). The two-confirmation candidate is
+generation-scoped (`event_id:kind:f<generation>`; a new generation
+never borrows the previous confirmation, legacy candidates are
+discarded) and corrupt persisted state (`alerted`/`candidates`/other
+containers) fails closed with a `persisted_state_malformed` alert,
+`cmd_check` exit 10 and no state-file overwrite. Full contract:
+`docs/agents/alert-enforcement.md`.
+Tests: `test_alert_enforcement.py`, run by the lead-automation CI workflow
+with `alert_enforcement.py --dry-run`.
+Adapter payload-path gate: see docs/agents/adapter-payload-path-lifecycle-trace-gate.md
+
+## Takeover/duplicate fence poison (Issue #259)
+
+`watchdog_takeover.py` duplicate-fence winner slots (CLAIM/DONE) are
+only claimed by traces carrying the coordinator's current fence and
+the assignment owner; stale/future-fence or wrong-owner traces after a
+takeover are rejected at the source and never poison the winner slot.
+Verdicts are fence-checked against the current fence, and malformed
+records (non-integer fence, non-finite/boolean `at`, unhashable ids)
+fail closed as `reject_malformed_record`. Huge-int `at` (beyond the
+float range) is compared exactly against `sys.float_info.max`
+instead of crashing `math.isfinite`, and claim/done/verdict traces
+missing an owner (`None`/empty) fail closed before any winner slot
+or processed marking. Detail and fault-injection
+evidence: `FAULT_INJECTION.md` (takeover/duplicate fence poison
+section); regression: `TakeoverDuplicateFencePoisonTest` in
+`test_coordinator_takeover.py`.
+
+## Sentinel trace schema/fixtures (Issue #259)
+
+`sentinel_trace_schema.py` is the fail-closed conditional START/EXIT
+record contract for machine-generated Sentinel traces (gap_seconds on
+the next START, chain_start_reason on chain start, no secret fields,
+token only distinguishing/hash), with chain validation, the strict
+fallback-reduction gate (min 4 consecutive accounted runs, mandatory
+`now` freshness, 100% START/EXIT accounted, p95 gap <= 60s, no
+unexplained gap > 180s; CLI exit 0 only when the gate passes) and
+per-wake_source pickup-latency stats (ack before Sentinel exit and
+malformed duplicate samples are faults, never stats). EXIT shared
+fields must match START exactly and `poll_count` is bounded on both
+sides (QA FAIL 8101963643 fix); an out-of-range
+`poll_interval_seconds` (0/negative/huge/wrong type) is a fault,
+never a `ZeroDivisionError`/`OverflowError` in validate/gate/CLI
+(QA FAIL 8102469551 fix).
+Acceptance fixtures: `test_sentinel_trace_schema.py`. Shared-sink /
+watchdog / alarm proposal and pilot rules:
+`docs/agents/sentinel-trace-schema.md`. Canonical emitter + watchdog
+remain Dev-Platform's slice; this module alone is not machine
+enforcement of live traces.
+
+## Queue-recorded / alert gate (Issue #259)
+
+`queue_recorded_gate.py` is the canonical, standalone contract for
+`ACK QUEUE-RECORDED` work parked behind a blocker: `parse_ack` strictly
+parses the ACK into a `blocked` record (`blocked_by`, `activation_at`
+from the checkpoint, `deadline` from `ttl_deadline`); `evaluate` is
+silent before activation (no alert, worker ping, takeover or
+continuation incident) and emits exactly one
+`lead_activate_queue_recorded_work` alert to Lead at/after activation
+(still no worker ping); duplicate ACKs are idempotent by `work_key`
+and stale/malformed input fails closed. Full contract and the wiring
+still missing (watchdog poll loop, state persistence, alert routing):
+`docs/agents/queue-recorded-gate.md`. Verify:
+`python3 -m unittest tools.lead_automation.test_queue_recorded_gate`.
+
+## Production wiring live path (Issue #259, 2026-12-27)
+
+The 60s Lead hook (`elementals-status-hook-pilot.sh`) now drives the
+full live path, not only alert evaluation:
+
+1. `watchdog.py check` receives `--traces-file` when
+   `$HATCH_HOOK_STATE_DIR/primary/traces.json` exists (override
+   `TRACES_FILE`). The payload may be a bare trace list,
+   `{"traces": [...]}`, and/or raw `issue_comments` / `pr_comments`,
+   converted via `trace_from_comment` and ingested before any
+   alert/ping decision, so a landed CLAIM/HEARTBEAT is never
+   false-pinged.
+2. After `evaluate_with_expectations`, `cmd_check` runs
+   `coordinator_step` (CG-5 auto-ping at most twice, then
+   `escalate_lead` with a new fence) and emits `coordinator_actions`
+   in the JSON payload; rc=10 wakes Lead for alerts and coordinator
+   actions alike. A stale/superseded snapshot
+   (`stale_replay_rejected`), malformed persisted state, or a
+   malformed traces file (`trace_file_malformed`) gates the
+   coordinator fail-closed
+   (`coordinator_skipped_stale_or_malformed`): no ping/escalate is
+   manufactured from stale, corrupt, or unreadable input, while
+   alert evaluation still runs. Element-level malformed traces
+   payloads gate the same way: a non-object element in `traces`,
+   `issue_comments`, or `pr_comments` (or a non-string comment
+   `body`, or a non-list/`null` comments value) is malformed
+   input, never a silently skipped trace. Coordinator dedupe
+   keys and fence transitions persist in the state/expectations
+   files, so a hook retry never double-pings.
+3. The hook then runs `watchdog_takeover.py tick` live (deployed
+   path override `WATCHDOG_TAKEOVER_SCRIPT`, state override
+   `TAKEOVER_STATE`). Events are read from
+   `takeover-events.json` in the hook state dir (override
+   `TAKEOVER_EVENTS_FILE`): a record list, or
+   `{"records": [...], "issue_comments": [...],
+   "pr_comments": [...], "sources_read": ["issue", "pr"]}`.
+   Raw comments ingest idempotently across Issue+PR; when the PR
+   source was not read the tick degrades to `unknown_degraded`
+   instead of asserting worker silence. Tick inputs are validated
+   strictly before any ingest: `records`/`issue_comments`/
+   `pr_comments` must be lists of objects and `sources_read` a
+   list of exact `"issue"`/`"pr"` tokens -- a bare string such as
+   `"xprx"` is malformed, never substring-matched into "PR read".
+   Malformed input (including an unreadable/invalid events file or
+   a non-list/non-object payload) is a JSON
+   `malformed_tick_input_blocked` tick, exit 2, zero writes, state
+   untouched. A stale-hook snapshot at
+   `stale-hook-snapshot.json` (override
+   `STALE_HOOK_SNAPSHOT_FILE`) gates the tick zero-write when not
+   fresh. Dry-run skips the tick (it writes state); a missing
+   deployed takeover script is reported as
+   `skipped: takeover_missing` in the payload, never silently
+   treated as production-closed.
+4. The hook wakes Lead on `watchdog_coordinator_action` /
+   `watchdog_takeover_action` when either action list is non-empty,
+   so ping/escalate/takeover actions are executed instead of
+   sitting in the payload.
+
+Residual: the hook consumes traces/events/snapshot files dropped in
+its state dir; fetching Issue/PR comments into those files and
+deploying exact bytes to the Lead machine (sync manifest/canary)
+remain Lead-side steps. Merge/sync/canary alone is not
+production-closed without a live tick trace. `official_percent`
+stays null.
+
+Field-level trace validation (QA FAIL PR #271 exact-head `ac3269f`,
+Issue #259): a structured trace element that is an object but whose
+fields are the wrong type is malformed input too, never a crash or
+a fail-open ping. `traces_from_payload` validates present fields
+strictly before any ingest: `event_id`/`role`/`kind` non-empty
+strings; `id`/`comment_id`/`bell_id`/`trace_id` int (not bool) or
+non-empty string; `timestamp_epoch`/`timestamp`/`created_at` finite
+epoch number or parseable timestamp string within a sane epoch
+range; `fence`/`generation` positive int (bool rejected);
+`body`/`content`/`text` strings; `fields` an object. Comment
+elements get the same strictness for `id`/`comment_id` and
+`created_at`/`timestamp_epoch`/`timestamp`. Any violation raises
+`ValueError`, so `cmd_check` records `trace_file_malformed` +
+`coordinator_skipped_stale_or_malformed` with zero
+`coordinator_actions` while alert evaluation still runs; replaying
+the same malformed payload manufactures no ping. A valid structured
+heartbeat trace still ingests and renews the lease.
+
+## Token preservation (Issue #259, 27/12/2026)
+
+Incident: ASSIGN QA wrote `seq=1754 q=27654`; the next assignment
+(Dev-Gameplay, `seq=1755`) rewrote agent-status as `g=27655 q=0`
+before QA CLAIMed, and the QA re-arm (`seq=1756 q=27656`) in turn
+zeroed `g`. Root cause: `assign()` passed only `{key: token}` for
+the target role to `coordinator.update_status`/`signal`, and the
+coordinator defaults missing keys to 0.
+
+Invariant: every assign/ping writes the **complete** token map
+(`g p t q c l`) read from the current STATUS, with only the target
+role's key replaced by its fresh distinguishing token (bumped past
+any other role's nonzero token on collision). Enforcement point is
+`preserved_token_map()` in `lead_automation.py`, called in `assign()`
+before any expectation/GitHub write; the same map goes to both
+STATUS and signal, and is returned as `tokens` in the result.
+Malformed STATUS/token input (missing field, wrong type, bool,
+negative, oversized) and a STATUS seq regressed below the
+checkpointed seq fail closed with zero writes (duplicate /
+role-busy / ping-cooldown zero-write returns and same-event
+pre-STATUS retries excepted). `complete` writes no STATUS/signal,
+so it cannot zero another role's token; it clears only the exact
+event/fence, and a wrong/stale fence clears nothing.
+
+Owner: Dev-Presentation (fix), Lead (deployed sync). Rollback:
+revert this PR; the previous behaviour (single-key map) returns,
+with the incident risk. Residual: the deployed Lead copy and the
+coordinator outside this repo must be synced/canaried after merge
+(exact-bytes checksum + one live two-role assign sequence showing
+both tokens preserved) before this is production-closed; merging
+alone does not close the incident. Overhead: one dict validation
+over six keys per assign, no extra GitHub request; measured
+`timings_ms` in the assign result/audit remains the overhead record.
+
+## STATUS seq regression recovery + canonical inbox #315 (28/12/2026)
+
+STATUS #15 stood at `seq=2247` (updated 11:21+07) while the registry
+checkpoint was 2248: an assign had reserved/checkpointed seq 2248
+before its comment step, then failed there (coordination inbox Issue
+#259 had just been locked at 2,500 comments), so STATUS was never
+written at 2248. The regression guard then refused every later assign
+under a different `event_id`, deadlocking assignment with STATUS
+stale. Rules now enforced in `lead_automation.py`:
+
+- Canonical inbox is Issue #315 (`CANONICAL_INBOX_ISSUE`). Assign to
+  a legacy locked inbox (#141/#259), or a non-positive/non-int issue,
+  is refused before any expectation or seq reservation, audit-logged
+  as `legacy_locked_inbox` with the canonical inbox named.
+- A checkpoint gap recovers only with registry proof every seq in
+  `(status_seq, known_max]` was reserved but never published:
+  expectations reserving each seq still in
+  `expectations_written`/`comment_posted`, no STATUS-reached phase,
+  no `status_seen_seq` inside the gap. The recovering assign writes
+  `known_max + 1`, never a seq at or below the checkpoint; the
+  failed events' expectations stay armed so the watchdog still
+  alerts on them. Audit: `assign_seq_regression_recovered`.
+- Follow-up 13:30+07 same day (assign Flex still refused after the
+  one-seq fix): successive comment-step failures and same-event
+  retries reserve successive seqs, so the gap can exceed one seq --
+  bounded multi-seq gaps (<= 16) recover when every seq is proven
+  as above, and `upsert_expectation` preserves
+  `reserved_status_seqs` history plus phase/seq instead of erasing
+  the proof, with the phase recorded per seq
+  (`reserved_status_seq_phases`): a seq that reached STATUS
+  (`status_updated`/`signal_emitted`/`status_seen_in_reconcile`)
+  stays published proof forever and a later pre-STATUS retry at a
+  newer seq never launders it into unpublished proof; legacy
+  history seqs without a recorded phase are unproven. Corrupt
+  registry shapes (non-list/non-record expectations, corrupt
+  `reserved_status_seqs`/phase history, wrong-typed upsert args)
+  fail closed: the diagnostic returns structured blockers and
+  `upsert_expectation` raises `ValueError` before any mutation --
+  never `AttributeError`/`TypeError`. A completed-event tombstone
+  inside the gap is not
+  publication proof (`complete_event` tombstones at the checkpoint
+  max whatever STATUS published) and no longer blocks a fully
+  proven gap. Dry-run assigns write no registry/checkpoint.
+- Every other regression (unproven seq in the gap, published
+  proof, corrupt registry) still fails closed with zero writes and
+  a structured `seq_regression_diagnostic` (seq, checkpoint, gap,
+  blockers, proven/unproven seqs, tombstone seqs, phases at
+  checkpoint, next_step) in the audit, the stale-STATUS alert and
+  the raised `ValueError`. Lead can run the read-only
+  `seq-regression-diagnostic --status-seq <seq>` CLI on the
+  deployed registry and report that JSON on Issue #315 instead of
+  sharing the registry file. Reconcile/fetch stale-STATUS skips return a deduped
+  `alert` payload (`status_seq_regression:<seq>:<known_max>`) so the
+  hook/watchdog caller alerts once per regression instead of staying
+  silent; equal seq reconciles normally.
+
+Fault injection: `test_seq315_*` in `test_lead_automation.py` replays
+2247/2248 recovery, multi-seq reserved gap with Flex token `f`
+emit and next assign, same-event retry reservation history,
+tombstone-at-checkpoint, diagnostic blockers with zero writes,
+dry-run reserving nothing, upsert preserving proof,
+corrupt-registry diagnostic/CLI, corrupt upsert history,
+published-seq-not-laundered-by-retry,
+published/unproven gaps, legacy-inbox refusal, comment-step
+failure then recovery, and stale-reconcile alert dedupe.
+Residual: deployed Lead copy sync/canary after QA PASS + Lead merge
+is a separate step; merging alone does not deploy this.
+
+## Inbox rotation headroom (Issue #315)
+
+Coordination inboxes lock at 2,500 comments (#141, #259). Headroom
+helpers in `lead_automation.py`: `inbox_headroom` levels ok < 2,000,
+warn >= 2,000, rotate >= 2,300, locked >= 2,500, with measured
+comments/hour and ETA to the ceiling from caller-supplied samples
+(malformed counts/samples fail closed). `inbox_rotation_alert`
+names owner, recipient and deadline and dedupes per
+`inbox_headroom:<issue>:<generation>:<level>`.
+`claim_inbox_rotation` lets exactly one successor win a generation
+(winner replay idempotent, loser learns the winning successor,
+stale generation refused). The canonical pointer carries
+generation + version; stale-generation or wrong-version pointers
+fail closed. `assign(..., inbox_comment_count=...)` runs
+`inbox_preflight` before any expectation/seq reservation: rotate,
+locked, legacy or stale-pointer inboxes refuse with an audit
+record instead of failing at the comment step.
+
+Corrupt state fails closed everywhere: an existing rotation record,
+a headroom record passed to the alert, and pointer fields are fully
+validated (exact field set, strict int for issue/generation/version/
+count — bool, float, string, NaN/Inf and negative values refused,
+successor must pass the pointer rules and match the stored pointer,
+level/remaining/rate/ETA must be mutually consistent). Corrupt
+records raise `ValueError` with zero writes; they never surface as
+`KeyError`/`TypeError`, a silent no-winner rotation, or a legacy/
+string successor returned as the winner.
+
+Fault injection: `test_headroom_*` covers levels, measured
+rate/ETA, alert owner/recipient/deadline/dedupe, stale pointer,
+one-successor-wins, preflight refusal with zero writes, and corrupt
+successor/alert/pointer records (QA FAIL 8140384974).
+Residual: caller must supply the live comment count/samples and the
+rotation owner must create the successor; deployed Lead copy
+sync/canary after QA PASS + Lead merge is a separate step.
+
+## Chunked exact-bytes sync (Issue #315)
+
+Large blobs fetched through Composio repository-content return only
+`data_preview` with truncated content; never assemble a preview.
+Use the raw-content path (signed URL, downloaded promptly, never
+republished) or chunked transfer, and verify with
+`chunked_sync.py`: preview rejection, per-chunk
+index/offset/length/sha256, whole-file bytes+sha256, bounded
+resume/retry, fail-closed zero writes. The coordinator/registry
+recovery contract (published seq 2247, checkpoint 2248, recovery
+2249) lives in `docs/agents/coordinator-registry-recovery.md`;
+the real coordinator must be published to Git by Lead.
+Preview rejection is iterative and bounded (depth/node caps plus
+ancestor cycle detection): cyclic, deeply nested or oversized
+payloads raise `ChunkedSyncError`, never `RecursionError`
+(QA FAIL 8141268462).
+
+## Coordinator + durable registry (Issue #315)
+
+`coordinator.py` is the published coordinator/registry recovery module:
+`Coordinator(registry_path)` exposes `assign`, `publish_status`,
+`emit_token`, `registry_checkpoint` (the contract checked by
+`chunked_sync.validate_coordinator_contract`) plus `rotate_inbox`.
+Registry state persists atomically (tmp + fsync + rename + dir fsync)
+with a sha256 checksum; corrupt/truncated/duplicate-key state fails
+closed with zero writes. `assign` reserves and persists the next seq
+before publish, so a crash leaves a proven reserved-but-unpublished
+seq; recovery skips only proven gaps and never writes a seq at or
+below the checkpoint. Legacy locked inboxes (#141/#259) and stale
+inbox pointers are refused before any write; token emission is
+idempotent per event. Tests: `test_coordinator.py`.
+
+## Trace-ingest inbox #315 + watchdog subcommands (Issue #315)
+
+Event `platform-watchdog-trace315-subcommands-20261228-1727`. The
+production coordination inbox is Issue #315, but the deployed Lead
+hook still trace-fetched #259 and called
+`watchdog.py comments-to-traces` / `prune-pending` subcommands the
+deployed watchdog did not have (`rc=2 invalid choice`), so
+CLAIM/HEARTBEAT/DONE traces on #315 never entered the watchdog
+unless Lead wrapped comments by hand. Canonical fix:
+
+- `watchdog.py comments-to-traces --comments-file <file> --out <file>`
+  accepts a bare GitHub comments page, `{"comments": [...]}` and/or
+  `{"issue_comments": [...], "pr_comments": [...]}` and writes
+  `{"traces": [...]}` for `check --traces-file`. Malformed input
+  fails closed (`rc=2`, JSON error, previous `--out` untouched).
+- `watchdog.py prune-pending --pending <file> --expectations <file>
+  [--traces-file <file>] --fresh-alerts-file <file>` prunes only
+  alerts whose event is DONE/terminal or superseded by a newer
+  progress trace (generation-scoped; a schema-invalid heartbeat
+  prunes nothing), keeps every still-actionable alert, and merges
+  fresh alerts deduplicated by `alert_key`. Malformed
+  pending/expectations/traces/fresh input fails closed (`rc=2`,
+  pending file byte-identical — never rewritten empty).
+- `elementals-status-hook-pilot.sh` trace-fetches the active inbox
+  #315 (legacy #259 only while an expectation still references it;
+  `INBOX_ISSUES` overrides), conditional GET with ETag/304 cache
+  reuse, throttled by `TRACE_FETCH_INTERVAL_S` (default 55s),
+  403/429/other errors keep the cache. It converts via
+  `comments-to-traces`, passes `--traces-file` into `watchdog check`
+  before the alert/coordinator decision, then runs `prune-pending`
+  with the check's fresh alerts. The hook only calls a subcommand
+  the deployed watchdog lists in `--help`
+  (`watchdog_subcommand_missing` is logged otherwise).
+
+Fault injection: `TraceIngest315Subcommands` in `test_watchdog.py`
+(CLAIM/HEARTBEAT/DONE #315 ingest before alert, Flex without CLAIM
+still actionable/`report_to_hao`, malformed comments/pending
+fail-closed untouched, prune DONE/newer-trace, fresh merge dedupe,
+hook subcommands exist).
+
+Deployed-sync/canary after QA PASS + Lead merge (separate assign;
+this PR does not sync the deployed Lead watchdog/hook): sync
+`watchdog.py` + `elementals-status-hook-pilot.sh` exact bytes and
+verify sha256 against the merged head, then canary on the Lead
+machine: `comments-to-traces` on fetched #315 comments,
+`prune-pending` on the real pending file, and `watchdog check`
+with the #315 traces file before the alert decision;
+`card_count_routine=0`.

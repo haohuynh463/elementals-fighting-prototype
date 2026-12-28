@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mock/dry-run tests for agent_bell.py. No GitHub writes (mock backend only)."""
 # v1.4.3/v1.4.4: structured-marker-only dedupe + tilde-fence
-# fault-injection (Issue #141).
+# fault-injection (Issue #141). v1.5.0: atomic claim-gate concurrent
+# wake fault-injection (Issue #315 hook+cron duplicate CLAIM/PR).
 import json, os, shutil, subprocess, sys, tempfile
 
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_bell.py")
@@ -816,6 +817,215 @@ def main():
     for d in (state, state2, state3, state4, state5, state6, state7,
               state8, state9, state10):
         shutil.rmtree(d, ignore_errors=True)
+
+    # Issue #259 A/B/C fault-injection (pure functions, zero network/write)
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("agent_bell_mod", HELPER)
+    _ab = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_ab)
+    check("flex role signature/bell", _ab.ROLES.get("flex") == "Flex")
+    _lw = _ab.lightweight_ack_claim("ev-flex-1", "flex", 1, "2027-01-15T18:00:00+07:00", assign=["a.py"])
+    check("lightweight flex claim derived assign", _lw["target_files"] == ["a.py"] and _lw["bell_branch"] == "agent-events-flex" and _lw["segments"]["ack"] == "unknown")
+    _ro = _ab.lightweight_ack_claim("ev-ro", "platform", 1, "ttl")
+    check("empty target read-only marker not reject", _ro["read_only"] is True and _ro["target_files"] == [])
+    check("pr files derivation fallback", _ab.derive_target_files(pr_files=["b.py"])["source"] == "pr_files")
+    for _name, _fn in [
+        ("wrong type target fail-closed", lambda: _ab.derive_target_files(assign="a.py")),
+        ("duplicate ack fail-closed", lambda: _ab.lightweight_ack_claim("ev-flex-1", "flex", 1, "ttl", existing_event_ids=["ev-flex-1"])),
+        ("stale fence fail-closed", lambda: _ab.lightweight_ack_claim("ev2", "flex", 0, "ttl")),
+        ("wrong role fail-closed", lambda: _ab.lightweight_ack_claim("ev3", "nope", 1, "ttl")),
+        ("malformed segment fail-closed", lambda: _ab.validate_segment_timestamps({"ack": "not-a-time"})),
+    ]:
+        try:
+            _fn(); check(_name, False)
+        except _ab.HelperError:
+            check(_name, True)
+    check("route composio allow", _ab.route_decision("composio_helper")["decision"] == "allow")
+    check("route exact atom allow", _ab.route_decision("sentinel_atom", _ab._ATOM_BASE + "agent-status.atom")["decision"] == "allow")
+    for _route, _url in [("browser", "https://github.com/x"), ("web", None), ("native_github_connector", None),
+                         ("curl", None), ("sentinel_atom", _ab._ATOM_BASE + "agent-status.atom?x=1"),
+                         ("sentinel_atom", "https://api.github.com/repos/x"), ("composio_helper", "https://evil.example/mcp")]:
+        _d = _ab.route_decision(_route, _url)
+        check(f"route deny {_route} {_url}", _d["decision"] == "deny" and _d["writes"] == 0 and _d["network"] == 0)
+    _card = _ab.card_incident_trace("flex", "ev-flex-1", "browser", "userConfirmationRequired")
+    check("card incident stop/no-retry/dedupe", _card["action"] == "stop_no_retry_other_route" and _card["report_to_hao"] is True and _card["canonical"] is False)
+
+    # v1.5.0 claim-gate fault-injection (Issue #315): hook+cron wake
+    # concurrently for one event -> exactly one winner CLAIM/PR owner.
+    import time as _time
+    def gate_cli(state, event, role="flex", extra=()):
+        p = subprocess.run([sys.executable, HELPER, "claim-gate",
+                            "--role", role, "--event-id", event,
+                            "--state-dir", state, *extra],
+                           capture_output=True, text=True)
+        try:
+            return p.returncode, json.loads(p.stdout)
+        except Exception:
+            return p.returncode, {"raw": p.stdout, "stderr": p.stderr}
+    # FI-G1: 8 concurrent claim processes, same role+event, mock:
+    # one comment, one bell, one winner, seven duplicate, same id.
+    gs = tempfile.mkdtemp(prefix="bell-gate-race-")
+    gev = "gate-race-event"
+    bf = os.path.join(gs, "body.md")
+    open(bf, "w").write(valid_body(
+        "claim", f"[Flex] CLAIM event_id: {gev}"))
+    cmd = [sys.executable, HELPER, "claim", "--role", "flex",
+           "--issue", "999", "--event-id", gev, "--body-file", bf,
+           "--state-dir", gs, "--mock", "--wake-source", "test"]
+    procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+             for _ in range(8)]
+    outs = [json.loads(p.communicate()[0]) for p in procs]
+    g = mock_github(gs)
+    check("gate-concurrent-claim-one-winner",
+          len(g["comments"]) == 1
+          and g["bells"]["agent-events-flex"]["calls"] == 1
+          and sum(1 for o in outs if not o["duplicate"]) == 1
+          and sum(1 for o in outs if o["duplicate"]) == 7
+          and len({o["comment_id"] for o in outs}) == 1,
+          f"comments={len(g['comments'])} "
+          f"bell={g['bells']['agent-events-flex']['calls']} "
+          f"statuses={[o['status'] for o in outs]}")
+    # FI-G2: 8 concurrent claim-gate acquires: one winner rc0 with
+    # token, seven duplicate rc7, no token leaked to losers.
+    gs2 = tempfile.mkdtemp(prefix="bell-gate-cli-")
+    cmd = [sys.executable, HELPER, "claim-gate", "--role", "flex",
+           "--event-id", "gate-cli-event", "--state-dir", gs2]
+    procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+             for _ in range(8)]
+    gout = []
+    for p in procs:
+        txt = p.communicate()[0]
+        gout.append((p.returncode, json.loads(txt)))
+    check("gate-concurrent-acquire-one-winner",
+          sum(1 for rc, o in gout if rc == 0
+              and o["status"] == "winner"
+              and o.get("claim_gate_token")) == 1
+          and sum(1 for rc, o in gout if rc == 7
+                  and o["duplicate"]
+                  and not o.get("claim_gate_token")) == 7,
+          f"rcs={[rc for rc, _o in gout]}")
+    # FI-G3: fresh gate held by another wake blocks CLAIM post
+    # (duplicate-claim-gate, zero comments); token adoption lets the
+    # winner CLAIM; a tokenless retry after complete stays duplicate.
+    gs3 = tempfile.mkdtemp(prefix="bell-gate-token-")
+    gev3 = "gate-token-event"
+    rc, gout3 = gate_cli(gs3, gev3)
+    check("gate-acquire-winner-token", rc == 0
+          and gout3["status"] == "winner"
+          and bool(gout3.get("claim_gate_token")), f"rc={rc}")
+    rc, out = call(gs3, "claim", gev3, f"[Flex] CLAIM event_id: {gev3}",
+                   extra=("--role", "flex",
+                          "--claim-gate-wait-seconds", "0"))
+    check("gate-held-blocks-claim-no-post",
+          rc == 0 and out["status"] == "duplicate-claim-gate"
+          and out["duplicate"]
+          and not os.path.exists(os.path.join(gs3, "mock-github.json")),
+          f"rc={rc} status={out.get('status')}")
+    rc, out = call(gs3, "claim", gev3, f"[Flex] CLAIM event_id: {gev3}",
+                   extra=("--role", "flex", "--claim-gate-token",
+                          gout3["claim_gate_token"]))
+    check("gate-token-adoption-claims",
+          rc == 0 and out["status"] == "complete"
+          and out["claim_gate"]["adopted"]
+          and len(mock_github(gs3)["comments"]) == 1, f"rc={rc}")
+    rc, out = call(gs3, "claim", gev3, f"[Flex] CLAIM event_id: {gev3}",
+                   extra=("--role", "flex",
+                          "--claim-gate-wait-seconds", "0"))
+    check("gate-complete-rerun-duplicate",
+          rc == 0 and out["duplicate"]
+          and len(mock_github(gs3)["comments"]) == 1, f"rc={rc}")
+    # FI-G4: different event_id / different role do not block.
+    rc1, _o1 = gate_cli(gs3, "gate-other-event")
+    rc2, _o2 = gate_cli(gs3, gev3, role="qa")
+    check("gate-different-event-role-not-blocked",
+          rc1 == 0 and rc2 == 0, f"rc1={rc1} rc2={rc2}")
+    # FI-G5: stale gate (dead owner pid, old timestamp) is reclaimed;
+    # fresh dead-owner gate is NOT stolen (owner may be working).
+    gs5 = tempfile.mkdtemp(prefix="bell-gate-stale-")
+    gev5 = "gate-stale-event"
+    gpath = _ab.claim_gate_path(gs5, "flex", gev5)
+    os.makedirs(os.path.dirname(gpath), exist_ok=True)
+    old = _time.time() - 100000
+    json.dump({"role": "flex", "event_id": gev5, "token": "old",
+               "status": "acquired", "pid": 99999999,
+               "host": _ab.socket.gethostname(),
+               "created_epoch": old, "updated_epoch": old},
+              open(gpath, "w"))
+    rc, out = gate_cli(gs5, gev5)
+    check("gate-stale-dead-owner-reclaimed",
+          rc == 0 and out["status"] == "winner" and out["reclaimed"],
+          f"rc={rc} {out}")
+    gev5b = "gate-fresh-event"
+    gpath = _ab.claim_gate_path(gs5, "flex", gev5b)
+    now = _time.time()
+    json.dump({"role": "flex", "event_id": gev5b, "token": "fresh",
+               "status": "acquired", "pid": 99999999,
+               "host": _ab.socket.gethostname(),
+               "created_epoch": now, "updated_epoch": now},
+              open(gpath, "w"))
+    rc, out = gate_cli(gs5, gev5b)
+    check("gate-fresh-not-stolen", rc == 7 and out["duplicate"],
+          f"rc={rc}")
+    # FI-G6: malformed gate fails closed while fresh, reclaimed stale.
+    gev6 = "gate-malformed-event"
+    gpath = _ab.claim_gate_path(gs5, "flex", gev6)
+    open(gpath, "w").write("{not json")
+    rc, out = gate_cli(gs5, gev6)
+    check("gate-malformed-fresh-fail-closed",
+          rc == 7 and out["duplicate"], f"rc={rc}")
+    os.utime(gpath, (old, old))
+    rc, out = gate_cli(gs5, gev6)
+    check("gate-malformed-stale-reclaimed",
+          rc == 0 and out["status"] == "winner" and out["reclaimed"],
+          f"rc={rc}")
+    # FI-G7 (QA FAIL PR #326 8145497933): gate JSON parses but a
+    # field is corrupt -> malformed: fresh duplicate fail-closed,
+    # never crash, never steal/reclaim early (dead pid, fresh file).
+    def corrupt_gate(event, **over):
+        rec = {"role": "flex", "event_id": event, "token": "corrupt",
+               "status": "in-progress", "pid": 99999999,
+               "host": _ab.socket.gethostname(),
+               "created_epoch": _time.time(),
+               "updated_epoch": _time.time()}
+        rec.update(over)
+        path = _ab.claim_gate_path(gs5, "flex", event)
+        json.dump(rec, open(path, "w"))
+        return path
+    for name, over in [
+            ("updated-epoch-str", {"updated_epoch": "x"}),
+            ("created-epoch-str", {"created_epoch": "x"}),
+            ("epoch-nan", {"created_epoch": float("nan"),
+                           "updated_epoch": float("nan")}),
+            ("epoch-bool", {"created_epoch": True,
+                            "updated_epoch": True}),
+            ("epoch-inf", {"updated_epoch": float("inf")}),
+            ("status-list", {"status": []}),
+            ("status-unknown", {"status": "bogus"}),
+            ("token-list", {"token": []}),
+            ("pid-str", {"pid": "x"}),
+            ("pid-bool", {"pid": True}),
+            ("host-list", {"host": []}),
+            ("role-mismatch", {"role": "qa"}),
+            ("event-mismatch", {"event_id": "other-event"}),
+            ("comment-id-str", {"status": "comment-posted",
+                                "comment_id": "x"})]:
+        gev7 = f"gate-corrupt-{name}"
+        corrupt_gate(gev7, **over)
+        rc, out = gate_cli(gs5, gev7)
+        check(f"gate-corrupt-{name}-fresh-fail-closed",
+              rc == 7 and out.get("duplicate")
+              and not out.get("claim_gate_token"),
+              f"rc={rc} out={out}")
+    # Corrupt record stale by mtime reclaims like malformed JSON.
+    gev7b = "gate-corrupt-stale-event"
+    gpath = corrupt_gate(gev7b, updated_epoch="x")
+    os.utime(gpath, (old, old))
+    rc, out = gate_cli(gs5, gev7b)
+    check("gate-corrupt-stale-reclaimed",
+          rc == 0 and out["status"] == "winner" and out["reclaimed"],
+          f"rc={rc}")
+    for d in (gs, gs2, gs3, gs5):
+        shutil.rmtree(d, ignore_errors=True)
+
     failed = [r for r in results if not r[1]]
     print(f"TOTAL {len(results) - len(failed)}/{len(results)} PASS")
     return 1 if failed else 0

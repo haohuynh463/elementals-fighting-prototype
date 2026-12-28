@@ -1,0 +1,75 @@
+# Emergency sentinel canonical distribution
+
+The emergency sentinel script is distributed from
+`tools/agents/emergency_sentinel/sentinel.py` with `manifest.json` sha256 and
+byte counts. Workers fetch exact bytes from the merged main SHA named by Lead,
+verify checksum before installing to `~/.elementals-sentinel/sentinel.py`, and
+report BLOCKED_SYSTEM on any mismatch. Issue comments are pointers only, not
+the script source. Sentinel remains an emergency latency bridge, not proof of
+durable wake; pilot samples require sentinel off.
+
+Token re-issue after zero or another token is a new assignment and wakes
+again; replay of the same token without an intermediate change does not.
+Wrong-type or corrupt persisted state fails closed with exit 5.
+
+Anti-flap: stale Atom replay (seq regression) is suppressed by persisted
+(role, token, seq) identity; the same token re-issued with an advancing
+seq wakes immediately, a legitimate seq reset (new token persisting two
+polls at a regressed seq) re-bases and wakes, and an explicit
+`--rearm-key` marker forces one wake and is consumed on any wake of
+that key; a title missing the role token or with an empty token is a true
+no-op (no wake, no rearm-marker consume, no pending-reset confirm,
+no max_seq advance — a later valid token at a lower seq is not stale
+and wakes on first sighting), never an empty-token event; a seq reset
+needs two truly consecutive polls.
+Corrupt state (including bad metrics/pending/max_seq/recent values)
+exits 5 with a
+`sentinel-<role>.error.json` trace and must surface BLOCKED, not
+restart-loop silently.
+
+Watchdog + event file (Issue #259): `watchdog.py supervise` runs the
+canonical sentinel as a child with a 10s atomic heartbeat and flock
+singleton; the 60s hook runs canonical `hook-check.sh`
+(`timeout 10 watchdog.py check --ledger-mode enforce`) before the
+normal signal check. A max-runtime timeout exit 3 autorestarts a
+fresh supervise process with no wake event and no AI wake (ledger
+exited(timeout) -> restarted, backoff capped at 0s, clean idle
+cycle; early rc3 surfaces). Stale heartbeat (>90s) or dead PID,
+detected by that hook check, restarts at
+most once per 300s window with a `restart.jsonl` trace; corrupt state
+or a second death exits 5 with BLOCKED_SYSTEM and no restart; network
+error_budget traces, backs off, and uses the single restart. `check`
+exit semantics: 0 healthy/no restart/hook continues, 10 restarted or
+unacked wake event/hook wakes once, 5 corrupt or budget exhausted/
+BLOCKED, 4 transient lock/hook continues. Events are JSONL under flock
++ fsync with uuid `event_id`, explicit ack/consume, unacked re-wake,
+1 MiB rotation keep 3; raw child stdout is log-only. No team-wide
+rollout before QA verdict exact-head and Lead merge.
+
+Flex (Issue #259): Sentinel `--role flex`, token `f`, bell
+`agent-events-flex`, hook `elementals-flex-signal`; exact Atom allowlist
+only, anti-card policy in `docs/agents/contract.json`
+(`anti_card_route_allowlist`), advisory until QA PASS/merge/sync/canary.
+
+Liveness ledger wiring (Issue #259, event
+`gameplay-liveness-wiring-20261227-2358`): `watchdog.py` is the sole
+writer of `<state-dir>/liveness/<role>.jsonl` (default
+`~/.elementals-sentinel/liveness/<role>.jsonl`) via
+`ledger.append_record` — supervise appends
+started/heartbeat (<=30s)/exited/restarted+gap/backoff, the ack path
+appends acked; a provably-dead prior active run is closed with
+exited(killed, exit_at=last heartbeat) before restarted, a live
+identity is a duplicate supervisor and is refused. Append
+failure/corrupt ledger is BLOCKED_SYSTEM + escalate, the ledger is
+never deleted or hand-repaired, and liveness is never claimed on
+failure. `check` assesses read-only before the ordinary signal:
+`--ledger-mode shadow` (default, Gameplay shadow-canary first) logs
+the decision only; `enforce` acts on it (live = ordinary alive path,
+restart_pending = bounded silence, corrupt/loop/abnormal-gap =
+BLOCKED wake with no restart (repeated checks while the same-reason
+blocked event is unacked return the same `event_id` exit 5 with no
+duplicate append/wake; re-escalation only after ack), stale/dead =
+ordinary restart path with
+reason/age/record_count); `off` disables wiring. Cron fallback stays
+on until canary + QA verdict exact-head + Lead enforce decision per
+role. Spec: `docs/agents/sentinel-liveness-ledger.md`.

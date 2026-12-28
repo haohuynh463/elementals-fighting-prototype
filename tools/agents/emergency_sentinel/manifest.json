@@ -1,0 +1,71 @@
+{
+  "version": "emergency-sentinel-v1",
+  "install_path": "~/.elementals-sentinel/sentinel.py",
+  "files": [
+    {
+      "repo_path": "tools/agents/emergency_sentinel/sentinel.py",
+      "sha256": "c7c21b888b896a7190337fe2fbb3aadad9b6842f4d03699cad3fa3169dae950c",
+      "bytes": 24081
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/test_sentinel.py",
+      "sha256": "77ad5dbea892c81a42030a71dcbf466a8e3573cd81894a25bedf9989120639e1",
+      "bytes": 25790
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/README.md",
+      "sha256": "cc7beb89a288eab6aea52fc6a1f8c8e23bd3bf9d69c5b32559aba2ec050055bf",
+      "bytes": 20790
+    },
+    {
+      "repo_path": "docs/agents/emergency-sentinel.md",
+      "sha256": "6aeafabe8a5ed45f0d6b4d8aeb38c84c2bf0a8b2524713eeeee4422b9dd6212e",
+      "bytes": 4340
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/watchdog.py",
+      "sha256": "decb4f4128734336455f330170aac136fb3c542ceb36a8acd50c481fb629c9a0",
+      "bytes": 47261
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/test_watchdog.py",
+      "sha256": "51f140e4d2c638f5fc930b4d92bf770488345ab213732cb2b75cc1e72155389a",
+      "bytes": 28012
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/supervisor.py",
+      "sha256": "6d2d4addc6e0526ee64efe98d375d9af78925208ad94a8ba4cd564b0e43faa1e",
+      "bytes": 35375
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/test_supervisor.py",
+      "sha256": "60d153b38ed1ec347c3c6cf225dfaaefa2bac03313c78b16fbfef7a83333b4be",
+      "bytes": 33657
+    },
+    {
+      "repo_path": "tools/agents/sentinel_liveness/ledger.py",
+      "sha256": "d70e5a1ee252b511c445ba5c0632e1a1c2be5adfcb4512da1f4bd4f80bfcad3d",
+      "bytes": 49056
+    },
+    {
+      "repo_path": "tools/agents/sentinel_liveness/test_ledger.py",
+      "sha256": "d6cac669a71a01b367672536294df7b124acd51a7fd42db1246447a7109c9d0f",
+      "bytes": 48430
+    },
+    {
+      "repo_path": "tools/agents/sentinel_liveness/README.md",
+      "sha256": "8d5914c4827ca9a83d50429498fe40e28b64ef7ffb282f209604179fa3b0a6cc",
+      "bytes": 4179
+    },
+    {
+      "repo_path": "docs/agents/sentinel-liveness-ledger.md",
+      "sha256": "7e64564541b7b9960d0abc9c52fde8ce25a29d4645a89693c7e7900ba52eebba",
+      "bytes": 16803
+    },
+    {
+      "repo_path": "tools/agents/emergency_sentinel/hook-check.sh",
+      "sha256": "63a0128a6bc20988c02f40bec0b9fa5cf91f8b0550e59819093704b9724c9583",
+      "bytes": 1166
+    }
+  ]
+}

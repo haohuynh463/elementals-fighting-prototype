@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fault-injection tests for lead_decision_gate.py (Issue #141).
+"""Fault-injection tests for lead_decision_gate.py (#141/#259).
 
 Run: python3 tools/agents/lead_decision_gate/test_lead_decision_gate.py
 """
@@ -63,6 +63,19 @@ def worker(idle_seconds=120, backlog_ready=True, observed_at=None):
         "idle_seconds": idle_seconds,
         "backlog_ready": backlog_ready,
         "backlog_ready_count": 2 if backlog_ready else 0,
+    }
+
+
+def lead_override(remaining=19, github_attempts=12, budget=1):
+    return {
+        "approved_by": "Lead",
+        "explicit": True,
+        "attempt_budget": budget,
+        "breaker_before": {"remaining": remaining,
+                           "github_attempts": github_attempts},
+        "breaker_after": {"remaining": remaining - budget,
+                          "github_attempts": github_attempts + budget},
+        "reason": "production decision test",
     }
 
 
@@ -134,15 +147,145 @@ class DecideTest(unittest.TestCase):
         self.assertIn("queue_age_above_threshold", report["reasons"])
         self.assertIn("worker_idle_with_ready_backlog", report["reasons"])
 
-    def test_override_never_changes_deny(self):
-        obs = observer(remaining=0)
-        obs["override"] = True
+    def test_bare_override_rejected_fail_closed(self):
+        # Production slice (#259): a bare override is not ignored and
+        # never authorizes; it is rejected fail-closed.
         wrk = worker()
         wrk["override"] = True
-        decision, code, report = self.decide(obs, wrk)
+        self.assert_fail_closed(observer(remaining=0), wrk,
+                                reason="override_rejected")
+
+    def test_observer_override_alone_never_authorizes(self):
+        obs = observer(remaining=0)
+        obs["override"] = lead_override(remaining=0, budget=0)
+        decision, code, report = self.decide(obs, worker())
         self.assertEqual((decision, code), ("deny", 1))
         self.assertTrue(report["override_ignored"])
+        self.assertFalse(report["override_applied"])
         self.assertFalse(report["breaker_overridden"])
+
+    # --- production slice: signal kinds / override / queue alert ---
+    def test_experimental_signal_denied_at_breaker_boundaries(self):
+        for obs in (observer(remaining=19),
+                    observer(github_attempts=81)):
+            wrk = worker()
+            wrk["signal_kind"] = "experimental"
+            decision, code, report = self.decide(obs, wrk)
+            self.assertEqual((decision, code), ("deny", 1))
+            self.assertEqual(report["signal_kind"], "experimental")
+
+    def test_essential_signal_not_denied_but_alerted(self):
+        wrk = worker()
+        wrk["signal_kind"] = "essential"
+        decision, code, report = self.decide(
+            observer(remaining=19, github_attempts=81), wrk)
+        self.assertEqual((decision, code), ("allow", 0))
+        self.assertEqual(report["deny_reasons"], [])
+        self.assertEqual(len(report["breaker_breach_reasons"]), 2)
+        self.assertTrue(report["report_to_hao"])
+        self.assertTrue(report["actionable"])
+
+    def test_unknown_signal_kind_fail_closed(self):
+        wrk = worker()
+        wrk["signal_kind"] = "urgent-please"
+        with self.assertRaises(gate.FailClosed):
+            self.decide(observer(), wrk)
+
+    def test_valid_lead_override_allows_with_budget_before_after(self):
+        wrk = worker()
+        wrk["override"] = lead_override(remaining=19, github_attempts=12)
+        decision, code, report = self.decide(
+            observer(remaining=19), wrk)
+        self.assertEqual((decision, code), ("allow", 0))
+        self.assertTrue(report["override_applied"])
+        self.assertTrue(report["breaker_overridden"])
+        self.assertEqual(report["overridden_reasons"],
+                         ["remaining_below_threshold"])
+        self.assertEqual(report["override"]["attempt_budget"], 1)
+        self.assertEqual(
+            report["override"]["breaker_after"],
+            {"remaining": 18, "github_attempts": 13})
+        self.assertTrue(report["report_to_hao"])
+        self.assertTrue(report["actionable"])
+
+    def test_override_missing_budget_before_after_rejected(self):
+        for field in ("attempt_budget", "breaker_before",
+                      "breaker_after", "approved_by", "explicit"):
+            wrk = worker()
+            override = lead_override()
+            del override[field]
+            wrk["override"] = override
+            with self.subTest(field=field):
+                self.assert_fail_closed(observer(remaining=19), wrk,
+                                        reason="override_rejected")
+
+    def test_override_non_lead_or_not_explicit_rejected(self):
+        for change in ({"approved_by": "Dev-Presentation"},
+                       {"explicit": False}, {"explicit": "yes"}):
+            wrk = worker()
+            override = lead_override()
+            override.update(change)
+            wrk["override"] = override
+            with self.subTest(change=change):
+                self.assert_fail_closed(observer(remaining=19), wrk,
+                                        reason="override_rejected")
+
+    def test_override_budget_invalid_or_above_remaining_rejected(self):
+        for budget in (0, -1, True, 1.0, "1", 20):
+            wrk = worker()
+            wrk["override"] = lead_override(budget=budget) \
+                if isinstance(budget, int) and not isinstance(budget, bool) \
+                else dict(lead_override(), attempt_budget=budget)
+            with self.subTest(budget=budget):
+                self.assert_fail_closed(observer(remaining=19), wrk,
+                                        reason="override_rejected")
+
+    def test_override_stale_before_or_inconsistent_after_rejected(self):
+        stale = lead_override(remaining=18)
+        wrk = worker()
+        wrk["override"] = stale
+        self.assert_fail_closed(observer(remaining=19), wrk,
+                                reason="override_rejected")
+        bad_after = lead_override()
+        bad_after["breaker_after"] = {"remaining": 19,
+                                      "github_attempts": 12}
+        wrk = worker()
+        wrk["override"] = bad_after
+        self.assert_fail_closed(observer(remaining=19), wrk,
+                                reason="override_rejected")
+
+    def test_override_does_not_waive_queue_escalate(self):
+        wrk = worker()
+        wrk["override"] = lead_override(remaining=19)
+        decision, code, report = self.decide(
+            observer(remaining=19, queue_age=61), wrk)
+        self.assertEqual((decision, code), ("escalate", 3))
+        self.assertFalse(report["override_applied"])
+        self.assertFalse(report["breaker_overridden"])
+        self.assertTrue(report["report_to_hao"])
+        self.assertTrue(report["actionable"])
+
+    def test_queue_alert_boundary_60_61_report_to_hao(self):
+        _, _, report = self.decide(observer(queue_age=60))
+        self.assertFalse(report["report_to_hao"])
+        self.assertFalse(report["actionable"])
+        self.assertFalse(report["alert"]["report_to_hao"])
+        decision, code, report = self.decide(observer(queue_age=61))
+        self.assertEqual((decision, code), ("escalate", 3))
+        self.assertTrue(report["report_to_hao"])
+        self.assertTrue(report["actionable"])
+        self.assertEqual(report["alert"]["reasons"],
+                         ["queue_age_above_threshold"])
+
+    def test_production_limits_must_be_200_and_100(self):
+        obs = observer()
+        obs["breaker"]["limit"] = 100
+        self.assert_fail_closed(obs,
+                                reason="inconsistent_observer_report")
+        obs = observer()
+        obs["breaker"]["github_limit"] = 50
+        self.assert_fail_closed(obs,
+                                reason="inconsistent_observer_report")
 
     def test_both_deny_reasons_listed(self):
         _, _, report = self.decide(
@@ -336,6 +479,34 @@ class CliTest(unittest.TestCase):
         code, report = self.run_cli(observer(queue_age=61), worker())
         self.assertEqual(code, 3)
         self.assertEqual(report["decision"], "escalate")
+
+    def test_cli_valid_override_exit_0(self):
+        wrk = worker()
+        wrk["override"] = lead_override(remaining=19)
+        code, report = self.run_cli(observer(remaining=19), wrk)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["decision"], "allow")
+        self.assertTrue(report["override_applied"])
+
+    def test_cli_invalid_override_exit_2_no_traceback(self):
+        wrk = worker()
+        override = lead_override()
+        del override["attempt_budget"]
+        wrk["override"] = override
+        code, report, stderr = self.run_cli_full(
+            observer(remaining=19), wrk)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["decision"], "fail_closed")
+        self.assertEqual(report["reason"], "override_rejected")
+        self.assertTrue(report["report_to_hao"])
+        self.assertTrue(report["actionable"])
+        self.assertEqual(stderr, "")
+
+    def test_cli_queue_61_escalate_alert_fields(self):
+        code, report = self.run_cli(observer(queue_age=61), worker())
+        self.assertEqual(code, 3)
+        self.assertTrue(report["report_to_hao"])
+        self.assertTrue(report["actionable"])
 
     def test_cli_corrupt_json_exit_2(self):
         code, report = self.run_cli("{not json", worker())
