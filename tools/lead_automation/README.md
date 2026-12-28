@@ -1116,3 +1116,52 @@ seq; recovery skips only proven gaps and never writes a seq at or
 below the checkpoint. Legacy locked inboxes (#141/#259) and stale
 inbox pointers are refused before any write; token emission is
 idempotent per event. Tests: `test_coordinator.py`.
+
+## Trace-ingest inbox #315 + watchdog subcommands (Issue #315)
+
+Event `platform-watchdog-trace315-subcommands-20261228-1727`. The
+production coordination inbox is Issue #315, but the deployed Lead
+hook still trace-fetched #259 and called
+`watchdog.py comments-to-traces` / `prune-pending` subcommands the
+deployed watchdog did not have (`rc=2 invalid choice`), so
+CLAIM/HEARTBEAT/DONE traces on #315 never entered the watchdog
+unless Lead wrapped comments by hand. Canonical fix:
+
+- `watchdog.py comments-to-traces --comments-file <file> --out <file>`
+  accepts a bare GitHub comments page, `{"comments": [...]}` and/or
+  `{"issue_comments": [...], "pr_comments": [...]}` and writes
+  `{"traces": [...]}` for `check --traces-file`. Malformed input
+  fails closed (`rc=2`, JSON error, previous `--out` untouched).
+- `watchdog.py prune-pending --pending <file> --expectations <file>
+  [--traces-file <file>] --fresh-alerts-file <file>` prunes only
+  alerts whose event is DONE/terminal or superseded by a newer
+  progress trace (generation-scoped; a schema-invalid heartbeat
+  prunes nothing), keeps every still-actionable alert, and merges
+  fresh alerts deduplicated by `alert_key`. Malformed
+  pending/expectations/traces/fresh input fails closed (`rc=2`,
+  pending file byte-identical — never rewritten empty).
+- `elementals-status-hook-pilot.sh` trace-fetches the active inbox
+  #315 (legacy #259 only while an expectation still references it;
+  `INBOX_ISSUES` overrides), conditional GET with ETag/304 cache
+  reuse, throttled by `TRACE_FETCH_INTERVAL_S` (default 55s),
+  403/429/other errors keep the cache. It converts via
+  `comments-to-traces`, passes `--traces-file` into `watchdog check`
+  before the alert/coordinator decision, then runs `prune-pending`
+  with the check's fresh alerts. The hook only calls a subcommand
+  the deployed watchdog lists in `--help`
+  (`watchdog_subcommand_missing` is logged otherwise).
+
+Fault injection: `TraceIngest315Subcommands` in `test_watchdog.py`
+(CLAIM/HEARTBEAT/DONE #315 ingest before alert, Flex without CLAIM
+still actionable/`report_to_hao`, malformed comments/pending
+fail-closed untouched, prune DONE/newer-trace, fresh merge dedupe,
+hook subcommands exist).
+
+Deployed-sync/canary after QA PASS + Lead merge (separate assign;
+this PR does not sync the deployed Lead watchdog/hook): sync
+`watchdog.py` + `elementals-status-hook-pilot.sh` exact bytes and
+verify sha256 against the merged head, then canary on the Lead
+machine: `comments-to-traces` on fetched #315 comments,
+`prune-pending` on the real pending file, and `watchdog check`
+with the #315 traces file before the alert decision;
+`card_count_routine=0`.

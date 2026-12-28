@@ -124,3 +124,22 @@ pointer records (missing or unknown fields, bool/float/string/NaN
 ints, inconsistent level/remaining/ETA, pointer mismatch) raise
 `ValueError` zero-write instead of `KeyError` or a silent stall. See
 `tools/lead_automation/README.md`.
+
+## Trace-ingest inbox #315 + subcommands (Issue #315)
+
+Event `platform-watchdog-trace315-subcommands-20261228-1727`: the
+canonical hook trace-fetches the active inbox #315 (legacy #259
+only while an expectation still references it) with ETag/304 +
+throttle, converts comments via the canonical
+`watchdog.py comments-to-traces --comments-file --out`, passes the
+traces into `watchdog check` before any alert/ping decision, and
+runs `watchdog.py prune-pending --pending --expectations
+[--traces-file] --fresh-alerts-file` to prune DONE/newer-trace
+alerts and merge fresh alerts by `alert_key`. Malformed input
+fails closed (`rc=2`, previous traces/pending untouched, no
+actionable alert deleted); the hook never calls a subcommand the
+deployed watchdog does not list. After QA PASS + Lead merge, a
+separate assign syncs watchdog+hook exact bytes/checksum to the
+deployed Lead paths and canaries `comments-to-traces` +
+`prune-pending` + `check` with #315 traces,
+`card_count_routine=0`; this PR does not sync deployed Lead.
