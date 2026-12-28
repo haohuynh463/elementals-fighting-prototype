@@ -53,3 +53,17 @@ Preview validation in `chunked_sync.reject_preview` is iterative
 with depth/node bounds and ancestor cycle detection, so cyclic or
 deeply nested payloads (including inside a manifest) fail closed
 with `ChunkedSyncError` instead of `RecursionError`.
+
+## Published coordinator (2026-12-28)
+
+`tools/lead_automation/coordinator.py` now publishes the coordinator
+into this repo: durable atomic registry (tmp + fsync + rename + dir
+fsync, sha256 checksum, corrupt/duplicate-key fail-closed), reserve-
+before-publish assign with proven-gap recovery (2247/2248 -> 2249,
+then 2250), idempotent publish/token emission, legacy-inbox and
+stale-pointer refusal before any write, and inbox rotation with a
+single winning successor per generation. It joins exact-bytes sync
+coverage like the other `tools/lead_automation/` modules; sync via
+raw/chunked exact bytes and verify sha256 before use. The Lead-machine
+registry state itself is not in Git (no secrets, no live checkpoint
+bytes); Lead migrates by seeding `published_seq` from fresh STATUS.
