@@ -1,5 +1,5 @@
 role=platform
-event=pr
+event=done
 issue=315
 event_id=platform-watchdog-trace315-subcommands-20261228-1727
-at=2026-12-28T17:58:57+07:00
+at=2026-12-28T18:00:02+07:00
