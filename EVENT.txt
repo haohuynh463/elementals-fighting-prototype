@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=claim
 issue=259
-event_id=gameplay-fix-pr305-dedupe-20261228-0024
-at=2026-12-28T00:37:10+07:00
+event_id=gameplay-sentinel-restore-20261228-0809
+at=2026-12-28T08:10:38+07:00
