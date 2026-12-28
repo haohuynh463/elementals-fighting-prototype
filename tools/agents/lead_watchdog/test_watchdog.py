@@ -7,6 +7,8 @@ trace lag never causes an unfair ping.  Faults injected: stale
 trace, expectation missing, duplicate assignment/trace/DONE.
 """
 
+import json
+import math
 import os
 import sys
 import unittest
@@ -228,10 +230,214 @@ class ValidationTest(unittest.TestCase):
         reg.ingest_trace(event_id="evt-1", kind="done", fence=1,
                          seq=20, at=T0 + 100)
         closed = reg.get("evt-1").to_dict()
-        import json
         payload = json.dumps({"version": 1, "expectations": [closed, active]})
         restored = ExpectationRegistry.restore(payload)
         self.assertEqual(restored.get("evt-1").state, "closed")
+
+
+def valid_snapshot():
+    reg = ExpectationRegistry()
+    register(reg)
+    reg.ingest_trace(event_id="evt-1", kind="claim", fence=1,
+                     seq=10, at=T0 + 30)
+    return json.loads(reg.snapshot())
+
+
+class MalformedSnapshotTest(unittest.TestCase):
+    """QA FAIL 8139303690: malformed snapshot must raise WatchdogError
+    at restore(), never be accepted and crash evaluate() later."""
+
+    def assert_restore_rejected(self, mutate):
+        snap = valid_snapshot()
+        mutate(snap)
+        with self.assertRaises(WatchdogError):
+            ExpectationRegistry.restore(json.dumps(snap))
+
+    def test_qa_watermark_string_rejected(self):
+        self.assert_restore_rejected(
+            lambda s: s.update(trace_watermark_at="bad"))
+
+    def test_qa_trace_fields_string_rejected(self):
+        def mutate(s):
+            rec = s["expectations"][0]
+            rec.update(acked=True, last_trace_at="bad",
+                       last_trace_seq="bad")
+        self.assert_restore_rejected(mutate)
+
+    def test_watermark_variants_rejected(self):
+        for field, bad in [
+                ("trace_watermark_at", True),
+                ("trace_watermark_at", -1),
+                ("trace_watermark_at", [1]),
+                ("trace_watermark_seq", "bad"),
+                ("trace_watermark_seq", True),
+                ("trace_watermark_seq", 1.5),
+                ("trace_watermark_seq", -1)]:
+            with self.subTest(field=field, bad=bad):
+                self.assert_restore_rejected(
+                    lambda s, f=field, b=bad: s.update({f: b}))
+
+    def test_watermark_non_finite_json_literals_rejected(self):
+        # Python json accepts NaN/Infinity literals; validation must not.
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                payload = ('{"version": 1, "expectations": [], '
+                           f'"trace_watermark_at": {literal}}}')
+                with self.assertRaises(WatchdogError):
+                    ExpectationRegistry.restore(payload)
+
+    def test_record_field_variants_rejected(self):
+        cases = [
+            ("acked", "yes"), ("acked", 1), ("acked", None),
+            ("last_trace_at", "bad"), ("last_trace_at", True),
+            ("last_trace_at", -5),
+            ("last_trace_seq", "bad"), ("last_trace_seq", True),
+            ("last_trace_seq", 2.5), ("last_trace_seq", -1),
+            ("last_trace_kind", "bogus"), ("last_trace_kind", 7),
+            ("closed_by", "bogus"), ("closed_by", "claim"),
+            ("closed_at", "bad"), ("state", "bogus"),
+            ("seen_trace_keys", "claim:1:10"),
+            ("seen_trace_keys", [1, 2]),
+            ("seen_trace_keys", [""]),
+            ("fence", True), ("fence", 1.0), ("fence", -1),
+            ("event_id", ""), ("role", None), ("work_key", 3),
+        ]
+        for field, bad in cases:
+            with self.subTest(field=field, bad=bad):
+                self.assert_restore_rejected(
+                    lambda s, f=field, b=bad:
+                    s["expectations"][0].update({f: b}))
+
+    def test_record_time_fields_non_finite_rejected(self):
+        for field in ("assigned_at", "checkpoint_at", "deadline_at",
+                      "last_trace_at", "closed_at"):
+            for bad in (math.nan, math.inf, -math.inf):
+                with self.subTest(field=field, bad=bad):
+                    snap = valid_snapshot()
+                    snap["expectations"][0][field] = bad
+                    if field == "closed_at":
+                        snap["expectations"][0].update(
+                            state="closed", closed_by="done")
+                    with self.assertRaises(WatchdogError):
+                        ExpectationRegistry.restore(json.dumps(snap))
+
+    def test_inconsistent_record_rejected(self):
+        def closed_without_closed_at(s):
+            s["expectations"][0].update(state="closed", closed_by="done")
+        def active_with_closed_by(s):
+            s["expectations"][0].update(closed_by="done",
+                                        closed_at=T0 + 40)
+        def partial_trace(s):
+            s["expectations"][0].update(last_trace_seq=None)
+        def trace_without_ack(s):
+            s["expectations"][0].update(acked=False)
+        def unordered_times(s):
+            s["expectations"][0].update(deadline_at=T0 - 1)
+        for mutate in (closed_without_closed_at, active_with_closed_by,
+                       partial_trace, trace_without_ack, unordered_times):
+            with self.subTest(mutate=mutate.__name__):
+                self.assert_restore_rejected(mutate)
+
+    def test_snapshot_shape_variants_rejected(self):
+        for payload in ('[]', '"x"', '42', 'null',
+                        '{"version": true, "expectations": []}',
+                        '{"version": "1", "expectations": []}',
+                        '{"version": 1, "expectations": {}}',
+                        '{"version": 1, "expectations": ["x"]}',
+                        '{"version": 1, "expectations": [], "extra": 1}',
+                        '{"version": 1, "version": 1, "expectations": []}'):
+            with self.subTest(payload=payload):
+                with self.assertRaises(WatchdogError):
+                    ExpectationRegistry.restore(payload)
+        for payload in (None, 42, b'{"version": 1, "expectations": []}'):
+            with self.subTest(payload=payload):
+                with self.assertRaises(WatchdogError):
+                    ExpectationRegistry.restore(payload)
+
+    def test_unknown_record_field_rejected(self):
+        self.assert_restore_rejected(
+            lambda s: s["expectations"][0].update(surprise=1))
+
+    def test_valid_snapshot_still_restores_and_evaluates(self):
+        restored = ExpectationRegistry.restore(
+            json.dumps(valid_snapshot()))
+        self.assertEqual(restored.trace_watermark_at, T0 + 30)
+        self.assertEqual(restored.trace_watermark_seq, 10)
+        # No TypeError path left: evaluate runs on restored state.
+        decisions = restored.evaluate(now=T0 + 400)
+        self.assertEqual([d.action for d in decisions],
+                         ["defer_trace_lag"])
+
+
+class FiniteTimeTest(unittest.TestCase):
+    """QA FAIL 8139303690: NaN/Inf times accepted -> silent no-ping."""
+
+    def test_register_non_finite_times_rejected(self):
+        for field in ("assigned_at", "checkpoint_at", "deadline_at"):
+            for bad in (math.nan, math.inf, -math.inf, True, "bad",
+                        None, -1):
+                with self.subTest(field=field, bad=bad):
+                    reg = ExpectationRegistry()
+                    kwargs = dict(event_id="e", role="r", work_key="w",
+                                  fence=1, assigned_at=T0,
+                                  checkpoint_at=T0 + 100,
+                                  deadline_at=T0 + 1000)
+                    kwargs[field] = bad
+                    with self.assertRaises(WatchdogError):
+                        reg.register_assignment(**kwargs)
+                    self.assertIsNone(reg.get("e"))
+
+    def test_qa_exact_nan_inf_cases_rejected(self):
+        reg = ExpectationRegistry()
+        with self.assertRaises(WatchdogError):
+            reg.register_assignment(
+                event_id="e", role="r", work_key="w", fence=1,
+                assigned_at=float("nan"), checkpoint_at=100,
+                deadline_at=1000)
+        with self.assertRaises(WatchdogError):
+            reg.register_assignment(
+                event_id="e", role="r", work_key="w", fence=1,
+                assigned_at=T0, checkpoint_at=T0 + 100,
+                deadline_at=float("inf"))
+
+    def test_other_time_entrypoints_reject_non_finite(self):
+        reg = ExpectationRegistry()
+        register(reg)
+        for bad in (math.nan, math.inf, "bad", None):
+            with self.subTest(bad=bad):
+                with self.assertRaises(WatchdogError):
+                    reg.ingest_trace(event_id="evt-1", kind="claim",
+                                     fence=1, seq=1, at=bad)
+                with self.assertRaises(WatchdogError):
+                    reg.note_trace_ingest(at=bad)
+                with self.assertRaises(WatchdogError):
+                    reg.evaluate(now=bad)
+                with self.assertRaises(WatchdogError):
+                    reg.trace_lag_s(bad)
+        self.assertFalse(reg.get("evt-1").acked)
+        self.assertIsNone(reg.trace_watermark_at)
+
+    def test_timeouts_must_be_finite_positive(self):
+        for kwargs in ({"ack_timeout_s": math.nan},
+                       {"heartbeat_timeout_s": math.inf},
+                       {"max_trace_lag_s": "bad"},
+                       {"ack_timeout_s": 0},
+                       {"ack_timeout_s": -1}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(WatchdogError):
+                    ExpectationRegistry(**kwargs)
+
+    def test_evaluate_active_assignments_validated_and_deduped(self):
+        reg = ExpectationRegistry()
+        reg.note_trace_ingest(at=T0 + 600, seq=1)
+        decisions = reg.evaluate(
+            now=T0 + 600, active_assignments=["evt-lost", "evt-lost"])
+        self.assertEqual([d.action for d in decisions],
+                         ["rebuild_expectation"])
+        for bad in ("evt-lost", [""], [42], 42):
+            with self.subTest(bad=bad):
+                with self.assertRaises(WatchdogError):
+                    reg.evaluate(now=T0 + 600, active_assignments=bad)
 
 
 if __name__ == "__main__":

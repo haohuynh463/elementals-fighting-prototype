@@ -44,6 +44,7 @@ no network; callers feed ASSIGN / trace events and a clock):
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 
 TRACE_KINDS = ("claim", "heartbeat", "pr", "blocked", "done", "accept")
@@ -103,6 +104,15 @@ class Expectation:
         for key in required:
             if key not in raw:
                 raise WatchdogError(f"expectation record missing {key}")
+        known = set(required) | {
+            "state", "acked", "last_trace_at", "last_trace_seq",
+            "last_trace_kind", "closed_by", "closed_at",
+            "seen_trace_keys",
+        }
+        unknown = set(raw) - known
+        if unknown:
+            raise WatchdogError(
+                f"expectation record unknown fields {sorted(unknown)!r}")
         exp = cls(
             event_id=_require_str(raw["event_id"], "event_id"),
             role=_require_str(raw["role"], "role"),
@@ -112,24 +122,47 @@ class Expectation:
             checkpoint_at=_require_time(raw["checkpoint_at"], "checkpoint_at"),
             deadline_at=_require_time(raw["deadline_at"], "deadline_at"),
         )
+        if not (exp.assigned_at <= exp.checkpoint_at <= exp.deadline_at):
+            raise WatchdogError(
+                "assigned <= checkpoint <= deadline required")
         state = raw.get("state", "active")
         if state not in ("active", "closed"):
             raise WatchdogError(f"unknown expectation state {state!r}")
         exp.state = state
-        exp.acked = bool(raw.get("acked", False))
-        exp.last_trace_at = raw.get("last_trace_at")
-        exp.last_trace_seq = raw.get("last_trace_seq")
-        exp.last_trace_kind = raw.get("last_trace_kind")
-        exp.closed_by = raw.get("closed_by")
-        exp.closed_at = raw.get("closed_at")
-        seen = raw.get("seen_trace_keys") or []
-        if not isinstance(seen, list):
-            raise WatchdogError("seen_trace_keys is not a list")
-        exp.seen_trace_keys = {str(k) for k in seen}
-        if exp.state == "closed" and exp.closed_by not in CLOSING_KINDS:
-            raise WatchdogError("closed expectation without done/accept")
+        exp.acked = _require_bool(raw.get("acked", False), "acked")
+        exp.last_trace_at = _require_time_or_none(
+            raw.get("last_trace_at"), "last_trace_at")
+        exp.last_trace_seq = _require_seq_or_none(
+            raw.get("last_trace_seq"), "last_trace_seq")
+        exp.last_trace_kind = _require_enum_or_none(
+            raw.get("last_trace_kind"), TRACE_KINDS, "last_trace_kind")
+        trace_fields = (exp.last_trace_at, exp.last_trace_seq,
+                        exp.last_trace_kind)
+        if any(v is None for v in trace_fields) and \
+                not all(v is None for v in trace_fields):
+            raise WatchdogError(
+                "last_trace_at/last_trace_seq/last_trace_kind must be "
+                "all set or all null")
+        if trace_fields[0] is not None and not exp.acked:
+            raise WatchdogError("trace recorded but acked is false")
+        exp.closed_by = _require_enum_or_none(
+            raw.get("closed_by"), CLOSING_KINDS, "closed_by")
+        exp.closed_at = _require_time_or_none(
+            raw.get("closed_at"), "closed_at")
+        seen = raw.get("seen_trace_keys", [])
+        if not isinstance(seen, list) or not all(
+                isinstance(k, str) and k for k in seen):
+            raise WatchdogError(
+                "seen_trace_keys must be a list of non-empty strings")
+        exp.seen_trace_keys = set(seen)
+        if exp.state == "closed":
+            if exp.closed_by not in CLOSING_KINDS or exp.closed_at is None:
+                raise WatchdogError(
+                    "closed expectation requires done/accept + closed_at")
+        elif exp.closed_by is not None or exp.closed_at is not None:
+            raise WatchdogError(
+                "active expectation must not carry closed_by/closed_at")
         return exp
-
 
 def _require_str(value, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
@@ -146,7 +179,46 @@ def _require_fence(value) -> int:
 def _require_time(value, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise WatchdogError(f"{name} must be a number (epoch seconds)")
-    return float(value)
+    value = float(value)
+    # NaN comparisons are always false and Inf never becomes overdue:
+    # either would silently disable pinging, so both fail closed.
+    if not math.isfinite(value) or value < 0:
+        raise WatchdogError(
+            f"{name} must be a finite, non-negative epoch time")
+    return value
+
+
+def _require_time_or_none(value, name: str) -> float | None:
+    return None if value is None else _require_time(value, name)
+
+
+def _require_seq_or_none(value, name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise WatchdogError(f"{name} must be a non-negative int or null")
+    return value
+
+
+def _require_bool(value, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise WatchdogError(f"{name} must be a bool")
+    return value
+
+
+def _require_enum_or_none(value, allowed, name: str) -> str | None:
+    if value is None:
+        return None
+    if value not in allowed:
+        raise WatchdogError(f"{name} must be one of {allowed!r} or null")
+    return value
+
+
+def _require_timeout(value, name: str) -> float:
+    value = _require_time(value, name)
+    if value <= 0:
+        raise WatchdogError(f"{name} must be positive")
+    return value
 
 
 @dataclass
@@ -162,9 +234,12 @@ class ExpectationRegistry:
     def __init__(self, *, ack_timeout_s: float = 60.0,
                  heartbeat_timeout_s: float = 300.0,
                  max_trace_lag_s: float = 120.0):
-        self.ack_timeout_s = float(ack_timeout_s)
-        self.heartbeat_timeout_s = float(heartbeat_timeout_s)
-        self.max_trace_lag_s = float(max_trace_lag_s)
+        self.ack_timeout_s = _require_timeout(
+            ack_timeout_s, "ack_timeout_s")
+        self.heartbeat_timeout_s = _require_timeout(
+            heartbeat_timeout_s, "heartbeat_timeout_s")
+        self.max_trace_lag_s = _require_timeout(
+            max_trace_lag_s, "max_trace_lag_s")
         self._expectations: dict[str, Expectation] = {}
         # Trace-ingest watermark: newest trace actually ingested.
         self.trace_watermark_at: float | None = None
@@ -183,6 +258,8 @@ class ExpectationRegistry:
         (stale replay); the stored expectation is left untouched.
         """
         event_id = _require_str(event_id, "event_id")
+        role = _require_str(role, "role")
+        work_key = _require_str(work_key, "work_key")
         fence = _require_fence(fence)
         assigned_at = _require_time(assigned_at, "assigned_at")
         checkpoint_at = _require_time(checkpoint_at, "checkpoint_at")
@@ -206,8 +283,8 @@ class ExpectationRegistry:
 
         exp = Expectation(
             event_id=event_id,
-            role=_require_str(role, "role"),
-            work_key=_require_str(work_key, "work_key"),
+            role=role,
+            work_key=work_key,
             fence=fence,
             assigned_at=assigned_at,
             checkpoint_at=checkpoint_at,
@@ -297,9 +374,10 @@ class ExpectationRegistry:
     def trace_lag_s(self, now: float) -> float | None:
         """Seconds since the ingest watermark, or None if no trace
         has ever been ingested (lag unknown -> treat as lagging)."""
+        now = _require_time(now, "now")
         if self.trace_watermark_at is None:
             return None
-        return max(0.0, float(now) - self.trace_watermark_at)
+        return max(0.0, now - self.trace_watermark_at)
 
     # -- evaluation ---------------------------------------------------
     def evaluate(self, *, now, active_assignments=()):
@@ -316,8 +394,15 @@ class ExpectationRegistry:
         lagging = lag is None or lag > self.max_trace_lag_s
         decisions: list[Decision] = []
 
+        if isinstance(active_assignments, (str, bytes)) or \
+                not hasattr(active_assignments, "__iter__"):
+            raise WatchdogError(
+                "active_assignments must be an iterable of event_ids")
         seen_ids = set()
         for event_id in active_assignments:
+            event_id = _require_str(event_id, "active_assignments entry")
+            if event_id in seen_ids:
+                continue
             seen_ids.add(event_id)
             if event_id not in self._expectations:
                 decisions.append(Decision(
@@ -366,16 +451,48 @@ class ExpectationRegistry:
     @classmethod
     def restore(cls, payload: str, **kwargs) -> "ExpectationRegistry":
         """Restore from snapshot(); corrupt input raises, never
-        silently returns an empty registry (expectation loss)."""
+        silently returns an empty registry (expectation loss).
+
+        Every field is type-checked fail-closed (finite times,
+        bool acked, int-or-null seq, enum-or-null kinds, validated
+        watermark): a malformed snapshot raises WatchdogError here
+        instead of being accepted and crashing evaluate() later.
+        """
+        if not isinstance(payload, str):
+            raise WatchdogError("snapshot payload must be a string")
+
+        def _no_duplicate_keys(pairs):
+            obj = {}
+            for key, value in pairs:
+                if key in obj:
+                    raise WatchdogError(
+                        f"corrupt snapshot: duplicate key {key!r}")
+                obj[key] = value
+            return obj
+
         try:
-            raw = json.loads(payload)
-        except (TypeError, json.JSONDecodeError) as exc:
+            raw = json.loads(payload, object_pairs_hook=_no_duplicate_keys)
+        except WatchdogError:
+            raise
+        except (TypeError, ValueError, RecursionError) as exc:
             raise WatchdogError(f"corrupt snapshot: {exc}") from exc
-        if not isinstance(raw, dict) or raw.get("version") != 1:
+        if not isinstance(raw, dict):
+            raise WatchdogError("snapshot is not an object")
+        unknown = set(raw) - {"version", "trace_watermark_at",
+                              "trace_watermark_seq", "expectations"}
+        if unknown:
+            raise WatchdogError(
+                f"snapshot unknown fields {sorted(unknown)!r}")
+        version = raw.get("version")
+        if isinstance(version, bool) or version != 1:
             raise WatchdogError("unsupported snapshot version")
         records = raw.get("expectations")
         if not isinstance(records, list):
             raise WatchdogError("snapshot expectations is not a list")
+        watermark_at = _require_time_or_none(
+            raw.get("trace_watermark_at"), "trace_watermark_at")
+        watermark_seq = _require_seq_or_none(
+            raw.get("trace_watermark_seq"), "trace_watermark_seq")
         registry = cls(**kwargs)
         for record in records:
             exp = Expectation.from_dict(record)
@@ -388,6 +505,6 @@ class ExpectationRegistry:
                 if exp.fence == existing.fence and existing.state == "closed":
                     continue
             registry._expectations[exp.event_id] = exp
-        registry.trace_watermark_at = raw.get("trace_watermark_at")
-        registry.trace_watermark_seq = raw.get("trace_watermark_seq")
+        registry.trace_watermark_at = watermark_at
+        registry.trace_watermark_seq = watermark_seq
         return registry

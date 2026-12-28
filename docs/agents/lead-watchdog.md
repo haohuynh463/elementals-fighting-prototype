@@ -53,6 +53,17 @@ Invariants (all fail-closed):
 - **No regression.** Duplicate and out-of-order (`stale_seq`) trace
   events never move `last_trace_at`, `last_trace_seq` or the ingest
   watermark backwards.
+- **Malformed input fails closed at the boundary.** Every timestamp
+  must be finite and non-negative (`NaN`/`Inf` rejected: NaN
+  comparisons are always false and an infinite deadline never
+  becomes overdue, so either would silently disable pinging).
+  `restore()` type-checks the whole snapshot — watermark
+  finite/int-or-null, `acked` a real bool, `last_trace_at` /
+  `closed_at` finite-or-null, `last_trace_seq` int-or-null,
+  `last_trace_kind` / `closed_by` enum-or-null, `seen_trace_keys`
+  a list of strings, no unknown or duplicate keys — and raises
+  `WatchdogError` instead of accepting corrupt state that would
+  crash `evaluate()` later (QA FAIL PR #314, comment `8139303690`).
 
 ## Fault injection (tests)
 
@@ -62,7 +73,11 @@ missing (active assignment + ghost trace), stale-fence DONE,
 duplicate DONE/ACCEPT, assignment replay after close, trace lag
 with/without watermark, heartbeat overdue under fresh vs lagging
 ingest, duplicate/stale-seq trace, watermark regression, and
-duplicate snapshot records (closed wins at the same fence).
+duplicate snapshot records (closed wins at the same fence),
+malformed snapshot fields of every type (string/bool/float/negative
+watermark, trace and closed fields, inconsistent closed/active
+records, unknown/duplicate keys, non-finite JSON literals), and
+non-finite (`NaN`/`Inf`) times at every entry point.
 
 Run: `python3 -m unittest tools/agents/lead_watchdog/test_watchdog.py`
 or `python3 tools/agents/lead_watchdog/test_watchdog.py`.
