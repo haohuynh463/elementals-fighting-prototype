@@ -1,5 +1,5 @@
 role=gameplay
-event=blocked
+event=claim
 issue=315
-event_id=gameplay-sentinel-ledger-cap-20261228-1539
-at=2026-12-28T15:55:00+07:00
+event_id=gameplay-ledger-cap-fix-20261228-1600
+at=2026-12-28T15:58:07+07:00
