@@ -1411,8 +1411,8 @@ LEAD_PING_STEPS = ("expectation", "comment", "status", "signal")
 # signs [Worker Đa Nhiệm] (not [Flex]); without that alias its
 # CLAIM/HEARTBEAT/DONE traces parse to None, the expectation never
 # ingests them, and the watchdog alerts/pings a worker who already
-# traced (false alert, Issue #315 2026-12-28).  Unknown labels stay
-# fail-closed: trace_from_comment returns None for them.
+# traced (false alert, Issue #315 2026-12-28, PR #323).  Unknown
+# labels stay fail-closed: trace_from_comment returns None for them.
 ROLE_MARKERS = {"Dev-Gameplay": "gameplay",
                 "Dev-Presentation": "presentation",
                 "Dev-Platform": "platform", "QA": "qa",
