@@ -36,6 +36,12 @@ STALE_AFTER_SECONDS = 90
 ABNORMAL_GAP_SECONDS = 300
 RESTART_LOOP_LIMIT = 5
 RESTART_LOOP_WINDOW_SECONDS = 600
+# A run that stayed up at least this long breaks the consecutive-failure
+# streak: its killed/error restart backoff resets to the first step
+# instead of the lifetime-cumulative restart_count cap (300s).
+HEALTHY_RUN_SECONDS = 300
+BACKOFF_BASE_SECONDS = 5
+BACKOFF_CAP_SECONDS = 300
 MAX_LINE_BYTES = 8192
 DEFAULT_MAX_BYTES = 262144
 DEFAULT_RETENTION = 4
@@ -283,24 +289,57 @@ def validate_record(record):
     return record
 
 
-def required_backoff_seconds(exit_reason, restart_count):
+def boot_id_of(identity):
+    """Boot-id prefix of a "<boot_id>:<start_ticks>" identity, or None."""
+    if type(identity) is not str or ":" not in identity:
+        return None
+    boot = identity.split(":", 1)[0]
+    return boot or None
+
+
+def required_backoff_seconds(exit_reason, restart_count, boot_changed=False,
+                             prior_run_seconds=None):
     """Deterministic restart backoff after a failed run.
 
     Clean exits (event/stopped/max_cycles/timeout) may restart
     immediately: a max-runtime timeout is the normal idle cycle, so
     its backoff is capped at 0s (no jitter; one supervisor per role,
     flock serializes restarts). error/killed exits back off
-    5, 10, 20, ... capped at 300s.
+    5, 10, 20, ... capped at 300s by consecutive-failure count.
+
+    Two resets keep a VM reboot from paying the cap twice (incident
+    2026-12-28: child killed -9, boot-identity changed, gap already
+    covered VM downtime yet a further 300s backoff was charged):
+    - boot_changed: the previous run died on a different boot, so the
+      downtime itself was the backoff; restart immediately (0s) so an
+      autostart-after-boot path is never delayed by stale history.
+    - prior_run_seconds >= HEALTHY_RUN_SECONDS: a long healthy run
+      breaks the failure streak, so the effective count resets to the
+      first step (5s) instead of the lifetime restart_count.
+    Same-boot short-run failures keep the full exponential backoff,
+    so a crash loop is still throttled and restart_loop still fires.
     """
     if type(exit_reason) is not str or exit_reason not in EXIT_REASONS:
         raise LedgerError("invalid_record", "exit_reason unknown")
     if not _is_int(restart_count) or restart_count < 1 \
             or restart_count > MAX_RESTART_COUNT:
         raise LedgerError("invalid_record", "restart_count out of domain")
+    if type(boot_changed) is not bool:
+        raise LedgerError("invalid_record", "boot_changed not bool")
+    if prior_run_seconds is not None and (
+            not _is_int(prior_run_seconds) or prior_run_seconds < 0
+            or prior_run_seconds > MAX_GAP_SECONDS):
+        raise LedgerError("invalid_record", "prior_run_seconds domain")
     if exit_reason in ("event", "stopped", "max_cycles", "timeout"):
         return 0
-    exponent = min(restart_count - 1, 6)
-    return min(300, 5 * (2 ** exponent))
+    if boot_changed:
+        return 0
+    effective = restart_count
+    if prior_run_seconds is not None \
+            and prior_run_seconds >= HEALTHY_RUN_SECONDS:
+        effective = 1
+    exponent = min(effective - 1, 6)
+    return min(BACKOFF_CAP_SECONDS, BACKOFF_BASE_SECONDS * (2 ** exponent))
 
 
 # --------------------------------------------------------------------------
@@ -371,8 +410,18 @@ def validate_chain(records):
                 raise LedgerCorrupt(
                     "record %d: restart does not match prior exit" % index,
                     index)
+            # Boot/run-length resets are derived from the chain itself
+            # (identity boot prefix + prior run duration), never from a
+            # writer-supplied flag a corrupt writer could forge.
+            prior_run = int((parse_timestamp(last_exit["exit_at"])
+                             - parse_timestamp(last_exit["started_at"])
+                             ).total_seconds())
+            boot_changed = boot_id_of(
+                record["previous_supervisor_identity"]) != boot_id_of(
+                record["supervisor_identity"])
             needed = required_backoff_seconds(
-                last_exit["exit_reason"], record["restart_count"])
+                last_exit["exit_reason"], record["restart_count"],
+                boot_changed=boot_changed, prior_run_seconds=prior_run)
             if record["backoff_seconds"] < needed:
                 raise LedgerCorrupt(
                     "record %d: backoff below required %ds" % (index, needed),
@@ -772,6 +821,17 @@ def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION):
         "record_count": 0,
         "valid_prefix_records": None,
         "checked_at": format_timestamp(moment),
+        # Dead-man decision for an off-VM reader: stale>90s (or any
+        # other not-live proof) must escalate, never read as silence.
+        # This module only DECIDES; the external sender/host wiring is
+        # a separate Lead decision (cron fallback stays on until a
+        # real reboot canary passes, docs/agents/sentinel-reboot-deadman.md).
+        "deadman": {
+            "stale_threshold_seconds": STALE_AFTER_SECONDS,
+            "stale": True,
+            "action": "escalate",
+            "reason": "unknown",
+        },
     }
 
     def finish(reason, live=False, escalate=True):
@@ -780,6 +840,18 @@ def assess_liveness(path, now, probe=None, retention=DEFAULT_RETENTION):
         decision["state"] = "live" if live else "not_live"
         decision["escalate"] = escalate
         decision["hook_action"] = "none" if live else "wake_and_escalate"
+        age = decision.get("heartbeat_age_seconds")
+        stale = (age is not None and age > STALE_AFTER_SECONDS) or reason in (
+            "heartbeat_stale", "supervisor_dead", "child_dead",
+            "supervisor_exited", "no_ledger", "ledger_corrupt",
+            "ledger_unreadable", "restart_loop", "run_overdue",
+            "abnormal_gap_unacked", "clock_skew", "probe_error")
+        decision["deadman"] = {
+            "stale_threshold_seconds": STALE_AFTER_SECONDS,
+            "stale": bool(stale and not live),
+            "action": "escalate" if (escalate and not live) else "none",
+            "reason": reason,
+        }
         return decision
 
     try:
