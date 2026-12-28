@@ -1,5 +1,5 @@
 role=gameplay
-event=done
+event=blocked
 issue=315
-event_id=gameplay-trace-parser-flex-alias-20261228-1505
-at=2026-12-28T15:15:16+07:00
+event_id=gameplay-sentinel-ledger-cap-20261228-1539
+at=2026-12-28T15:55:00+07:00
