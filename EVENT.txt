@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-inbox-rotation-headroom-waiver-20261228-1221
-at=2026-12-28T12:30:13+07:00
+event_id=platform-fix-pr318-corrupt-state-20261228-1234
+at=2026-12-28T12:36:09+07:00
