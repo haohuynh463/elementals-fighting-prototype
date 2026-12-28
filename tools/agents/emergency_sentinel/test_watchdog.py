@@ -28,11 +28,11 @@ if mode == "timeout_once":
         time.sleep(1.2)
         print(json.dumps({"result": "no_event_timeout"})); sys.exit(3)
     time.sleep(30)
-if mode in ("kill3_then_event", "kill_always"):
+if mode in ("kill3_then_event", "kill_always", "kill1_then_event"):
     counter = os.path.join(state_dir, "kill-count.txt")
     n = int(open(counter).read()) if os.path.exists(counter) else 0
     open(counter, "w").write(str(n + 1))
-    if mode == "kill_always" or n < 3:
+    if mode == "kill_always" or n < (1 if mode == "kill1_then_event" else 3):
         time.sleep(0.22)  # >=3 heartbeat cycles at heartbeat-s 0.05
         os.kill(os.getpid(), 9)
     print(json.dumps({"result": "event", "key": "presentation|333",
@@ -565,6 +565,37 @@ with tempfile.TemporaryDirectory() as td:
           and os.path.exists(
               os.path.join(st, "BLOCKED_SYSTEM-presentation.json")),
           f"rc={r.returncode} restarts={len(kills)} out={r.stdout.strip()[:160]}")
+
+    # 25 ledger-on killed child (QA FAIL PR #332 fix): ledger
+    # required_backoff must share the watchdog hard cap60 ladder, and
+    # a real ledger-on kill restart records gap/backoff within it.
+    # restart_count=1 -> required 5s, so this waits ~5s, not 60s;
+    # the cap itself is asserted on the ladder (no 80/160/300).
+    check("ledger backoff ladder hard cap60 == watchdog cap",
+          [ledger.required_backoff_seconds("killed", n)
+           for n in (1, 2, 3, 4, 5, 6, 99)] == [5, 10, 20, 40, 60, 60, 60]
+          and ledger.BACKOFF_CAP_SECONDS == 60
+          and wd_mod.KILL_BACKOFF_CAP_S == ledger.BACKOFF_CAP_SECONDS)
+    st = os.path.join(td, "s25"); os.makedirs(st)
+    json.dump({"baseline": "presentation|0",
+               "status_title": "agent-status s7 g=0"},
+              open(os.path.join(st, "sentinel-presentation.json"), "w"))
+    r = run_wd("supervise", st, fake,
+               env={"FAKE_MODE": "kill1_then_event"},
+               extra=["--ledger-heartbeat-s", "0.1",
+                      "--kill-backoff-base-s", "0.05",
+                      "--kill-backoff-cap-s", "0.2"])
+    recs = ledger_records(st)
+    restarted = [x for x in recs if x["event_type"] == "restarted"]
+    log = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    kills = [x for x in log if x.get("reason") == "child_killed"
+             and x["action"] == "restart"]
+    check("ledger-on killed child -> restarted gap/backoff cap60",
+          r.returncode == 0 and len(kills) == 1 and len(restarted) == 1
+          and restarted[0]["backoff_seconds"] == 5
+          and 5 <= restarted[0]["gap_seconds"] <= 60
+          and ledger.validate_chain(recs)["state"] == "exited",
+          f"rc={r.returncode} restarted={restarted} out={r.stdout.strip()[:120]}")
 
 print(f"\n{sum(results)}/{len(results)} PASS")
 sys.exit(0 if all(results) else 1)

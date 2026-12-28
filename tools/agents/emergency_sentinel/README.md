@@ -159,8 +159,10 @@ hiện tại (`btime` trong `/proc/stat`) không chặn lần start đầu sau V
 reboot (PID reuse/dead-again của thế hệ VM cũ bị bỏ qua); BLOCKED vẫn
 exit 5 + wake event escalate. Backoff reset: restart sau khi
 boot-identity đổi trả 0 giây (downtime VM đã là backoff, không cộng
-thêm 300 giây), sau run khỏe >=300 giây chỉ trả bước đầu 5 giây;
-crash loop cùng boot/run ngắn giữ exponential cap 300 giây. Đăng ký
+thêm backoff), sau run khỏe >=300 giây chỉ trả bước đầu 5 giây;
+crash loop cùng boot/run ngắn giữ exponential 5,10,20,40,60 cap
+cứng 60 giây (cùng contract watchdog killed-child, Issue #315
+cycle 4; cap 300 giây cũ đã bỏ). Đăng ký
 autostart với runtime boot + sender dead-man ngoài VM nằm ngoài file
 này (quyết định Lead/Hào về host/secret); cron fallback giữ BẬT tới
 khi canary reboot thật đạt, không tuyên bố durable wake.

@@ -37,8 +37,9 @@ single source of truth for the 60s hook:
     forwards its exit code: the liveness ledger rejects a restarted
     record with the same supervisor identity, so an in-place loop
     would corrupt the chain (same pattern as error_budget/timeout).
-    Ledger required_backoff (5..300s, healthy-run reset) may extend
-    the gap beyond the watchdog cap; that rule lives in ledger.py.
+    Ledger required_backoff uses the same 5..60s ladder/cap
+    (healthy-run reset, boot-change 0s), so the combined restart
+    gap stays within the 60s cap plus spawn overhead.
   * 5 invalid_state (corrupt): NO restart; write BLOCKED_SYSTEM.json with
     the sentinel error trace, exit 5. Corrupt state must be fixed by hand.
   * 5 error_budget (network): trace to restart.jsonl, backoff BACKOFF_S,

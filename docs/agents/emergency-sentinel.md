@@ -108,10 +108,12 @@ exit 5 on a crash loop (>=5 killed exits in 600s). The duplicate
 supervisor flock is kept; the restart spawns a fresh supervise process
 synchronously and forwards its exit code because the liveness ledger
 rejects a `restarted` record with the same supervisor identity (same
-pattern as error_budget/timeout autorestart). Residual: ledger
-`required_backoff_seconds` (5..300s by lifetime restart_count,
-healthy-run reset to 5s) may extend the restart gap beyond the
-watchdog 60s cap — that rule lives in `sentinel_liveness/ledger.py`
-and needs a separate Lead assignment to change. Fault-injection:
+pattern as error_budget/timeout autorestart). Ledger alignment (QA FAIL fix): ledger
+`required_backoff_seconds` now uses the same 5,10,20,40,60 ladder
+with a hard 60s cap (healthy-run reset to 5s, boot-change 0s), so
+it cannot extend the restart gap beyond the watchdog cap plus
+spawn overhead — the old 300s cap is removed. Fault-injection:
 `test_watchdog.py` kills the child after >=3 heartbeat cycles three
-times (restart + event) and always (crash-loop BLOCKED), run in CI.
+times (restart + event), always (crash-loop BLOCKED), and once with
+the ledger on (restarted gap/backoff recorded, cap60 asserted),
+run in CI.

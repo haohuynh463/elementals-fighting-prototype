@@ -235,7 +235,12 @@ class TestChainFlows(LedgerTestCase):
         self.assertEqual(ledger.required_backoff_seconds("timeout", 1), 0)
         self.assertEqual(ledger.required_backoff_seconds("timeout", 99), 0)
         self.assertEqual(ledger.required_backoff_seconds("error", 1), 5)
-        self.assertEqual(ledger.required_backoff_seconds("killed", 99), 300)
+        self.assertEqual(ledger.required_backoff_seconds("killed", 99), 60)
+        # Hard cap60 ladder (Issue #315 cycle 4): never 80/160/300.
+        self.assertEqual(
+            [ledger.required_backoff_seconds("killed", n)
+             for n in (1, 2, 3, 4, 5, 6, 99)],
+            [5, 10, 20, 40, 60, 60, 60])
         self.append_all([
             started(),
             exited(at="2026-12-27T16:25:00+07:00", reason="timeout",
@@ -310,7 +315,7 @@ class TestChainFlows(LedgerTestCase):
         run_started = moment
         for count in range(1, 6):
             exit_at = run_started + timedelta(seconds=60)
-            backoff = min(300, 5 * (2 ** (count - 1)))
+            backoff = min(60, 5 * (2 ** (count - 1)))
             restart_at = exit_at + timedelta(seconds=max(10, backoff))
             records.append(exited(
                 at=fmt(exit_at), reason="error", exit_code=1,
@@ -352,7 +357,7 @@ class TestChainFlows(LedgerTestCase):
         ledger.append_record(self.path, restarted(backoff=5, gap=10))
 
     def test_backoff_reset_boot_change_and_healthy_run(self):
-        # VM reboot: downtime was the backoff, no second 300s charge.
+        # VM reboot: downtime was the backoff, no second capped charge.
         self.assertEqual(ledger.required_backoff_seconds(
             "killed", 99, boot_changed=True), 0)
         self.assertEqual(ledger.required_backoff_seconds(
@@ -361,7 +366,7 @@ class TestChainFlows(LedgerTestCase):
         self.assertEqual(ledger.required_backoff_seconds(
             "killed", 99, prior_run_seconds=300), 5)
         self.assertEqual(ledger.required_backoff_seconds(
-            "killed", 99, prior_run_seconds=299), 300)
+            "killed", 99, prior_run_seconds=299), 60)
         # Same-boot short crash loop keeps exponential throttle.
         self.assertEqual(ledger.required_backoff_seconds(
             "killed", 3, prior_run_seconds=30), 20)

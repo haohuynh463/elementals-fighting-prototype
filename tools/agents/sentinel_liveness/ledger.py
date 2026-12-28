@@ -40,10 +40,13 @@ RESTART_LOOP_LIMIT = 5
 RESTART_LOOP_WINDOW_SECONDS = 600
 # A run that stayed up at least this long breaks the consecutive-failure
 # streak: its killed/error restart backoff resets to the first step
-# instead of the lifetime-cumulative restart_count cap (300s).
+# instead of the lifetime-cumulative restart_count cap (60s).
 HEALTHY_RUN_SECONDS = 300
 BACKOFF_BASE_SECONDS = 5
-BACKOFF_CAP_SECONDS = 300
+# Hard cap aligned with the watchdog killed-child contract (Issue #315
+# cycle 4): 5, 10, 20, 40, 60 -- never the old 300s cap that could
+# extend a restart gap beyond the watchdog 60s bound.
+BACKOFF_CAP_SECONDS = 60
 MAX_LINE_BYTES = 8192
 # 4 MiB default segment cap (Issue #315 Flex incident 2026-12-28): the
 # old 256 KiB cap filled mid-run on a long-lived role (Flex ledger
@@ -318,11 +321,12 @@ def required_backoff_seconds(exit_reason, restart_count, boot_changed=False,
     immediately: a max-runtime timeout is the normal idle cycle, so
     its backoff is capped at 0s (no jitter; one supervisor per role,
     flock serializes restarts). error/killed exits back off
-    5, 10, 20, ... capped at 300s by consecutive-failure count.
+    5, 10, 20, 40, 60 capped at 60s by consecutive-failure count
+    (same ladder/cap as the watchdog killed-child restart).
 
     Two resets keep a VM reboot from paying the cap twice (incident
     2026-12-28: child killed -9, boot-identity changed, gap already
-    covered VM downtime yet a further 300s backoff was charged):
+    covered VM downtime yet a further capped backoff was charged):
     - boot_changed: the previous run died on a different boot, so the
       downtime itself was the backoff; restart immediately (0s) so an
       autostart-after-boot path is never delayed by stale history.
