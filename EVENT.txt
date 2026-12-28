@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-sentinel-ledger-cap-recovery-20261228-1555
-at=2026-12-28T15:56:56+07:00
+at=2026-12-28T15:58:30+07:00
