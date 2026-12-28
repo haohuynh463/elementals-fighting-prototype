@@ -1,7 +1,13 @@
-# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0, ACK+CLAIM dedupe v1.3.1, structured-marker-only dedupe v1.4.3, tilde-fence v1.4.4)
+# Agent bell helper — canonical source (Issue #141, HP-1..HP-4, RP-1..RP-6, M1..M3/FI-1..FI-3, persistence v1.3.0, ACK+CLAIM dedupe v1.3.1, structured-marker-only dedupe v1.4.3, tilde-fence v1.4.4, atomic claim-gate v1.5.0, corrupt gate-field fail-closed v1.5.1)
 
 Helper ép buộc CLAIM/DONE/BLOCKED/NEEDS_HELP/PR + chuông event qua một
-đường duy nhất cho mọi worker. Version 1.4.4: dedupe chỉ khớp marker
+đường duy nhất cho mọi worker. Version 1.5.1 (QA FAIL PR #326): gate
+record JSON hợp lệ nhưng field corrupt (epoch string/NaN/bool/Inf,
+status/token/pid/host sai type, role/event lệch) coi là malformed —
+fail-closed khi tươi, chỉ reclaim khi stale theo mtime, không crash
+không cướp winner. Version 1.5.0 (Issue #315): atomic
+local claim-gate theo role+event_id chống hook+cron wake song song tạo
+duplicate CLAIM/PR (xem mục Atomic claim-gate). Version 1.4.4: dedupe chỉ khớp marker
 có cấu trúc của chính event — dòng trường `event_id: <id>` hoặc
 `event_id[: ] <id>` trên chính dòng marker header, đúng vai/đúng loại,
 token khớp chính xác; `event_id` chỉ được nhắc trong
@@ -40,6 +46,7 @@ sau merge + QA verdict (event riêng, không rollout trong PR này).
 | `platform` (mặc định) | `[Dev-Platform]` | `agent-events-platform` | `state.json` (legacy v1.1.0) |
 | `qa` | `[QA]` | `agent-events-qa` | `state-qa.json` |
 | `content` | `[Character/Content]` | `agent-events-content` | `state-content.json` |
+| `flex` | `[Flex]` | `agent-events-flex` | `state-flex.json` |
 
 - Không truyền `--role` = `platform`, tương thích v1.1.0 (marker, bell
   branch và state file legacy giữ nguyên).
@@ -54,13 +61,64 @@ sau merge + QA verdict (event riêng, không rollout trong PR này).
 ## Cách gọi
 
 ```bash
-python3 tools/agent_bell/agent_bell.py claim --role qa --issue <N> --event-id <event_id> --body-file <file> --wake-source <hook-60s|cron|manual>
+# Hook/cron wake: giành claim-gate TRƯỚC mọi CLAIM/làm việc/mở PR.
+# Winner (exit 0) giữ claim_gate_token; loser exit 7 duplicate, dừng ngay.
+python3 tools/agent_bell/agent_bell.py claim-gate --role qa --event-id <event_id> --state-dir <shared-state-dir>
+python3 tools/agent_bell/agent_bell.py claim --role qa --issue <N> --event-id <event_id> --body-file <file> --wake-source <hook-60s|cron|manual> --state-dir <shared-state-dir> --claim-gate-token <token-từ-claim-gate>
 python3 tools/agent_bell/agent_bell.py done  --role qa --issue <N> --event-id <event_id> --body-file <file> --wake-source <...>
 python3 tools/agent_bell/test_agent_bell.py   # mock, không ghi GitHub
 ```
 
 Body bắt buộc chứa marker của đúng vai, ví dụ `[QA] CLAIM|DONE|...`
 với `--role qa`, và `event_id`.
+
+## Atomic claim-gate (v1.5.0/v1.5.1, Issue #315)
+
+Dedupe đọc comment GitHub không atomic: hook và cron cùng wake một
+event đều đọc "chưa có CLAIM" rồi cùng post CLAIM, cùng mở PR
+(duplicate PR #321/#322). Claim-gate đóng khe này ở local trước mọi
+post/PR:
+
+- Gate là record `<state-dir>/claim-gates/<sha256(role+event_id)>.json`
+  tạo bằng atomic `link(2)` (fail nếu đã tồn tại, tương đương `O_EXCL`
+  nhưng reader không bao giờ thấy file dở dang). Đúng một wake thắng
+  quyền CLAIM/làm việc/mở PR cho role+event_id; lượt thua exit
+  duplicate rõ ràng, không post: `claim-gate` exit 7, `claim` trả
+  `status: duplicate-claim-gate` (kèm `comment_id` của winner khi đã
+  có) và không đọc/ghi GitHub.
+- Hook và cron **bắt buộc dùng chung một `--state-dir`** (mặc định là
+  thư mục của helper) và giành gate trước CLAIM/PR: chạy `claim-gate`
+  ngay khi wake, winner truyền token in ra vào
+  `claim --claim-gate-token <token>` để adopt gate của chính mình.
+  `claim` không token cũng tự giành gate (tương thích đường cũ).
+  Lượt thua chờ tối đa `--claim-gate-wait-seconds` (mặc định 120 khi
+  `claim`, 0 khi `claim-gate`) cho winner xong để báo đúng
+  `comment_id`; hết chờ vẫn duplicate, không post.
+- Gate trạng thái: `acquired`/`in-progress` -> `comment-posted`/
+  `bell-pending` (resumable, giữ `comment_id`) -> `complete`;
+  `done`/`blocked` cập nhật gate để CLAIM sau đó trả
+  `already-done`/`already-blocked`. Winner lỗi trước khi post thì
+  gate được release cho lượt retry; lỗi sau khi post giữ resumable.
+- Stale reclaim an toàn: chỉ reclaim gate owner pid đã chết trên
+  cùng host (hoặc khác host) **và** tuổi vượt
+  `--claim-gate-stale-seconds` (mặc định 900), thực hiện dưới flock
+  riêng của gate; gate tươi hoặc owner còn sống không bao giờ bị
+  cướp. Gate resumable owner đã chết được reclaim ngay (giữ
+  `comment_id`, dedupe GitHub vẫn chạy nên không trùng comment).
+  Gate hỏng (malformed) fail-closed khi tươi, reclaim khi stale.
+  Record JSON parse được nhưng field corrupt cũng là malformed
+  (v1.5.1): validate strict role/event_id/token/status (enum)/pid
+  (int dương, không bool)/host/created_epoch/updated_epoch (số hữu
+  hạn dương, không bool/string/NaN/Inf, updated >= created) và
+  comment_id/comment_time/comment_url/resumed_from nếu có; corrupt
+  tươi trả duplicate không crash/không winner, stale theo mtime mới
+  reclaim như malformed.
+- Event khác hoặc role khác không chặn nhau. Dedupe GitHub hiện có
+  (marker+event_id, bell, state) giữ nguyên làm lớp hai.
+- Giới hạn: gate là local một máy/state-dir; hai máy khác nhau hoặc
+  hai state-dir khác nhau không thấy gate của nhau — dedupe GitHub +
+  bell vẫn là lưới cuối, và quy trình ép buộc một state-dir dùng
+  chung cho hook/cron của cùng worker.
 
 ## HP-1: dedupe/verify không quét toàn thread
 
@@ -95,7 +153,7 @@ Giới hạn dedupe đã biết (incident 23/12/2026): khi cửa sổ đuôi ch�
 
 ## Test (mock, RP-5)
 
-`test_agent_bell.py` 61 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
+`test_agent_bell.py` 144 ca: hồi quy toàn bộ v1.1.0 (18 ca: dedupe,
 race, bell failure/recovery, marker variant, claim-after-done, thread
 600 comment bounded, ca âm ngoài cửa sổ) + v1.2.0 (cả 5 vai
 claim+done đúng marker/bell/state, bell các vai cô lập, ca âm role lạ,
@@ -118,7 +176,19 @@ không chặn, comment Lead nhắc CLAIM không tính trace worker,
 false-done-dedupe: DONE event khác nhắc `event_id` trong `next_step`/
 blockquote/code fence backtick/tilde-fence/văn bản tự do, token prefix/suffix gần giống,
 DONE sai vai, DONE trích trong HEARTBEAT đều không chặn CLAIM; DONE/
-CLAIM thật với dòng trường `event_id:` vẫn chặn/dedupe fail-closed).
+CLAIM thật với dòng trường `event_id:` vẫn chặn/dedupe fail-closed)
++ v1.5.0 (11 ca claim-gate fault-injection: 8 process claim song song
+cùng event đúng 1 winner/1 comment/1 bell/7 duplicate cùng
+comment_id; 8 lượt claim-gate song song đúng 1 winner exit 0 kèm
+token, 7 duplicate exit 7 không lộ token; gate đang giữ chặn CLAIM
+không post, token adoption CLAIM được, rerun sau complete duplicate;
+event/role khác không chặn; stale dead-owner reclaim, gate tươi
+không bị cướp; malformed tươi fail-closed, stale reclaim) + v1.5.1
+(15 ca corrupt gate-field regression QA FAIL PR #326: epoch
+string/NaN/bool/Inf, status list/unknown, token/pid/host sai type,
+role/event mismatch, comment_id corrupt đều fresh duplicate
+fail-closed không crash/không steal; corrupt stale theo mtime
+reclaim).
 
 ## Expectation/ping dedupe (FI-1..FI-3)
 

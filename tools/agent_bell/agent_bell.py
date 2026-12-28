@@ -7,7 +7,9 @@ short ACK+CLAIM trace dedupe (v1.3.1) and heartbeat schema +
 continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix;
 v1.4.2 stale-time refusal, Issue #141 heartbeat-bypass enforcement;
 v1.4.3 structured-marker-only dedupe, v1.4.4 tilde-fence,
-Issue #141 false DONE-dedupe):
+Issue #141 false DONE-dedupe; v1.5.0 atomic local claim-gate,
+Issue #315 hook+cron concurrent-wake duplicate CLAIM/PR; v1.5.1
+corrupt gate-record fields fail closed as malformed):
 each role signs with its own
 canonical marker (content signs [Character/Content], not the legacy
 [Dev-Content]), rings only its own bell branch (EVENT.txt on
@@ -31,12 +33,14 @@ GitHub access goes only through the confirmed Composio MCP helper;
 no secret is embedded, read, or logged. State/log live next to this file
 (override with --state-dir, e.g. for mock tests).
 """
-import argparse, base64, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
+import argparse, base64, fcntl, hashlib, json, math, os, re, socket, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.4.4"
+VERSION = "1.5.1"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
+CLAIM_GATE_STALE_SECONDS = 900  # reclaim only dead-owner gates older than this
+CLAIM_GATE_WAIT_SECONDS = 120   # loser waits this long for winner to finish
 OWNER, REPO = "haohuynh463", "elementals-fighting-prototype"
 ROLES = {  # role -> comment signature; bell branch is agent-events-<role>
     "gameplay": "Dev-Gameplay",
@@ -381,6 +385,315 @@ class MockBackend:
         b["sha"] = f"mock{b['calls']:04d}"
         self._sync_legacy(d); self._save(d)
         return {"sha": b["sha"], "time": now_vn()}
+
+
+# ---------- atomic local claim-gate (v1.5.0, Issue #315) ----------
+# Hook and cron can wake for the same event in parallel; GitHub-comment
+# dedupe alone is not atomic (both read "no CLAIM" then both post, and
+# both can open a PR). The claim-gate is a per-(role,event_id) record in
+# <state_dir>/claim-gates/ created with an atomic link(2) (fails if the
+# gate already exists, like O_EXCL but readers never see a partial
+# file). Exactly one wake wins and may CLAIM / do the work / open the
+# PR; losers exit duplicate without posting. Hook/cron must share one
+# --state-dir and acquire the gate (``claim-gate`` action, or implicitly
+# via ``claim``) before any CLAIM/PR work; the winner passes the printed
+# token to ``claim --claim-gate-token`` to adopt its own gate.
+# Stale reclaim: a gate whose owner pid is dead on this host (or from
+# another host) and older than the stale window may be reclaimed under
+# a per-gate flock; a fresh or live-owner gate is never stolen.
+# Resumable gates (comment posted, bell pending) with a dead owner are
+# reclaimed immediately, preserving comment_id so repair cannot dup.
+# A record whose fields are corrupt (wrong type, non-finite epoch,
+# unknown status, ...) is malformed exactly like unparseable JSON
+# (v1.5.1): fail closed while fresh, reclaim only when stale by mtime;
+# it must never crash the reader or be stolen/reclaimed early.
+CLAIM_GATE_DIR = "claim-gates"
+_GATE_TERMINAL = {"complete": "duplicate", "done": "already-done",
+                  "already-done": "already-done",
+                  "already-blocked": "already-blocked",
+                  "blocked": "already-blocked"}
+_GATE_RESUMABLE = ("comment-posted", "bell-pending")
+_GATE_STATUSES = frozenset(
+    ("acquired", "in-progress", *_GATE_RESUMABLE, *_GATE_TERMINAL))
+
+def claim_gate_path(state_dir, role, event_id):
+    digest = hashlib.sha256(f"{role}\0{event_id}".encode()).hexdigest()[:32]
+    return os.path.join(state_dir, CLAIM_GATE_DIR, f"{digest}.json")
+
+def _gate_record(role, event_id, token, status, extra=None):
+    rec = {"role": role, "event_id": event_id, "token": token,
+           "status": status, "pid": os.getpid(),
+           "host": socket.gethostname(), "created_epoch": time.time(),
+           "updated_epoch": time.time(), "at": now_vn()}
+    if extra:
+        rec.update(extra)
+    return rec
+
+def _gate_write_atomic(path, record):
+    """Create gate iff absent (atomic link); True iff we created it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".gate-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(record, f, ensure_ascii=False); f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+def _gate_epoch_ok(value):
+    """Strict epoch: int/float (never bool/str), finite, positive."""
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+
+def _gate_record_valid(rec, role=None, event_id=None):
+    """True iff every gate field has its canonical type/value.
+
+    Anything else is a corrupt record and must be treated as
+    malformed (fail closed fresh, stale-reclaim by mtime), never
+    trusted for status/token/pid/epoch decisions.
+    """
+    if not isinstance(rec, dict):
+        return False
+    if not isinstance(rec.get("role"), str) or rec["role"] not in ROLES:
+        return False
+    if role is not None and rec["role"] != role:
+        return False
+    if not isinstance(rec.get("event_id"), str) or not rec["event_id"]:
+        return False
+    if event_id is not None and rec["event_id"] != event_id:
+        return False
+    if not isinstance(rec.get("token"), str) or not rec["token"]:
+        return False
+    if not isinstance(rec.get("status"), str) \
+            or rec["status"] not in _GATE_STATUSES:
+        return False
+    pid = rec.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if not isinstance(rec.get("host"), str) or not rec["host"]:
+        return False
+    created, updated = rec.get("created_epoch"), rec.get("updated_epoch")
+    if not _gate_epoch_ok(created) or not _gate_epoch_ok(updated):
+        return False
+    if updated < created:
+        return False
+    if "at" in rec and not isinstance(rec["at"], str):
+        return False
+    if "comment_id" in rec and rec["comment_id"] is not None:
+        cid = rec["comment_id"]
+        if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+            return False
+    for key in ("comment_time", "comment_url"):
+        if key in rec and rec[key] is not None \
+                and not isinstance(rec[key], str):
+            return False
+    if "resumed_from" in rec and rec["resumed_from"] is not None \
+            and rec["resumed_from"] not in _GATE_STATUSES:
+        return False
+    return True
+
+def _gate_read(path, role=None, event_id=None):
+    """(record|None, malformed_bool). Missing file -> (None, False).
+
+    Unparseable JSON and corrupt-field records are both malformed:
+    (None, True), so callers fail closed while the file is fresh
+    and reclaim only once it is stale by mtime.
+    """
+    try:
+        with open(path) as f:
+            rec = json.load(f)
+    except FileNotFoundError:
+        return None, False
+    except (ValueError, OSError):
+        return None, True
+    if not _gate_record_valid(rec, role, event_id):
+        return None, True
+    return rec, False
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+def _gate_stale(rec, path, stale_seconds, now=None):
+    now = time.time() if now is None else now
+    if rec is None or not _gate_record_valid(rec):
+        # Malformed/corrupt: age by mtime, fail closed while fresh.
+        try:
+            return now - os.path.getmtime(path) > stale_seconds
+        except OSError:
+            return False
+    age = now - float(rec["updated_epoch"])
+    if age <= stale_seconds:
+        return False
+    if rec.get("host") != socket.gethostname():
+        return True  # pid meaningless across hosts; age decides
+    return not _pid_alive(rec.get("pid"))
+
+def _gate_replace(path, token, **updates):
+    """Owner-only gate update (token must match); returns record|None."""
+    if not isinstance(token, str) or not token:
+        return None
+    if "status" in updates and updates["status"] not in _GATE_STATUSES:
+        return None
+    if "comment_id" in updates and updates["comment_id"] is not None:
+        cid = updates["comment_id"]
+        if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+            return None
+    rec, _bad = _gate_read(path)
+    if not rec or rec.get("token") != token:
+        return None
+    rec = {**rec, **updates, "pid": os.getpid(),
+           "host": socket.gethostname(), "updated_epoch": time.time(),
+           "at": now_vn()}
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".gate-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(rec, f, ensure_ascii=False); f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return rec
+
+def _gate_reclaim(path, role, event_id, stale_seconds):
+    """Reclaim a stale/resumable-dead gate under flock.
+
+    Returns (new_record|None, old_record|None): new_record set iff this
+    process became the winner by reclaiming.
+    """
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lock_f = open(path + ".lock", "a+")
+    try:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        rec, bad = _gate_read(path, role, event_id)
+        if rec is None and not bad:
+            return None, None  # vanished; caller retries plain create
+        resumable_dead = (rec is not None
+                          and rec.get("status") in _GATE_RESUMABLE
+                          and rec.get("host") == socket.gethostname()
+                          and not _pid_alive(rec.get("pid")))
+        if not resumable_dead and not _gate_stale(rec, path, stale_seconds):
+            return None, rec
+        extra = {}
+        if rec and rec.get("comment_id"):
+            extra = {"comment_id": rec["comment_id"],
+                     "comment_time": rec.get("comment_time"),
+                     "comment_url": rec.get("comment_url"),
+                     "resumed_from": rec.get("status")}
+        new = _gate_record(role, event_id, uuid.uuid4().hex,
+                           "in-progress", extra)
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        if _gate_write_atomic(path, new):
+            return new, rec
+        return None, rec
+    finally:
+        fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
+
+def acquire_claim_gate(state_dir, role, event_id, token=None,
+                       wait_seconds=CLAIM_GATE_WAIT_SECONDS,
+                       stale_seconds=CLAIM_GATE_STALE_SECONDS):
+    """Atomically win the right to CLAIM/work this (role,event_id).
+
+    Outcome winner: caller owns the gate (record carries token).
+    Outcome duplicate/already-done/already-blocked: another wake owns
+    or owned it; caller must not post CLAIM or open a PR for the event.
+    Losers wait up to wait_seconds for an in-progress winner to reach a
+    terminal/resumable state so they can report its comment_id.
+    """
+    path = claim_gate_path(state_dir, role, event_id)
+    if not isinstance(token, str) or not token:
+        token = None
+    if not _gate_epoch_ok(wait_seconds) and wait_seconds != 0:
+        wait_seconds = CLAIM_GATE_WAIT_SECONDS
+    if not _gate_epoch_ok(stale_seconds):
+        stale_seconds = CLAIM_GATE_STALE_SECONDS
+    deadline = time.monotonic() + max(0.0, float(wait_seconds))
+    while True:
+        mine = _gate_record(role, event_id, token or uuid.uuid4().hex,
+                            "in-progress")
+        if _gate_write_atomic(path, mine):
+            return {"outcome": "winner", "gate_path": path,
+                    "record": mine, "reclaimed": False}
+        rec, bad = _gate_read(path, role, event_id)
+        if rec is None and not bad:
+            continue  # released between create-attempt and read
+        if rec is not None and token and rec.get("token") == token \
+                and rec.get("status") in ("acquired", "in-progress",
+                                          *_GATE_RESUMABLE):
+            adopted = _gate_replace(path, token, status="in-progress")
+            if adopted:
+                return {"outcome": "winner", "gate_path": path,
+                        "record": adopted, "reclaimed": False,
+                        "adopted": True}
+        if rec is not None and rec.get("status") in _GATE_TERMINAL:
+            return {"outcome": _GATE_TERMINAL[rec["status"]],
+                    "gate_path": path, "record": rec, "reclaimed": False}
+        new, _old = _gate_reclaim(path, role, event_id, stale_seconds)
+        if new is not None:
+            return {"outcome": "winner", "gate_path": path,
+                    "record": new, "reclaimed": True}
+        if time.monotonic() >= deadline:
+            rec, _bad = _gate_read(path, role, event_id)
+            if rec is not None and rec.get("status") in _GATE_TERMINAL:
+                return {"outcome": _GATE_TERMINAL[rec["status"]],
+                        "gate_path": path, "record": rec,
+                        "reclaimed": False}
+            return {"outcome": "duplicate", "gate_path": path,
+                    "record": rec, "reclaimed": False,
+                    "reason": "claim-gate held by another wake"}
+        time.sleep(0.05)
+
+def release_claim_gate(path, token):
+    """Release an unposted gate (owner failure before any comment)."""
+    if not isinstance(token, str) or not token:
+        return False
+    rec, _bad = _gate_read(path)
+    if rec and rec.get("token") == token \
+            and rec.get("status") in ("acquired", "in-progress") \
+            and not rec.get("comment_id"):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return True
+    return False
+
+def update_claim_gate(state_dir, role, event_id, status, comment_id=None):
+    """Mark an existing gate terminal/resumable (done/blocked actions)."""
+    if status not in _GATE_STATUSES:
+        return None
+    path = claim_gate_path(state_dir, role, event_id)
+    rec, _bad = _gate_read(path, role, event_id)
+    if not rec:
+        return None
+    updates = {"status": status}
+    if comment_id:
+        updates["comment_id"] = comment_id
+    return _gate_replace(path, rec.get("token"), **updates)
 
 # ---------- state / log ----------
 class Store:
@@ -1032,6 +1345,9 @@ def run(args):
     if args.dry_run:
         result.update(status="dry-run",
                       plan=["validate structured report fields (CG-1)",
+                            "claim only: acquire atomic local claim-gate "
+                            f"(role+event_id in {CLAIM_GATE_DIR}/); loser "
+                            "exits duplicate without posting",
                   f"list recent {RECENT_WINDOW} comments issue #{args.issue} (tail window, HP-1)",
                             f"dedupe marker '[{signature}] {marker}' + event_id",
                             "post comment (skip if exists)",
@@ -1104,6 +1420,42 @@ def run(args):
             raise HelperError(f"marker/role mismatch: body signed [{other_sig}] "
                               f"but --role is {role}; refusing to post/ring")
 
+    # Atomic local claim-gate (v1.5.0): exactly one concurrent wake
+    # (hook vs cron) wins the right to CLAIM/work this event; losers
+    # exit duplicate here, before any GitHub read/post or PR work.
+    gate = None
+    if args.action == "claim":
+        gate = acquire_claim_gate(
+            args.state_dir, role, args.event_id,
+            token=getattr(args, "claim_gate_token", None),
+            wait_seconds=getattr(args, "claim_gate_wait_seconds",
+                                 CLAIM_GATE_WAIT_SECONDS),
+            stale_seconds=getattr(args, "claim_gate_stale_seconds",
+                                  CLAIM_GATE_STALE_SECONDS))
+        grec = gate.get("record") or {}
+        result["claim_gate"] = {"outcome": gate["outcome"],
+                                "reclaimed": bool(gate.get("reclaimed")),
+                                "adopted": bool(gate.get("adopted"))}
+        if gate["outcome"] != "winner":
+            result.update(status=("duplicate-claim-gate"
+                                  if gate["outcome"] == "duplicate"
+                                  else gate["outcome"]),
+                          duplicate=True,
+                          comment_id=grec.get("comment_id"),
+                          comment_source="claim-gate",
+                          reason=gate.get("reason") or
+                          "another wake holds/held the claim-gate for "
+                          "this role+event_id; no CLAIM/PR posted")
+            store.log({**result, "step": "claim-gate-duplicate"})
+            print(json.dumps(result, ensure_ascii=False, indent=1))
+            return 0
+        gate_token = grec.get("token")
+    def gate_update(status, comment_id=None):
+        if gate is not None:
+            _gate_replace(gate["gate_path"], gate_token, status=status,
+                          **({"comment_id": comment_id} if comment_id
+                             else {}))
+
     backend = (MockBackend(args.state_dir, bell_branch, args.mock_fail_bell_once)
                if args.mock else ComposioBackend(bell_branch))
     phases = {}
@@ -1168,6 +1520,7 @@ def run(args):
             result.update(status="already-done", duplicate=True,
                           reason="bell EVENT.txt already done for this event_id; "
                                  "no claim comment/bell posted")
+            gate_update("already-done")
             store.log({**result, "step": "claim-after-done-bell-blocked"})
             print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
         if (cur_pre.get("event") == bell_event and cur_pre.get("issue") == str(args.issue)
@@ -1180,6 +1533,7 @@ def run(args):
             result.update(status="blocked-outside-window", duplicate=True,
                           reason="bell already at this milestone; comment outside "
                                  "recent window and no local state; refusing to post")
+            gate_update("complete")
             store.log({**result, "step": "outside-window-fail-closed"})
             print(json.dumps(result, ensure_ascii=False, indent=1)); return 5
         if args.action == "claim":
@@ -1191,6 +1545,7 @@ def run(args):
                               done_comment_id=done_hits[0]["id"],
                               reason="DONE already exists for this event_id; "
                                      "no claim comment/bell posted")
+                gate_update("already-done", done_hits[0]["id"])
                 store.log({**result, "step": "claim-after-done-blocked"})
                 print(json.dumps(result, ensure_ascii=False, indent=1))
                 return 0
@@ -1203,6 +1558,7 @@ def run(args):
                               blocked_comment_id=blocked_hits[0]["id"],
                               reason="BLOCKED already exists for this event_id; "
                                      "no claim comment/bell posted")
+                gate_update("already-blocked", blocked_hits[0]["id"])
                 store.log({**result, "step": "claim-after-blocked-blocked"})
                 print(json.dumps(result, ensure_ascii=False, indent=1))
                 return 0
@@ -1240,6 +1596,7 @@ def run(args):
             posted = phase("post", lambda: backend.post_comment(args.issue, body))
             result.update(comment_id=posted["id"], comment_time=posted["created_at"],
                           comment_url=posted["html_url"], comment_source="posted")
+            gate_update("comment-posted", posted["id"])
             rec = {**rec, "comment_id": posted["id"], "comment_time": posted["created_at"],
                    "comment_url": posted["html_url"], "status": "comment-posted",
                    "role": role}
@@ -1286,6 +1643,7 @@ def run(args):
                 rec = {**state["records"].get(key, {}), "comment_id": result["comment_id"],
                        "status": "bell-pending", "last_error": str(e)[:300], "role": role}
                 state["records"][key] = rec; store.save_state(state)
+                gate_update("bell-pending", result["comment_id"])
                 store.log({**result, "step": "bell-failed", "error": str(e)[:300]})
                 print(json.dumps({**result, "status": "bell-pending", "error": str(e)[:300],
                                   "recovery": "rerun same command; comment will not duplicate"},
@@ -1312,8 +1670,22 @@ def run(args):
                                  "bell_sha": result["bell_sha"], "bell_time": result["bell_time"],
                                  "status": "complete", "helper_log_id": log_id, "role": role}
         store.save_state(state)
+        if gate is not None:
+            gate_update("complete", result["comment_id"])
+        elif args.action in ("done", "blocked"):
+            update_claim_gate(args.state_dir, role, args.event_id,
+                              "done" if args.action == "done"
+                              else "already-blocked",
+                              result["comment_id"])
         store.log({**result, "step": "complete"})
         print(json.dumps(result, ensure_ascii=False, indent=1)); return 0
+    except Exception:
+        # Winner failed before posting: release the gate so a retry
+        # wake can win instead of waiting out the stale window. If a
+        # comment already posted, gate stays resumable (comment_id).
+        if gate is not None and not result.get("comment_id"):
+            release_claim_gate(gate["gate_path"], gate_token)
+        raise
     finally:
         fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
 
@@ -1321,7 +1693,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action",
                    choices=sorted(ACTIONS) + ["expectation",
-                                              "continuation-check"])
+                                              "continuation-check",
+                                              "claim-gate"])
     p.add_argument("--issue", type=int)
     p.add_argument("--event-id")
     p.add_argument("--body-file"); p.add_argument("--body")
@@ -1330,7 +1703,7 @@ def main():
     p.add_argument("--fields-json", help="JSON object of structured "
                    "report fields (CG-1)")
     p.add_argument("--role", default=DEFAULT_ROLE,
-                   help="worker role: gameplay|presentation|platform|qa|content "
+                   help="worker role: gameplay|presentation|platform|qa|content|flex "
                         "(default platform, v1.1.0 compatible)")
     p.add_argument("--wake-source", default="unknown")
     p.add_argument("--state-dir", default=os.path.dirname(os.path.abspath(__file__)))
@@ -1342,6 +1715,15 @@ def main():
     p.add_argument("--expectation-state", help="expectation only: "
                    "assigned|claimed|done|blocked")
     p.add_argument("--work-key", help="expectation only: work_key")
+    p.add_argument("--claim-gate-token",
+                   help="claim only: token printed by a prior claim-gate "
+                        "win for this role+event_id (adopt own gate)")
+    p.add_argument("--claim-gate-wait-seconds", type=float,
+                   default=CLAIM_GATE_WAIT_SECONDS,
+                   help="claim: loser wait for winner (default %(default)s)")
+    p.add_argument("--claim-gate-stale-seconds", type=float,
+                   default=CLAIM_GATE_STALE_SECONDS,
+                   help="dead-owner gate reclaim age (default %(default)s)")
     p.add_argument("--allow-bootstrap", action="store_true",
                    help="done only: claim predates helper (logged)")
     args = p.parse_args()
@@ -1360,6 +1742,42 @@ def main():
                 Store(args.state_dir, role), args.event_id)
             print(json.dumps(outcome, ensure_ascii=False, indent=1))
             return 0 if outcome["status"] == "complete" else 6
+        if args.action == "claim-gate":
+            if not args.event_id:
+                raise HelperError("--event-id required for claim-gate")
+            role = args.role or DEFAULT_ROLE
+            if role not in ROLES:
+                raise HelperError(f"unknown role {role!r}; expected "
+                                  f"one of {sorted(ROLES)}")
+            # Immediate decision by default for hook/cron wakes: the
+            # caller explicitly passes --claim-gate-wait-seconds to
+            # wait for an in-progress winner instead.
+            wait = args.claim_gate_wait_seconds
+            if wait == CLAIM_GATE_WAIT_SECONDS:
+                wait = 0
+            gate = acquire_claim_gate(
+                args.state_dir, role, args.event_id,
+                token=args.claim_gate_token, wait_seconds=wait,
+                stale_seconds=args.claim_gate_stale_seconds)
+            rec = gate.get("record") or {}
+            out = {"status": gate["outcome"], "role": role,
+                   "event_id": args.event_id,
+                   "duplicate": gate["outcome"] != "winner",
+                   "reclaimed": bool(gate.get("reclaimed")),
+                   "comment_id": rec.get("comment_id")}
+            if gate["outcome"] == "winner":
+                # Winner must pass this token to claim (adopt) and is
+                # the only wake allowed to do the work / open a PR.
+                out["claim_gate_token"] = rec.get("token")
+                _gate_replace(gate["gate_path"], rec.get("token"),
+                              status="acquired")
+                print(json.dumps(out, ensure_ascii=False, indent=1))
+                return 0
+            out["reason"] = gate.get("reason") or \
+                "another wake holds/held the claim-gate; exit duplicate, " \
+                "do not CLAIM or open a PR for this event"
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+            return 7
         if args.issue is None or not args.event_id:
             raise HelperError("--issue and --event-id required for "
                               "claim/done/blocked/needs-help/pr")
