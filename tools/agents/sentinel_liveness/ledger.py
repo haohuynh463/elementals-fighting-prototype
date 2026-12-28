@@ -286,15 +286,18 @@ def validate_record(record):
 def required_backoff_seconds(exit_reason, restart_count):
     """Deterministic restart backoff after a failed run.
 
-    Clean exits (event/stopped/max_cycles) may restart immediately.
-    error/killed/timeout exits back off 5, 10, 20, ... capped at 300s.
+    Clean exits (event/stopped/max_cycles/timeout) may restart
+    immediately: a max-runtime timeout is the normal idle cycle, so
+    its backoff is capped at 0s (no jitter; one supervisor per role,
+    flock serializes restarts). error/killed exits back off
+    5, 10, 20, ... capped at 300s.
     """
     if type(exit_reason) is not str or exit_reason not in EXIT_REASONS:
         raise LedgerError("invalid_record", "exit_reason unknown")
     if not _is_int(restart_count) or restart_count < 1 \
             or restart_count > MAX_RESTART_COUNT:
         raise LedgerError("invalid_record", "restart_count out of domain")
-    if exit_reason in ("event", "stopped", "max_cycles"):
+    if exit_reason in ("event", "stopped", "max_cycles", "timeout"):
         return 0
     exponent = min(restart_count - 1, 6)
     return min(300, 5 * (2 ** exponent))

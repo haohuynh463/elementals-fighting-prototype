@@ -183,6 +183,12 @@ JSON exit 0/2.
 
 ## Residual / chưa tuyên bố
 
+- Autorestart/hook (event `gameplay-sentinel-restore-20261228-0809`):
+  timeout là chu kỳ idle sạch, `required_backoff_seconds("timeout")`
+  cap 0 giây (error/killed giữ 5..300 giây); supervise tự restart sau
+  exit 3 max-runtime không wake AI, hook 60 giây gọi canonical
+  `hook-check.sh` enforce trước signal nên heartbeat stale >90 giây
+  bị restart exit 10 hoặc BLOCKED exit 5 escalate, không im lặng.
 - Wiring (event `gameplay-liveness-wiring-20261227-2358`):
   `watchdog.py` là writer duy nhất qua `append_record`
   (started/heartbeat<=30s/exited/acked/restarted+gap/backoff, ledger

@@ -56,8 +56,11 @@ CLI một dòng JSON.
 
 ## Residual
 
-Wiring qua `watchdog.py` (writer duy nhất, event
-`gameplay-liveness-wiring-20261227-2358`): supervise ghi
+Autorestart/hook (event `gameplay-sentinel-restore-20261228-0809`):
+timeout backoff cap 0 giây, supervise tự restart sau exit 3 không
+wake AI; hook gọi `hook-check.sh` enforce trước signal, stale >90
+giây restart/escalate. Wiring qua `watchdog.py` (writer duy nhất,
+event `gameplay-liveness-wiring-20261227-2358`): supervise ghi
 started/heartbeat<=30s/exited/restarted+gap/backoff, ack ghi acked,
 hook `check` assess read-only trước signal; `--ledger-mode shadow`
 mặc định (log-only, Gameplay shadow-canary trước), `enforce` opt-in
