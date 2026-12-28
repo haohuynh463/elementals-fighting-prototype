@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-sentinel-ledger-cap-recovery-20261228-1555
-at=2026-12-28T15:58:30+07:00
+event_id=platform-coordinator-registry-durable-20261228-1604
+at=2026-12-28T16:06:02+07:00
