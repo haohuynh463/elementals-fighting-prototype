@@ -27,11 +27,17 @@ ledger thiếu/rỗng/corrupt (kể cả field list/dict unhashable như
 - `validate_record(record)` — exact field set theo `event_type`,
   strict type/miền/timestamp, không coercion (bool/float/NaN/huge/
   numeric-string/naive đều `LedgerError`).
-- `append_record(path, record, max_bytes=262144, retention=4)` —
+- `append_record(path, record, max_bytes=4194304, retention=4)` —
   validate + chain-check + append nguyên dòng dưới `flock` liên tiến
   trình, `fsync` trước khi nhả khóa; mọi lỗi đều zero-write. Rotation
   chỉ tại biên run, không xóa archive còn bằng chứng gap/event chưa
   ack.
+- `cap_status(path, max_bytes=4194304)` — trạng thái size cap segment
+  hiện tại (`size_bytes`/`headroom_bytes`/`utilization`/`warning`);
+  `warning=True` từ 80% cap (`CAP_WARNING_RATIO`) để segment sắp đầy
+  không im lặng (Issue #315 Flex: cap cũ 262144 đầy giữa run,
+  262046B/931 records). Cap mặc định 4MiB, retention giữ nguyên 4;
+  ledger cũ dưới cap mới không cần xóa/rotate tay.
 - `read_ledger(path, retention=4)` — nối archive cũ→mới; corrupt/
   truncated tail ném `LedgerCorrupt` kèm `valid_prefix_records`.
 - `assess_liveness(path, now, probe=None)` — live decision máy đọc:
@@ -45,10 +51,12 @@ ledger thiếu/rỗng/corrupt (kể cả field list/dict unhashable như
 
 ## Test
 
-41 test fault-injection trong `test_ledger.py`: kill child, timeout
+52 test fault-injection trong `test_ledger.py`: kill child, timeout
 restart, event exit + restart + ack, VM restart gap, corrupt/truncated
 ledger, duplicate supervisor (đua 8 tiến trình), heartbeat stale/hung,
-PID reuse, restart loop/backoff, rotation/size cap/retention,
+PID reuse, restart loop/backoff, rotation/size cap/retention (gồm Flex-sized ledger >262144B
+restart append ở cap mặc định 4MiB, cap warning 80% trong assess,
+rotation sau exit),
 concurrent append, malformed record mọi seam (gồm list/dict
 unhashable mọi field + CLI/append fail-closed zero-write), process
 identity thật,

@@ -44,23 +44,23 @@
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/ledger.py",
-      "sha256": "11c3d85d1518787c46efffd67c0e08087260a2794c55df1e0e9116ce10a37c4b",
-      "bytes": 42061
+      "sha256": "d70e5a1ee252b511c445ba5c0632e1a1c2be5adfcb4512da1f4bd4f80bfcad3d",
+      "bytes": 49056
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/test_ledger.py",
-      "sha256": "bcdd8c1aa36ccbb9a882ad1f25cb00495296c7314d2c3304f7b3d3b03821f132",
-      "bytes": 38124
+      "sha256": "d6cac669a71a01b367672536294df7b124acd51a7fd42db1246447a7109c9d0f",
+      "bytes": 48430
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/README.md",
-      "sha256": "d343800dd035fc33437c979a74096d54a6a05894b7900c6e94577c8ce0070ebe",
-      "bytes": 3619
+      "sha256": "8d5914c4827ca9a83d50429498fe40e28b64ef7ffb282f209604179fa3b0a6cc",
+      "bytes": 4179
     },
     {
       "repo_path": "docs/agents/sentinel-liveness-ledger.md",
-      "sha256": "0a8eb810235face5bf4855c99acb2523d7a0e4653b07ce46b9671f159189a308",
-      "bytes": 14253
+      "sha256": "7e64564541b7b9960d0abc9c52fde8ce25a29d4645a89693c7e7900ba52eebba",
+      "bytes": 16803
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/hook-check.sh",

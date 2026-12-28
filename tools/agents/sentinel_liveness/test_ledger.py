@@ -715,6 +715,118 @@ class TestRotation(LedgerTestCase):
         self.assertIn(("gameplay:27708", 1932), summary["unacked"])
 
 
+    def test_default_cap_4mib_flex_sized_ledger_restart_appends(self):
+        # Fault injection (Issue #315 Flex 2026-12-28): ledger filled
+        # to the old 256KiB cap mid-run (262046B/931 records, 98B
+        # headroom); every restarted append then raised
+        # rotation_blocked_active zero-write and heartbeat froze.
+        # With the 4MiB default the same ledger is far below cap:
+        # restarted + heartbeat append with no delete/rotate.
+        self.assertEqual(ledger.DEFAULT_MAX_BYTES, 4 * 1024 * 1024)
+        lines = [ledger.serialize_record(
+            started(max_runtime_seconds=86400))]
+        from datetime import datetime, timedelta, timezone
+        base = datetime(2026, 12, 27, 16, 0, 20,
+                        tzinfo=timezone(timedelta(hours=7)))
+        minute = 0
+        total = len(lines[0])
+        while total <= 262144:
+            minute += 1
+            at = (base + timedelta(minutes=minute)).isoformat()
+            line = ledger.serialize_record(
+                heartbeat(at=at, seq=1932 + minute))
+            lines.append(line)
+            total += len(line)
+        with open(self.path, "wb") as handle:
+            handle.write(b"".join(lines))
+        size = os.path.getsize(self.path)
+        self.assertGreater(size, 262144)
+        # At the old cap this segment is full (warning, no headroom);
+        # at the default cap it is far from full.
+        old_status = ledger.cap_status(self.path, max_bytes=262144)
+        self.assertTrue(old_status["warning"])
+        self.assertLess(old_status["headroom_bytes"], 0)
+        # Reconcile exit for the dead run, then restarted appends at
+        # the default cap with no archive/rotation/delete needed.
+        ledger.append_record(self.path, exited(
+            at="2026-12-29T17:59:10+07:00", reason="killed",
+            exit_code=-9))
+        count = ledger.append_record(self.path, restarted(
+            at="2026-12-29T18:00:10+07:00", gap=60, backoff=5,
+            previous_exit_at="2026-12-29T17:59:10+07:00"))
+        self.assertFalse(os.path.exists(self.path + ".1"))
+        new_run = dict(supervisor_pid=2001,
+                       supervisor_identity="bootA:333",
+                       child_pid=2002, child_identity="bootA:444")
+        ledger.append_record(self.path, heartbeat(
+            at="2026-12-29T18:00:30+07:00", seq=4000, **new_run))
+        records = ledger.read_ledger(self.path)
+        self.assertEqual(len(records), count + 1)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "active")
+        status = ledger.cap_status(self.path)
+        self.assertFalse(status["warning"])
+        self.assertGreater(status["headroom_bytes"], 3 * 1024 * 1024)
+
+    def test_cap_warning_at_80pct_surfaced_in_assess(self):
+        # Early warning (Issue #315): at/above 80% of cap, cap_status
+        # and every assess decision surface cap_warning before the
+        # segment can fill silently mid-run; below it, no warning.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started(max_runtime_seconds=21600)], **kw)
+        status = ledger.cap_status(self.path, max_bytes=1024)
+        self.assertFalse(status["warning"])
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i), **kw)
+        status = ledger.cap_status(self.path, max_bytes=1024)
+        self.assertGreaterEqual(status["utilization"], 0.8)
+        self.assertTrue(status["warning"])
+        self.assertEqual(status["warning_ratio"], 0.8)
+        d = ledger.assess_liveness(
+            self.path, "2026-12-27T16:09:50+07:00", probe=alive_probe,
+            retention=2, max_bytes=1024)
+        self.assertTrue(d["cap_warning"])
+        self.assertEqual(d["cap"]["max_bytes"], 1024)
+        # Warning alone is a maintenance signal, not a liveness fail.
+        self.assertTrue(d["live"], d)
+        with self.assertRaises(LedgerError):
+            ledger.cap_status(self.path, max_bytes=100)
+
+    def test_cap_full_mid_run_rotation_after_exit_still_works(self):
+        # Cap-full mid-run then clean exit: boundary rotation after
+        # exit still seals the segment and the restarted run appends
+        # + heartbeats in the fresh segment (no deadlock either way).
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started()], **kw)
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i), **kw)
+        self.assertTrue(
+            ledger.cap_status(self.path, max_bytes=1024)["warning"])
+        ledger.append_record(
+            self.path, exited(at="2026-12-27T16:10:00+07:00"), **kw)
+        ledger.append_record(
+            self.path, acked(at="2026-12-27T16:10:05+07:00"), **kw)
+        ledger.append_record(
+            self.path,
+            restarted(at="2026-12-27T16:10:10+07:00", gap=10,
+                      previous_exit_at="2026-12-27T16:10:00+07:00"),
+            **kw)
+        self.assertTrue(os.path.exists(self.path + ".1"))
+        new_run = dict(supervisor_pid=2001,
+                       supervisor_identity="bootA:333",
+                       child_pid=2002, child_identity="bootA:444")
+        ledger.append_record(self.path, heartbeat(
+            at="2026-12-27T16:10:30+07:00", **new_run), **kw)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "active")
+        self.assertEqual(records[-1]["event_type"], "heartbeat")
+
+
 def _concurrent_heartbeat(path, index):
     try:
         ledger.append_record(path, heartbeat(seq=1932))
