@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-fix-pr320-corrupt-diagnostic-20261228-1344
-at=2026-12-28T13:45:48+07:00
+at=2026-12-28T13:52:05+07:00
