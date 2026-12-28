@@ -568,15 +568,108 @@ class TestRotation(LedgerTestCase):
         self.assertEqual(len(records), 6)
         ledger.validate_chain(records)
 
-    def test_rotation_mid_run_refused(self):
-        self.append_all([started()], max_bytes=1024, retention=2)
-        with self.assertRaises(LedgerError) as ctx:
-            for i in range(10):
-                ledger.append_record(
-                    self.path,
-                    heartbeat(at="2026-12-27T16:0%d:20+07:00" % i),
-                    max_bytes=1024, retention=2)
-        self.assertEqual(ctx.exception.code, "rotation_blocked_active")
+    def test_heartbeat_at_cap_coalesces_not_blocked(self):
+        # Fault injection: segment fills mid-run (heartbeat every 20s,
+        # small cap). Heartbeats past the cap must coalesce into the
+        # last heartbeat line, never BLOCKED, segment stays bounded,
+        # and liveness still reads the freshest heartbeat.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started(max_runtime_seconds=21600)], **kw)
+        count = None
+        for i in range(30):
+            count = ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:%02d:20+07:00" % i,
+                          seq=1932 + i),
+                **kw)
+        self.assertLessEqual(os.path.getsize(self.path), 1024 + 512)
+        records = ledger.read_ledger(self.path, retention=2)
+        self.assertEqual(count, len(records))
+        ledger.validate_chain(records)
+        last = records[-1]
+        self.assertEqual(last["event_type"], "heartbeat")
+        self.assertEqual(last["heartbeat_at"], "2026-12-27T16:29:20+07:00")
+        self.assertEqual(last["seq"], 1961)
+        d = ledger.assess_liveness(
+            self.path, "2026-12-27T16:29:50+07:00", probe=alive_probe,
+            retention=2)
+        self.assertTrue(d["live"], d)
+
+    def test_dead_active_reconcile_at_cap_not_blocked(self):
+        # Fault injection (Presentation 2026-12-28 deadlock): segment
+        # full mid-run, child killed; the reconcile exited append and
+        # the ack must land over the cap, unacked evidence must
+        # survive, and the restarted run must then rotate cleanly.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started()], **kw)
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i), **kw)
+        # Reconcile append for the killed run lands over the cap.
+        ledger.append_record(
+            self.path,
+            exited(at="2026-12-27T16:10:00+07:00", reason="killed",
+                   exit_code=-9),
+            **kw)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "exited")
+        ledger.append_record(
+            self.path,
+            restarted(at="2026-12-27T16:10:10+07:00", gap=10, backoff=5,
+                      previous_exit_at="2026-12-27T16:10:00+07:00"),
+            **kw)
+        self.assertTrue(os.path.exists(self.path + ".1"))
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "active")
+
+    def test_event_exit_and_ack_at_cap_preserve_unacked(self):
+        # Event exit + ack at the cap: exit appends over the cap,
+        # unacked evidence is visible until the ack lands over the
+        # cap too; neither is lost to coalescing/rotation.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started()], **kw)
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i), **kw)
+        ledger.append_record(
+            self.path, exited(at="2026-12-27T16:10:00+07:00"), **kw)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertIn(("gameplay:27708", 1932), summary["unacked"])
+        ledger.append_record(
+            self.path, acked(at="2026-12-27T16:10:05+07:00"), **kw)
+        records = ledger.read_ledger(self.path, retention=2)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["unacked"], {})
+        keys = [r.get("event_key") for r in records]
+        self.assertIn("gameplay:27708", keys)
+
+    def test_heartbeat_coalesce_seq_digit_growth(self):
+        # seq 999 -> 1000 makes the heartbeat line one byte longer
+        # than the line it would coalesce into: append over the cap
+        # once, then coalescing resumes; never BLOCKED, chain valid.
+        kw = dict(max_bytes=1024, retention=2)
+        self.append_all([started(baseline_seq=999)], **kw)
+        for i in range(10):
+            ledger.append_record(
+                self.path,
+                heartbeat(at="2026-12-27T16:0%d:20+07:00" % i, seq=999),
+                **kw)
+        ledger.append_record(
+            self.path,
+            heartbeat(at="2026-12-27T16:10:20+07:00", seq=1000), **kw)
+        ledger.append_record(
+            self.path,
+            heartbeat(at="2026-12-27T16:10:40+07:00", seq=1001), **kw)
+        records = ledger.read_ledger(self.path, retention=2)
+        ledger.validate_chain(records)
+        self.assertEqual(records[-1]["seq"], 1001)
+        self.assertEqual(records[-1]["heartbeat_at"],
+                         "2026-12-27T16:10:40+07:00")
 
     def test_rotation_never_deletes_unacked_evidence(self):
         # retention=1: second rotation would drop the archive holding
