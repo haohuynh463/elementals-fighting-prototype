@@ -65,12 +65,14 @@ fail-closed.
 - `gap_seconds` phải bằng đúng `restarted_at - previous_exit_at`.
 - Backoff xác định: exit sạch (`event|stopped|max_cycles|timeout`)
   restart ngay (`backoff_seconds` được phép 0); exit `error|killed`
-  backoff `5,10,20,...` cap 300 giây theo chuỗi failure liên tiếp,
+  backoff `5,10,20,40,60` cap cứng 60 giây theo chuỗi failure liên tiếp
+  (cùng ladder/cap với watchdog killed-child restart, Issue #315
+  cycle 4; cap 300 giây cũ đã bỏ),
   và `gap_seconds >= backoff_seconds`. Hai reset (event
   `gameplay-sentinel-autostart-20261228-0952`, chain tự suy từ
   identity/timestamp, writer không tự khai): boot-identity đổi so run
   trước (VM reboot) thì backoff 0 — downtime đã là backoff, không
-  cộng thêm 300 giây sau VM down; run trước khỏe >=300 giây thì reset
+  cộng thêm backoff sau VM down; run trước khỏe >=300 giây thì reset
   về bước đầu 5 giây thay vì `restart_count` cộng dồn trọn đời.
   Crash loop cùng boot/run ngắn giữ nguyên exponential cap.
 
@@ -233,7 +235,7 @@ reset giả cùng boot, deadman stale>90 escalate/live none.
 
 - Autorestart/hook (event `gameplay-sentinel-restore-20261228-0809`):
   timeout là chu kỳ idle sạch, `required_backoff_seconds("timeout")`
-  cap 0 giây (error/killed giữ 5..300 giây); supervise tự restart sau
+  cap 0 giây (error/killed giữ 5..60 giây cap cứng); supervise tự restart sau
   exit 3 max-runtime không wake AI, hook 60 giây gọi canonical
   `hook-check.sh` enforce trước signal nên heartbeat stale >90 giây
   bị restart exit 10 hoặc BLOCKED exit 5 escalate, không im lặng.

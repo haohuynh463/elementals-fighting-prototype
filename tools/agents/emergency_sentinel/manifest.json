@@ -14,23 +14,23 @@
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/README.md",
-      "sha256": "f26b3d03d234c7732098faa07000fdbe8f62a355f3bb4bfa43442a87753a482d",
-      "bytes": 21866
+      "sha256": "d1547c91e4111c9b63de879b3bc6d55bdd0115151b4288a5e991add0c42194aa",
+      "bytes": 21972
     },
     {
       "repo_path": "docs/agents/emergency-sentinel.md",
-      "sha256": "bd74f04912ec7b0fe519789e742f4c6444df2ab43fdcc24567e8d82a59a79eeb",
-      "bytes": 5985
+      "sha256": "5bd47a73bf20293745db4c6ee35812bc02a5d2ff9a07179f309777e189cdf84d",
+      "bytes": 7238
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/watchdog.py",
-      "sha256": "decb4f4128734336455f330170aac136fb3c542ceb36a8acd50c481fb629c9a0",
-      "bytes": 47261
+      "sha256": "41854f94959136265fb7221bcb09af282261a916c5dd0078d73337b164029f1a",
+      "bytes": 52955
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/test_watchdog.py",
-      "sha256": "51f140e4d2c638f5fc930b4d92bf770488345ab213732cb2b75cc1e72155389a",
-      "bytes": 28012
+      "sha256": "dd6324b00c4462464ed869056a1a2b9bdc5095234bd011e5bb01ec1056c11359",
+      "bytes": 32549
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/supervisor.py",
@@ -44,13 +44,13 @@
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/ledger.py",
-      "sha256": "d70e5a1ee252b511c445ba5c0632e1a1c2be5adfcb4512da1f4bd4f80bfcad3d",
-      "bytes": 49056
+      "sha256": "0e7134290049f7e9ba7f62bb433312142b3489f410feb339ccbd28acddb23dda",
+      "bytes": 49309
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/test_ledger.py",
-      "sha256": "d6cac669a71a01b367672536294df7b124acd51a7fd42db1246447a7109c9d0f",
-      "bytes": 48430
+      "sha256": "bf6ce2752805b3de67c51ced5c1ecda096f5f4e1fd2f8aff3c1ad63e0018bf85",
+      "bytes": 48669
     },
     {
       "repo_path": "tools/agents/sentinel_liveness/README.md",
@@ -59,8 +59,8 @@
     },
     {
       "repo_path": "docs/agents/sentinel-liveness-ledger.md",
-      "sha256": "7e64564541b7b9960d0abc9c52fde8ce25a29d4645a89693c7e7900ba52eebba",
-      "bytes": 16803
+      "sha256": "cd8c03431760473200f2ce316bc90d2714e212fb60d24250869a2333051087aa",
+      "bytes": 16927
     },
     {
       "repo_path": "tools/agents/emergency_sentinel/hook-check.sh",

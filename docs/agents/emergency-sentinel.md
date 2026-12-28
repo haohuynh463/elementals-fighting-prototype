@@ -97,3 +97,23 @@ callers an explicit live/stale(>90s)/missing/corrupt decision. Hook/cron
 fallback stays on: if the whole VM dies, the external check is still the
 rescuer, and Flex owner sync/canary after QA PASS + Lead merge is a
 separate step (no live wiring in this change).
+
+Watchdog killed-child restart (Issue #315 cycle 4): `watchdog.py supervise`
+no longer surfaces a SIGKILLed child (`rc<0`) and waits for the next
+external check. It restarts the child itself with bounded backoff 5s
+doubling to a 60s cap (healthy run >=300s resets the ladder), writes a
+`restart.jsonl` trace (`reason: child_killed`, measured `gap_seconds`,
+`backoff_s`, streak, old/new PID), and fails closed BLOCKED_SYSTEM
+exit 5 on a crash loop (>=5 killed exits in 600s). The duplicate
+supervisor flock is kept; the restart spawns a fresh supervise process
+synchronously and forwards its exit code because the liveness ledger
+rejects a `restarted` record with the same supervisor identity (same
+pattern as error_budget/timeout autorestart). Ledger alignment (QA FAIL fix): ledger
+`required_backoff_seconds` now uses the same 5,10,20,40,60 ladder
+with a hard 60s cap (healthy-run reset to 5s, boot-change 0s), so
+it cannot extend the restart gap beyond the watchdog cap plus
+spawn overhead — the old 300s cap is removed. Fault-injection:
+`test_watchdog.py` kills the child after >=3 heartbeat cycles three
+times (restart + event), always (crash-loop BLOCKED), and once with
+the ledger on (restarted gap/backoff recorded, cap60 asserted),
+run in CI.
