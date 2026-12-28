@@ -1,36 +1,36 @@
 {
-  "version": "1.4.5",
+  "version": "1.5.1",
   "issue": 141,
   "files": [
     {
       "repo_path": "tools/agent_bell/agent_bell.py",
       "local_name": "agent_bell.py",
-      "sha256": "ba37f5bd7b79d7138945b593843b6f39d33551aad1eaeea62094c4f2822fe368"
+      "sha256": "054f1cd709eb11356a4303e3af7e41e2b548be23723293e0adbfabd7755b2db6"
     },
     {
       "repo_path": "tools/agent_bell/test_agent_bell.py",
       "local_name": "test_agent_bell.py",
-      "sha256": "061fba1aacdc8a518f7e15807ef0602710d9a99f7db02e720256f0845ab1ad6d"
+      "sha256": "ac6d08c038c07a0faaa32cf40ffa9be3db4953a0abcdcf5064db10178cd06cb6"
     },
     {
       "repo_path": "tools/agent_bell/README.md",
       "local_name": "README.md",
-      "sha256": "255f6d4a833e6023a0d78aefff65610484214b5f8452669a0f92364488e64293"
+      "sha256": "8038de35dc78790dc9d01d5fb640f13ba4d635d58fcc8f69cb19c0a4e941ce96"
     },
     {
       "repo_path": "tools/agent_bell/bootstrap_sync.py",
       "local_name": "bootstrap_sync.py",
-      "sha256": "7f19826c595aed9cabe17d0bd7d86327f2a0e128aa9e8df4596f3367245c4562"
+      "sha256": "379bc0a33347c843324d6186a05682c6437ccc89b0519a6fb900afd3146d955e"
     },
     {
       "repo_path": "tools/agent_bell/test_bootstrap_sync.py",
       "local_name": "test_bootstrap_sync.py",
-      "sha256": "cffa4f0695c5f20ca93363d642347099bede30f1d900fb0aacd29a0a4dcdf1cf"
+      "sha256": "211a0d1856dedf6da30823f88cc429d3d106945c3c4289367c8130370ffa8fb1"
     },
     {
       "repo_path": "tools/lead_automation/watchdog.py",
       "local_name": "watchdog.py",
-      "sha256": "ef21c1c7a9055086dca18cf6619bfb2ac8057e65f4268ffa7d64fa863406642e",
+      "sha256": "10ef283efdc293b4a4886373e6c1b09b2d7556c1b263057fce2bd2adb424e23d",
       "lead_only": true
     }
   ]
