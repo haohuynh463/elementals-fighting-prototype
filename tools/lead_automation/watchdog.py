@@ -185,6 +185,24 @@ Alert-enforcement production wiring (Issue #259, Lead ASSIGN
   by alert_key); a resolved/within-threshold expectation clears
   its pending entries generation-scoped, so an old generation
   never clears or suppresses the current generation's alert.
+
+Trace-ingest inbox #315 + hook subcommands (Issue #315, event
+``platform-watchdog-trace315-subcommands-20261228-1727``): the
+deployed Lead hook trace-fetches the active coordination inbox
+(#315; legacy #259 only while old expectations remain) and calls
+``comments-to-traces --comments-file --out`` then
+``prune-pending --pending --expectations [--traces-file]
+--fresh-alerts-file``.  Both subcommands are canonical here so the
+hook never calls a subcommand the deployed watchdog lacks (the
+rc=2 ``invalid choice`` blind spot that left #315 CLAIM/HEARTBEAT/
+DONE traces out of the watchdog).  Malformed comments/pending/
+expectations/traces/fresh-alerts input fails closed (rc=2, JSON
+error, previous output/pending file untouched): a corrupt pending
+file is never rewritten empty and an actionable alert is never
+deleted by unreadable input.  ``prune-pending`` drops only alerts
+whose event is DONE/terminal or superseded by a newer progress
+trace, keeps every still-actionable alert, and merges fresh alerts
+deduplicated by ``alert_key``.
 """
 
 from __future__ import annotations
@@ -2668,6 +2686,297 @@ def traces_from_payload(raw):
     return traces
 
 
+# --- Hook trace-ingest subcommands (Issue #315) ---------------------
+# The deployed Lead hook fetches inbox comments itself (ETag/304)
+# and hands them to these two subcommands; this module still makes
+# no GitHub request.  Both fail closed on malformed input: rc=2, a
+# JSON error on stdout, and the previous --out / --pending file is
+# left byte-identical, so unreadable input can never delete an
+# actionable alert or clobber the last good traces file.
+
+def _load_json_file_strict(path):
+    """(data, error_name); missing/corrupt file is an error here.
+
+    Unlike load_json_strict (cmd_check state, missing = default),
+    the hook subcommands must distinguish "no input" from "empty
+    input": a missing comments/pending file is malformed wiring,
+    not proof that no worker traced / no alert is pending.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except Exception as exc:
+        return None, type(exc).__name__
+    try:
+        return json.loads(text, object_pairs_hook=_no_duplicate_keys,
+                          parse_constant=_reject_constant), None
+    except Exception as exc:
+        return None, type(exc).__name__
+
+
+def _reject_constant(value):
+    raise ValueError(f"non-finite constant {value}")
+
+
+def comments_payload_to_traces(raw):
+    """Traces from a hook comments payload; ValueError if malformed.
+
+    Accepts a bare comment list (GitHub comments API page),
+    ``{"comments": [...]}``, and/or the ``issue_comments`` /
+    ``pr_comments`` / ``traces`` shapes traces_from_payload already
+    validates.  A bare list is treated as issue comments so element
+    strictness (id/body/created_at types) applies identically.
+    """
+    if isinstance(raw, list):
+        raw = {"issue_comments": raw}
+    elif isinstance(raw, dict) and "comments" in raw:
+        comments = raw["comments"]
+        if not isinstance(comments, list):
+            raise ValueError("comments must be a list")
+        raw = {**raw, "issue_comments":
+               list(raw.get("issue_comments") or []) + comments}
+        raw.pop("comments", None)
+    return traces_from_payload(raw)
+
+
+def cmd_comments_to_traces(args) -> int:
+    raw, error = _load_json_file_strict(args.comments_file)
+    traces = None
+    if error is None:
+        try:
+            traces = comments_payload_to_traces(raw)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+    if error is not None:
+        print(json.dumps({
+            "source": "lead_watchdog_comments_to_traces",
+            "ok": False, "error": "comments_malformed",
+            "detail": error,
+            "reason": "fail-closed: previous traces file untouched, "
+                      "no trace ingest manufactured from unreadable "
+                      "comments"},
+            ensure_ascii=True, separators=(",", ":")))
+        return 2
+    save_json(Path(args.out), {"traces": traces})
+    print(json.dumps({
+        "source": "lead_watchdog_comments_to_traces", "ok": True,
+        "traces": len(traces),
+        "events": sorted({t["event_id"] for t in traces}),
+        "out": str(args.out)},
+        ensure_ascii=True, separators=(",", ":")))
+    return 0
+
+
+def _pending_entries(raw):
+    """(entries, shape) for a pending-alerts payload, else raise."""
+    if isinstance(raw, list):
+        entries, shape = raw, "list"
+    elif isinstance(raw, dict) and isinstance(
+            raw.get("pending_alerts"), list):
+        entries, shape = raw["pending_alerts"], "pending_alerts"
+    elif isinstance(raw, dict) and isinstance(raw.get("alerts"), list):
+        entries, shape = raw["alerts"], "alerts"
+    else:
+        raise ValueError(
+            "pending payload must be a list or {pending_alerts:[...]}")
+    for entry in entries:
+        if not isinstance(entry, dict) or not _valid_key_string(
+                entry.get("alert_key")):
+            raise ValueError(
+                "pending element must be an object with alert_key")
+        if entry.get("event_id") is not None and not _valid_key_string(
+                entry.get("event_id")):
+            raise ValueError("pending element event_id malformed")
+    return entries, shape
+
+
+def _expectation_entries(raw):
+    if isinstance(raw, list):
+        entries = raw
+    elif isinstance(raw, dict) and isinstance(
+            raw.get("expectations"), list):
+        entries = raw["expectations"]
+    else:
+        raise ValueError(
+            "expectations payload must be a list or "
+            "{expectations:[...]}")
+    for entry in entries:
+        if not isinstance(entry, dict) or not _valid_key_string(
+                entry.get("event_id")):
+            raise ValueError(
+                "expectation element must be an object with event_id")
+    return entries
+
+
+def _fresh_alert_entries(raw):
+    if isinstance(raw, list):
+        entries = raw
+    elif isinstance(raw, dict) and isinstance(raw.get("alerts"), list):
+        entries = raw["alerts"]
+    elif isinstance(raw, dict) and isinstance(
+            raw.get("pending_alerts"), list):
+        entries = raw["pending_alerts"]
+    else:
+        raise ValueError(
+            "fresh alerts payload must be a list or {alerts:[...]}")
+    for entry in entries:
+        if not isinstance(entry, dict) or not _valid_key_string(
+                entry.get("alert_key")):
+            raise ValueError(
+                "fresh alert element must be an object with alert_key")
+    return entries
+
+
+_PROGRESS_TRACE_KINDS = {"claim", "checkpoint", "heartbeat", "pr",
+                         "blocked", "done", "verdict"}
+
+
+def _alert_deadline_epoch(entry):
+    for field in ("deadline_epoch", "deadline_at_epoch", "deadline",
+                  "deadline_at", "last_trace_epoch", "last_trace_at"):
+        epoch = _parse_epoch(entry.get(field))
+        if epoch is not None:
+            return epoch
+    return None
+
+
+def _alert_resolved(entry, expectations_by_event, traces_by_event):
+    """Why a pending/fresh alert is superseded, or None to keep it.
+
+    Keep is the default: an alert with no event_id, no matching
+    expectation/trace, or no newer progress stays pending and
+    actionable.  Only a terminal expectation, a DONE/BLOCKED trace,
+    or a progress trace strictly newer than the alert deadline
+    prunes it.
+    """
+    event_id = entry.get("event_id")
+    if not _valid_key_string(event_id):
+        return None
+    alert_generation = entry.get("generation", entry.get("fence"))
+
+    def _trace_generation_ok(trace):
+        # Generation-scoped like clear_pending_alerts: an old
+        # generation trace never prunes the current generation's
+        # alert.
+        gen = trace.get("generation", trace.get("fence"))
+        return (alert_generation is None or gen is None
+                or not isinstance(gen, int)
+                or gen >= alert_generation)
+
+    for trace in traces_by_event.get(event_id, []):
+        if trace.get("kind") in ("done", "blocked") \
+                and _trace_generation_ok(trace):
+            return f"trace_{trace['kind']}"
+    for exp in expectations_by_event.get(event_id, []):
+        if str(exp.get("state", "")).lower() in TERMINAL_STATES | {
+                "blocked", "needs-help", "handoff"}:
+            return "expectation_terminal"
+    deadline = _alert_deadline_epoch(entry)
+    if deadline is None:
+        return None
+    for trace in traces_by_event.get(event_id, []):
+        ts = _parse_epoch(trace.get("timestamp_epoch")
+                          or trace.get("timestamp")
+                          or trace.get("created_at"))
+        if (ts is not None and ts > deadline
+                and trace.get("kind") in _PROGRESS_TRACE_KINDS
+                and _trace_generation_ok(trace)):
+            # A one-line/schema-invalid heartbeat extends nothing
+            # (CG-1); it must not prune the alert it failed to
+            # satisfy either.
+            if trace.get("kind") == "heartbeat" and not \
+                    validate_heartbeat(trace, trace_epoch=ts)[0]:
+                continue
+            return "newer_progress_trace"
+    for exp in expectations_by_event.get(event_id, []):
+        last = _parse_epoch(exp.get("last_trace_epoch"))
+        if last is not None and last > deadline:
+            return "expectation_trace_newer"
+    return None
+
+
+def prune_pending_alerts(pending, expectations, traces, fresh):
+    """(kept, pruned, added) -- pure merge/prune, dedupe alert_key."""
+    expectations_by_event = {}
+    for exp in expectations:
+        expectations_by_event.setdefault(exp["event_id"], []).append(exp)
+    traces_by_event = {}
+    for trace in traces:
+        if _valid_key_string(trace.get("event_id")):
+            traces_by_event.setdefault(trace["event_id"], []).append(trace)
+    kept, pruned, seen = [], [], set()
+    for entry in pending:
+        if entry["alert_key"] in seen:
+            pruned.append({"alert_key": entry["alert_key"],
+                           "reason": "duplicate_alert_key"})
+            continue
+        seen.add(entry["alert_key"])
+        reason = _alert_resolved(entry, expectations_by_event,
+                                 traces_by_event)
+        if reason:
+            pruned.append({"alert_key": entry["alert_key"],
+                           "event_id": entry.get("event_id"),
+                           "reason": reason})
+        else:
+            kept.append(entry)
+    added = []
+    for entry in fresh:
+        if entry["alert_key"] in seen:
+            continue
+        seen.add(entry["alert_key"])
+        if _alert_resolved(entry, expectations_by_event,
+                           traces_by_event):
+            continue
+        kept.append(entry)
+        added.append(entry["alert_key"])
+    return kept, pruned, added
+
+
+def cmd_prune_pending(args) -> int:
+    pending_raw, error = _load_json_file_strict(args.pending)
+    expectations, traces, fresh = [], [], []
+    shape = None
+    pending = []
+    if error is None:
+        try:
+            pending, shape = _pending_entries(pending_raw)
+            exp_raw, error = _load_json_file_strict(args.expectations)
+            if error is None:
+                expectations = _expectation_entries(exp_raw)
+            if error is None and getattr(args, "traces_file", None):
+                traces_raw, error = _load_json_file_strict(
+                    args.traces_file)
+                if error is None:
+                    traces = traces_from_payload(traces_raw)
+            if error is None:
+                fresh_raw, error = _load_json_file_strict(
+                    args.fresh_alerts_file)
+                if error is None:
+                    fresh = _fresh_alert_entries(fresh_raw)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+    if error is not None:
+        print(json.dumps({
+            "source": "lead_watchdog_prune_pending", "ok": False,
+            "error": "prune_input_malformed", "detail": error,
+            "reason": "fail-closed: pending file untouched, no "
+                      "actionable alert deleted by unreadable input"},
+            ensure_ascii=True, separators=(",", ":")))
+        return 2
+    kept, pruned, added = prune_pending_alerts(
+        pending, expectations, traces, fresh)
+    if shape == "list":
+        out = kept
+    else:
+        out = {**pending_raw, shape: kept}
+    save_json(Path(args.pending), out)
+    print(json.dumps({
+        "source": "lead_watchdog_prune_pending", "ok": True,
+        "kept": len(kept), "pruned": pruned, "added": added,
+        "pending": str(args.pending)},
+        ensure_ascii=True, separators=(",", ":")))
+    return 0
+
+
 def cmd_check(args) -> int:
     lock_path = BASE / "watchdog.lock"
     BASE.mkdir(parents=True, exist_ok=True)
@@ -2865,6 +3174,22 @@ def main() -> int:
     d = sub.add_parser("clear")
     d.add_argument("--event-id", required=True)
     d.set_defaults(fn=cmd_clear)
+    ct = sub.add_parser(
+        "comments-to-traces",
+        help="convert fetched inbox comments to a traces file "
+             "(fail-closed on malformed comments)")
+    ct.add_argument("--comments-file", required=True)
+    ct.add_argument("--out", required=True)
+    ct.set_defaults(fn=cmd_comments_to_traces)
+    pp = sub.add_parser(
+        "prune-pending",
+        help="prune resolved pending alerts and merge fresh alerts "
+             "by alert_key (fail-closed on malformed input)")
+    pp.add_argument("--pending", required=True)
+    pp.add_argument("--expectations", required=True)
+    pp.add_argument("--traces-file")
+    pp.add_argument("--fresh-alerts-file", required=True)
+    pp.set_defaults(fn=cmd_prune_pending)
     args = p.parse_args()
     if args.checksum:
         print(hashlib.sha256(Path(__file__).read_bytes()).hexdigest())

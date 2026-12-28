@@ -169,13 +169,88 @@ if [ -n "$status_seq" ]; then
 fi
 # Missing status_seq: pass checked_at only (fresh_no_seq policy);
 # never pass a lone --seq/--current-seq pair half.
-# Production wiring (Issue #259): pass the newest fetched traces /
-# Issue+PR comments to the watchdog check when the caller dropped
-# them in the state dir (or TRACES_FILE), so trace ingest happens
-# before the alert/coordinator decision instead of false-pinging a
-# worker whose CLAIM/HEARTBEAT already landed. Absent file = no
-# traces, previous behaviour.
+# Trace-ingest inbox #315 (Issue #315, event
+# platform-watchdog-trace315-subcommands-20261228-1727): fetch the
+# newest comments of the active coordination inbox (#315; legacy
+# #259 only while an expectation still references it, so an old
+# expectation never loses its traces and a locked inbox is not
+# polled forever), convert them with the canonical watchdog
+# comments-to-traces subcommand, and pass the traces file into the
+# watchdog check BEFORE the alert/coordinator decision -- a
+# CLAIM/HEARTBEAT/DONE already on #315 must not false-alert.
+# Conditional GET (ETag/304 reuses the cached page), throttled to
+# TRACE_FETCH_INTERVAL_S, 403/429/other errors keep the cache.
+# Malformed comments fail closed in comments-to-traces: the
+# previous traces file stays untouched. The hook only calls a
+# subcommand the deployed watchdog actually lists in --help; an
+# old watchdog without it is logged, never rc=2 invalid-choice.
 traces_file="${TRACES_FILE:-$state_dir/traces.json}"
+watchdog_expectations_file="${WATCHDOG_EXPECTATIONS:-$(dirname "$watchdog_script")/expectations.json}"
+trace_ingest_payload='{"source":"trace_ingest","skipped":"not_run"}'
+watchdog_help=""
+[ -f "$watchdog_script" ] && watchdog_help="$(python3 "$watchdog_script" --help 2>/dev/null || true)"
+if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
+  trace_ingest_payload='{"source":"trace_ingest","skipped":"dry_run"}'
+elif [ ! -f "$watchdog_script" ]; then
+  trace_ingest_payload='{"source":"trace_ingest","skipped":"watchdog_missing"}'
+elif ! printf '%s' "$watchdog_help" | grep -q 'comments-to-traces'; then
+  trace_ingest_payload='{"source":"trace_ingest","skipped":"watchdog_subcommand_missing","subcommand":"comments-to-traces"}'
+else
+  inbox_issues="${INBOX_ISSUES:-315}"
+  if [ -z "${INBOX_ISSUES:-}" ] && [ -f "$watchdog_expectations_file" ] \
+      && grep -Eq '"issue"[[:space:]]*:[[:space:]]*259([^0-9]|$)' "$watchdog_expectations_file"; then
+    inbox_issues="315 259"
+  fi
+  trace_fetch_interval="${TRACE_FETCH_INTERVAL_S:-55}"
+  case "$trace_fetch_interval" in ''|*[!0-9]*) trace_fetch_interval=55;; esac
+  trace_fetch_last_file="$state_dir/trace-fetch-last"
+  trace_fetch_last=0
+  [ -f "$trace_fetch_last_file" ] && trace_fetch_last="$(cat "$trace_fetch_last_file" 2>/dev/null || echo 0)"
+  case "$trace_fetch_last" in ''|*[!0-9]*) trace_fetch_last=0;; esac
+  if [ $((now - trace_fetch_last)) -lt "$trace_fetch_interval" ] && [ -f "$traces_file" ]; then
+    trace_ingest_payload='{"source":"trace_ingest","skipped":"throttled"}'
+  else
+    printf '%s' "$now" > "$trace_fetch_last_file"
+    comments_merged="$state_dir/inbox-comments.json"
+    comments_tmp="$(mktemp)"; printf '[]' > "$comments_tmp"
+    trace_fetch_codes=""
+    for inbox_issue in $inbox_issues; do
+      case "$inbox_issue" in ''|*[!0-9]*) continue;; esac
+      cache_file="$state_dir/inbox-$inbox_issue-comments.json"
+      etag_file="$state_dir/inbox-$inbox_issue.etag"
+      headers_tmp="$(mktemp)"; body_tmp="$(mktemp)"
+      etag=""; [ -f "$etag_file" ] && etag="$(cat "$etag_file" 2>/dev/null || true)"
+      if [ -n "$etag" ]; then
+        code="$(curl --silent --show-error --max-time 10 -D "$headers_tmp" -o "$body_tmp" -w '%{http_code}' -H "Accept: application/vnd.github+json" -H "If-None-Match: $etag" "https://api.github.com/repos/haohuynh463/elementals-fighting-prototype/issues/$inbox_issue/comments?per_page=100&sort=created&direction=desc" || echo 000)"
+      else
+        code="$(curl --silent --show-error --max-time 10 -D "$headers_tmp" -o "$body_tmp" -w '%{http_code}' -H "Accept: application/vnd.github+json" "https://api.github.com/repos/haohuynh463/elementals-fighting-prototype/issues/$inbox_issue/comments?per_page=100&sort=created&direction=desc" || echo 000)"
+      fi
+      trace_fetch_codes="${trace_fetch_codes}${inbox_issue}:${code};"
+      if [ "$code" = "200" ] && jq -e 'type=="array"' "$body_tmp" >/dev/null 2>&1; then
+        cp "$body_tmp" "$cache_file"
+        new_etag="$(awk -F': ' 'tolower($1)=="etag"{gsub(/\r/,"",$2);print $2}' "$headers_tmp" | tail -n 1)"
+        [ -n "$new_etag" ] && printf '%s' "$new_etag" > "$etag_file"
+      fi
+      # 304 reuses cache; 403/429/5xx/000/malformed keep cache too.
+      if [ -f "$cache_file" ] && jq -e 'type=="array"' "$cache_file" >/dev/null 2>&1; then
+        merged_tmp="$(mktemp)"
+        jq -s 'add' "$comments_tmp" "$cache_file" > "$merged_tmp" && mv "$merged_tmp" "$comments_tmp"
+      fi
+      rm -f "$headers_tmp" "$body_tmp"
+    done
+    jq -c '{issue_comments: .}' "$comments_tmp" > "$comments_merged"
+    rm -f "$comments_tmp"
+    convert_payload="$(python3 "$watchdog_script" comments-to-traces --comments-file "$comments_merged" --out "$traces_file" 2>/dev/null)" || convert_rc=$?
+    convert_rc="${convert_rc:-0}"
+    if ! printf '%s' "$convert_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+      convert_payload='{"source":"lead_watchdog_comments_to_traces","ok":false,"error":"invalid_output"}'
+      [ "$convert_rc" = "0" ] && convert_rc=2
+    fi
+    trace_ingest_payload="$(jq -cn --arg codes "$trace_fetch_codes" --argjson convert "$convert_payload" --argjson rc "$convert_rc" '{source:"trace_ingest",inbox_fetch_codes:$codes,convert:$convert,convert_rc:$rc}')"
+    unset convert_rc
+  fi
+fi
+log "trace_ingest" "$trace_ingest_payload"
 watchdog_traces_args=()
 [ -f "$traces_file" ] && watchdog_traces_args=(--traces-file "$traces_file")
 watchdog_payload='{"source":"lead_watchdog_v2","alerts":[],"observations":[],"error":"watchdog_missing"}'
@@ -196,6 +271,40 @@ if [ -f "$watchdog_script" ]; then
 else
   watchdog_rc=2
 fi
+# Prune/merge pending Hao alerts (Issue #315): fresh alerts from
+# the check above merge into the pending queue deduplicated by
+# alert_key; alerts whose event is DONE/terminal or superseded by
+# a newer progress trace (ingested from #315 above) are pruned.
+# Malformed pending/expectations/traces/fresh input fails closed
+# in prune-pending (rc=2, pending file untouched) -- an actionable
+# alert is never deleted by unreadable input. Only called when
+# the deployed watchdog lists the subcommand; dry-run skips (writes).
+pending_alerts_file="${PENDING_ALERTS_FILE:-$state_dir/pending-hao-alerts.json}"
+prune_payload='{"source":"prune_pending","skipped":"not_run"}'
+if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
+  prune_payload='{"source":"prune_pending","skipped":"dry_run"}'
+elif [ ! -f "$watchdog_script" ]; then
+  prune_payload='{"source":"prune_pending","skipped":"watchdog_missing"}'
+elif ! printf '%s' "$watchdog_help" | grep -q 'prune-pending'; then
+  prune_payload='{"source":"prune_pending","skipped":"watchdog_subcommand_missing","subcommand":"prune-pending"}'
+elif [ ! -f "$watchdog_expectations_file" ]; then
+  prune_payload='{"source":"prune_pending","skipped":"expectations_missing"}'
+else
+  [ -f "$pending_alerts_file" ] || printf '[]' > "$pending_alerts_file"
+  fresh_alerts_file="$state_dir/fresh-alerts.json"
+  printf '%s' "$watchdog_payload" | jq -c '{alerts: (.alerts // [])}' > "$fresh_alerts_file" 2>/dev/null || printf '{"alerts":[]}' > "$fresh_alerts_file"
+  prune_args=(prune-pending --pending "$pending_alerts_file" --expectations "$watchdog_expectations_file" --fresh-alerts-file "$fresh_alerts_file")
+  [ -f "$traces_file" ] && prune_args+=(--traces-file "$traces_file")
+  prune_rc=0
+  prune_payload="$(python3 "$watchdog_script" "${prune_args[@]}" 2>/dev/null)" || prune_rc=$?
+  if ! printf '%s' "$prune_payload" | jq -e 'type=="object"' >/dev/null 2>&1; then
+    prune_payload='{"source":"lead_watchdog_prune_pending","ok":false,"error":"invalid_output"}'
+    [ "$prune_rc" = "0" ] && prune_rc=2
+  fi
+  prune_payload="$(jq -cn --argjson prune "$prune_payload" --argjson rc "$prune_rc" '{source:"prune_pending",result:$prune,rc:$rc}')"
+fi
+log "prune_pending" "$prune_payload"
+
 # Production wiring (Issue #259): run the takeover tick live next to
 # the watchdog check. Events (records and/or issue_comments /
 # pr_comments / sources_read) and the stale-hook snapshot are read
@@ -226,7 +335,7 @@ else
   takeover_payload='{"source":"watchdog_takeover","actions":[],"skipped":"takeover_missing"}'
 fi
 log "watchdog_takeover" "$takeover_payload"
-payload="$(jq -cn --argjson observed "$payload" --argjson watchdog "$watchdog_payload" --argjson takeover "$takeover_payload" '$observed + {watchdog:$watchdog, watchdog_takeover:$takeover}')"
+payload="$(jq -cn --argjson observed "$payload" --argjson watchdog "$watchdog_payload" --argjson takeover "$takeover_payload" --argjson trace_ingest "$trace_ingest_payload" --argjson prune_pending "$prune_payload" '$observed + {watchdog:$watchdog, watchdog_takeover:$takeover, trace_ingest:$trace_ingest, prune_pending:$prune_pending}')"
 log "watchdog_observed" "$watchdog_payload"
 
 if [ "${HATCH_HOOK_DRY_RUN:-0}" = "1" ]; then
