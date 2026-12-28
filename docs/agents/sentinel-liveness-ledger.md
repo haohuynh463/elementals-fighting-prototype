@@ -126,9 +126,24 @@ Không coercion ở bất kỳ seam nào:
   4 archive `<path>.1` (mới nhất) .. `<path>.N` (cũ nhất); đọc nối
   cũ→mới thành một chain. Rotation **chỉ tại biên run**: segment bị
   niêm phong phải kết thúc ở trạng thái exited/acked và segment mới
-  mở bằng `started`/`restarted`; cap chạm giữa run thì append bị từ
-  chối `rotation_blocked_active` (nâng cap hoặc chờ exit) thay vì cắt
-  chain. Rotation không bao giờ xóa archive cũ nhất nếu nó còn chứa
+  mở bằng `started`/`restarted`. Cap chạm giữa run **không bao giờ
+  BLOCKED run** (heartbeat 20s làm segment đầy sau ~5 giờ, ngắn hơn
+  max-runtime 6 giờ; từ chối heartbeat từng làm watchdog kill child
+  rồi reconcile `exited` cũng bị cap chặn thành deadlock restart):
+  - `heartbeat` chạm cap **coalesce tại chỗ** vào dòng heartbeat
+    cuối của segment (ghi đè đúng độ dài dòng cũ, đệm space, fsync,
+    trong cùng khóa; chỉ heartbeat mới nhất — thứ liveness đọc —
+    còn lại, record count không đổi, segment không phình). Nếu chưa
+    có dòng heartbeat để coalesce hoặc dòng mới dài hơn (seq thêm
+    chữ số), append một heartbeat vượt cap rồi các heartbeat sau
+    coalesce vào dòng đó: segment vượt cap tối đa một dòng
+    heartbeat. Crash giữa ghi đè chỉ rách đúng dòng heartbeat đó và
+    bị đọc thành `ledger_corrupt` fail-closed.
+  - `exited`/`acked` luôn append, vượt cap nếu cần (bị chặn trên:
+    một exit mỗi run, một ack mỗi event), nên reconcile run chết
+    giữa segment đầy và ack bằng chứng không bao giờ bị cap từ chối;
+    `started`/`restarted` kế tiếp sẽ rotate tại biên.
+  Rotation không bao giờ xóa archive cũ nhất nếu nó còn chứa
   event exit chưa ack hoặc bằng chứng gap bất thường
   (`gap_seconds > 300`) chưa ack xong
   (`rotation_blocked_unacked`), và không xóa nếu việc xóa làm đầu
@@ -184,8 +199,9 @@ exit + restart + ack, VM restart gap 3600 giây chưa ack, corrupt giữa
 file, truncated tail, blank line, duplicate supervisor (kể cả đua 8
 tiến trình đúng một thắng), PID sống nhưng heartbeat stale/hung, PID
 reuse identity mismatch, probe exception, restart loop 5 lần, backoff
-dưới mức yêu cầu, rotation tại biên + retention, rotation giữa run bị
-từ chối, rotation không xóa bằng chứng chưa ack, concurrent append
+dưới mức yêu cầu, rotation tại biên + retention, heartbeat coalesce
+khi segment đầy giữa run + reconcile dead-active/event-exit/ack
+vượt cap không mất unacked, rotation không xóa bằng chứng chưa ack, concurrent append
 16 heartbeat không rách dòng, malformed record mọi seam (missing/
 extra/secret field, bool/float/NaN/Infinity/huge/âm, naive timestamp,
 gap mismatch, same-identity restart, duplicate JSON key, list/dict
@@ -228,3 +244,4 @@ reset giả cùng boot, deadman stale>90 escalate/live none.
   đi qua `append_record`.
 - Không tự merge/self-verdict; QA verdict exact-head trước merge.
   `official_percent` null/NOT_PUBLISHABLE; không merge PR #200/#293.
+- Heartbeat coalesce at cap keeps the latest heartbeat fresh without growing the segment; exited/acked appends may exceed cap by a bounded amount so reconcile never deadlocks.
