@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=259
-event_id=qa-sentinel-sync-cf576d4-20261228-1050
-at=2026-12-28T10:58:04+07:00
+event_id=qa-exact-sha-base-assert-20261228-1104
+at=2026-12-28T11:07:22+07:00
