@@ -1,5 +1,5 @@
 role=platform
 event=done
 issue=259
-event_id=platform-flex-local-accept-20261228-0546
-at=2026-12-28T06:01:28+07:00
+event_id=platform-sentinel-sync-20261228-0852
+at=2026-12-28T09:25:12+07:00
