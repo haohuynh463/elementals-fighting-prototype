@@ -1052,3 +1052,20 @@ successor/alert/pointer records (QA FAIL 8140384974).
 Residual: caller must supply the live comment count/samples and the
 rotation owner must create the successor; deployed Lead copy
 sync/canary after QA PASS + Lead merge is a separate step.
+
+## Chunked exact-bytes sync (Issue #315)
+
+Large blobs fetched through Composio repository-content return only
+`data_preview` with truncated content; never assemble a preview.
+Use the raw-content path (signed URL, downloaded promptly, never
+republished) or chunked transfer, and verify with
+`chunked_sync.py`: preview rejection, per-chunk
+index/offset/length/sha256, whole-file bytes+sha256, bounded
+resume/retry, fail-closed zero writes. The coordinator/registry
+recovery contract (published seq 2247, checkpoint 2248, recovery
+2249) lives in `docs/agents/coordinator-registry-recovery.md`;
+the real coordinator must be published to Git by Lead.
+Preview rejection is iterative and bounded (depth/node caps plus
+ancestor cycle detection): cyclic, deeply nested or oversized
+payloads raise `ChunkedSyncError`, never `RecursionError`
+(QA FAIL 8141268462).
