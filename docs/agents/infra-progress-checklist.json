@@ -178,7 +178,7 @@
         "PR #286 QA PASS 8112183961 exact-head 77b6c3fe2decccfce134f268b4feb7d365861586 merged main d97f3cefa6a02ff8a7462676e6ea9ca2d702c55f and PR #288 QA PASS 8112525621 exact-head 0541cbae67ee9e8b76cd2e13fd53d911c20e96ec merged main c5976f79c4611db04a6bdf2ab7642f194040c00f; PR #287 QA FAIL 8112361649 exact-head a0a0107d6dd1565328c52da7a7faf49e61afbcff then fix DONE 8112642474 head c6184c641fa053722ab8c02ea1b65082f2f74344 awaiting QA re-verdict, PR #291 DONE 8112389996 head 99251d4704d37bf3b93a551cb90f6fc5bd862b53 and PR #292 DONE 8112528666 awaiting QA exact-head, PR #289 QA PASS 8112784916 exact-head 5295698ea16c99c117d6a01ed15e3ef7142fec3d with merge after snapshot main c5976f7 recorded as residual in DONE, not in main_sha; per-role deployed checksum/dry-run evidence matching fresh main c5976f79c4611db04a6bdf2ab7642f194040c00f is not recorded for every role; status unknown (counts 0), not pass",
         "PR #253 QA PASS and post-merge PASS accepted by Lead comment 8157062194, head d36a6b985bc6ddf87a3ca2ea83dd48df826d019e merged main fb4551dd8a6b9b19cd0b555aca1f53a39b79fbc3; PR #257 head a47dda2f158af75efad84cdd2243d1a136d8cd4d merged main b484aa9998561d2693743e2e965ae0e1c9fe651a, QA post-merge PASS 8157414070 and DONE 8157425360 accepted in Lead ASSIGN 8157905648; per-role deployed sync matching main b484aa9 for every role is not complete in this snapshot, status unknown (counts 0), not pass"
       ],
-      "gate": "Per-role deployed checksum/dry-run evidence matches fresh main c5976f79c4611db04a6bdf2ab7642f194040c00f",
+      "gate": "Per-role deployed checksum/dry-run evidence matches fresh main b484aa9998561d2693743e2e965ae0e1c9fe651a",
       "group": "sync-deployed",
       "id": "INFRA-09",
       "owner": "Dev-Platform",
@@ -284,7 +284,7 @@
     },
     {
       "blocked_by": [
-        "qa-pass-exact-head-for-lead-refresh-main-c5976f7"
+        "qa-pass-exact-head-for-lead-refresh-main-b484aa9"
       ],
       "description": "Independent QA verdict on the exact head is required and obtained before merge or official percent claims",
       "evidence": [
