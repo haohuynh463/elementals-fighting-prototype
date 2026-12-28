@@ -1829,6 +1829,7 @@ def inbox_headroom(comment_count, *, samples=None) -> dict:
             if isinstance(epoch_s, bool) \
                     or not isinstance(epoch_s, (int, float)) \
                     or not math.isfinite(epoch_s) or epoch_s < 0 \
+                    or epoch_s > 253402300799 \
                     or not _strict_count(count):
                 raise ValueError(f"invalid sample {item!r}")
             pts.append((float(epoch_s), count))
@@ -1838,6 +1839,8 @@ def inbox_headroom(comment_count, *, samples=None) -> dict:
         if span_s <= 0 or delta < 0:
             raise ValueError("samples must advance in time and count")
         rate_per_hour = delta * 3600.0 / span_s
+        if not math.isfinite(rate_per_hour):
+            raise ValueError("samples rate is not finite")
     remaining = INBOX_COMMENT_CEILING - comment_count
     if comment_count >= INBOX_COMMENT_CEILING:
         level = "locked"
@@ -1862,13 +1865,13 @@ def inbox_headroom(comment_count, *, samples=None) -> dict:
 def inbox_pointer(issue, generation, *,
                   version=INBOX_POINTER_VERSION) -> dict:
     """Canonical inbox pointer; generation+version reject stale copies."""
-    if isinstance(issue, bool) or not isinstance(issue, int) \
-            or issue <= 0 or issue in LEGACY_LOCKED_INBOX_ISSUES:
+    if not _strict_count(issue) or issue <= 0 \
+            or issue in LEGACY_LOCKED_INBOX_ISSUES:
         raise ValueError(f"invalid inbox issue {issue!r}")
-    if isinstance(generation, bool) \
-            or not isinstance(generation, int) or generation < 1:
+    if not _strict_count(generation) or generation < 1:
         raise ValueError(f"invalid pointer generation {generation!r}")
-    if version != INBOX_POINTER_VERSION:
+    if isinstance(version, bool) or not isinstance(version, int) \
+            or version != INBOX_POINTER_VERSION:
         raise ValueError(f"unsupported pointer version {version!r}")
     return {"issue": issue, "generation": generation,
             "version": version}
@@ -1881,8 +1884,7 @@ def validate_inbox_pointer(pointer, *, current_generation) -> dict:
         raise ValueError(f"malformed inbox pointer {pointer!r}")
     checked = inbox_pointer(pointer["issue"], pointer["generation"],
                             version=pointer["version"])
-    if isinstance(current_generation, bool) \
-            or not isinstance(current_generation, int) \
+    if not _strict_count(current_generation) \
             or current_generation < 1:
         raise ValueError(
             f"invalid current_generation {current_generation!r}")
@@ -1893,12 +1895,102 @@ def validate_inbox_pointer(pointer, *, current_generation) -> dict:
     return checked
 
 
+_HEADROOM_FIELDS = frozenset({
+    "comment_count", "ceiling", "warn_at", "rotate_at", "remaining",
+    "level", "comments_per_hour", "eta_to_ceiling_s"})
+_ROTATION_FIELDS = frozenset({
+    "generation", "successor_issue", "owner", "pointer", "claimed_at"})
+
+
+def _validate_headroom(headroom) -> dict:
+    """Full fail-closed validation of a headroom record.
+
+    Any corrupt field (missing/unknown key, wrong type, bool-as-int,
+    NaN/Inf, inconsistent level/remaining/rate/eta) raises ValueError;
+    a malformed record must never reach alert formatting as KeyError
+    or be silently treated as no-alert.
+    """
+    if not isinstance(headroom, dict) \
+            or set(headroom) != _HEADROOM_FIELDS:
+        raise ValueError(f"malformed headroom record {headroom!r}")
+    count = headroom["comment_count"]
+    if not _strict_count(count):
+        raise ValueError(f"invalid headroom comment_count {count!r}")
+    for name, expected in (("ceiling", INBOX_COMMENT_CEILING),
+                           ("warn_at", INBOX_WARN_COMMENTS),
+                           ("rotate_at", INBOX_ROTATE_COMMENTS)):
+        value = headroom[name]
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or value != expected:
+            raise ValueError(f"invalid headroom {name} {value!r}")
+    remaining = headroom["remaining"]
+    if isinstance(remaining, bool) or not isinstance(remaining, int) \
+            or remaining != INBOX_COMMENT_CEILING - count:
+        raise ValueError(f"invalid headroom remaining {remaining!r}")
+    if count >= INBOX_COMMENT_CEILING:
+        level = "locked"
+    elif count >= INBOX_ROTATE_COMMENTS:
+        level = "rotate"
+    elif count >= INBOX_WARN_COMMENTS:
+        level = "warn"
+    else:
+        level = "ok"
+    if headroom["level"] != level:
+        raise ValueError(
+            f"headroom level {headroom['level']!r} inconsistent "
+            f"with comment_count {count}")
+    rate = headroom["comments_per_hour"]
+    eta = headroom["eta_to_ceiling_s"]
+    if rate is not None and (isinstance(rate, bool)
+                             or not isinstance(rate, (int, float))
+                             or not math.isfinite(rate) or rate < 0):
+        raise ValueError(f"invalid headroom comments_per_hour {rate!r}")
+    if eta is not None and (isinstance(eta, bool)
+                            or not isinstance(eta, (int, float))
+                            or not math.isfinite(eta) or eta < 0):
+        raise ValueError(f"invalid headroom eta_to_ceiling_s {eta!r}")
+    if not rate:
+        if eta is not None:
+            raise ValueError("headroom eta without a positive rate")
+    else:
+        expected_eta = max(0, remaining) * 3600.0 / rate
+        if eta is None or not math.isclose(
+                float(eta), expected_eta, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError("headroom eta inconsistent with rate")
+    return headroom
+
+
+def _validate_rotation_record(existing) -> dict:
+    """Full fail-closed validation of an existing rotation record."""
+    if not isinstance(existing, dict) \
+            or set(existing) != _ROTATION_FIELDS:
+        raise ValueError("corrupt inbox_rotation record; refusing")
+    generation = existing["generation"]
+    if not _strict_count(generation) or generation < 1:
+        raise ValueError("corrupt inbox_rotation generation; refusing")
+    # successor through the pointer rules: strict int, non-legacy.
+    pointer = inbox_pointer(existing["successor_issue"], generation)
+    # validate first: dict equality alone equates version True == 1.
+    checked = validate_inbox_pointer(
+        existing["pointer"], current_generation=generation)
+    if checked != pointer:
+        raise ValueError(
+            "corrupt inbox_rotation pointer mismatch; refusing")
+    owner = existing["owner"]
+    if not _strict_text(owner) or not owner.strip():
+        raise ValueError("corrupt inbox_rotation owner; refusing")
+    claimed_at = existing["claimed_at"]
+    if isinstance(claimed_at, bool) \
+            or not isinstance(claimed_at, int) \
+            or not 0 <= claimed_at <= 253402300799:
+        raise ValueError("corrupt inbox_rotation claimed_at; refusing")
+    return existing
+
+
 def inbox_rotation_alert(headroom, *, issue, generation, owner,
                          recipient, deadline_epoch) -> dict | None:
     """Deduped warn/rotate alert naming owner, recipient, deadline."""
-    if not isinstance(headroom, dict) \
-            or headroom.get("level") not in ("warn", "rotate", "locked"):
-        return None
+    _validate_headroom(headroom)
     for name, value in (("owner", owner), ("recipient", recipient)):
         if not _strict_text(value) or not value.strip():
             raise ValueError(f"alert {name} must be non-empty text")
@@ -1908,6 +2000,8 @@ def inbox_rotation_alert(headroom, *, issue, generation, owner,
         raise ValueError(f"invalid alert deadline {deadline_epoch!r}")
     pointer = inbox_pointer(issue, generation)
     level = headroom["level"]
+    if level == "ok":
+        return None
     return {"kind": "inbox_rotation_headroom", "level": level,
             "issue": issue, "generation": generation,
             "comment_count": headroom["comment_count"],
@@ -1936,12 +2030,14 @@ def claim_inbox_rotation(data: dict, *, generation, successor_issue,
     pointer = inbox_pointer(successor_issue, generation)
     if not _strict_text(owner) or not owner.strip():
         raise ValueError("rotation owner must be non-empty text")
+    if now is not None and (isinstance(now, bool)
+                            or not isinstance(now, (int, float))
+                            or not math.isfinite(now)
+                            or not 0 <= now <= 253402300799):
+        raise ValueError(f"invalid rotation claim time {now!r}")
     existing = data.get("inbox_rotation")
     if existing is not None:
-        if not isinstance(existing, dict) \
-                or not _strict_count(existing.get("generation", -1)) \
-                or existing.get("generation", 0) < 1:
-            raise ValueError("corrupt inbox_rotation record; refusing")
+        _validate_rotation_record(existing)
         if generation < existing["generation"]:
             raise ValueError(
                 f"stale rotation generation {generation} < "
@@ -1969,8 +2065,8 @@ def inbox_preflight(issue, comment_count, *, locked=False,
     locked, legacy, ceiling and stale pointer refuse so the caller
     rotates instead of reserving a seq into a dying inbox.
     """
-    if isinstance(issue, bool) or not isinstance(issue, int) \
-            or issue <= 0 or issue in LEGACY_LOCKED_INBOX_ISSUES:
+    if not _strict_count(issue) or issue <= 0 \
+            or issue in LEGACY_LOCKED_INBOX_ISSUES:
         raise ValueError(
             f"issue {issue!r} is not an assignable inbox; canonical "
             f"inbox is Issue #{CANONICAL_INBOX_ISSUE}")

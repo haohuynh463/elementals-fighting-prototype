@@ -108,5 +108,8 @@ owner, recipient and deadline and dedupe per inbox+generation+
 level; exactly one successor wins a generation; the canonical
 pointer carries generation+version and stale pointers fail closed.
 Assign preflight refuses rotate/locked/legacy/stale-pointer inboxes
-before any expectation/seq reservation. See
+before any expectation/seq reservation. Corrupt rotation/headroom/
+pointer records (missing or unknown fields, bool/float/string/NaN
+ints, inconsistent level/remaining/ETA, pointer mismatch) raise
+`ValueError` zero-write instead of `KeyError` or a silent stall. See
 `tools/lead_automation/README.md`.

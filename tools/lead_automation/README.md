@@ -1035,9 +1035,20 @@ fail closed. `assign(..., inbox_comment_count=...)` runs
 locked, legacy or stale-pointer inboxes refuse with an audit
 record instead of failing at the comment step.
 
+Corrupt state fails closed everywhere: an existing rotation record,
+a headroom record passed to the alert, and pointer fields are fully
+validated (exact field set, strict int for issue/generation/version/
+count — bool, float, string, NaN/Inf and negative values refused,
+successor must pass the pointer rules and match the stored pointer,
+level/remaining/rate/ETA must be mutually consistent). Corrupt
+records raise `ValueError` with zero writes; they never surface as
+`KeyError`/`TypeError`, a silent no-winner rotation, or a legacy/
+string successor returned as the winner.
+
 Fault injection: `test_headroom_*` covers levels, measured
 rate/ETA, alert owner/recipient/deadline/dedupe, stale pointer,
-one-successor-wins, and preflight refusal with zero writes.
+one-successor-wins, preflight refusal with zero writes, and corrupt
+successor/alert/pointer records (QA FAIL 8140384974).
 Residual: caller must supply the live comment count/samples and the
 rotation owner must create the successor; deployed Lead copy
 sync/canary after QA PASS + Lead merge is a separate step.
