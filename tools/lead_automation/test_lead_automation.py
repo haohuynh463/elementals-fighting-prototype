@@ -2140,8 +2140,6 @@ class TokenPreservationTest(unittest.TestCase):
             # STATUS actually published at 2248: body 2247 is stale.
             dict(phase="signal_emitted"),
             dict(phase="status_updated"),
-            # Tombstone proves seq 2248 was seen: stale body.
-            dict(tombstone={"evt-old": 2248}),
             # Reservation at a different seq than the checkpoint.
             dict(seq=2249),
         ]
@@ -2201,6 +2199,262 @@ class TokenPreservationTest(unittest.TestCase):
                         "event_id:evt-after-boom; next:claim")
         self.assertEqual(result["seq"], 2249)
         self.assertTrue(self.armed("evt-comment-boom"))
+
+
+    def test_seq315_tombstone_at_checkpoint_not_publication_proof(self):
+        # complete_event tombstones at checkpoint max whatever STATUS
+        # published; with reserved proof present recovery must proceed
+        # (28/12/2026 13:30 assign Flex still refused).
+        self._seed_reserved_gap(tombstone={"evt-done": 2248})
+        diag = la.seq_regression_diagnostic(
+            la.load_registry(), 2247, 2248)
+        self.assertTrue(diag["recoverable"], diag)
+        self.assertEqual(diag["tombstone_seqs"], [2248])
+        self.assertEqual(diag["recovered_seq"], 2249)
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-tombstone",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-tombstone; next:claim")
+        self.assertEqual(result["seq"], 2249)
+
+    def test_seq315_multi_seq_reserved_gap_recovers_flex_token_f(self):
+        # Successive comment-step failures reserve 2248 and 2249;
+        # Flex assign on #315 recovers at 2250 and emits token f,
+        # next assign lands 2251.
+        self._seed_reserved_gap(seq=2248)
+        data = la.load_registry()
+        la.upsert_expectation(
+            data, event_id="evt-locked-2", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2249)
+        data["reconcile_checkpoint"] = {
+            "max_status_seq": 2249, "completed_events": {}}
+        la.save_registry(data)
+        body = self.body_with_tokens(seq=2247).replace(
+            " c=0 l=0", " c=0 f=0 l=0")
+        coord = self.LiveCoord(body=body)
+        result = self.do_assign(
+            coord, role="flex", event_id="flex-canary-20261228-1152",
+            status_line="Flex: state:assigned; assigned:#315; "
+                        "event_id:flex-canary-20261228-1152; next:claim")
+        self.assertEqual(result["seq"], 2250)
+        self.assertGreater(result["tokens"]["f"], 0)
+        # Deployed coordinator preserves f= in the rewritten body
+        # (LiveCoord double drops it; preserved_token_map is covered
+        # by test_flex_token_f_parse_and_preserve).
+        coord.body = coord.body.replace(
+            " c=0 l=0", f" c=0 f={result['tokens']['f']} l=0")
+        # STATUS now published at 2250; next assign is 2251, no gap.
+        result2 = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-flex",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-flex; next:claim")
+        self.assertEqual(result2["seq"], 2251)
+        self.assertEqual(result2["tokens"]["f"], result["tokens"]["f"])
+
+    def test_seq315_same_event_retry_reservation_history_proves_gap(self):
+        # Same event retries reserve successive seqs; upsert must keep
+        # history so the gap stays provable for a different event.
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        coord.fail_comment = True
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                self.do_assign(
+                    coord, role="qa", event_id="evt-retry-boom",
+                    kind="verdict",
+                    status_line="QA: state:assigned; assigned:#315; "
+                                "event_id:evt-retry-boom; next:claim")
+        exps = self.armed("evt-retry-boom")
+        self.assertTrue(all(
+            e["reserved_status_seqs"] == [2248, 2249] for e in exps))
+        coord.fail_comment = False
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-retry",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-retry; next:claim")
+        self.assertEqual(result["seq"], 2250)
+
+    def test_seq315_diagnostic_names_blockers_and_zero_writes(self):
+        cases = [
+            # no reservation proof at all
+            (dict(seq=2248, phase=""), "unproven_reserved_seq"),
+            (dict(phase="status_seen_in_reconcile"),
+             "status_reached_phase_in_gap"),
+            (dict(seq=2265), "gap_too_large"),
+        ]
+        for kw, blocker in cases:
+            with self.subTest(blocker=blocker):
+                self._seed_reserved_gap(**kw)
+                if kw.get("phase") == "status_seen_in_reconcile":
+                    data = la.load_registry()
+                    for e in data["expectations"]:
+                        e["status_seen_seq"] = 2248
+                    la.save_registry(data)
+                coord = self.LiveCoord(
+                    body=self.body_with_tokens(seq=2247))
+                with self.assertRaises(ValueError) as ctx:
+                    self.do_assign(
+                        coord, role="gameplay", event_id="evt-diag",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#315; "
+                                    "event_id:evt-diag; next:claim")
+                self.assertIn("diagnostic=", str(ctx.exception))
+                self.assertIn(blocker, str(ctx.exception))
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-diag"), [])
+                data = la.load_registry()
+                data["expectations"] = []
+                data.pop("reconcile_checkpoint", None)
+                data.pop("role_leases", None)
+                data.pop("fencing", None)
+                la.save_registry(data)
+
+    def test_seq315_dry_run_reserves_nothing(self):
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-dry", dry_run=True,
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-dry; next:claim")
+        self.assertEqual(result["seq"], 2248)
+        self.assertEqual(coord.calls, [])
+        self.assertEqual(self.armed("evt-dry"), [])
+        checkpoint = la._checkpoint(la.load_registry())
+        self.assertNotEqual(checkpoint["max_status_seq"], 2248)
+        # Real assign after dry-run lands at 2248, not a poisoned gap.
+        result2 = self.do_assign(
+            coord, role="gameplay", event_id="evt-real-after-dry",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-real-after-dry; next:claim")
+        self.assertEqual(result2["seq"], 2248)
+
+    def test_seq315_upsert_preserves_reservation_proof(self):
+        self._seed_reserved_gap()
+        data = la.load_registry()
+        # Manual expect upsert with no phase/seq must not erase proof.
+        la.upsert_expectation(
+            data, event_id="evt-locked-inbox", role="qa", issue=315,
+            kind="done", threshold_s=60, source="manual-expect")
+        la.save_registry(data)
+        diag = la.seq_regression_diagnostic(
+            la.load_registry(), 2247, 2248)
+        self.assertTrue(diag["recoverable"], diag)
+
+    def test_seq315_diagnostic_corrupt_registry_fail_closed(self):
+        # QA FAIL PR #320 (1): corrupt expectations crashed
+        # _checkpoint with AttributeError before the structured
+        # blockers. Every corrupt shape must return a diagnostic.
+        valid = {"event_id": "evt-x", "kind": "done",
+                 "assign_phase": "comment_posted",
+                 "assign_status_seq": 2248,
+                 "reserved_status_seqs": [2248]}
+        cases = [
+            ({"expectations": [valid, "junk"],
+              "reconcile_checkpoint": {"max_status_seq": 2248,
+                                       "completed_events": {}}},
+             "corrupt_expectation_record"),
+            ({"expectations": "junk"}, "expectations_not_list"),
+            ({"expectations": None}, "expectations_not_list"),
+            ({"expectations": [dict(valid, assign_phase=["x"])]},
+             "corrupt_assign_phase"),
+            ({"expectations": [dict(valid, reserved_status_seqs=2248)]},
+             "corrupt_reserved_status_seqs"),
+            ({"expectations": [dict(
+                valid, reserved_status_seq_phases={"2248": 123})]},
+             "corrupt_reserved_status_seqs"),
+            ("junk", "registry_not_dict"),
+        ]
+        for data, blocker in cases:
+            with self.subTest(blocker=blocker):
+                diag = la.seq_regression_diagnostic(data, 2247, 2248)
+                self.assertFalse(diag["recoverable"], diag)
+                self.assertIn(blocker, diag["blockers"])
+        # CLI on a corrupt deployed registry: structured JSON,
+        # exit 0, no traceback, no writes.
+        data = {"expectations": [valid, "junk"],
+                "reconcile_checkpoint": {"max_status_seq": 2248,
+                                         "completed_events": {}}}
+        la.save_registry(data)
+        before = la.EXPECTATIONS.read_bytes()
+        proc = subprocess.run(
+            [sys.executable, str(Path(la.__file__)),
+             "seq-regression-diagnostic", "--status-seq", "2247"],
+            capture_output=True, text=True,
+            env={**os.environ, "LEAD_AUTOMATION_HOME": str(la.BASE),
+                 "LEAD_AUTOMATION_EXPECTATIONS":
+                 str(la.EXPECTATIONS)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        diag = json.loads(proc.stdout)
+        self.assertFalse(diag["recoverable"], diag)
+        self.assertIn("corrupt_expectation_record", diag["blockers"])
+        self.assertEqual(la.EXPECTATIONS.read_bytes(), before)
+
+    def test_seq315_upsert_corrupt_reserved_history_fail_closed(self):
+        # QA FAIL PR #320 (2): reserved_status_seqs=2248 (int)
+        # crashed preserve-history with TypeError. Every corrupt
+        # shape / arg type raises ValueError, registry untouched.
+        for bad in (2248, "2248", [2248.0], [True], [None],
+                    {"a": 1}, [float("nan")]):
+            with self.subTest(bad=repr(bad)):
+                data = {"expectations": [{
+                    "event_id": "evt-x", "kind": "done",
+                    "reserved_status_seqs": bad}]}
+                before = json.dumps(data, sort_keys=True, default=str)
+                with self.assertRaises(ValueError):
+                    la.upsert_expectation(
+                        data, event_id="evt-x", role="qa", issue=315,
+                        kind="done", threshold_s=60)
+                self.assertEqual(
+                    json.dumps(data, sort_keys=True, default=str),
+                    before)
+        for kw in (dict(event_id=1), dict(role=None),
+                   dict(issue="315"), dict(issue=True),
+                   dict(threshold_s=1.5),
+                   dict(assign_status_seq="2248"),
+                   dict(assign_phase=3),
+                   dict(last_trace_epoch=float("inf"))):
+            with self.subTest(kw=kw):
+                base = dict(event_id="evt-y", role="qa", issue=315,
+                            kind="done", threshold_s=60)
+                base.update(kw)
+                with self.assertRaises(ValueError):
+                    la.upsert_expectation({"expectations": []}, **base)
+
+    def test_seq315_published_seq_not_laundered_by_retry(self):
+        # QA FAIL PR #320 (3): status_updated@2248 then retry
+        # comment_posted@2249 must not prove 2248 unpublished.
+        data = {"expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-pub", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="status_updated", assign_status_seq=2248)
+        la.upsert_expectation(
+            data, event_id="evt-pub", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2249)
+        exp = data["expectations"][0]
+        self.assertEqual(exp["reserved_status_seqs"], [2248, 2249])
+        self.assertEqual(exp["reserved_status_seq_phases"],
+                         {"2248": "status_updated",
+                          "2249": "comment_posted"})
+        diag = la.seq_regression_diagnostic(data, 2247, 2249)
+        self.assertFalse(diag["recoverable"], diag)
+        self.assertNotIn(2248, diag["proven_reserved_seqs"])
+        self.assertIn("status_reached_phase_in_gap", diag["blockers"])
+        # Legit all-pre-STATUS multi-seq history still recovers.
+        data = {"expectations": []}
+        la.upsert_expectation(
+            data, event_id="evt-pre", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="comment_posted", assign_status_seq=2248)
+        la.upsert_expectation(
+            data, event_id="evt-pre", role="qa", issue=315,
+            kind="done", threshold_s=60, source="assign",
+            assign_phase="expectations_written",
+            assign_status_seq=2249)
+        diag = la.seq_regression_diagnostic(data, 2247, 2249)
+        self.assertTrue(diag["recoverable"], diag)
+        self.assertEqual(diag["recovered_seq"], 2250)
 
 
     # -- HEADROOM: inbox rotation (Issue #315) -----------------------

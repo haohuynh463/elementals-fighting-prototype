@@ -995,25 +995,57 @@ stale. Rules now enforced in `lead_automation.py`:
   a legacy locked inbox (#141/#259), or a non-positive/non-int issue,
   is refused before any expectation or seq reservation, audit-logged
   as `legacy_locked_inbox` with the canonical inbox named.
-- A one-seq checkpoint gap (`known_max = status_seq + 1`) recovers
-  only with registry proof the checkpointed seq was reserved but
-  never published: expectations at that seq still in
+- A checkpoint gap recovers only with registry proof every seq in
+  `(status_seq, known_max]` was reserved but never published:
+  expectations reserving each seq still in
   `expectations_written`/`comment_posted`, no STATUS-reached phase,
-  no tombstone at/above it, no `status_seen_seq` at it. The recovering
-  assign writes `known_max + 1`, never a seq at or below the
-  checkpoint; the failed event's expectations stay armed so the
-  watchdog still alerts on it. Audit:
-  `assign_seq_regression_recovered`.
-- Every other regression (gap > 1, published proof, no reservation
-  proof, duplicate seq handling unchanged) still fails closed with
-  zero writes. Reconcile/fetch stale-STATUS skips return a deduped
+  no `status_seen_seq` inside the gap. The recovering assign writes
+  `known_max + 1`, never a seq at or below the checkpoint; the
+  failed events' expectations stay armed so the watchdog still
+  alerts on them. Audit: `assign_seq_regression_recovered`.
+- Follow-up 13:30+07 same day (assign Flex still refused after the
+  one-seq fix): successive comment-step failures and same-event
+  retries reserve successive seqs, so the gap can exceed one seq --
+  bounded multi-seq gaps (<= 16) recover when every seq is proven
+  as above, and `upsert_expectation` preserves
+  `reserved_status_seqs` history plus phase/seq instead of erasing
+  the proof, with the phase recorded per seq
+  (`reserved_status_seq_phases`): a seq that reached STATUS
+  (`status_updated`/`signal_emitted`/`status_seen_in_reconcile`)
+  stays published proof forever and a later pre-STATUS retry at a
+  newer seq never launders it into unpublished proof; legacy
+  history seqs without a recorded phase are unproven. Corrupt
+  registry shapes (non-list/non-record expectations, corrupt
+  `reserved_status_seqs`/phase history, wrong-typed upsert args)
+  fail closed: the diagnostic returns structured blockers and
+  `upsert_expectation` raises `ValueError` before any mutation --
+  never `AttributeError`/`TypeError`. A completed-event tombstone
+  inside the gap is not
+  publication proof (`complete_event` tombstones at the checkpoint
+  max whatever STATUS published) and no longer blocks a fully
+  proven gap. Dry-run assigns write no registry/checkpoint.
+- Every other regression (unproven seq in the gap, published
+  proof, corrupt registry) still fails closed with zero writes and
+  a structured `seq_regression_diagnostic` (seq, checkpoint, gap,
+  blockers, proven/unproven seqs, tombstone seqs, phases at
+  checkpoint, next_step) in the audit, the stale-STATUS alert and
+  the raised `ValueError`. Lead can run the read-only
+  `seq-regression-diagnostic --status-seq <seq>` CLI on the
+  deployed registry and report that JSON on Issue #315 instead of
+  sharing the registry file. Reconcile/fetch stale-STATUS skips return a deduped
   `alert` payload (`status_seq_regression:<seq>:<known_max>`) so the
   hook/watchdog caller alerts once per regression instead of staying
   silent; equal seq reconciles normally.
 
 Fault injection: `test_seq315_*` in `test_lead_automation.py` replays
-2247/2248 recovery, published/unproven gaps, legacy-inbox refusal,
-comment-step failure then recovery, and stale-reconcile alert dedupe.
+2247/2248 recovery, multi-seq reserved gap with Flex token `f`
+emit and next assign, same-event retry reservation history,
+tombstone-at-checkpoint, diagnostic blockers with zero writes,
+dry-run reserving nothing, upsert preserving proof,
+corrupt-registry diagnostic/CLI, corrupt upsert history,
+published-seq-not-laundered-by-retry,
+published/unproven gaps, legacy-inbox refusal, comment-step
+failure then recovery, and stale-reconcile alert dedupe.
 Residual: deployed Lead copy sync/canary after QA PASS + Lead merge
 is a separate step; merging alone does not deploy this.
 
