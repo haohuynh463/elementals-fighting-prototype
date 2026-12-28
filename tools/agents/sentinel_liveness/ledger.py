@@ -760,7 +760,13 @@ def append_record(path, record, max_bytes=DEFAULT_MAX_BYTES,
     without growing the segment; exited/acked evidence records always
     append, over the cap if needed (bounded: one exit per run, one
     ack per event), so reconciling a dead active run can never be
-    refused by the cap. The next started/restarted then rotates.
+    refused by the cap. If boundary rotation itself is refused
+    because dropping the oldest archive would delete unacknowledged
+    evidence or break the chain head, the restarted record also
+    appends over the cap instead of deadlocking the new run: evidence
+    is preserved, heartbeat coalescing keeps growth bounded to a few
+    records per run, and rotation is retried at the next boundary
+    (e.g. after the ack lands).
     """
     _check_path(path)
     line = serialize_record(record)  # validate before touching the file
@@ -808,8 +814,23 @@ def append_record(path, record, max_bytes=DEFAULT_MAX_BYTES,
                 if kind == "restarted" and retention < 1:
                     raise LedgerError(
                         "rotation_blocked", "retention disabled")
-                _rotate(path, retention, records)
-                current_size = 0
+                try:
+                    _rotate(path, retention, records)
+                except LedgerError as exc:
+                    if exc.code not in ("rotation_blocked_unacked",
+                                        "rotation_blocked_chain"):
+                        raise
+                    # Rotation would delete unacknowledged evidence or
+                    # break the chain head. Refusing the restarted
+                    # record would deadlock liveness at the boundary
+                    # exactly like the mid-run cap did, so append it
+                    # over the cap and retry rotation at the next
+                    # boundary. _rotate is zero-write on these
+                    # refusals (checks run before any unlink/replace),
+                    # so the chain is untouched.
+                    pass
+                else:
+                    current_size = 0
         created = not os.path.exists(path)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         try:
