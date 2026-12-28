@@ -12,7 +12,7 @@ that gap with a fail-closed validator instead of a prose claim.
 ## Enforcement point
 
 - Validator: `tools/agents/deployed_coverage/validate_deployed_coverage.py`
-  (tests: `test_validate_deployed_coverage.py`, 32 fault-injection cases).
+  (tests: `test_validate_deployed_coverage.py`, 33 fault-injection cases).
 - Gate rule: a deployed-coverage claim is only valid when the validator
   exits `0` against the manifest and the current `main` sha. Any
   `not_covered`/`missing_tool`/`duplicate_tool`/`unknown_tool`/
@@ -23,6 +23,9 @@ that gap with a fail-closed validator instead of a prose claim.
   control/format characters such as DEL or zero-width space fail), and
   `--check-deployed-files` rejects alias/symlink/hardlink duplicates of
   one real deployed file (`duplicate_deployed_file`).
+  A `--expected` file whose top level is not a JSON object (number,
+  boolean, string, array, or null) fails closed with exit `2` and error
+  `expected_not_object`.
 - This PR deliberately does **not** edit PR #242's files, so its exact head
   awaiting QA re-verdict does not change.
 
