@@ -694,21 +694,25 @@ class TestRotation(LedgerTestCase):
             at="2026-12-27T16:06:00+07:00",
             started_at="2026-12-27T16:05:10+07:00",
             event_key="gameplay:27709", event_seq=1933, **new_run), **kw)
-        with self.assertRaises(LedgerError) as ctx:
-            ledger.append_record(self.path, restarted(
-                at="2026-12-27T16:06:10+07:00", gap=10,
-                previous_supervisor_pid=2001,
-                previous_supervisor_identity="bootA:333",
-                previous_child_pid=2002,
-                previous_child_identity="bootA:444",
-                previous_exit_at="2026-12-27T16:06:00+07:00",
-                supervisor_pid=3001, supervisor_identity="bootA:555",
-                child_pid=3002, child_identity="bootA:666"), **kw)
-        self.assertIn(ctx.exception.code,
-                      ("rotation_blocked_unacked", "rotation_blocked_chain"))
+        # Boundary rotation would drop the archive holding unacked
+        # evidence: the restarted record must NOT be refused (that
+        # deadlocks liveness at the boundary); it appends over the cap
+        # and the unacked evidence survives for a later rotation.
+        ledger.append_record(self.path, restarted(
+            at="2026-12-27T16:06:10+07:00", gap=10,
+            previous_supervisor_pid=2001,
+            previous_supervisor_identity="bootA:333",
+            previous_child_pid=2002,
+            previous_child_identity="bootA:444",
+            previous_exit_at="2026-12-27T16:06:00+07:00",
+            supervisor_pid=3001, supervisor_identity="bootA:555",
+            child_pid=3002, child_identity="bootA:666"), **kw)
         records = ledger.read_ledger(self.path, retention=1)
+        summary = ledger.validate_chain(records)
+        self.assertEqual(summary["state"], "active")
         keys = [r.get("event_key") for r in records]
         self.assertIn("gameplay:27708", keys)
+        self.assertIn(("gameplay:27708", 1932), summary["unacked"])
 
 
 def _concurrent_heartbeat(path, index):
