@@ -1,5 +1,5 @@
 role=platform
-event=blocked
+event=claim
 issue=315
-event_id=platform-sync-canary-flex-20261228-1302
-at=2026-12-28T13:05:32+07:00
+event_id=platform-chunked-sync-coordinator-recovery-20261228-1306
+at=2026-12-28T13:07:40+07:00
