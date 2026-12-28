@@ -99,3 +99,17 @@ unpublished seq (STATUS 2247 vs checkpoint 2248) recovers at
 all other regressions fail closed. Stale-STATUS reconcile/fetch
 skips carry a deduped `alert` payload so the watchdog path is not
 silent about a regressed STATUS.
+
+## Inbox rotation headroom (Issue #315)
+
+Warn at 2,000 comments, rotate at 2,300, ceiling 2,500, with
+measured comment rate and ETA to the ceiling. Rotation alerts name
+owner, recipient and deadline and dedupe per inbox+generation+
+level; exactly one successor wins a generation; the canonical
+pointer carries generation+version and stale pointers fail closed.
+Assign preflight refuses rotate/locked/legacy/stale-pointer inboxes
+before any expectation/seq reservation. Corrupt rotation/headroom/
+pointer records (missing or unknown fields, bool/float/string/NaN
+ints, inconsistent level/remaining/ETA, pointer mismatch) raise
+`ValueError` zero-write instead of `KeyError` or a silent stall. See
+`tools/lead_automation/README.md`.
