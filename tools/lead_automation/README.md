@@ -1101,3 +1101,18 @@ Preview rejection is iterative and bounded (depth/node caps plus
 ancestor cycle detection): cyclic, deeply nested or oversized
 payloads raise `ChunkedSyncError`, never `RecursionError`
 (QA FAIL 8141268462).
+
+## Coordinator + durable registry (Issue #315)
+
+`coordinator.py` is the published coordinator/registry recovery module:
+`Coordinator(registry_path)` exposes `assign`, `publish_status`,
+`emit_token`, `registry_checkpoint` (the contract checked by
+`chunked_sync.validate_coordinator_contract`) plus `rotate_inbox`.
+Registry state persists atomically (tmp + fsync + rename + dir fsync)
+with a sha256 checksum; corrupt/truncated/duplicate-key state fails
+closed with zero writes. `assign` reserves and persists the next seq
+before publish, so a crash leaves a proven reserved-but-unpublished
+seq; recovery skips only proven gaps and never writes a seq at or
+below the checkpoint. Legacy locked inboxes (#141/#259) and stale
+inbox pointers are refused before any write; token emission is
+idempotent per event. Tests: `test_coordinator.py`.

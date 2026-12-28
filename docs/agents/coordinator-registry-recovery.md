@@ -49,7 +49,33 @@ Real STATUS update + token `f` emission + Flex ACCEPT require the
 Lead-machine coordinator/registry (or its published successor) to run
 the assign; no role edits STATUS by hand or fakes a Flex canary.
 
+
 Preview validation in `chunked_sync.reject_preview` is iterative
 with depth/node bounds and ancestor cycle detection, so cyclic or
 deeply nested payloads (including inside a manifest) fail closed
 with `ChunkedSyncError` instead of `RecursionError`.
+
+## Published coordinator (2026-12-28)
+
+`tools/lead_automation/coordinator.py` now publishes the coordinator
+into this repo: durable atomic registry (tmp + fsync + rename + dir
+fsync, sha256 checksum, corrupt/duplicate-key fail-closed), reserve-
+before-publish assign with proven-gap recovery (2247/2248 -> 2249,
+then 2250), idempotent publish/token emission, legacy-inbox and
+stale-pointer refusal before any write, and inbox rotation with a
+single winning successor per generation. It joins exact-bytes sync
+coverage like the other `tools/lead_automation/` modules; sync via
+raw/chunked exact bytes and verify sha256 before use. The Lead-machine
+registry state itself is not in Git (no secrets, no live checkpoint
+bytes); Lead migrates by seeding `published_seq` from fresh STATUS.
+
+QA FAIL fix (PR #325 exact-head `4d8077a`): wrong-typed
+role/phase/event values raise `CoordinatorError` (never a bare
+`TypeError` from a membership test); `_validate_state` enforces
+unique `reserved_seq`, published expectations at or below
+`published_seq`, and tokens naming an existing same-role expectation
+with `seq == reserved_seq <= checkpoint_seq`; a new `assign` must
+target the canonical inbox issue currently in the registry, so after
+`rotate_inbox` the rotated-away inbox is refused pre-write even with
+no generation or with the current generation. All three groups have
+zero-write regression tests in `test_coordinator.py`.
