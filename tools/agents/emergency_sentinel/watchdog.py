@@ -28,6 +28,17 @@ single source of truth for the 60s hook:
     ledger chain records exited(timeout) -> restarted (backoff 0,
     clean idle cycle). Early rc3 (stopped) surfaces, no autorestart.
   * 4 duplicate_sentinel: no restart, exit 4 (lock already held elsewhere).
+  * killed (rc<0, e.g. SIGKILL): supervise restarts the child itself
+    without waiting for the next external check, bounded backoff
+    5s doubling to a 60s cap (healthy run >=300s resets the ladder),
+    restart.jsonl trace with measured gap_seconds; >=5 killed exits
+    in 600s fail closed BLOCKED_SYSTEM exit 5 (no silent loop). The
+    restart spawns a fresh supervise process synchronously and
+    forwards its exit code: the liveness ledger rejects a restarted
+    record with the same supervisor identity, so an in-place loop
+    would corrupt the chain (same pattern as error_budget/timeout).
+    Ledger required_backoff (5..300s, healthy-run reset) may extend
+    the gap beyond the watchdog cap; that rule lives in ledger.py.
   * 5 invalid_state (corrupt): NO restart; write BLOCKED_SYSTEM.json with
     the sentinel error trace, exit 5. Corrupt state must be fixed by hand.
   * 5 error_budget (network): trace to restart.jsonl, backoff BACKOFF_S,
@@ -68,6 +79,11 @@ HEARTBEAT_S = 10
 STALE_S = 90          # stale threshold: >90s without heartbeat = dead
 DEAD_AGAIN_S = 300    # second death within 5 min of restart -> BLOCKED
 BACKOFF_S = 30        # network error_budget backoff before the 1 restart
+KILL_BACKOFF_BASE_S = 5    # killed-child restart backoff first step
+KILL_BACKOFF_CAP_S = 60    # killed-child restart backoff cap
+KILL_LOOP_MAX = 5          # >=5 killed exits in window -> BLOCKED
+KILL_LOOP_WINDOW_S = 600   # crash-loop window
+KILL_HEALTHY_RESET_S = 300 # healthy run resets the backoff ladder
 
 def now_iso(ts=None):
     return datetime.fromtimestamp(ts or time.time(), VN).isoformat(timespec="seconds")
@@ -427,6 +443,24 @@ def _reconcile_dead_active(mod, path, records):
     return records, mod.validate_chain(records)
 
 
+def _prior_killed_restarts(paths, now, window_s):
+    """Epochs of prior child_killed restart traces inside the window."""
+    epochs = []
+    try:
+        lines = open(paths.restart_log).read().strip().splitlines()
+    except Exception:
+        return epochs
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if r.get("action") == "restart" and r.get("reason") == "child_killed" \
+                and isinstance(r.get("epoch"), (int, float)) \
+                and now - r["epoch"] <= window_s:
+            epochs.append(r["epoch"])
+    return epochs
+
 def _supervise_cmd(args, restarts_used):
     cmd = [sys.executable, os.path.abspath(__file__), "supervise",
            "--role", args.role, "--state-dir", args.state_dir,
@@ -442,6 +476,11 @@ def _supervise_cmd(args, restarts_used):
            "--event-keep", str(args.event_keep),
            "--ledger-mode", args.ledger_mode,
            "--ledger-heartbeat-s", str(args.ledger_heartbeat_s),
+           "--kill-backoff-base-s", str(args.kill_backoff_base_s),
+           "--kill-backoff-cap-s", str(args.kill_backoff_cap_s),
+           "--kill-loop-max", str(args.kill_loop_max),
+           "--kill-loop-window-s", str(args.kill_loop_window_s),
+           "--kill-healthy-reset-s", str(args.kill_healthy_reset_s),
            "--restarts-used", str(restarts_used)]
     if args.ledger_path: cmd += ["--ledger-path", args.ledger_path]
     if args.ledger_module: cmd += ["--ledger-module", args.ledger_module]
@@ -653,6 +692,62 @@ def supervise(args):
                     {"phase": "exited",
                      "error": getattr(exc, "code", type(exc).__name__),
                      "detail": getattr(exc, "detail", "")})
+        if rc is not None and rc < 0:
+            # Killed child (SIGKILL pattern, Issue #315 cycle 4):
+            # restart without waiting for the next external check.
+            exit_epoch = time.time()
+            duration = exit_epoch - started
+            if duration >= args.kill_healthy_reset_s:
+                streak = 1
+            else:
+                streak = len(_prior_killed_restarts(
+                    paths, exit_epoch, args.kill_loop_window_s)) + 1
+            if streak >= args.kill_loop_max:
+                append_jsonl(paths.restart_log, {
+                    "at": now_iso(), "action": "crash_loop_blocked",
+                    "role": args.role, "reason": "child_killed",
+                    "old_pid": child.pid, "exit_code": rc,
+                    "streak": streak, "epoch": exit_epoch,
+                    "gap_seconds": 0})
+                write_blocked(paths, "crash_loop_child_killed",
+                              {"streak": streak, "exit_code": rc,
+                               "window_s": args.kill_loop_window_s})
+                ev = append_event(paths, "blocked",
+                                  {"reason": "crash_loop_child_killed",
+                                   "streak": streak, "exit_code": rc},
+                                  args.event_max_bytes, args.event_keep)
+                print(json.dumps({"result": "BLOCKED_SYSTEM",
+                                  "reason": "crash_loop_child_killed",
+                                  "event_id": ev["event_id"],
+                                  "streak": streak, "role": args.role,
+                                  "at": now_iso()}))
+                return 5
+            backoff = min(args.kill_backoff_cap_s,
+                          args.kill_backoff_base_s * (2 ** (streak - 1)))
+            if backoff > 0:
+                time.sleep(backoff)
+            # Fresh supervise process (ledger restarted identity rule);
+            # release the duplicate lock first so it can re-acquire.
+            fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
+            try:
+                proc = subprocess.Popen(_supervise_cmd(args, restarts_used))
+            except Exception as exc:
+                ev = append_event(paths, "blocked",
+                                  {"reason": "killed_restart_failed",
+                                   "error": type(exc).__name__},
+                                  args.event_max_bytes, args.event_keep)
+                print(json.dumps({"result": "BLOCKED_SYSTEM",
+                                  "reason": "killed_restart_failed",
+                                  "event_id": ev["event_id"],
+                                  "role": args.role, "at": now_iso()}))
+                return 5
+            append_jsonl(paths.restart_log, {
+                "at": now_iso(), "action": "restart", "role": args.role,
+                "reason": "child_killed", "old_pid": child.pid,
+                "new_pid": proc.pid, "exit_code": rc, "streak": streak,
+                "backoff_s": backoff, "epoch": time.time(),
+                "gap_seconds": round(time.time() - exit_epoch, 3)})
+            return proc.wait()
         if rc == 5 and payload.get("error_kind") == "invalid_state":
             write_blocked(paths, "corrupt_state_exit5",
                           {"payload": payload,
@@ -943,6 +1038,15 @@ def main():
                     help="default <state-dir>/liveness/<role>.jsonl")
     ap.add_argument("--ledger-module", default=None,
                     help="path to sentinel_liveness/ledger.py")
+    ap.add_argument("--kill-backoff-base-s", type=float,
+                    default=KILL_BACKOFF_BASE_S)
+    ap.add_argument("--kill-backoff-cap-s", type=float,
+                    default=KILL_BACKOFF_CAP_S)
+    ap.add_argument("--kill-loop-max", type=int, default=KILL_LOOP_MAX)
+    ap.add_argument("--kill-loop-window-s", type=float,
+                    default=KILL_LOOP_WINDOW_S)
+    ap.add_argument("--kill-healthy-reset-s", type=float,
+                    default=KILL_HEALTHY_RESET_S)
     ap.add_argument("--restarts-used", type=int, default=0,
                     help="internal: error_budget restarts already used")
     ap.add_argument("--ledger-heartbeat-s", type=float, default=20,

@@ -28,6 +28,16 @@ if mode == "timeout_once":
         time.sleep(1.2)
         print(json.dumps({"result": "no_event_timeout"})); sys.exit(3)
     time.sleep(30)
+if mode in ("kill3_then_event", "kill_always"):
+    counter = os.path.join(state_dir, "kill-count.txt")
+    n = int(open(counter).read()) if os.path.exists(counter) else 0
+    open(counter, "w").write(str(n + 1))
+    if mode == "kill_always" or n < 3:
+        time.sleep(0.22)  # >=3 heartbeat cycles at heartbeat-s 0.05
+        os.kill(os.getpid(), 9)
+    print(json.dumps({"result": "event", "key": "presentation|333",
+                      "detail": {"seq": 43, "token": "333"}}))
+    sys.exit(0)
 if mode == "token":
     # wake when token file differs from handled baseline in state
     handled = json.load(open(os.path.join(state_dir, "sentinel-presentation.json")))["baseline"]
@@ -517,6 +527,44 @@ with tempfile.TemporaryDirectory() as td:
           == 1798420000
           and wd_mod._boot_epoch_from_stat("btime nope\n") is None
           and wd_mod._boot_epoch_from_stat("") is None)
+
+    # 23 killed child fault-injection (Issue #315 cycle 4): child
+    # SIGKILLs itself after >=3 heartbeat cycles, 3 times; supervise
+    # restarts it each time (no external check), then event surfaces.
+    # Ledger off isolates watchdog backoff from ledger required_backoff.
+    st = os.path.join(td, "s23"); os.makedirs(st)
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "kill3_then_event"},
+               extra=["--ledger-mode", "off",
+                      "--kill-backoff-base-s", "0.05",
+                      "--kill-backoff-cap-s", "0.2"])
+    log = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    kills = [x for x in log if x.get("reason") == "child_killed"
+             and x["action"] == "restart"]
+    check("killed child x3 -> supervise restarts, event surfaces",
+          r.returncode == 0 and len(kills) == 3
+          and all(x["exit_code"] == -9 and x["gap_seconds"] >= x["backoff_s"]
+                  and x["new_pid"] for x in kills)
+          and [x["backoff_s"] for x in kills] == [0.05, 0.1, 0.2]
+          and not os.path.exists(
+              os.path.join(st, "BLOCKED_SYSTEM-presentation.json")),
+          f"rc={r.returncode} kills={len(kills)} out={r.stdout.strip()[:120]}")
+
+    # 24 crash loop: child always SIGKILLs itself -> 4 restarts, 5th
+    # killed exit in window fails closed BLOCKED exit5, no 6th spawn.
+    st = os.path.join(td, "s24"); os.makedirs(st)
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "kill_always"},
+               extra=["--ledger-mode", "off",
+                      "--kill-backoff-base-s", "0.01",
+                      "--kill-backoff-cap-s", "0.02"])
+    log = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    kills = [x for x in log if x.get("reason") == "child_killed"
+             and x["action"] == "restart"]
+    check("crash loop >=5 killed/600s -> BLOCKED exit5 fail-closed",
+          r.returncode == 5 and len(kills) == 4
+          and "crash_loop_child_killed" in r.stdout
+          and os.path.exists(
+              os.path.join(st, "BLOCKED_SYSTEM-presentation.json")),
+          f"rc={r.returncode} restarts={len(kills)} out={r.stdout.strip()[:160]}")
 
 print(f"\n{sum(results)}/{len(results)} PASS")
 sys.exit(0 if all(results) else 1)
