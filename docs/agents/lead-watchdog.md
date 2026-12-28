@@ -87,3 +87,15 @@ or `python3 tools/agents/lead_watchdog/test_watchdog.py`.
 No live wiring, no GitHub calls, no merge of PR #200.
 `official_percent` stays null / NOT_PUBLISHABLE. Wiring this
 registry into the Lead watchdog loop is a separate Lead assignment.
+
+## STATUS seq regression + canonical inbox (28/12/2026)
+
+Companion contract in `tools/lead_automation/lead_automation.py`:
+canonical coordination inbox is Issue #315; legacy locked inboxes
+#141/#259 are refused before any expectation/seq reservation. A
+one-seq checkpoint gap with registry proof of a reserved-but-
+unpublished seq (STATUS 2247 vs checkpoint 2248) recovers at
+`known_max + 1` with the failed event's expectations still armed;
+all other regressions fail closed. Stale-STATUS reconcile/fetch
+skips carry a deduped `alert` payload so the watchdog path is not
+silent about a regressed STATUS.

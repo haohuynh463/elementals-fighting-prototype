@@ -138,7 +138,8 @@ class LeadAutomationTest(unittest.TestCase):
         role = kw.pop("role", "platform")
         label = la.ROLE_LABEL[role]
         return la.assign(
-            role=role, issue=141, event_id=event_id, kind=kind,
+            role=role, issue=kw.pop("issue", la.CANONICAL_INBOX_ISSUE),
+            event_id=event_id, kind=kind,
             threshold_s=600, ack_threshold_s=60, comment_body="work",
             status_lines={label: kw.pop(
                 "status_line",
@@ -210,7 +211,7 @@ class LeadAutomationTest(unittest.TestCase):
     def test_assign_writes_expectations_before_signal_and_distinct_token(self):
         coord = FakeCoord()
         result = la.assign(
-            role="platform", issue=141, event_id="evt-1", kind="done",
+            role="platform", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-1", kind="done",
             threshold_s=600, ack_threshold_s=60, comment_body="work",
             status_lines={"Dev-Platform": "Dev-Platform: state:assigned; "
                               "assigned:#141; event_id:evt-1",
@@ -228,7 +229,7 @@ class LeadAutomationTest(unittest.TestCase):
     def test_assign_failure_keeps_expectation_armed(self):
         coord = FakeCoord(fail_signal=True)
         with self.assertRaises(RuntimeError):
-            la.assign(role="qa", issue=141, event_id="evt-2", kind="verdict",
+            la.assign(role="qa", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-2", kind="verdict",
                       threshold_s=600, ack_threshold_s=60, comment_body="v",
                       status_lines={"QA": "QA: state:assigned; assigned:#141; "
                                     "event_id:evt-2", "Lead": "y"},
@@ -654,7 +655,7 @@ class LeadAutomationTest(unittest.TestCase):
         second = self.do_assign(coord, event_id="evt-b")
         self.assertTrue(second["duplicate_existing"])
         self.assertEqual(second["event_id"], "evt-a")
-        self.assertEqual(second["work_key"], "platform:141:done")
+        self.assertEqual(second["work_key"], "platform:315:done")
         self.assertEqual([c[0] for c in coord.calls],
                          ["comment", "status", "signal"])
 
@@ -691,7 +692,7 @@ class LeadAutomationTest(unittest.TestCase):
         # Dòng STATUS cũ chưa có work_key nhưng trùng role+issue+head:
         # caller legacy (key derive) vẫn bị chặn dạng duplicate_existing.
         body = status_body(
-            259, "Dev-Platform: state:assigned-fix; assigned:#141; "
+            259, "Dev-Platform: state:assigned-fix; assigned:#315; "
                  "event_id:evt-existing; head:c49c8e3ba6e3; next:claim")
         coord = FakeCoord(body=body)
         result = self.do_assign(
@@ -808,10 +809,10 @@ class LeadAutomationTest(unittest.TestCase):
             action="update-branch", target="pr232")
         self.assertNotIn("duplicate_existing", first)
         self.assertEqual(first["semantic_key"],
-                         "presentation:141:update-branch:pr232")
+                         "presentation:315:update-branch:pr232")
         armed = self.armed("evt-pr232-a")
         self.assertTrue(all(
-            e["semantic_key"] == "presentation:141:update-branch:pr232"
+            e["semantic_key"] == "presentation:315:update-branch:pr232"
             and e["action"] == "update-branch" and e["target"] == "pr232"
             for e in armed))
         calls_after_first = list(coord.calls)
@@ -829,7 +830,7 @@ class LeadAutomationTest(unittest.TestCase):
         dup_audit = [r for r in self.audit_records()
                      if r["event"] == "assign_duplicate_existing"]
         self.assertEqual(dup_audit[-1]["semantic_key"],
-                         "presentation:141:update-branch:pr232")
+                         "presentation:315:update-branch:pr232")
         self.assertEqual(dup_audit[-1]["reason"], "same_semantic_target")
         self.assertLess(second["timings_ms"]["guard_ms"], 1000)
 
@@ -837,10 +838,10 @@ class LeadAutomationTest(unittest.TestCase):
         # Registry mất/rỗng nhưng STATUS còn sem:: vẫn chặn trùng ngữ
         # nghĩa dù work_key khác hẳn.
         body = status_body(
-            1115, "Dev-Presentation: state:assigned; assigned:#141; "
+            1115, "Dev-Presentation: state:assigned; assigned:#315; "
                   "event_id:evt-pr232-a; "
                   "work_key:presentation:pr232-branch-update:v1; "
-                  "sem:presentation:141:update-branch:pr232; next:claim")
+                  "sem:presentation:315:update-branch:pr232; next:claim")
         coord = FakeCoord(body=body)
         result = self.do_assign(
             coord, role="presentation", event_id="evt-pr232-b",
@@ -881,7 +882,7 @@ class LeadAutomationTest(unittest.TestCase):
         events = {e["event_id"]
                   for e in la.load_registry()["expectations"]
                   if e.get("semantic_key")
-                  == "presentation:141:update-branch:pr232"}
+                  == "presentation:315:update-branch:pr232"}
         self.assertEqual(events, {"evt-d"})
         cleared = [r for r in self.audit_records()
                    if r["event"] == "assign_cleared_stale_work_key"]
@@ -898,7 +899,7 @@ class LeadAutomationTest(unittest.TestCase):
         events = {e["event_id"]
                   for e in la.load_registry()["expectations"]
                   if e.get("semantic_key")
-                  == "presentation:141:update-branch:pr232"}
+                  == "presentation:315:update-branch:pr232"}
         self.assertEqual(events, {"evt-e"})
 
     def test_sem3_corrupt_registry_and_bad_inputs_fail_closed(self):
@@ -1017,7 +1018,7 @@ class LeadAutomationTest(unittest.TestCase):
         # enforce label trước mọi write.
         coord = FakeCoord(body=OLD_STATUS)
         with self.assertRaises(ValueError):
-            la.assign(role="platform", issue=141, event_id="evt-nolabel",
+            la.assign(role="platform", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-nolabel",
                       kind="done", threshold_s=600, ack_threshold_s=60,
                       comment_body="work",
                       status_lines={"Lead": "Lead: state:production"},
@@ -1025,7 +1026,7 @@ class LeadAutomationTest(unittest.TestCase):
         self.assertEqual(coord.calls, [])
         self.assertEqual(la.load_registry()["expectations"], [])
         with self.assertRaises(ValueError):
-            la.assign(role="platform", issue=141, event_id="evt-nolabel2",
+            la.assign(role="platform", issue=la.CANONICAL_INBOX_ISSUE, event_id="evt-nolabel2",
                       kind="done", threshold_s=600, ack_threshold_s=60,
                       comment_body="work",
                       status_lines={"Dev-Platform": "x", "Lead": "y"},
@@ -1041,7 +1042,7 @@ class LeadAutomationTest(unittest.TestCase):
         for kind in ("ack", "heartbeat", "done"):
             la.upsert_expectation(
                 data, event_id="presentation-fix-pr157-af3-20261222-1823",
-                role="presentation", issue=141, kind=kind, threshold_s=600,
+                role="presentation", issue=la.CANONICAL_INBOX_ISSUE, kind=kind, threshold_s=600,
                 source="assign", assign_phase="signal_emitted",
                 assign_status_seq=271)
         if with_checkpoint:
@@ -1148,7 +1149,7 @@ class LeadAutomationTest(unittest.TestCase):
         # Legacy registry: no checkpoint key at all.
         data = {"version": 1, "expectations": []}
         la.upsert_expectation(
-            data, event_id="evt-legacy", role="platform", issue=141,
+            data, event_id="evt-legacy", role="platform", issue=la.CANONICAL_INBOX_ISSUE,
             kind="ack", threshold_s=60, source="assign",
             assign_phase="signal_emitted", assign_status_seq=249)
         la.save_registry(data)
@@ -1170,7 +1171,7 @@ class LeadAutomationTest(unittest.TestCase):
         # Corrupt checkpoint shape: derive from expectations, still guard.
         data = la.load_registry()
         la.upsert_expectation(
-            data, event_id="evt-legacy2", role="platform", issue=141,
+            data, event_id="evt-legacy2", role="platform", issue=la.CANONICAL_INBOX_ISSUE,
             kind="ack", threshold_s=60, source="assign",
             assign_phase="signal_emitted", assign_status_seq=250)
         data["reconcile_checkpoint"] = "garbage"
@@ -1236,7 +1237,7 @@ class LeadAutomationTest(unittest.TestCase):
         for kind in ("ack", "heartbeat", "done"):
             la.upsert_expectation(
                 data, event_id="platform-fix-stale-reconcile-20261223-0210",
-                role="platform", issue=141, kind=kind, threshold_s=600,
+                role="platform", issue=la.CANONICAL_INBOX_ISSUE, kind=kind, threshold_s=600,
                 source="assign", assign_phase="signal_emitted",
                 assign_status_seq=354)
         data["reconcile_checkpoint"] = {
@@ -2073,6 +2074,133 @@ class TokenPreservationTest(unittest.TestCase):
         self.assertEqual(coord.calls, [])
         self.assertEqual(self.armed("evt-stale"), [])
 
+
+    # -- SEQ315: seq regression recovery + canonical inbox -----------
+    def _seed_reserved_gap(self, phase="expectations_written",
+                           seq=2248, tombstone=None):
+        data = la.load_registry()
+        for kind in ("ack", "heartbeat", "done"):
+            la.upsert_expectation(
+                data, event_id="evt-locked-inbox", role="qa", issue=259,
+                kind=kind, threshold_s=60, source="assign",
+                assign_phase=phase, assign_status_seq=seq)
+        data["reconcile_checkpoint"] = {
+            "max_status_seq": seq,
+            "completed_events": tombstone or {}}
+        la.save_registry(data)
+
+    def test_seq315_legacy_locked_inbox_refused_before_reservation(self):
+        for legacy in (141, 259, True, 0, -1, "315"):
+            with self.subTest(issue=legacy):
+                coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+                with self.assertRaises(ValueError):
+                    self.do_assign(
+                        coord, role="gameplay", issue=legacy,
+                        event_id="evt-legacy",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#315; "
+                                    "event_id:evt-legacy; next:claim")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-legacy"), [])
+                checkpoint = la._checkpoint(la.load_registry())
+                self.assertNotEqual(checkpoint["max_status_seq"], 2248)
+        audits = [json.loads(line) for line in
+                  la.AUDIT.read_text().splitlines()
+                  if json.loads(line).get("reason")
+                  == "legacy_locked_inbox"]
+        self.assertEqual(len(audits), 6)
+        self.assertTrue(all(
+            r["canonical_inbox_issue"] == 315 for r in audits))
+
+    def test_seq315_reserved_gap_2248_recovers_at_2249(self):
+        # Incident replay: STATUS 2247, checkpoint 2248 reserved by an
+        # assign that died at the comment step; a different event must
+        # recover at 2249, never write <=2248, failed event stays armed.
+        self._seed_reserved_gap()
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-recovery",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-recovery; next:claim")
+        self.assertEqual(result["seq"], 2249)
+        self.assertEqual(
+            [c for c in coord.calls if c[0] == "status"][0][1], 2249)
+        self.assertTrue(self.armed("evt-locked-inbox"))
+        self.assertTrue(self.armed("evt-recovery"))
+        audits = [json.loads(line) for line in
+                  la.AUDIT.read_text().splitlines()
+                  if json.loads(line)["event"]
+                  == "assign_seq_regression_recovered"]
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(audits[0]["alert"]["dedupe_key"],
+                         "status_seq_regression:2247:2248")
+
+    def test_seq315_published_or_unproven_gap_still_fails_closed(self):
+        cases = [
+            # STATUS actually published at 2248: body 2247 is stale.
+            dict(phase="signal_emitted"),
+            dict(phase="status_updated"),
+            # Tombstone proves seq 2248 was seen: stale body.
+            dict(tombstone={"evt-old": 2248}),
+            # Reservation at a different seq than the checkpoint.
+            dict(seq=2249),
+        ]
+        for kw in cases:
+            with self.subTest(**kw):
+                self._seed_reserved_gap(**kw)
+                coord = self.LiveCoord(
+                    body=self.body_with_tokens(seq=2247))
+                with self.assertRaises(ValueError):
+                    self.do_assign(
+                        coord, role="gameplay", event_id="evt-blocked",
+                        status_line="Dev-Gameplay: state:assigned; "
+                                    "assigned:#315; "
+                                    "event_id:evt-blocked; next:claim")
+                self.assertEqual(coord.calls, [])
+                self.assertEqual(self.armed("evt-blocked"), [])
+                data = la.load_registry()
+                data["expectations"] = []
+                data.pop("reconcile_checkpoint", None)
+                data.pop("role_leases", None)
+                data.pop("fencing", None)
+                la.save_registry(data)
+
+    def test_seq315_duplicate_seq_and_stale_reconcile_alert_dedupe(self):
+        self._seed_reserved_gap()
+        body = self.body_with_tokens(seq=2247)
+        first = la.reconcile(body, now=T0)
+        second = la.reconcile(body, now=T0 + 60)
+        for result in (first, second):
+            self.assertEqual(result["skipped"], "stale_status_seq")
+            self.assertEqual(result["alert"]["dedupe_key"],
+                             "status_seq_regression:2247:2248")
+        # Expectations untouched by the stale reconcile (no silence:
+        # alert payload present, armed expectations retained).
+        self.assertTrue(self.armed("evt-locked-inbox"))
+        # Equal seq is not a regression: reconciles normally.
+        equal = la.reconcile(self.body_with_tokens(seq=2248), now=T0)
+        self.assertNotEqual(equal.get("skipped"), "stale_status_seq")
+
+    def test_seq315_comment_failure_then_recovery_not_deadlock(self):
+        # Full fault injection: assign to canonical inbox dies at the
+        # comment step (locked-inbox class failure), reserving 2248;
+        # the next assign for another role/event recovers at 2249.
+        coord = self.LiveCoord(body=self.body_with_tokens(seq=2247))
+        coord.fail_comment = True
+        with self.assertRaises(RuntimeError):
+            self.do_assign(
+                coord, role="qa", event_id="evt-comment-boom",
+                kind="verdict",
+                status_line="QA: state:assigned; assigned:#315; "
+                            "event_id:evt-comment-boom; next:claim")
+        self.assertTrue(self.armed("evt-comment-boom"))
+        coord.fail_comment = False
+        result = self.do_assign(
+            coord, role="gameplay", event_id="evt-after-boom",
+            status_line="Dev-Gameplay: state:assigned; assigned:#315; "
+                        "event_id:evt-after-boom; next:claim")
+        self.assertEqual(result["seq"], 2249)
+        self.assertTrue(self.armed("evt-comment-boom"))
 
 
 if __name__ == "__main__":
