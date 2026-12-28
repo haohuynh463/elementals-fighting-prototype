@@ -977,6 +977,52 @@ def main():
     check("gate-malformed-stale-reclaimed",
           rc == 0 and out["status"] == "winner" and out["reclaimed"],
           f"rc={rc}")
+    # FI-G7 (QA FAIL PR #326 8145497933): gate JSON parses but a
+    # field is corrupt -> malformed: fresh duplicate fail-closed,
+    # never crash, never steal/reclaim early (dead pid, fresh file).
+    def corrupt_gate(event, **over):
+        rec = {"role": "flex", "event_id": event, "token": "corrupt",
+               "status": "in-progress", "pid": 99999999,
+               "host": _ab.socket.gethostname(),
+               "created_epoch": _time.time(),
+               "updated_epoch": _time.time()}
+        rec.update(over)
+        path = _ab.claim_gate_path(gs5, "flex", event)
+        json.dump(rec, open(path, "w"))
+        return path
+    for name, over in [
+            ("updated-epoch-str", {"updated_epoch": "x"}),
+            ("created-epoch-str", {"created_epoch": "x"}),
+            ("epoch-nan", {"created_epoch": float("nan"),
+                           "updated_epoch": float("nan")}),
+            ("epoch-bool", {"created_epoch": True,
+                            "updated_epoch": True}),
+            ("epoch-inf", {"updated_epoch": float("inf")}),
+            ("status-list", {"status": []}),
+            ("status-unknown", {"status": "bogus"}),
+            ("token-list", {"token": []}),
+            ("pid-str", {"pid": "x"}),
+            ("pid-bool", {"pid": True}),
+            ("host-list", {"host": []}),
+            ("role-mismatch", {"role": "qa"}),
+            ("event-mismatch", {"event_id": "other-event"}),
+            ("comment-id-str", {"status": "comment-posted",
+                                "comment_id": "x"})]:
+        gev7 = f"gate-corrupt-{name}"
+        corrupt_gate(gev7, **over)
+        rc, out = gate_cli(gs5, gev7)
+        check(f"gate-corrupt-{name}-fresh-fail-closed",
+              rc == 7 and out.get("duplicate")
+              and not out.get("claim_gate_token"),
+              f"rc={rc} out={out}")
+    # Corrupt record stale by mtime reclaims like malformed JSON.
+    gev7b = "gate-corrupt-stale-event"
+    gpath = corrupt_gate(gev7b, updated_epoch="x")
+    os.utime(gpath, (old, old))
+    rc, out = gate_cli(gs5, gev7b)
+    check("gate-corrupt-stale-reclaimed",
+          rc == 0 and out["status"] == "winner" and out["reclaimed"],
+          f"rc={rc}")
     for d in (gs, gs2, gs3, gs5):
         shutil.rmtree(d, ignore_errors=True)
 

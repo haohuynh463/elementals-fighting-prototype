@@ -8,7 +8,8 @@ continuation gate (v1.4.0, CG-1/CG-2; v1.4.1 whitespace/malformed fix;
 v1.4.2 stale-time refusal, Issue #141 heartbeat-bypass enforcement;
 v1.4.3 structured-marker-only dedupe, v1.4.4 tilde-fence,
 Issue #141 false DONE-dedupe; v1.5.0 atomic local claim-gate,
-Issue #315 hook+cron concurrent-wake duplicate CLAIM/PR):
+Issue #315 hook+cron concurrent-wake duplicate CLAIM/PR; v1.5.1
+corrupt gate-record fields fail closed as malformed):
 each role signs with its own
 canonical marker (content signs [Character/Content], not the legacy
 [Dev-Content]), rings only its own bell branch (EVENT.txt on
@@ -32,10 +33,10 @@ GitHub access goes only through the confirmed Composio MCP helper;
 no secret is embedded, read, or logged. State/log live next to this file
 (override with --state-dir, e.g. for mock tests).
 """
-import argparse, base64, fcntl, hashlib, json, os, re, socket, subprocess, sys, tempfile, time, uuid
+import argparse, base64, fcntl, hashlib, json, math, os, re, socket, subprocess, sys, tempfile, time, uuid
 from datetime import datetime, timezone, timedelta
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 RECENT_WINDOW = 30  # comments; dedupe reads only the tail (HP-1, Issue #141)
 PAGE_SIZE = 5       # small pages avoid Composio data_preview truncation
 CLAIM_GATE_STALE_SECONDS = 900  # reclaim only dead-owner gates older than this
@@ -402,12 +403,18 @@ class MockBackend:
 # a per-gate flock; a fresh or live-owner gate is never stolen.
 # Resumable gates (comment posted, bell pending) with a dead owner are
 # reclaimed immediately, preserving comment_id so repair cannot dup.
+# A record whose fields are corrupt (wrong type, non-finite epoch,
+# unknown status, ...) is malformed exactly like unparseable JSON
+# (v1.5.1): fail closed while fresh, reclaim only when stale by mtime;
+# it must never crash the reader or be stolen/reclaimed early.
 CLAIM_GATE_DIR = "claim-gates"
 _GATE_TERMINAL = {"complete": "duplicate", "done": "already-done",
                   "already-done": "already-done",
                   "already-blocked": "already-blocked",
                   "blocked": "already-blocked"}
 _GATE_RESUMABLE = ("comment-posted", "bell-pending")
+_GATE_STATUSES = frozenset(
+    ("acquired", "in-progress", *_GATE_RESUMABLE, *_GATE_TERMINAL))
 
 def claim_gate_path(state_dir, role, event_id):
     digest = hashlib.sha256(f"{role}\0{event_id}".encode()).hexdigest()[:32]
@@ -441,8 +448,66 @@ def _gate_write_atomic(path, record):
         except OSError:
             pass
 
-def _gate_read(path):
-    """(record|None, malformed_bool). Missing file -> (None, False)."""
+def _gate_epoch_ok(value):
+    """Strict epoch: int/float (never bool/str), finite, positive."""
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+
+def _gate_record_valid(rec, role=None, event_id=None):
+    """True iff every gate field has its canonical type/value.
+
+    Anything else is a corrupt record and must be treated as
+    malformed (fail closed fresh, stale-reclaim by mtime), never
+    trusted for status/token/pid/epoch decisions.
+    """
+    if not isinstance(rec, dict):
+        return False
+    if not isinstance(rec.get("role"), str) or rec["role"] not in ROLES:
+        return False
+    if role is not None and rec["role"] != role:
+        return False
+    if not isinstance(rec.get("event_id"), str) or not rec["event_id"]:
+        return False
+    if event_id is not None and rec["event_id"] != event_id:
+        return False
+    if not isinstance(rec.get("token"), str) or not rec["token"]:
+        return False
+    if not isinstance(rec.get("status"), str) \
+            or rec["status"] not in _GATE_STATUSES:
+        return False
+    pid = rec.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if not isinstance(rec.get("host"), str) or not rec["host"]:
+        return False
+    created, updated = rec.get("created_epoch"), rec.get("updated_epoch")
+    if not _gate_epoch_ok(created) or not _gate_epoch_ok(updated):
+        return False
+    if updated < created:
+        return False
+    if "at" in rec and not isinstance(rec["at"], str):
+        return False
+    if "comment_id" in rec and rec["comment_id"] is not None:
+        cid = rec["comment_id"]
+        if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+            return False
+    for key in ("comment_time", "comment_url"):
+        if key in rec and rec[key] is not None \
+                and not isinstance(rec[key], str):
+            return False
+    if "resumed_from" in rec and rec["resumed_from"] is not None \
+            and rec["resumed_from"] not in _GATE_STATUSES:
+        return False
+    return True
+
+def _gate_read(path, role=None, event_id=None):
+    """(record|None, malformed_bool). Missing file -> (None, False).
+
+    Unparseable JSON and corrupt-field records are both malformed:
+    (None, True), so callers fail closed while the file is fresh
+    and reclaim only once it is stale by mtime.
+    """
     try:
         with open(path) as f:
             rec = json.load(f)
@@ -450,10 +515,12 @@ def _gate_read(path):
         return None, False
     except (ValueError, OSError):
         return None, True
-    return (rec, False) if isinstance(rec, dict) else (None, True)
+    if not _gate_record_valid(rec, role, event_id):
+        return None, True
+    return rec, False
 
 def _pid_alive(pid):
-    if not isinstance(pid, int) or pid <= 0:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
     try:
         os.kill(pid, 0)
@@ -467,12 +534,13 @@ def _pid_alive(pid):
 
 def _gate_stale(rec, path, stale_seconds, now=None):
     now = time.time() if now is None else now
-    if rec is None:  # malformed: age by mtime, fail closed while fresh
+    if rec is None or not _gate_record_valid(rec):
+        # Malformed/corrupt: age by mtime, fail closed while fresh.
         try:
             return now - os.path.getmtime(path) > stale_seconds
         except OSError:
             return False
-    age = now - float(rec.get("updated_epoch") or rec.get("created_epoch") or now)
+    age = now - float(rec["updated_epoch"])
     if age <= stale_seconds:
         return False
     if rec.get("host") != socket.gethostname():
@@ -481,6 +549,14 @@ def _gate_stale(rec, path, stale_seconds, now=None):
 
 def _gate_replace(path, token, **updates):
     """Owner-only gate update (token must match); returns record|None."""
+    if not isinstance(token, str) or not token:
+        return None
+    if "status" in updates and updates["status"] not in _GATE_STATUSES:
+        return None
+    if "comment_id" in updates and updates["comment_id"] is not None:
+        cid = updates["comment_id"]
+        if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+            return None
     rec, _bad = _gate_read(path)
     if not rec or rec.get("token") != token:
         return None
@@ -510,7 +586,7 @@ def _gate_reclaim(path, role, event_id, stale_seconds):
     lock_f = open(path + ".lock", "a+")
     try:
         fcntl.flock(lock_f, fcntl.LOCK_EX)
-        rec, bad = _gate_read(path)
+        rec, bad = _gate_read(path, role, event_id)
         if rec is None and not bad:
             return None, None  # vanished; caller retries plain create
         resumable_dead = (rec is not None
@@ -549,6 +625,12 @@ def acquire_claim_gate(state_dir, role, event_id, token=None,
     terminal/resumable state so they can report its comment_id.
     """
     path = claim_gate_path(state_dir, role, event_id)
+    if not isinstance(token, str) or not token:
+        token = None
+    if not _gate_epoch_ok(wait_seconds) and wait_seconds != 0:
+        wait_seconds = CLAIM_GATE_WAIT_SECONDS
+    if not _gate_epoch_ok(stale_seconds):
+        stale_seconds = CLAIM_GATE_STALE_SECONDS
     deadline = time.monotonic() + max(0.0, float(wait_seconds))
     while True:
         mine = _gate_record(role, event_id, token or uuid.uuid4().hex,
@@ -556,7 +638,7 @@ def acquire_claim_gate(state_dir, role, event_id, token=None,
         if _gate_write_atomic(path, mine):
             return {"outcome": "winner", "gate_path": path,
                     "record": mine, "reclaimed": False}
-        rec, bad = _gate_read(path)
+        rec, bad = _gate_read(path, role, event_id)
         if rec is None and not bad:
             continue  # released between create-attempt and read
         if rec is not None and token and rec.get("token") == token \
@@ -575,7 +657,7 @@ def acquire_claim_gate(state_dir, role, event_id, token=None,
             return {"outcome": "winner", "gate_path": path,
                     "record": new, "reclaimed": True}
         if time.monotonic() >= deadline:
-            rec, _bad = _gate_read(path)
+            rec, _bad = _gate_read(path, role, event_id)
             if rec is not None and rec.get("status") in _GATE_TERMINAL:
                 return {"outcome": _GATE_TERMINAL[rec["status"]],
                         "gate_path": path, "record": rec,
@@ -587,6 +669,8 @@ def acquire_claim_gate(state_dir, role, event_id, token=None,
 
 def release_claim_gate(path, token):
     """Release an unposted gate (owner failure before any comment)."""
+    if not isinstance(token, str) or not token:
+        return False
     rec, _bad = _gate_read(path)
     if rec and rec.get("token") == token \
             and rec.get("status") in ("acquired", "in-progress") \
@@ -600,8 +684,10 @@ def release_claim_gate(path, token):
 
 def update_claim_gate(state_dir, role, event_id, status, comment_id=None):
     """Mark an existing gate terminal/resumable (done/blocked actions)."""
+    if status not in _GATE_STATUSES:
+        return None
     path = claim_gate_path(state_dir, role, event_id)
-    rec, _bad = _gate_read(path)
+    rec, _bad = _gate_read(path, role, event_id)
     if not rec:
         return None
     updates = {"status": status}
