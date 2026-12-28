@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-debug-seq-recovery-20261228-1330
-at=2026-12-28T13:38:54+07:00
+event_id=platform-fix-pr320-corrupt-diagnostic-20261228-1344
+at=2026-12-28T13:45:48+07:00
