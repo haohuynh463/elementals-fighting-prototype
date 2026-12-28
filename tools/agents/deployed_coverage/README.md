@@ -42,6 +42,9 @@ or bad CLI values.
   `trace`, `infra_progress`.
 - `--expected` maps tool name -> expected sha256; a differing manifest
   checksum fails as `checksum_mismatch:<tool>`.
+  The `--expected` file must contain a JSON object; a non-object top level
+  (number, boolean, string, array, or null) fails closed with exit `2`
+  and error `expected_not_object`.
 - `--check-deployed-files` hashes each `deployed_path` on this machine
   (off by default; deployed paths are per-machine) and additionally
   rejects two tools resolving to the same real file: `./`/`../` aliases,
