@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-debug-seq-recovery-20261228-1330
-at=2026-12-28T13:31:28+07:00
+at=2026-12-28T13:38:54+07:00
