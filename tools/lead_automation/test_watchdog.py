@@ -1325,6 +1325,76 @@ class LeadPingIdempotency(unittest.TestCase):
                          assign + 28)
 
 
+
+class FlexSignLabelAlias(unittest.TestCase):
+    """Fault injection: Flex signs [Worker Đa Nhiệm], not [Flex].
+
+    Regression Issue #315 2026-12-28: ROLE_MARKERS lacked the alias,
+    so Flex CLAIM/HEARTBEAT/DONE parsed to None, expectations never
+    ingested them, and the watchdog raised false overdue alerts.
+    """
+
+    FLEX_EVENT = "flex-fix-pr321-docs-sync-20261228-1448"
+
+    def _comment(self, kind, event=None, label="Worker Đa Nhiệm",
+                 created_at=None):
+        return {"id": 8143553642,
+                "created_at": NOW - 60 if created_at is None
+                else created_at,
+                "body": (f"[{label}] {kind} — Issue #315\n"
+                         f"event_id: {event or self.FLEX_EVENT}\n"
+                         "role: Flex\nfence: 1\n"
+                         "progress: docs_sync updated, CI checking\n"
+                         "target_files: [tools/lead_automation/README.md]\n"
+                         "current_step: verify CI exact-head\n"
+                         "evidence: head e9c1c9c\n"
+                         "next_step: DONE after CI\n"
+                         "next_checkpoint_at: "
+                         "2027-01-15T16:00:00+07:00\n"
+                         "blocker: none\n")}
+
+    def test_alias_claim_heartbeat_done_parse_as_flex(self):
+        for kind, want in [("CLAIM", "claim"),
+                           ("HEARTBEAT", "heartbeat"),
+                           ("DONE", "done")]:
+            with self.subTest(kind=kind):
+                trace = trace_from_comment(self._comment(kind))
+                self.assertIsNotNone(trace)
+                self.assertEqual(trace["role"], "flex")
+                self.assertEqual(trace["kind"], want)
+                self.assertEqual(trace["event_id"], self.FLEX_EVENT)
+                self.assertEqual(trace["fence"], 1)
+
+    def test_alias_heartbeat_ingests_and_no_false_alert(self):
+        heartbeat_exp = exp(event_id=self.FLEX_EVENT, role="flex",
+                            kind="heartbeat", state="working",
+                            progress_rank=2)
+        trace = trace_from_comment(
+            self._comment("HEARTBEAT", created_at=NOW - 200))
+        alerts, obs, state, exps = evaluate_with_expectations(
+            [heartbeat_exp], {}, {}, NOW - 100, traces=[trace])
+        self.assertEqual(alerts, [])
+        self.assertIn("trace_ingested", results(obs))
+        self.assertEqual(exps[0]["last_trace_epoch"], NOW - 200)
+        # Second poll past the old deadline still raises nothing.
+        alerts2, _, _, _ = evaluate_with_expectations(
+            exps, state, {}, NOW + 120)
+        self.assertEqual(alerts2, [])
+
+    def test_canonical_flex_label_still_parses(self):
+        trace = trace_from_comment(
+            self._comment("HEARTBEAT", label="Flex"))
+        self.assertEqual(trace["role"], "flex")
+
+    def test_unknown_and_quoted_labels_stay_fail_closed(self):
+        self.assertIsNone(trace_from_comment(
+            self._comment("HEARTBEAT", label="Worker La")))
+        quoted = self._comment("HEARTBEAT")
+        quoted["body"] = "> " + quoted["body"]
+        self.assertIsNone(trace_from_comment(quoted))
+        lead = self._comment("PING HEARTBEAT overdue", label="Lead")
+        self.assertIsNone(trace_from_comment(lead))
+
 class OverheadAndReplay(unittest.TestCase):
     def test_benchmark_measurable_no_network(self):
         out = benchmark(items=20, rounds=20)
