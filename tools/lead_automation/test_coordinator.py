@@ -76,6 +76,68 @@ class T(unittest.TestCase):
             self.c.rotate_inbox(successor_issue=402, generation=1)
         with self.assertRaises(CoordinatorError):
             self.assign(inbox_generation=1)
+    def write_state(self, state):
+        import coordinator as m
+        doc = {"state": state, "sha256": m._checksum(state)}
+        raw = m._canonical(doc)
+        open(self.path, "wb").write(raw)
+        return raw
+    def test_strict_role_types_zero_write(self):
+        # QA PR #325: role=[] crashed with TypeError unhashable.
+        for bad in ([], {}, None, 123, True):
+            with self.assertRaises(CoordinatorError): self.assign(role=bad)
+            with self.assertRaises(CoordinatorError):
+                self.c.emit_token(role=bad, event_id="ev-1")
+        self.assertFalse(os.path.exists(self.path))
+    def test_corrupt_state_invariants(self):
+        import coordinator as m, copy
+        base = m._empty_state()
+        base["checkpoint_seq"] = 2; base["published_seq"] = 1
+        base["expectations"] = {"ev-1": {"role": "flex", "issue": 315,
+                                "phase": "reserved", "reserved_seq": 1}}
+        cases = []
+        s = copy.deepcopy(base)  # duplicate reserved_seq
+        s["expectations"]["ev-2"] = {"role": "qa", "issue": 315,
+                                     "phase": "reserved", "reserved_seq": 1}
+        cases.append(s)
+        s = copy.deepcopy(base)  # token seq beyond checkpoint
+        s["tokens"] = {"flex": {"event_id": "ev-1", "seq": 999}}
+        cases.append(s)
+        s = copy.deepcopy(base)  # token for unknown event
+        s["tokens"] = {"flex": {"event_id": "nope", "seq": 1}}
+        cases.append(s)
+        s = copy.deepcopy(base)  # token event_id not a string
+        s["tokens"] = {"flex": {"event_id": [], "seq": 1}}
+        cases.append(s)
+        s = copy.deepcopy(base)  # token role/seq vs expectation
+        s["tokens"] = {"qa": {"event_id": "ev-1", "seq": 1}}
+        cases.append(s)
+        s = copy.deepcopy(base)  # published beyond published_seq
+        s["expectations"]["ev-1"].update(phase="published", reserved_seq=2)
+        cases.append(s)
+        for field in ("role", "phase"):  # unhashable expectation fields
+            s = copy.deepcopy(base); s["expectations"]["ev-1"][field] = []
+            cases.append(s)
+        for state in cases:
+            raw = self.write_state(state)
+            with self.assertRaises(CoordinatorError):
+                Coordinator(self.path).registry_checkpoint()
+            self.assertEqual(open(self.path, "rb").read(), raw)
+    def test_assign_stale_inbox_after_rotate_zero_write(self):
+        self.c.rotate_inbox(successor_issue=400, generation=2)
+        raw = open(self.path, "rb").read()
+        # No generation, and current generation with old issue: both
+        # stale-inbox assigns must be refused before any write.
+        with self.assertRaises(CoordinatorError):
+            self.c.assign(event_id="ev-old", role="flex", issue=315,
+                          published_seq=0)
+        with self.assertRaises(CoordinatorError):
+            self.c.assign(event_id="ev-old", role="flex", issue=315,
+                          published_seq=0, inbox_generation=2)
+        self.assertEqual(open(self.path, "rb").read(), raw)
+        r = self.c.assign(event_id="ev-new", role="flex", issue=400,
+                          published_seq=0, inbox_generation=2)
+        self.assertEqual(r["seq"], 1)
     def test_token_unassigned(self):
         with self.assertRaises(CoordinatorError):
             self.c.emit_token(role="flex", event_id="nope")
