@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=259
-event_id=content-flex-sync-20261228-0501
-at=2026-12-28T05:08:50+07:00
+event_id=content-sentinel-sync-20261228-0852
+at=2026-12-28T09:04:56+07:00
