@@ -54,8 +54,9 @@ never active), a per-role `main` older than the header is
 historical data (only malformed stamps fail), and `Flex` (alias
 `Worker`, normalized) is a valid sixth worker role in the STATUS
 block and in queue items with the core lifecycle — its STATUS
-line is not required yet because the real STATUS appends it below
-the prose, where the contiguous-block rule ignores it. The
+line is not required, and a Flex line appended below the prose
+(the real STATUS layout) is recognized and counted
+(`role_count` 6; without Flex it stays 5). The
 STATUS seq2397 shape builds `rc0` byte-stable.
 
 The `--advisory` entrypoint is the repo-side wiring for
