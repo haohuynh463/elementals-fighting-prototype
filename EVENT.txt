@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-sync-canary-maind4dfb64-20261229-1105
-at=2026-12-29T11:15:52+07:00
+event_id=platform-sentinel-death-gap-20261229-1220
+at=2026-12-29T12:24:27+07:00
