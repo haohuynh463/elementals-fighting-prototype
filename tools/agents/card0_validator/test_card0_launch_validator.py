@@ -188,6 +188,36 @@ class Card0ValidatorTest(unittest.TestCase):
         self.check(done_gate("junk"), "BLOCKED", 3)
         self.check(preflight(grant_ev(argv="not-a-list")), "REJECT", 2)
 
+    # G/S blocker regressions (QA FAIL eacfde0)
+    def test_g_done_gate_reconcile(self):
+        def dg(b,a,ids=None):
+            ev={"history_readable":True,"card_history_marker_before":b,"card_history_marker_after":a,"pending_after":0,"claimed_card_count_routine":0}
+            if ids is not None: ev["approval_ids_in_window"]=ids
+            return done_gate(ev)
+        self.check(dg(10,10,[]),"PASS",0)
+        out=dg(10,11,[]); self.check(out,"FAIL",2); self.assertEqual(out["card_count_routine"],1); self.assertEqual(out["unexplained_delta"],1)
+        self.check(dg(11,10,[]),"BLOCKED",3); self.check(dg(11,10,["x"]),"BLOCKED",3)
+        self.check(dg("10","11",[]),"BLOCKED",3); self.check(dg(True,1,[]),"BLOCKED",3)
+        out=dg(10,15,["x"]); self.check(out,"FAIL",2); self.assertEqual(out["card_count_routine"],5); self.assertEqual(out["unexplained_delta"],4)
+        self.check(dg(10,11,["x","y"]),"BLOCKED",3)
+        out=dg(10,12,["x","x"]); self.check(out,"FAIL",2); self.assertEqual(out["card_count_routine"],1)
+        self.check(dg(10,11,"x"),"BLOCKED",3)
+
+    def test_s_systemd_fail_closed(self):
+        def ev(unit):
+            return {"launch_mode":"systemd_user","card0_evidence":True,"user_bus_available":True,"lead_approved":True,"unit":unit}
+        base={"name":"sentinel.service","unit_sha256":"u1","expected_unit_sha256":"u1","exec_start":"/usr/bin/python3 watchdog.py","is_active":"active"}
+        self.check(preflight(ev(dict(base))),"ALLOW",0)
+        for drop in ("expected_unit_sha256","unit_sha256","exec_start"):
+            u=dict(base); del u[drop]; self.check(preflight(ev(u)),"BLOCKED",3)
+        u=dict(base); del u["unit_sha256"]; del u["expected_unit_sha256"]; self.check(preflight(ev(u)),"BLOCKED",3)
+        for bad in ("","   ",None,123):
+            self.check(preflight(ev(dict(base,exec_start=bad))),"BLOCKED",3)
+            self.check(preflight(ev(dict(base,unit_sha256=bad))),"BLOCKED",3)
+            self.check(preflight(ev(dict(base,expected_unit_sha256=bad))),"BLOCKED",3)
+        self.check(preflight(ev(dict(base,exec_start="/bin/sh -c supervisor"))),"REJECT",2)
+        self.check(preflight(ev(dict(base,unit_sha256="u2"))),"REJECT",2)
+
 
 if __name__ == "__main__":
     unittest.main()
