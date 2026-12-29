@@ -12,8 +12,20 @@ GitHub/STATUS/queue, prints exactly one line of JSON, and exits `0`
 ```bash
 python3 tools/agents/queue_snapshot/queue_snapshot.py \
   --status status.txt --approved approved.json --next next.json
+# Advisory wiring entrypoint for Lead/idle-guard (read-only):
+python3 tools/agents/queue_snapshot/queue_snapshot.py --advisory \
+  --status status.txt --approved approved.json --next next.json
 python3 tools/agents/queue_snapshot/test_queue_snapshot.py
 ```
+
+`--advisory` adds an `advisory` object flagging
+`idle_with_ready:<role>:<work_key>` for explicitly `ready` items
+(empty `blocked_by`) whose role is `idle`; empty queue + idle roles
+flags nothing, Flex is counted when present, malformed input still
+exits `2` fail-closed with one JSON line, and flags never change the
+exit code or write anything. Enforcement cutover stays a Lead
+decision after QA verdict; see
+`docs/agents/queue-snapshot-builder.md`.
 
 Output: `{"status", "errors", "snapshot", "source"}` where `snapshot`
 is exactly the audit input (`schema_version: 1`, `roles` in canonical
@@ -46,8 +58,9 @@ line is not required yet because the real STATUS appends it below
 the prose, where the contiguous-block rule ignores it. The
 STATUS seq2397 shape builds `rc0` byte-stable.
 
-This builder is **not** production wiring yet: the enforcement point
-is Lead/idle-guard wiring after QA merge of PR #257 and this slice.
+The `--advisory` entrypoint is the repo-side wiring for
+Lead/idle-guard; it is **not** production enforcement yet — cutover
+is a Lead decision after QA verdict + Lead merge of this slice.
 QA verdict is exact-head after DONE; Lead merges. Expiry/review:
 re-audit whenever the STATUS line format, the queue item schema, or
 the audit snapshot schema changes. It makes no claim that the
