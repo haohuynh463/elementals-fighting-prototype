@@ -1,5 +1,5 @@
 role=gameplay
-event=claim
+event=done
 issue=315
 event_id=gameplay-sync-canary-maind4dfb64-20261229-1120
-at=2026-12-29T11:34:15+07:00
+at=2026-12-29T11:37:54+07:00
