@@ -1,5 +1,5 @@
 role=qa
-event=done
+event=claim
 issue=315
-event_id=qa-disposition-pr258-pr263-20261229-0756
-at=2026-12-29T08:05:11+07:00
+event_id=qa-card0-validator-matrix-20261229-0814
+at=2026-12-29T08:17:20+07:00
