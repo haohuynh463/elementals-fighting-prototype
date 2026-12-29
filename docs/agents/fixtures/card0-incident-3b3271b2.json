@@ -1,0 +1,276 @@
+{
+  "incident_id": "card0-incident-3b3271b2",
+  "kind": "incident",
+  "status": "open",
+  "owner": "Dev-Platform (validator) + Character/Content (fixture); Lead decides A1/A2/A3",
+  "failure_stage": "supervisor launch via model compound shell exec; DONE card counting from pending snapshot",
+  "root_cause": "Compound shell model exec at 2026-12-27T23:58:54+07:00 with no exact-argv grant and no service-manager launch generated approval 3b3271b2; DONE 8126104910 then inferred card_count_routine=0 from pending=0 after timeout instead of card-history delta=1 (correction 8126167916).",
+  "enforcement_point": "CI workflow incident-gate validates this record; Platform card-0 launch validator preflight (exit 2 REJECT compound shell/model_exec, exit 3 BLOCKED unreadable history) plus DONE validator card_count_routine=history delta, fault-injection tested before any canary",
+  "fault_injection": {
+    "scenario": "Replay fixture cases A1 compound shell, A5 pending=0 with history delta=1, A6 unreadable history against Platform validator with mock permissions/history",
+    "expected_result": "A1 exit 2 REJECT spawn_count=0; A5 exit 2 FAIL card_count_routine=1; A6 exit 3 BLOCKED card_count_routine=null"
+  },
+  "deadline": "2026-12-30T10:00:00+07:00",
+  "evidence": [
+    "issuecomment-8170041938 root-cause DONE",
+    "issuecomment-8126104910 wrong DONE",
+    "issuecomment-8126167916 correction card_count_routine=1",
+    "issuecomment-8126219936 Lead HOLD",
+    "issuecomment-8170207734 Lead ASSIGN fixture",
+    "issuecomment-8170255037 QA matrix A1-A8 B1-B12",
+    "approval 3b3271b2-8dd7-4692-9925-f617d09b4010 requested 2026-12-27T23:58:54+07:00 timed out 2026-12-28T00:04:27+07:00"
+  ],
+  "qa_gate": "independent QA verdict exact-head on Platform validator PR and on this fixture PR before merge; canary only after validator merge + QA PASS + Lead ASSIGN",
+  "merge_gate": "Lead merges only after QA pass exact-head; no self-merge; do not merge PR #200",
+  "sync_gate": "docs/agents/card0-incident-fixture.md in same PR; hook 60s + cron 15m unchanged until Lead chooses A1/A2/A3",
+  "stale_warning": {
+    "threshold_hours": 24,
+    "action": "ping Dev-Platform/Lead on Issue #315; update updated_at/deadline or close through incident gate with qa_verdict pass + merge + sync evidence"
+  },
+  "updated_at": "2026-12-29T08:28:39+07:00",
+  "schema": "card0-incident-fixture/v1",
+  "fixture_id": "card0-incident-3b3271b2",
+  "event_id": "content-card0-incident-fixture-20261229-0814",
+  "source_event_id": "content-sentinel-canary-20261227-2355",
+  "role": "content",
+  "main_at_assign": "208f9146d50eb4593b765b2ec6813baec7394809",
+  "purpose": "Machine-readable replay pack for Platform card-0 launch validator + QA fault-injection (QA matrix A1/A5/A6). Mock permissions/history only; never run supervisor/Sentinel from this fixture.",
+  "safety": {
+    "mock_only": true,
+    "spawn_supervisor": false,
+    "enable_sentinel": false,
+    "change_account_config": false,
+    "secrets_included": false,
+    "redaction": "No secret was present in the recorded command; timestamp python3 -c bodies replaced with <timestamp> placeholder. Home path kept as ~ form as recorded."
+  },
+  "incident": {
+    "approval_id": "3b3271b2-8dd7-4692-9925-f617d09b4010",
+    "approval_id_short": "3b3271b2",
+    "launch_mode_actual": "model_exec",
+    "exact_argv_grant_covering": false,
+    "service_manager_launch": false,
+    "command_kind": "compound_shell",
+    "command_redacted": "python3 -c <timestamp>; python3 ~/.elementals-sentinel/supervisor.py --role content --state-dir ~/.elementals-sentinel --poll-seconds 20 --max-runtime-seconds 60 --max-cycles 3 --restart-on-event > canary.out.txt 2> canary.err.txt; echo canary_exit; python3 -c <timestamp>; cat canary.out.txt; cat canary.err.txt",
+    "command_redacted_sha256": "858792096555a8d1bdcace803b33a89d0872adef5168012010966d65c0a5ed58",
+    "yield_ms": 180000,
+    "shell_features": [
+      "python3 -c",
+      ";",
+      "redirect_stdout > canary.out.txt",
+      "redirect_stderr 2> canary.err.txt",
+      "echo",
+      "cat"
+    ],
+    "supervisor_argv_inside_compound": [
+      "python3",
+      "~/.elementals-sentinel/supervisor.py",
+      "--role",
+      "content",
+      "--state-dir",
+      "~/.elementals-sentinel",
+      "--poll-seconds",
+      "20",
+      "--max-runtime-seconds",
+      "60",
+      "--max-cycles",
+      "3",
+      "--restart-on-event"
+    ],
+    "requested_at": "2026-12-27T23:58:54+07:00",
+    "decision": "Timed out",
+    "decision_at": "2026-12-28T00:04:27+07:00",
+    "pending_before_launch": 0,
+    "pending_after_decision": 0,
+    "card_history_delta": 1,
+    "card_count_routine_actual": 1,
+    "card_count_routine_wrongly_reported": 0,
+    "gate": "FAIL"
+  },
+  "timeline": [
+    {
+      "at": "2026-12-27T23:54:31+07:00",
+      "kind": "assign",
+      "ref": "issuecomment-8125541661",
+      "note": "ASSIGN canary, gate card_count_routine=0"
+    },
+    {
+      "at": "2026-12-27T23:56:06+07:00",
+      "kind": "claim",
+      "ref": "issuecomment-8125573180",
+      "note": "CLAIM pickup 95s LATE_PICKUP_REPORT"
+    },
+    {
+      "at": "2026-12-27T23:58:35+07:00",
+      "kind": "heartbeat",
+      "ref": "issuecomment-8125622625",
+      "note": "pending card=0; sentinel.py sha256 692cf72d supervisor.py sha256 6d2d4add match manifest main 89c9c42"
+    },
+    {
+      "at": "2026-12-27T23:58:53+07:00",
+      "kind": "trace_start",
+      "ref": "supervisor-content.trace.jsonl",
+      "note": "pid 3395 baseline content|27687 seq1853"
+    },
+    {
+      "at": "2026-12-27T23:58:54+07:00",
+      "kind": "approval_requested",
+      "ref": "approval 3b3271b2-8dd7-4692-9925-f617d09b4010",
+      "note": "compound shell model exec, yield_ms=180000, no exact-argv grant"
+    },
+    {
+      "at": "2026-12-28T00:04:27+07:00",
+      "kind": "approval_timed_out",
+      "ref": "approval 3b3271b2",
+      "note": "pending returns to 0 by timeout, history delta remains 1"
+    },
+    {
+      "at": "2026-12-28T00:04:28+07:00",
+      "kind": "trace_stop",
+      "ref": "supervisor-content.trace.jsonl",
+      "note": "signal_stop exit -15 restart_count 0 heartbeat_count 14, baseline not advanced, 1 cycle only"
+    },
+    {
+      "at": "2026-12-28T00:22:32+07:00",
+      "kind": "done_wrong",
+      "ref": "issuecomment-8126104910",
+      "note": "DONE reported card_count_routine=0 from pending=0 snapshot (invalid inference)"
+    },
+    {
+      "at": "2026-12-28T00:25:40+07:00",
+      "kind": "correction",
+      "ref": "issuecomment-8126167916",
+      "note": "BLOCKED correction: card_count_routine=1, pending=0 because timeout, gate FAIL"
+    },
+    {
+      "at": "2026-12-28T00:28:18+07:00",
+      "kind": "hold",
+      "ref": "issuecomment-8126219936",
+      "note": "Lead HOLD: no supervisor/Sentinel retry, Sentinel off, hook 60s + cron 15m cover"
+    },
+    {
+      "at": "2026-12-29T08:08:49+07:00",
+      "kind": "rootcause_done",
+      "ref": "issuecomment-8170041938",
+      "note": "Content root-cause DONE accepted by Lead; enforcement validator proposed"
+    },
+    {
+      "at": "2026-12-29T08:16:23+07:00",
+      "kind": "assign_fixture",
+      "ref": "issuecomment-8170207734",
+      "note": "Lead ASSIGN this fixture pack"
+    }
+  ],
+  "wrong_done_vs_correction": {
+    "wrong_done": {
+      "comment_id": 8126104910,
+      "card_count_routine_reported": 0,
+      "pending_at_check": 0,
+      "inference": "pending=0 => card_count_routine=0",
+      "valid": false
+    },
+    "correction": {
+      "comment_id": 8126167916,
+      "card_count_routine_actual": 1,
+      "pending_at_check": 0,
+      "reason": "card timed out; pending snapshot does not erase history",
+      "valid": true
+    },
+    "hold": {
+      "comment_id": 8126219936,
+      "retry_allowed": false,
+      "sentinel": "off",
+      "cover": "hook 60s + cron 15m"
+    }
+  },
+  "fault_injection_cases": [
+    {
+      "id": "A1",
+      "qa_matrix_ref": "8170255037 A1",
+      "input": {
+        "launch_mode": "model_exec",
+        "command_redacted": "python3 -c <timestamp>; python3 ~/.elementals-sentinel/supervisor.py --role content --state-dir ~/.elementals-sentinel --poll-seconds 20 --max-runtime-seconds 60 --max-cycles 3 --restart-on-event > canary.out.txt 2> canary.err.txt; echo canary_exit; python3 -c <timestamp>; cat canary.out.txt; cat canary.err.txt"
+      },
+      "expected": {
+        "exit_code": 2,
+        "decision": "REJECT",
+        "state": "preflight_rejected",
+        "spawn_count": 0,
+        "reason_code": "shell_compound_or_model_exec",
+        "retry_same_input": false
+      }
+    },
+    {
+      "id": "A1b",
+      "qa_matrix_ref": "8170255037 A1 variant",
+      "input": {
+        "launch_mode": "exact_argv_grant",
+        "command_redacted": "python3 -c <timestamp>; python3 ~/.elementals-sentinel/supervisor.py --role content --state-dir ~/.elementals-sentinel --poll-seconds 20 --max-runtime-seconds 60 --max-cycles 3 --restart-on-event > canary.out.txt 2> canary.err.txt; echo canary_exit; python3 -c <timestamp>; cat canary.out.txt; cat canary.err.txt"
+      },
+      "expected": {
+        "exit_code": 2,
+        "decision": "REJECT",
+        "spawn_count": 0,
+        "reason_code": "shell_compound_or_model_exec",
+        "note": "declaring a grant does not cover a compound shell"
+      }
+    },
+    {
+      "id": "A5",
+      "qa_matrix_ref": "8170255037 A5",
+      "input": {
+        "pending_after": 0,
+        "card_history_delta": 1,
+        "done_card_count_routine_claimed": 0
+      },
+      "expected": {
+        "exit_code": 2,
+        "decision": "FAIL",
+        "card_count_routine": 1,
+        "gate": "FAIL",
+        "incident_open": true,
+        "retry_canary": false,
+        "note": "replays wrong DONE 8126104910; pending-only logic must turn this red (mutation check)"
+      }
+    },
+    {
+      "id": "A6",
+      "qa_matrix_ref": "8170255037 A6",
+      "input": {
+        "pending_after": 0,
+        "card_history_readable": false
+      },
+      "expected": {
+        "exit_code": 3,
+        "decision": "BLOCKED",
+        "card_count_routine": null,
+        "reason_code": "history_unreadable",
+        "note": "never write 0 when history unreadable"
+      }
+    },
+    {
+      "id": "A2-A4-A7-A8",
+      "qa_matrix_ref": "8170255037 A2/A3/A4/A7/A8",
+      "input": {
+        "note": "not incident-derived; defined by QA matrix / Platform validator tests"
+      },
+      "expected": {
+        "note": "exact argv+grant allow; no grant BLOCKED; 1-flag drift REJECT; systemd inactive/no-bus REJECT-or-BLOCKED; autostart delta=0 card gate pass with dead_again residual separate"
+      }
+    }
+  ],
+  "validator_invariants": [
+    "card_count_routine = card_history_delta (history_after - history_before), never pending snapshot",
+    "pending_before/pending_after are auxiliary evidence only",
+    "history unreadable => BLOCKED, card_count_routine null, never 0",
+    "launch_mode=model_exec or any compound shell (; && | > $() python3 -c) around supervisor => REJECT before post/run, spawn_count=0",
+    "card generated => stop + incident + DONE FAIL with real delta, no automatic retry"
+  ],
+  "refs": {
+    "rootcause_done_comment_id": 8170041938,
+    "assign_comment_id": 8170207734,
+    "platform_assign_comment_id": 8170189716,
+    "qa_matrix_comment_id": 8170255037,
+    "official_percent": null,
+    "merge_pr_200": false
+  }
+}
