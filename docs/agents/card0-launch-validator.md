@@ -46,3 +46,5 @@ are still required before any live launch. A2/A3 remain unchosen.
 Card-0 does not imply durable wake: `dead_again`/restart gaps stay
 a separate durability gate. `official_percent` null; PR #200 not
 merged.
+
+Reconcile: marker validated before ids; raw<delta FAIL full count, raw>delta BLOCKED; systemd missing sha/exec_start BLOCKED fail-closed.
