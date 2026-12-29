@@ -43,3 +43,5 @@ session + linger), A2 (system service) and A3 (exact-argv grant)
 still need platform/Lead provisioning; without one the correct
 result is BLOCKED, not a `model_exec` workaround. Live canary only
 after merge + QA PASS exact-head + a separate Lead ASSIGN.
+
+Reconcile: marker validated before ids; raw<delta FAIL full count, raw>delta BLOCKED; systemd missing sha/exec_start BLOCKED fail-closed.
