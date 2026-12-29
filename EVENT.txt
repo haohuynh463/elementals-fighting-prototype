@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-restart-on-event-impl-20261229-0850
-at=2026-12-29T09:01:36+07:00
+at=2026-12-29T09:12:46+07:00
