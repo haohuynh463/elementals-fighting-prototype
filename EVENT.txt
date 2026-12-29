@@ -1,5 +1,5 @@
 role=content
-event=done
+event=claim
 issue=315
-event_id=content-sentinel-card0-rootcause-20261229-0756
-at=2026-12-29T08:08:49+07:00
+event_id=content-card0-incident-fixture-20261229-0814
+at=2026-12-29T08:22:17+07:00
