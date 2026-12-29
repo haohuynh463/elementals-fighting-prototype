@@ -141,15 +141,24 @@ def preflight(ev):
     if not isinstance(unit, dict) or not unit.get("name"):
         return _result("BLOCKED", 3, "unit_evidence_missing", ev)
     unit_sha = unit.get("unit_sha256")
-    exec_start = unit.get("exec_start") or ""
-    hits = _shell_hits(exec_start)
-    if hits or unit.get("exec_start_post"):
-        return _result("REJECT", 2, "unit_execstart_shell_or_drift", ev,
-                       unit_sha256=unit_sha, metachar_hits=hits)
-    if unit.get("expected_unit_sha256") and \
-            unit["expected_unit_sha256"] != unit_sha:
+    expected_sha = unit.get("expected_unit_sha256")
+    if not isinstance(unit_sha, str) or not unit_sha.strip() or \
+            not isinstance(expected_sha, str) or not expected_sha.strip():
+        return _result("BLOCKED", 3, "unit_sha_unproven", ev,
+                       unit_sha256=unit_sha)
+    if expected_sha != unit_sha:
         return _result("REJECT", 2, "unit_sha_drift", ev,
                        unit_sha256=unit_sha)
+    exec_start = unit.get("exec_start")
+    if not isinstance(exec_start, str) or not exec_start.strip():
+        return _result("BLOCKED", 3, "exec_start_unproven", ev,
+                       unit_sha256=unit_sha)
+    hits = _shell_hits(exec_start)
+    expected_exec = unit.get("expected_exec_start")
+    if hits or unit.get("exec_start_post") or \
+            (expected_exec is not None and expected_exec != exec_start):
+        return _result("REJECT", 2, "unit_execstart_shell_or_drift", ev,
+                       unit_sha256=unit_sha, metachar_hits=hits)
     if mode == "systemd_user" and not ev.get("user_bus_available"):
         return _result("BLOCKED", 3, "user_bus_unavailable", ev,
                        unit_sha256=unit_sha,
@@ -179,28 +188,44 @@ def done_gate(ev):
         return _result("BLOCKED", 3, "history_marker_missing", ev)
     if ev.get("history_reads_disagree"):
         return _result("BLOCKED", 3, "history_read_race", ev)
+    if not isinstance(before, int) or isinstance(before, bool) or \
+            not isinstance(after, int) or isinstance(after, bool) or \
+            before < 0 or after < 0:
+        return _result("BLOCKED", 3, "history_marker_malformed", ev)
+    marker_delta = after - before
+    if marker_delta < 0:
+        return _result("BLOCKED", 3, "history_marker_regressed", ev,
+                       card_history_delta=marker_delta)
     ids = ev.get("approval_ids_in_window")
     duplicate_ids = []
-    if isinstance(ids, list):
+    unexplained = 0
+    if ids is not None:
+        if not isinstance(ids, list) or not all(
+                isinstance(i, (str, int)) and not isinstance(i, bool)
+                for i in ids):
+            return _result("BLOCKED", 3, "approval_ids_malformed", ev,
+                           card_history_delta=marker_delta)
         seen = set()
         for i in ids:
-            if i in seen:
+            if i in seen and i not in duplicate_ids:
                 duplicate_ids.append(i)
             seen.add(i)
-        delta = len(seen)
+        raw = len(ids)
+        if raw > marker_delta:
+            return _result("BLOCKED", 3, "marker_ids_mismatch", ev,
+                           card_history_delta=marker_delta,
+                           duplicate_ids=duplicate_ids)
+        unexplained = marker_delta - raw
+        delta = len(seen) + unexplained
     else:
-        if not isinstance(before, int) or isinstance(before, bool) or \
-                not isinstance(after, int) or isinstance(after, bool):
-            return _result("BLOCKED", 3, "history_marker_malformed", ev)
-        delta = after - before
-    if delta < 0:
-        return _result("BLOCKED", 3, "history_marker_regressed", ev,
-                       card_history_delta=delta)
+        delta = marker_delta
     claimed = ev.get("claimed_card_count_routine")
     extra = {"duplicate_ids": duplicate_ids} if duplicate_ids else {}
+    if unexplained:
+        extra["unexplained_delta"] = unexplained
     if delta > 0:
         return _result("FAIL", 2, "card_history_delta_positive", ev,
-                       card_history_delta=delta,
+                       card_history_delta=marker_delta,
                        card_count_routine=delta,
                        claimed_card_count_routine=claimed, **extra)
     pending_after = ev.get("pending_after")
