@@ -34,7 +34,18 @@ singleton; the 60s hook runs canonical `hook-check.sh`
 normal signal check. A max-runtime timeout exit 3 autorestarts a
 fresh supervise process with no wake event and no AI wake (ledger
 exited(timeout) -> restarted, backoff capped at 0s, clean idle
-cycle; early rc3 surfaces). Stale heartbeat (>90s) or dead PID,
+cycle; early rc3 surfaces). Restart-on-event (Issue #315, FI matrix
+8170847733 Case 1-5): a child event exit 0 appends exactly one wake
+event and supervise rearms itself immediately (fresh detached
+supervise, baseline already advanced so the token cannot replay)
+without waiting for ack or a model turn; `check` with a dead
+supervisor plus an unacked event restarts first and then wakes with
+the same event_id, so ack lag never gates liveness. A restart that
+followed exit_reason=event does not consume the dead_again budget,
+and guard/backoff traces from before the current boot_epoch are
+reset, while a real crash loop (error_budget, killed streak, or
+same-key event replay >=3 in 300s) still fails closed BLOCKED and
+an event exit never resets the crash budget. Stale heartbeat (>90s) or dead PID,
 detected by that hook check, restarts at
 most once per 300s window with a `restart.jsonl` trace; corrupt state
 or a second death exits 5 with BLOCKED_SYSTEM and no restart; network

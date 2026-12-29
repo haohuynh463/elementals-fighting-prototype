@@ -13,10 +13,23 @@ if mode == "corrupt":
         json.dumps({"result": "invalid_state", "error_kind": "invalid_state"}))
     print(json.dumps({"result": "error_budget", "error_kind": "invalid_state"}))
     sys.exit(5)
-if mode == "event":
-    print(json.dumps({"result": "event", "key": "presentation|222",
-                      "detail": {"seq": 42, "token": "222"}}))
-    sys.exit(0)
+if mode in ("event", "event_then_network"):
+    counter = os.path.join(state_dir, "event-count.txt")
+    n = int(open(counter).read()) if os.path.exists(counter) else 0
+    open(counter, "w").write(str(n + 1))
+    if n == 0:
+        # real sentinel advances baseline before event exit
+        json.dump({"baseline": "presentation|222",
+                   "status_title": "agent-status s42 g=222"},
+                  open(os.path.join(
+                      state_dir, "sentinel-presentation.json"), "w"))
+        print(json.dumps({"result": "event", "key": "presentation|222",
+                          "detail": {"seq": 42, "token": "222"}}))
+        sys.exit(0)
+    if mode == "event_then_network":
+        print(json.dumps({"result": "error_budget", "errors": 8}))
+        sys.exit(5)
+    time.sleep(30)
 if mode == "network":
     print(json.dumps({"result": "error_budget", "errors": 8}))
     sys.exit(5)
@@ -35,6 +48,11 @@ if mode in ("kill3_then_event", "kill_always", "kill1_then_event"):
     if mode == "kill_always" or n < (1 if mode == "kill1_then_event" else 3):
         time.sleep(0.22)  # >=3 heartbeat cycles at heartbeat-s 0.05
         os.kill(os.getpid(), 9)
+    ecounter = os.path.join(state_dir, "kill-event-count.txt")
+    en = int(open(ecounter).read()) if os.path.exists(ecounter) else 0
+    open(ecounter, "w").write(str(en + 1))
+    if en:
+        time.sleep(30)
     print(json.dumps({"result": "event", "key": "presentation|333",
                       "detail": {"seq": 43, "token": "333"}}))
     sys.exit(0)
@@ -45,6 +63,9 @@ if mode == "token":
     while time.time() - t0 < 5:
         tok = open(os.path.join(state_dir, "token.txt")).read().strip()
         if tok and f"presentation|{tok}" != handled:
+            json.dump({"baseline": f"presentation|{tok}"},
+                      open(os.path.join(
+                          state_dir, "sentinel-presentation.json"), "w"))
             print(json.dumps({"result": "event", "key": f"presentation|{tok}",
                               "pickup_s": round(time.time() - t0, 3)}))
             sys.exit(0)
@@ -139,8 +160,11 @@ with tempfile.TemporaryDirectory() as td:
     out, _ = p.communicate(timeout=10); pickup = time.time() - t0
     payload = json.loads(out)
     check("restart token-pending: duplicate=0 missed=0 pickup fast",
-          alive_no_wake and payload["key"] == "presentation|222" and pickup < 1.0,
+          alive_no_wake and payload["key"] == "presentation|222" and pickup < 1.0
+          and payload.get("restarted") is True and payload.get("new_pid"),
           f"pickup={pickup:.3f}s")
+    try: os.killpg(os.getpgid(payload["new_pid"]), signal.SIGKILL)
+    except Exception: pass
 
     # 7 event file: emit -> hook check wake exit10 w/ event_id -> ack -> alive
     st = os.path.join(td, "s7"); os.makedirs(st)
@@ -230,20 +254,26 @@ with tempfile.TemporaryDirectory() as td:
               open(os.path.join(st, "sentinel-presentation.json"), "w"))
     r = run_wd("supervise", st, fake, env={"FAKE_MODE": "event"},
                extra=["--ledger-heartbeat-s", "0.1"])
+    out11 = json.loads(r.stdout); time.sleep(0.6)
     recs = ledger_records(st)
-    check("ledger started+exited(event) written by supervise",
-          r.returncode == 0 and [x["event_type"] for x in recs] ==
-          ["started", "exited"] and recs[1]["event_key"] == "presentation:222"
+    check("ledger started+exited(event)+restarted (restart-on-event)",
+          r.returncode == 0 and out11.get("restarted") is True
+          and [x["event_type"] for x in recs][:3] ==
+          ["started", "exited", "restarted"]
+          and recs[1]["event_key"] == "presentation:222"
           and recs[1]["event_seq"] == 42
           and recs[0]["baseline_token"] == "111"
           and recs[0]["baseline_seq"] == 40, str([x["event_type"] for x in recs]))
-    eid = json.loads(r.stdout)["event_id"]
+    eid = out11["event_id"]
     r = run_wd("ack", st, fake, extra=["--event-id", eid])
     recs = ledger_records(st)
-    check("ack appends acked record, chain valid",
-          r.returncode == 0 and recs[-1]["event_type"] == "acked"
-          and ledger.validate_chain(recs)["state"] == "exited",
+    check("ack appends acked record, chain valid, supervisor alive",
+          r.returncode == 0
+          and any(x["event_type"] == "acked" for x in recs)
+          and ledger.validate_chain(recs)["state"] == "active",
           str([x["event_type"] for x in recs]))
+    try: os.killpg(os.getpgid(out11["new_pid"]), signal.SIGKILL)
+    except Exception: pass
 
     # 12 heartbeat records + assess live; kill -> reconcile + restarted
     st = os.path.join(td, "s12"); os.makedirs(st)
@@ -271,10 +301,14 @@ with tempfile.TemporaryDirectory() as td:
     recs = ledger_records(st)
     kinds = [x["event_type"] for x in recs]
     restarted = [x for x in recs if x["event_type"] == "restarted"]
+    out12 = json.loads(r.stdout); time.sleep(0.6)
+    recs = ledger_records(st); kinds = [x["event_type"] for x in recs]
     check("kill supervisor+child -> exited(killed)+restarted gap/backoff",
           r.returncode == 0 and "exited" in kinds and restarted
           and restarted[0]["gap_seconds"] >= restarted[0]["backoff_seconds"] >= 5
-          and kinds[-1] == "exited", str(kinds))
+          and kinds.count("restarted") >= 2, str(kinds))
+    try: os.killpg(os.getpgid(out12["new_pid"]), signal.SIGKILL)
+    except Exception: pass
 
     # 13 corrupt ledger -> BLOCKED zero-write, no spawn, file untouched
     st = os.path.join(td, "s13"); os.makedirs(os.path.join(st, "liveness"))
@@ -548,6 +582,8 @@ with tempfile.TemporaryDirectory() as td:
           and not os.path.exists(
               os.path.join(st, "BLOCKED_SYSTEM-presentation.json")),
           f"rc={r.returncode} kills={len(kills)} out={r.stdout.strip()[:120]}")
+    try: os.killpg(os.getpgid(json.loads(r.stdout)["new_pid"]), signal.SIGKILL)
+    except Exception: pass
 
     # 24 crash loop: child always SIGKILLs itself -> 4 restarts, 5th
     # killed exit in window fails closed BLOCKED exit5, no 6th spawn.
@@ -591,11 +627,165 @@ with tempfile.TemporaryDirectory() as td:
     kills = [x for x in log if x.get("reason") == "child_killed"
              and x["action"] == "restart"]
     check("ledger-on killed child -> restarted gap/backoff cap60",
-          r.returncode == 0 and len(kills) == 1 and len(restarted) == 1
+          r.returncode == 0 and len(kills) == 1 and len(restarted) >= 1
           and restarted[0]["backoff_seconds"] == 5
-          and 5 <= restarted[0]["gap_seconds"] <= 60
-          and ledger.validate_chain(recs)["state"] == "exited",
+          and 5 <= restarted[0]["gap_seconds"] <= 60,
           f"rc={r.returncode} restarted={restarted} out={r.stdout.strip()[:120]}")
+    try: os.killpg(os.getpgid(json.loads(r.stdout)["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+    # 26 FI Case1: event exit right after restart -> supervisor rearms
+    # itself, exactly one wake event, heartbeat advances, no ack needed
+    st = os.path.join(td, "s26"); os.makedirs(st)
+    json.dump({"baseline": "presentation|111",
+               "status_title": "agent-status s40 g=111"},
+              open(os.path.join(st, "sentinel-presentation.json"), "w"))
+    t0 = time.time()
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "event"},
+               extra=["--ledger-mode", "off"])
+    out = json.loads(r.stdout); time.sleep(0.6)
+    hb1 = json.load(open(os.path.join(st, "heartbeat-presentation.json")))
+    time.sleep(0.3)
+    hb2 = json.load(open(os.path.join(st, "heartbeat-presentation.json")))
+    wake = [e for e in json.loads(run_wd("events", st, fake).stdout)["events"]
+            if e.get("wake")]
+    log = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    check("FI1 event-exit rearm <=60s, 1 wake, heartbeat advance, no ack",
+          r.returncode == 0 and out.get("restarted") is True
+          and time.time() - t0 <= 60 and len(wake) == 1
+          and hb2["heartbeat_epoch"] > hb1["heartbeat_epoch"]
+          and hb2["supervisor_pid"] == out["new_pid"]
+          and log[-1]["reason"] == "event_restart"
+          and log[-1]["exit_reason"] == "event"
+          and not os.path.exists(
+              os.path.join(st, "BLOCKED_SYSTEM-presentation.json")),
+          r.stdout.strip()[:200])
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+    # 27 FI Case2/3b: dead supervisor + unacked event + recent restart
+    # trace that followed an event exit -> check restarts FIRST (not
+    # wake-only, not dead_again BLOCKED), same event_id, then ack+alive
+    st = os.path.join(td, "s27"); os.makedirs(st)
+    r = run_wd("emit", st, fake, extra=["--kind", "event",
+               "--payload-json", '{"key":"presentation|222"}'])
+    eid = json.loads(r.stdout)["event_id"]
+    json.dump({"supervisor_pid": 999999, "child_pid": 999998,
+               "heartbeat_epoch": time.time() - 200},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    with open(os.path.join(st, "restart.jsonl"), "w") as f:
+        f.write(json.dumps({"action": "restart", "reason": "event_restart",
+                            "exit_reason": "event", "new_pid": 999997,
+                            "epoch": time.time() - 80}) + "\n")
+    r = run_wd("check", st, fake, env={"FAKE_MODE": "alive"})
+    out = json.loads(r.stdout); time.sleep(0.5)
+    hb = json.load(open(os.path.join(st, "heartbeat-presentation.json")))
+    check("FI2/3 unacked+dead -> restart first, same event_id, no BLOCKED",
+          r.returncode == 10 and out["result"] == "restarted"
+          and out["event_id"] == eid and out["new_pid"]
+          and hb["supervisor_pid"] == out["new_pid"]
+          and not os.path.exists(
+              os.path.join(st, "BLOCKED_SYSTEM-presentation.json")),
+          r.stdout.strip()[:200])
+    run_wd("ack", st, fake, extra=["--event-id", eid])
+    # heartbeat file may lag a cycle; refresh age only, pid is real
+    hb["heartbeat_epoch"] = time.time()
+    json.dump(hb, open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    r = run_wd("check", st, fake)
+    check("FI2 ack after rearm -> alive exit0",
+          r.returncode == 0 and '"alive"' in r.stdout, r.stdout.strip()[:160])
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
+    # 28 FI Case3/5 guard exclusion (pure): event/boot exempt, crash not
+    now = time.time(); boot = wd_mod.boot_epoch() or int(now - 3600)
+    check("FI3/5 dead_again exclusion event+boot, crash still applies",
+          wd_mod.dead_again_applies(
+              {"reason": "event_restart", "exit_reason": "event",
+               "epoch": now - 80}, now, 300, boot=boot) is False
+          and wd_mod.dead_again_applies(
+              {"reason": "heartbeat_stale_or_dead", "epoch": now - 80},
+              now, 300, boot=boot, prior_exit_reason="event") is False
+          and wd_mod.dead_again_applies(
+              {"reason": "heartbeat_stale_or_dead", "epoch": boot - 10},
+              now, 300, boot=boot) is False
+          and wd_mod.dead_again_applies(
+              {"reason": "heartbeat_stale_or_dead",
+               "exit_reason": "killed", "epoch": now - 80},
+              now, 300, boot=boot) is True
+          and wd_mod.dead_again_applies(
+              {"reason": "network_error_budget", "exit_reason": "error",
+               "epoch": now - 80}, now, 300, boot=boot) is True)
+
+    # 29 FI Case4: event exit does not reset crash budget; same-key
+    # event replay loop fails closed with no spawn
+    st = os.path.join(td, "s29"); os.makedirs(st)
+    r = run_wd("supervise", st, fake,
+               env={"FAKE_MODE": "event_then_network"},
+               extra=["--ledger-mode", "off"])
+    # event restart is detached: poll for the crash-loop BLOCKED
+    blocked_path = os.path.join(st, "BLOCKED_SYSTEM-presentation.json")
+    for _ in range(100):
+        if os.path.exists(blocked_path):
+            break
+        time.sleep(0.1)
+    log = [json.loads(l) for l in open(os.path.join(st, "restart.jsonl"))]
+    blocked = json.load(open(blocked_path)) if os.path.exists(
+        blocked_path) else {}
+    check("FI4 event then crash loop -> BLOCKED, bounded spawns",
+          r.returncode == 0 and json.loads(r.stdout).get("restarted")
+          and blocked.get("reason") == "dead_again_within_budget"
+          and [x.get("reason") for x in log] ==
+          ["event_restart", None, "network_error_budget", None],
+          f"rc={r.returncode} blocked={blocked.get('reason')} "
+          f"log={[x.get('reason') for x in log]}")
+    st = os.path.join(td, "s29b"); os.makedirs(st)
+    with open(os.path.join(st, "restart.jsonl"), "w") as f:
+        for i in range(3):
+            f.write(json.dumps(
+                {"action": "restart", "reason": "event_restart",
+                 "exit_reason": "event", "key": "presentation|222",
+                 "new_pid": 999990 + i, "epoch": time.time() - 10}) + "\n")
+    r = run_wd("supervise", st, fake, env={"FAKE_MODE": "event"},
+               extra=["--ledger-mode", "off"])
+    check("FI4 same-key event replay x3 -> BLOCKED no spawn",
+          r.returncode == 5 and "event_replay_loop" in r.stdout
+          and len(open(os.path.join(st, "restart.jsonl")).readlines()) == 3,
+          r.stdout.strip()[:200])
+
+    # 30 FI Case5: boot-epoch change, old guard trace + old unacked
+    # event -> restart, same event_id dedupe, baseline not replayed
+    st = os.path.join(td, "s30"); os.makedirs(st)
+    json.dump({"baseline": "presentation|222"},
+              open(os.path.join(st, "sentinel-presentation.json"), "w"))
+    open(os.path.join(st, "token.txt"), "w").write("222")
+    r = run_wd("emit", st, fake, extra=["--kind", "event",
+               "--payload-json", '{"key":"presentation|222"}'])
+    eid = json.loads(r.stdout)["event_id"]
+    evpath = os.path.join(st, "events-presentation.jsonl")
+    evs = [json.loads(l) for l in open(evpath)]
+    evs[0]["epoch"] = (wd_mod.boot_epoch() or int(time.time())) - 100
+    open(evpath, "w").write("\n".join(json.dumps(e) for e in evs) + "\n")
+    json.dump({"supervisor_pid": 999999, "child_pid": 999998,
+               "heartbeat_epoch": time.time() - 600},
+              open(os.path.join(st, "heartbeat-presentation.json"), "w"))
+    with open(os.path.join(st, "restart.jsonl"), "w") as f:
+        f.write(json.dumps(
+            {"action": "restart", "reason": "heartbeat_stale_or_dead",
+             "exit_reason": "killed", "new_pid": 999997,
+             "epoch": (wd_mod.boot_epoch() or int(time.time())) - 50}) + "\n")
+    r = run_wd("check", st, fake, env={"FAKE_MODE": "token"})
+    out = json.loads(r.stdout); time.sleep(0.6)
+    wake = [e for e in json.loads(run_wd("events", st, fake).stdout)["events"]
+            if e.get("wake")]
+    check("FI5 boot change restart, old event dedupe, no token replay",
+          r.returncode == 10 and out["result"] == "restarted"
+          and out["event_id"] == eid and len(wake) == 1
+          and wake[0]["event_id"] == eid,
+          r.stdout.strip()[:200])
+    try: os.killpg(os.getpgid(out["new_pid"]), signal.SIGKILL)
+    except Exception: pass
+
 
 print(f"\n{sum(results)}/{len(results)} PASS")
 sys.exit(0 if all(results) else 1)

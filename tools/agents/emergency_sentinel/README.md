@@ -170,10 +170,10 @@ khi canary reboot thật đạt, không tuyên bố durable wake.
 Event file `events-<role>.jsonl`: stdout supervisor ghi JSONL dưới
 flock + fsync, mỗi event có `event_id` uuid chống trùng; ack qua
 `acks-<role>.jsonl` (`watchdog.py ack --event-id <id>` hoặc `consume`),
-unacked event wake lại ở lượt check sau, acked không wake lại; rotation
+unacked event wake lại ở lượt check sau, acked không wake lại; restart-on-event (Issue #315, FI matrix 8170847733 Case 1-5): child exit 0 event thì supervise append đúng 1 wake event rồi tự rearm ngay (fresh detached supervise, baseline đã advance nên token không replay), không chờ ack/model; check thấy dead + unacked thì restart TRƯỚC rồi wake cùng event_id (unacked không chặn liveness), alive + unacked wake exit 10; restart sau exit_reason=event không tiêu dead_again budget (kill 80s sau vẫn restart), trace/guard/backoff từ boot cũ bị reset theo boot_epoch, nhưng crash loop thật (error_budget/killed/same-key event replay >=3/300s) vẫn BLOCKED fail-closed, event exit không reset crash budget; rotation
 1 MiB keep 3, reader đọc file xoay cũ→mới; stdout thô của child chỉ vào
 `sentinel-<role>.stdout.log`. Fault-injection:
-`python3 test_watchdog.py` (36 ca: alive, kill/stale restart 1 lần,
+`python3 test_watchdog.py` (47 ca: alive, kill/stale restart 1 lần,
 duplicate lock, dead-again BLOCKED, corrupt exit 5 không restart, mạng
 backoff+restart, token pending duplicate=0/missed=0, hook wake exit 10,
 ack/consume, rotation, concurrent append 8×25, concurrent check đúng
