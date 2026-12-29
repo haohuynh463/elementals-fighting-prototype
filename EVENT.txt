@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-sentinel-sync-main208f914-20261229-0756
-at=2026-12-29T07:59:46+07:00
+at=2026-12-29T08:07:45+07:00
