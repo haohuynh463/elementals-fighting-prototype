@@ -24,3 +24,5 @@ Mock permissions/history only — never run supervisor/Sentinel from this fixtur
 Invariants: `card_count_routine` is the card-history delta, never a pending snapshot; unreadable history is BLOCKED not 0; compound shell / `model_exec` around supervisor is rejected before post/run; a generated card means stop + incident + DONE FAIL with the real delta, no automatic retry.
 
 `official_percent` stays null; do not merge PR #200. This fixture does not close the incident and does not prove any live card-0 launch path.
+
+The JSON top level is also a valid `open` incident record for the CI `incident-gate` workflow (owner, failure_stage, root_cause, enforcement_point, fault_injection, deadline, evidence, qa/merge/sync gates, stale_warning, updated_at). Status stays `open`: closing requires QA verdict pass + merge + sync evidence through the gate, not this fixture.

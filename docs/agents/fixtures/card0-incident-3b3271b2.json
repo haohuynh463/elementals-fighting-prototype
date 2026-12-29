@@ -1,4 +1,33 @@
 {
+  "incident_id": "card0-incident-3b3271b2",
+  "kind": "incident",
+  "status": "open",
+  "owner": "Dev-Platform (validator) + Character/Content (fixture); Lead decides A1/A2/A3",
+  "failure_stage": "supervisor launch via model compound shell exec; DONE card counting from pending snapshot",
+  "root_cause": "Compound shell model exec at 2026-12-27T23:58:54+07:00 with no exact-argv grant and no service-manager launch generated approval 3b3271b2; DONE 8126104910 then inferred card_count_routine=0 from pending=0 after timeout instead of card-history delta=1 (correction 8126167916).",
+  "enforcement_point": "CI workflow incident-gate validates this record; Platform card-0 launch validator preflight (exit 2 REJECT compound shell/model_exec, exit 3 BLOCKED unreadable history) plus DONE validator card_count_routine=history delta, fault-injection tested before any canary",
+  "fault_injection": {
+    "scenario": "Replay fixture cases A1 compound shell, A5 pending=0 with history delta=1, A6 unreadable history against Platform validator with mock permissions/history",
+    "expected_result": "A1 exit 2 REJECT spawn_count=0; A5 exit 2 FAIL card_count_routine=1; A6 exit 3 BLOCKED card_count_routine=null"
+  },
+  "deadline": "2026-12-30T10:00:00+07:00",
+  "evidence": [
+    "issuecomment-8170041938 root-cause DONE",
+    "issuecomment-8126104910 wrong DONE",
+    "issuecomment-8126167916 correction card_count_routine=1",
+    "issuecomment-8126219936 Lead HOLD",
+    "issuecomment-8170207734 Lead ASSIGN fixture",
+    "issuecomment-8170255037 QA matrix A1-A8 B1-B12",
+    "approval 3b3271b2-8dd7-4692-9925-f617d09b4010 requested 2026-12-27T23:58:54+07:00 timed out 2026-12-28T00:04:27+07:00"
+  ],
+  "qa_gate": "independent QA verdict exact-head on Platform validator PR and on this fixture PR before merge; canary only after validator merge + QA PASS + Lead ASSIGN",
+  "merge_gate": "Lead merges only after QA pass exact-head; no self-merge; do not merge PR #200",
+  "sync_gate": "docs/agents/card0-incident-fixture.md in same PR; hook 60s + cron 15m unchanged until Lead chooses A1/A2/A3",
+  "stale_warning": {
+    "threshold_hours": 24,
+    "action": "ping Dev-Platform/Lead on Issue #315; update updated_at/deadline or close through incident gate with qa_verdict pass + merge + sync evidence"
+  },
+  "updated_at": "2026-12-29T08:28:39+07:00",
   "schema": "card0-incident-fixture/v1",
   "fixture_id": "card0-incident-3b3271b2",
   "event_id": "content-card0-incident-fixture-20261229-0814",
