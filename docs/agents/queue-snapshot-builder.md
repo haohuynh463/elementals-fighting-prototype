@@ -141,25 +141,49 @@ Exactly one JSON line. Success (exit `0`):
   self-generated. Failure is exit `2` with
   `{"status":"fail_closed","errors":[...],"snapshot":null,"source":null}`.
 
-Wiring sketch (later event): Lead/idle-guard runs the builder on the
-fresh STATUS body and queue files, feeds `.snapshot` to the
-queue-ready audit validator, and treats `fail_closed` or an audit
-`alert` as a Lead-visible incident instead of silently assuming the
-queue is empty.
+## Advisory wiring (Issue #315, repo-side entrypoint)
+
+The idle-guard/Lead-audit call point lives outside this repo (Lead
+hook/local audit), so this slice delivers the repo-side entrypoint
+Lead calls, in advisory/read-only mode. Exact command:
+
+```bash
+python3 tools/agents/queue_snapshot/queue_snapshot.py --advisory \
+  --status status.txt --approved approved.json --next next.json
+```
+
+- Same three read-only inputs and fail-closed contract as the plain
+  builder: malformed STATUS/queue exits `2` with one JSON line
+  (`advisory: null`), no traceback, nothing written to
+  GitHub/STATUS/queue.
+- On success (exit `0`) the output adds an `advisory` object:
+  `mode: advisory_read_only`,
+  `enforcement: none_lead_cutover_pending`, `flags`, `idle_roles`,
+  `idle_without_ready_roles`, `ready_count`, `role_count`, `roles`
+  (Flex counted when present in the STATUS block).
+- `flags` contains `idle_with_ready:<role>:<work_key>` for every
+  explicitly `ready` item with empty `blocked_by` whose role is
+  `idle`. An empty queue with idle roles produces no flag (no false
+  alert); idle-without-ready is reported as information only.
+- Flags never change the exit code and never write anything.
+  Enforcement cutover (treating a flag or `fail_closed` as a
+  Lead-visible incident / blocking assignment) is a Lead decision
+  after QA verdict on this slice; until then this is advisory only,
+  not production enforcement.
 
 ## Enforcement status
 
 - `scope`: long_term; `owner`: Dev-Presentation.
-- `enforcement`: advisory until wired — this slice is the builder
-  plus fault-injection tests only. The enforcement point is
-  Lead/idle-guard wiring after QA verdict + Lead merge of PR #257
-  (audit validator) and this slice; only then does an
-  idle-without-ready state become machine-detected end to end.
+- `enforcement`: advisory/read-only entrypoint wired repo-side
+  (`--advisory`, Issue #315); enforcement cutover is still pending a
+  Lead decision after QA verdict + Lead merge of this slice. Only
+  then does an idle-with-ready state become machine-enforced end to
+  end; until then flags are Lead-visible information, not a gate.
 - QA gate: independent verdict on the exact head after DONE; the
   author does not self-merge or self-verdict.
 - `expiry/review`: re-audit this contract whenever the STATUS line
   format, the approved/next queue item schema, or the audit snapshot
   schema changes; a schema change without a builder update must fail
   closed here, not silently misclassify.
-- Not production wiring, and no claim that the process/pilot/breaker
+- Not production enforcement, and no claim that the process/pilot/breaker
   gate has passed; `official_percent` stays `null`.

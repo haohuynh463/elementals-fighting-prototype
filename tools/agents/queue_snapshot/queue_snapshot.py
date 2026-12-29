@@ -43,7 +43,14 @@ never inferred from title/priority/an empty ``blocked_by``):
   ``canceled`` -> ``done``
 
 See ``docs/agents/queue-snapshot-builder.md`` for the full contract.
-This builder is not production wiring yet.
+
+Advisory wiring (Issue #315): ``--advisory`` is the repo-side
+read-only entrypoint Lead/idle-guard calls. It builds the same
+snapshot, then flags ``idle_with_ready:<role>:<work_key>`` for every
+explicitly ``ready`` queue item (empty ``blocked_by``) whose role is
+``idle`` in STATUS. Flags are advisory only: exit stays ``0``, nothing
+is written, and enforcement cutover stays a Lead decision. Malformed
+input still fails closed with exit ``2`` and one JSON line.
 """
 
 from __future__ import annotations
@@ -717,6 +724,46 @@ def build(status_raw, approved_raw, next_raw):
     return 0, {"status": "ok", "errors": [], "snapshot": snapshot, "source": source}
 
 
+def build_advisory(status_raw, approved_raw, next_raw):
+    """Advisory/read-only wiring entrypoint for Lead/idle-guard.
+
+    Returns (exit_code, output_dict). On success the output carries the
+    unchanged snapshot/source plus an ``advisory`` object; on malformed
+    input it is the same fail-closed shape with ``advisory: None``.
+    Never writes anything; flags never change the exit code.
+    """
+    exit_code, output = build(status_raw, approved_raw, next_raw)
+    if exit_code != 0:
+        output = dict(output)
+        output["advisory"] = None
+        return exit_code, output
+    snapshot = output["snapshot"]
+    states = {entry["role"]: entry["state"] for entry in snapshot["roles"]}
+    idle_roles = [entry["role"] for entry in snapshot["roles"]
+                  if entry["state"] == "idle"]
+    ready_items = [entry for entry in snapshot["queue"]
+                   if entry["status"] == "ready" and not entry["blocked_by"]]
+    flags = sorted(
+        "idle_with_ready:%s:%s" % (entry["role"], entry["work_key"])
+        for entry in ready_items
+        if states.get(entry["role"]) == "idle"
+    )
+    ready_roles = {entry["role"] for entry in ready_items}
+    output = dict(output)
+    output["advisory"] = {
+        "mode": "advisory_read_only",
+        "enforcement": "none_lead_cutover_pending",
+        "flags": flags,
+        "idle_roles": idle_roles,
+        "idle_without_ready_roles": [role for role in idle_roles
+                                     if role not in ready_roles],
+        "ready_count": len(ready_items),
+        "role_count": len(snapshot["roles"]),
+        "roles": [entry["role"] for entry in snapshot["roles"]],
+    }
+    return 0, output
+
+
 def _fail_output(errors):
     return {
         "status": "fail_closed",
@@ -733,9 +780,16 @@ def render(output):
 def _parse_args(argv):
     """--status/--approved/--next, each exactly once; else FailClosed."""
     paths = {}
+    advisory = False
     index = 0
     while index < len(argv):
         flag = argv[index]
+        if flag == "--advisory":
+            if advisory:
+                raise FailClosed(["cli_duplicate_argument:--advisory"])
+            advisory = True
+            index += 1
+            continue
         if flag not in ("--status", "--approved", "--next"):
             raise FailClosed(["cli_unknown_argument:%s" % flag])
         name = flag[2:]
@@ -750,6 +804,7 @@ def _parse_args(argv):
             raise FailClosed(["cli_missing_argument:--%s" % name])
     if list(paths.values()).count("-") > 1:
         raise FailClosed(["cli_multiple_stdin"])
+    paths["advisory"] = advisory
     return paths
 
 
@@ -766,11 +821,16 @@ def main(argv=None):
                     raw[name] = Path(paths[name]).read_bytes()
                 except OSError:
                     raise FailClosed(["%s_input_unreadable" % name])
-        exit_code, output = build(raw["status"], raw["approved"], raw["next"])
+        builder = build_advisory if paths["advisory"] else build
+        exit_code, output = builder(raw["status"], raw["approved"], raw["next"])
     except FailClosed as exc:
         exit_code, output = 2, _fail_output(exc.errors)
+        if "--advisory" in argv:
+            output["advisory"] = None
     except Exception:  # never leak a traceback; fail closed instead
         exit_code, output = 2, _fail_output(["internal_error"])
+        if "--advisory" in argv:
+            output["advisory"] = None
     sys.stdout.write(render(output) + "\n")
     return exit_code
 

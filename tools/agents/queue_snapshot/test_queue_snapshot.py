@@ -531,6 +531,64 @@ class BuilderTest(unittest.TestCase):
             self.assertEqual(out["status"], "fail_closed")
 
     # -- A4 CLI behaviour
+    # -- Advisory wiring (Issue #315): idle-guard/Lead audit entrypoint
+    def test_advisory_idle_with_ready_flagged(self):
+        code, out = qs.build_advisory(
+            status_body(), queue_bytes([item()]), queue_bytes([]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["advisory"]["mode"], "advisory_read_only")
+        self.assertEqual(
+            out["advisory"]["flags"],
+            ["idle_with_ready:Dev-Presentation:presentation:infra:x:v1"])
+        self.assertEqual(out["advisory"]["ready_count"], 1)
+        self.assertNotIn("Dev-Presentation",
+                         out["advisory"]["idle_without_ready_roles"])
+
+    def test_advisory_empty_queue_idle_no_false_alert(self):
+        code, out = qs.build_advisory(
+            status_body(), queue_bytes([]), queue_bytes([]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["advisory"]["flags"], [])
+        self.assertIn("Dev-Presentation", out["advisory"]["idle_roles"])
+        self.assertIn("Dev-Presentation",
+                      out["advisory"]["idle_without_ready_roles"])
+        self.assertEqual(out["advisory"]["ready_count"], 0)
+
+    def test_advisory_ready_blocked_or_active_not_flagged(self):
+        code, out = qs.build_advisory(
+            status_body(),
+            queue_bytes([item(blocked_by=["gate:a"]),
+                         item("gameplay:x:v2", role="Dev-Gameplay")]),
+            queue_bytes([]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["advisory"]["flags"], [])
+
+    def test_advisory_flex_counted_and_flagged(self):
+        body = status_body(extra="Flex: state:idle; main:0daa416; next:cho-viec")
+        # Flex must be inside the contiguous role block, before Lead.
+        lines = body.decode().splitlines()
+        flex = lines.pop(lines.index(
+            "Flex: state:idle; main:0daa416; next:cho-viec"))
+        lines.insert(lines.index(
+            "Lead: state:production; last:lead-1215; next:watch"), flex)
+        code, out = qs.build_advisory(
+            ("\n".join(lines) + "\n").encode(),
+            queue_bytes([item("flex:infra:x:v1", role="Flex")]),
+            queue_bytes([]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["advisory"]["role_count"], 6)
+        self.assertIn("Flex", out["advisory"]["roles"])
+        self.assertEqual(out["advisory"]["flags"],
+                         ["idle_with_ready:Flex:flex:infra:x:v1"])
+
+    def test_advisory_malformed_fail_closed(self):
+        code, out = qs.build_advisory(
+            b"not a status", queue_bytes([]), queue_bytes([]))
+        self.assertEqual(code, 2, out)
+        self.assertEqual(out["status"], "fail_closed")
+        self.assertIsNone(out["advisory"])
+        self.assertIsNone(out["snapshot"])
+
     def run_cli(self, args, stdin=b""):
         proc = subprocess.run(
             [sys.executable, str(Path(__file__).with_name("queue_snapshot.py"))] + args,
@@ -554,6 +612,26 @@ class BuilderTest(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             self.assertEqual(out["snapshot"]["queue"][0]["status"], "ready")
+
+    def test_cli_advisory_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status.txt"; status.write_bytes(status_body())
+            approved = Path(tmp) / "approved.json"
+            approved.write_bytes(queue_bytes([item()]))
+            nxt = Path(tmp) / "next.json"; nxt.write_bytes(queue_bytes([]))
+            code, out = self.run_cli(["--advisory", "--status", str(status),
+                                      "--approved", str(approved),
+                                      "--next", str(nxt)])
+            self.assertEqual(code, 0, out)
+            self.assertEqual(
+                out["advisory"]["flags"],
+                ["idle_with_ready:Dev-Presentation:presentation:infra:x:v1"])
+            code, out = self.run_cli(["--advisory", "--advisory",
+                                      "--status", str(status),
+                                      "--approved", str(approved),
+                                      "--next", str(nxt)])
+            self.assertEqual(code, 2, out)
+            self.assertIsNone(out["advisory"])
 
     def test_cli_errors_one_json_line_no_traceback(self):
         for args in ([], ["--status"], ["--bogus", "x"],
