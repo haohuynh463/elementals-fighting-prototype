@@ -22,7 +22,15 @@ single source of truth for the 60s hook:
   new_pid}. A second death within DEAD_AGAIN_S=300s of that restart writes
   BLOCKED_SYSTEM.json and exits 5 without restarting (no loop).
 - Exit classification of the child:
-  * 0 event: surface as-is (model rearms), no restart.
+  * 0 event: append exactly one wake event, then supervise rearms
+    itself immediately (fresh detached supervise, baseline already
+    advanced so the token cannot replay) without waiting for ack or
+    an AI/model turn. The wake event stays unacked for the hook/model;
+    ack lag never gates liveness. Repeated event exits for the same
+    key in the replay window fail closed BLOCKED (event_replay_loop),
+    and the error_budget restarts_used count is preserved across an
+    event restart (an event exit neither consumes nor resets the
+    crash budget).
   * 3 timeout (max-runtime no-event): supervise autorestarts a fresh
     supervise process itself, no wake event and no AI wake; the
     ledger chain records exited(timeout) -> restarted (backoff 0,
@@ -85,6 +93,8 @@ KILL_BACKOFF_CAP_S = 60    # killed-child restart backoff cap
 KILL_LOOP_MAX = 5          # >=5 killed exits in window -> BLOCKED
 KILL_LOOP_WINDOW_S = 600   # crash-loop window
 KILL_HEALTHY_RESET_S = 300 # healthy run resets the backoff ladder
+EVENT_REPLAY_MAX = 3       # same-key event restarts per window, then BLOCKED
+EVENT_REPLAY_WINDOW_S = 300
 
 def now_iso(ts=None):
     return datetime.fromtimestamp(ts or time.time(), VN).isoformat(timespec="seconds")
@@ -287,6 +297,61 @@ def last_restart(paths):
         pass
     return None
 
+def _restart_traces(paths):
+    out = []
+    try:
+        lines = open(paths.restart_log).read().strip().splitlines()
+    except Exception:
+        return out
+    for line in lines:
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return out
+
+def _event_replay_count(paths, key, now, window_s=EVENT_REPLAY_WINDOW_S,
+                        boot=None):
+    """Prior same-key event restarts in window (current boot only)."""
+    if not key:
+        return 0
+    n = 0
+    for r in _restart_traces(paths):
+        epoch = r.get("epoch")
+        if r.get("action") == "restart" \
+                and r.get("reason") == "event_restart" \
+                and r.get("key") == key \
+                and isinstance(epoch, (int, float)) \
+                and now - epoch <= window_s \
+                and not (boot and epoch < boot):
+            n += 1
+    return n
+
+def dead_again_applies(prev, now, window_s, boot=None,
+                       prior_exit_reason=None):
+    """Dead-again guard with event/boot exclusion (FI Case 1/3/5).
+
+    A restart that followed an exit_reason=event exit does not consume
+    the dead_again budget: the next death (e.g. kill -9 80s later)
+    restarts instead of BLOCKED. Traces from before the current boot
+    never block the first start after reboot. Every other death
+    inside the window still applies, so a real crash loop stays
+    fail-closed (at most one exempt restart per event exit, because
+    that restart trace records the following exit_reason)."""
+    if not prev:
+        return False
+    if prior_exit_reason == "event":
+        return False
+    if prev.get("exit_reason") == "event" or prev.get("reason") in (
+            "event_restart", "autorestart_event"):
+        return False
+    epoch = prev.get("epoch")
+    if not isinstance(epoch, (int, float)) or isinstance(epoch, bool):
+        return False
+    if boot and epoch < boot:
+        return False
+    return now - epoch < window_s
+
 def write_blocked(paths, reason, detail):
     atomic_json(paths.blocked, {"result": "BLOCKED_SYSTEM", "role": paths.role,
                                 "at": now_iso(), "reason": reason, "detail": detail})
@@ -445,7 +510,11 @@ def _reconcile_dead_active(mod, path, records):
 
 
 def _prior_killed_restarts(paths, now, window_s):
-    """Epochs of prior child_killed restart traces inside the window."""
+    """Epochs of prior child_killed restarts in window, current boot.
+
+    Guard/backoff traces from before a boot-epoch change are reset:
+    VM downtime was the backoff, the old boot must not charge the new
+    one (FI Case 5)."""
     epochs = []
     try:
         lines = open(paths.restart_log).read().strip().splitlines()
@@ -456,9 +525,11 @@ def _prior_killed_restarts(paths, now, window_s):
             r = json.loads(line)
         except Exception:
             continue
+        boot = boot_epoch()
         if r.get("action") == "restart" and r.get("reason") == "child_killed" \
                 and isinstance(r.get("epoch"), (int, float)) \
-                and now - r["epoch"] <= window_s:
+                and now - r["epoch"] <= window_s \
+                and not (boot and r["epoch"] < boot):
             epochs.append(r["epoch"])
     return epochs
 
@@ -693,6 +764,69 @@ def supervise(args):
                     {"phase": "exited",
                      "error": getattr(exc, "code", type(exc).__name__),
                      "detail": getattr(exc, "detail", "")})
+        if rc == 0:
+            # Restart-on-event (FI Case 1/2): append the wake event
+            # exactly once, then rearm immediately. Ack/model turn is
+            # never a liveness condition; the event stays unacked for
+            # the hook/model and baseline already advanced in the
+            # sentinel state, so the new child cannot replay it.
+            # Same-key event exits looping in the window are not a
+            # healthy event stream: fail closed instead of spawning.
+            ev = append_event(paths, "event",
+                              {"returncode": rc, "payload": payload},
+                              args.event_max_bytes, args.event_keep)
+            key = payload.get("key")
+            exit_epoch = time.time()
+            replay = _event_replay_count(paths, key, exit_epoch,
+                                         boot=boot_epoch())
+            if replay >= EVENT_REPLAY_MAX:
+                write_blocked(paths, "event_replay_loop",
+                              {"key": key, "replay": replay,
+                               "window_s": EVENT_REPLAY_WINDOW_S})
+                bev = append_event(paths, "blocked",
+                                   {"reason": "event_replay_loop",
+                                    "key": key, "replay": replay},
+                                   args.event_max_bytes, args.event_keep)
+                print(json.dumps({"result": "BLOCKED_SYSTEM",
+                                  "reason": "event_replay_loop",
+                                  "event_id": bev["event_id"],
+                                  "wake_event_id": ev["event_id"],
+                                  "role": args.role, "at": now_iso()}))
+                return 5
+            fcntl.flock(lock_f, fcntl.LOCK_UN); lock_f.close()
+            try:
+                proc = subprocess.Popen(
+                    _supervise_cmd(args, restarts_used),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+            except Exception as exc:
+                bev = append_event(
+                    paths, "blocked",
+                    {"reason": "event_restart_failed",
+                     "error": type(exc).__name__},
+                    args.event_max_bytes, args.event_keep)
+                print(json.dumps({"result": "BLOCKED_SYSTEM",
+                                  "reason": "event_restart_failed",
+                                  "event_id": bev["event_id"],
+                                  "wake_event_id": ev["event_id"],
+                                  "role": args.role, "at": now_iso()}))
+                return 5
+            append_jsonl(paths.restart_log, {
+                "at": now_iso(), "action": "restart", "role": args.role,
+                "reason": "event_restart", "exit_reason": "event",
+                "key": key, "old_pid": child.pid, "new_pid": proc.pid,
+                "exit_code": rc, "epoch": time.time(),
+                "boot_epoch": boot_epoch(),
+                "gap_seconds": round(time.time() - exit_epoch, 3),
+                "restarts_used": restarts_used})
+            summary = {"result": payload.get("result", "event"),
+                       "kind": "event", "event_id": ev["event_id"],
+                       "returncode": rc, "role": args.role,
+                       "at": now_iso(), "restarted": True,
+                       "new_pid": proc.pid}
+            if key: summary["key"] = key
+            print(json.dumps(summary))
+            return 0
         if rc is not None and rc < 0:
             # Killed child (SIGKILL pattern, Issue #315 cycle 4):
             # restart without waiting for the next external check.
@@ -744,7 +878,8 @@ def supervise(args):
                 return 5
             append_jsonl(paths.restart_log, {
                 "at": now_iso(), "action": "restart", "role": args.role,
-                "reason": "child_killed", "old_pid": child.pid,
+                "reason": "child_killed", "exit_reason": "killed",
+                "old_pid": child.pid,
                 "new_pid": proc.pid, "exit_code": rc, "streak": streak,
                 "backoff_s": backoff, "epoch": time.time(),
                 "gap_seconds": round(time.time() - exit_epoch, 3)})
@@ -776,7 +911,8 @@ def supervise(args):
             restarts_used += 1
             append_jsonl(paths.restart_log, {
                 "at": now_iso(), "action": "restart", "role": args.role,
-                "reason": "network_error_budget", "old_pid": child.pid,
+                "reason": "network_error_budget", "exit_reason": "error",
+                "old_pid": child.pid,
                 "new_pid": None, "epoch": time.time()})
             # One supervisor process per ledger run: the chain rejects a
             # restarted record with the same supervisor identity as the
@@ -821,8 +957,8 @@ def supervise(args):
                               "new_pid": proc.pid, "role": args.role,
                               "at": now_iso()}))
             return 0
-        # 0 event, early 3 stopped, 4 duplicate, other: surface.
-        kind = {0: "event", 3: "timeout"}.get(rc, "child_exit")
+        # Early 3 stopped, 4 duplicate, other: surface (0 handled above).
+        kind = {3: "timeout"}.get(rc, "child_exit")
         ev = append_event(paths, kind, {"returncode": rc, "payload": payload},
                           args.event_max_bytes, args.event_keep)
         summary = {"result": payload.get("result", kind), "kind": kind,
@@ -883,11 +1019,19 @@ def _check_locked(args, paths, autostart=False):
     decision = assess_ledger(args, paths)
     if decision is not None and args.ledger_mode == "enforce":
         reason = decision.get("reason")
-        if reason == "restart_pending" and not unacked_events(
-                paths, wake_only=True):
-            print(json.dumps({"result": "restart_pending",
-                              "liveness": decision}))
-            return 0
+        if reason == "restart_pending":
+            # Rearm already in flight (bounded by the assess window);
+            # an unacked wake is reported for exactly-once handling
+            # but never blocks or delays that rearm (FI Case 2).
+            pend = [] if autostart else unacked_events(
+                paths, wake_only=True)
+            out = {"result": "restart_pending", "liveness": decision}
+            if pend:
+                out.update({"event_id": pend[0]["event_id"],
+                            "kind": pend[0].get("kind"),
+                            "unacked_wake": len(pend)})
+                print(json.dumps(out)); return 10
+            print(json.dumps(out)); return 0
         if reason in ("ledger_corrupt", "ledger_unreadable",
                       "restart_loop", "abnormal_gap_unacked",
                       "clock_skew", "probe_error"):
@@ -899,20 +1043,45 @@ def _check_locked(args, paths, autostart=False):
                  "record_count": decision.get("record_count")})
     # Autostart never consumes/wakes on a pending event: it only makes
     # sure a supervisor is running and leaves the event for hook/model.
+    # Check-unacked never blocks liveness (FI Case 2/3b): alive +
+    # unacked wakes exactly once by event_id; dead + unacked restarts
+    # FIRST, then wakes with that same event_id. Only a pending
+    # fail-closed blocked (crash loop / corrupt / liveness) from the
+    # current boot withholds restart.
     pending = [] if autostart else unacked_events(paths, wake_only=True)
-    if pending:
-        blocked = pending[0].get("kind") == "blocked"
-        print(json.dumps({"result": "BLOCKED_SYSTEM" if blocked else "wake",
-                          "event_id": pending[0]["event_id"],
-                          "kind": pending[0].get("kind"), "unacked_wake": len(pending)}))
-        return 5 if blocked else 10
     hb = read_json(paths.heartbeat, {}) or {}
     age = time.time() - hb.get("heartbeat_epoch", 0)
-    if hb and age <= args.stale_s and pid_alive(hb.get("supervisor_pid")):
+    alive = bool(hb and age <= args.stale_s
+                 and pid_alive(hb.get("supervisor_pid")))
+    if alive:
+        if pending:
+            blocked = pending[0].get("kind") == "blocked"
+            print(json.dumps(
+                {"result": "BLOCKED_SYSTEM" if blocked else "wake",
+                 "event_id": pending[0]["event_id"],
+                 "kind": pending[0].get("kind"),
+                 "unacked_wake": len(pending), "alive": True}))
+            return 5 if blocked else 10
         print(json.dumps({"result": "alive", "age_s": round(age, 1),
                           "child_pid": hb.get("child_pid"),
                           "liveness": decision}))
         return 0
+    btime = boot_epoch()
+    if pending and pending[0].get("kind") == "blocked":
+        preason = (pending[0].get("payload") or {}).get("reason") or ""
+        pepoch = pending[0].get("epoch")
+        old_boot = bool(btime and isinstance(pepoch, (int, float))
+                        and pepoch < btime)
+        if not old_boot and (preason.startswith("crash_loop")
+                             or preason.startswith("corrupt")
+                             or preason.startswith("liveness_")
+                             or preason == "event_replay_loop"):
+            print(json.dumps({"result": "BLOCKED_SYSTEM",
+                              "reason": preason,
+                              "event_id": pending[0]["event_id"],
+                              "kind": "blocked",
+                              "unacked_wake": len(pending)}))
+            return 5
     # Dead or stale. Corrupt state: never restart.
     if os.path.exists(paths.sentinel_state) and read_json(paths.sentinel_state) is None:
         write_blocked(paths, "corrupt_state_check", {"heartbeat_age_s": round(age, 1)})
@@ -924,15 +1093,24 @@ def _check_locked(args, paths, autostart=False):
     prev = last_restart(paths)
     # Traces from before this boot describe a dead VM generation: a
     # reused PID must not read as restart-in-flight and the dead-again
-    # budget must not block the first autostart after reboot.
-    btime = boot_epoch()
-    if prev and btime and prev.get("epoch", 0) < btime:
+    # budget must not block the first start after reboot (FI Case 5).
+    if prev and btime and isinstance(prev.get("epoch"), (int, float)) \
+            and prev["epoch"] < btime:
         prev = None
+    prior_exit_reason = None
+    if pending and pending[0].get("kind") == "event":
+        prior_exit_reason = "event"
     if prev and pid_alive(prev.get("new_pid")):
         # Restart already in flight/alive: idempotent no-op, not BLOCKED.
-        print(json.dumps({"result": "restarting", "new_pid": prev.get("new_pid")}))
+        out = {"result": "restarting", "new_pid": prev.get("new_pid")}
+        if pending:
+            out.update({"event_id": pending[0]["event_id"],
+                        "unacked_wake": len(pending)})
+        print(json.dumps(out))
         return 0 if autostart else 10
-    if prev and time.time() - prev.get("epoch", 0) < args.dead_again_s:
+    if dead_again_applies(prev, time.time(), args.dead_again_s,
+                          boot=btime,
+                          prior_exit_reason=prior_exit_reason):
         write_blocked(paths, "dead_again_within_5min",
                       {"last_restart": prev, "heartbeat_age_s": round(age, 1)})
         ev = append_event(paths, "blocked", {"reason": "dead_again"},
@@ -975,15 +1153,21 @@ def _check_locked(args, paths, autostart=False):
         "heartbeat_age_s": round(age, 1),
         "old_pid": hb.get("supervisor_pid"), "old_child_pid": hb.get("child_pid"),
         "new_pid": proc.pid, "epoch": time.time(), "boot_epoch": btime,
+        "exit_reason": prior_exit_reason,
+        "pending_event_id": pending[0]["event_id"] if pending else None,
         "autostart": bool(autostart)})
     append_event(paths, "restart", {"new_pid": proc.pid,
                                     "heartbeat_age_s": round(age, 1),
                                     "autostart": bool(autostart)},
                  args.event_max_bytes, args.event_keep)
-    print(json.dumps({"result": "autostarted" if autostart else "restarted",
-                      "new_pid": proc.pid,
-                      "heartbeat_age_s": round(age, 1),
-                      "liveness": decision}))
+    out = {"result": "autostarted" if autostart else "restarted",
+           "new_pid": proc.pid, "heartbeat_age_s": round(age, 1),
+           "liveness": decision}
+    if pending:
+        out.update({"event_id": pending[0]["event_id"],
+                    "kind": pending[0].get("kind"),
+                    "unacked_wake": len(pending)})
+    print(json.dumps(out))
     # Autostart success must not wake the AI; the hook check path
     # keeps exit 10 so the model handles the restart exactly once.
     return 0 if autostart else 10
