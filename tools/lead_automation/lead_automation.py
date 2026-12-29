@@ -1157,6 +1157,71 @@ def preserved_token_map(st, role, token) -> dict:
     return out
 
 
+def _validated_agent_status_tokens(seq, tokens) -> dict:
+    """Full token map for STATUS/signal formatting, fail-closed.
+
+    Legacy maps predate Flex and lack "f" (treated as 0, Flex idle);
+    any other missing/extra key, bool, negative or oversized value
+    raises ValueError so a formatter can never silently drop or zero
+    an active role token (token f incident, 28-29/12/2026: the
+    deployed stage2 coordinator template omitted f= entirely, so the
+    Flex hook never woke on f).
+    """
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+        raise ValueError("agent-status format: malformed seq")
+    if not isinstance(tokens, dict) or not (
+            set(tokens) == set(TOKEN_KEYS)
+            or set(tokens) == set(TOKEN_KEYS) - {"f"}):
+        raise ValueError("agent-status format: missing token fields")
+    full = {**tokens, "f": tokens.get("f", 0)}
+    for k in TOKEN_KEYS:
+        v = full[k]
+        if isinstance(v, bool) or not isinstance(v, int) \
+                or v < 0 or v > _MAX_TOKEN:
+            raise ValueError(f"agent-status format: malformed token {k}")
+    return {k: full[k] for k in TOKEN_KEYS}
+
+
+def format_agent_status_line(seq, tokens) -> str:
+    """Canonical STATUS header line, Flex token included.
+
+    Single template every STATUS writer must use (the deployed
+    coordinator's update_status included): f=<nonzero> while Flex is
+    assigned, f=0 while Flex is idle, other tokens unchanged.
+    """
+    full = _validated_agent_status_tokens(seq, tokens)
+    return (f"agent-status: seq={seq} g={full['g']} p={full['p']} "
+            f"t={full['t']} q={full['q']} c={full['c']} "
+            f"f={full['f']} l={full['l']}")
+
+
+def format_signal_title(seq, tokens) -> str:
+    """Canonical agent-status signal commit title, Flex included."""
+    full = _validated_agent_status_tokens(seq, tokens)
+    return (f"agent-status s{seq} g={full['g']} p={full['p']} "
+            f"t={full['t']} q={full['q']} c={full['c']} "
+            f"f={full['f']} l={full['l']}")
+
+
+_AGENT_STATUS_LINE_RE = re.compile(
+    r"^agent-status:\s*seq=\d+\s+g=\d+\s+p=\d+\s+t=\d+\s+"
+    r"q=\d+\s+c=\d+(?:\s+f=\d+)?\s+l=\d+\s*$", re.M)
+
+
+def rewrite_agent_status_line(body, seq, tokens) -> str:
+    """STATUS body with its header rewritten by the canonical template.
+
+    Matches a legacy header without f= as well as the current one, so
+    the first write after syncing this formatter repairs a body that
+    still lacks the Flex token. A body with no agent-status header
+    raises ValueError (fail closed, never append a second header).
+    """
+    if not isinstance(body, str) or not _AGENT_STATUS_LINE_RE.search(body):
+        raise ValueError("agent-status format: no header line to rewrite")
+    return _AGENT_STATUS_LINE_RE.sub(
+        format_agent_status_line(seq, tokens), body, count=1)
+
+
 # Sources reconcile must never auto-clear on mere STATUS absence.
 PROTECTED_SOURCES = {"assign", "manual-expect"}
 # Phases proving the assign's STATUS write happened.

@@ -4,6 +4,24 @@ Canonical source in repo. The Lead account runs a deployed copy; any change
 lands here first (PR + QA verdict exact-head + merge), then the deployed
 copy is synced and checksum-verified. No Lead-local-only process changes.
 
+## Agent-status token header (Flex `f=`)
+
+The canonical STATUS header and signal-title templates live in
+`lead_automation.py`: `format_agent_status_line`,
+`format_signal_title`, and `rewrite_agent_status_line`. Every STATUS
+writer — including the deployed stage2 coordinator's
+`update_status`/`signal`, which lives on the Lead machine — must format
+through them, never a local template. The header always carries every
+role token in order `g p t q c f l`: `f=<nonzero>` while Flex is
+assigned, `f=0` while Flex is idle (28–29/12/2026 incident: the
+deployed template omitted `f=` entirely, so the Flex hook never woke
+on `f`; `ROLE_KEY` already mapped `flex -> f` and `parse_status`
+already read `f=`). `rewrite_agent_status_line` also matches a legacy
+header without `f=`, so the first write after syncing repairs it.
+Malformed token maps fail closed. After this lands, Lead syncs the
+deployed coordinator to the formatter and runs the Flex canary
+(`f` nonzero + pickup) before claiming the token live.
+
 ## Why
 
 22/12/2026: Dev-Platform stalled ~20 min (slice A) and ~45+14 min
