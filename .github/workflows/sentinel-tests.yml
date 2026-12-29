@@ -1,0 +1,56 @@
+name: Sentinel Tests
+
+# Issue #315 (event platform-ci-wiring-sentinel-tests-20261229-0622):
+# QA on PR #332 noted CI never ran the emergency-sentinel watchdog
+# suite or the sentinel-liveness ledger suite, so regressions in the
+# kill-9/backoff-cap and ledger seams could merge untested. This
+# workflow runs exactly those two suites exact-head on PRs touching
+# either sentinel tree (path filters below) and on push to main.
+# No secret, read-only token; docs_sync declared in the PR body.
+
+on:
+  pull_request:
+    paths:
+      - "tools/agents/emergency_sentinel/**"
+      - "tools/agents/sentinel_liveness/**"
+      - ".github/workflows/sentinel-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/agents/emergency_sentinel/**"
+      - "tools/agents/sentinel_liveness/**"
+      - ".github/workflows/sentinel-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinel-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # pipefail so a failing suite cannot be masked by tee
+      # (incident #138). Script mode matches the suites' README/QA
+      # invocation (test_ledger.py: 52 tests; test_watchdog.py: 40).
+      - name: Emergency sentinel watchdog tests
+        shell: bash
+        run: set -o pipefail; python3 tools/agents/emergency_sentinel/test_watchdog.py 2>&1 | tee test-output.txt
+      - name: Sentinel liveness ledger tests
+        shell: bash
+        run: set -o pipefail; python3 tools/agents/sentinel_liveness/test_ledger.py 2>&1 | tee -a test-output.txt
+      - name: Upload test output artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-tests-output
+          path: test-output.txt
+          if-no-files-found: ignore
