@@ -1,5 +1,5 @@
 role=platform
-event=claim
+event=done
 issue=315
 event_id=platform-card0-launch-validator-20261229-0814
-at=2026-12-29T08:27:22+07:00
+at=2026-12-29T08:46:30+07:00
