@@ -78,12 +78,9 @@ class FakeCoord:
         # supplied role lines replace the old ones. Missing token
         # keys would become 0 here, exactly like production.
         import re as _re
-        full = {k: tok.get(k, 0) for k in "gptqcl"}
-        body = _re.sub(
-            r"agent-status: seq=\d+ g=\d+ p=\d+ t=\d+ q=\d+ c=\d+ l=\d+",
-            f"agent-status: seq={seq} g={full['g']} p={full['p']} "
-            f"t={full['t']} q={full['q']} c={full['c']} l={full['l']}",
-            self.body)
+        # Canonical template (token f included): a coordinator that
+        # formats its own header without f= is the 28-29/12 incident.
+        body = la.rewrite_agent_status_line(self.body, seq, tok)
         for label, line in (lines or {}).items():
             if not isinstance(line, str):
                 continue
@@ -1904,15 +1901,12 @@ class TokenPreservationTest(unittest.TestCase):
 
         def update_status(self, seq, tok, lines, open_pr_count=None):
             super().update_status(seq, tok, lines, open_pr_count)
-            full = {k: tok.get(k, 0) for k in "gptqcl"}
             role_lines = "\n".join(
                 v for v in lines.values() if isinstance(v, str))
             self.body = (
                 "updated: 2026-12-27T10:25:07+07:00\nmain: 406c5a8\n"
-                f"open_PRS: 1\nagent-status: seq={seq} "
-                f"g={full['g']} p={full['p']} t={full['t']} "
-                f"q={full['q']} c={full['c']} l={full['l']}\n\n"
-                f"{role_lines}\n")
+                f"open_PRS: 1\n{la.format_agent_status_line(seq, tok)}"
+                f"\n\n{role_lines}\n")
             return "406c5a8"
 
     def body_with_tokens(self, seq=1754, g=0, p=0, t=0, q=27654, c=0,
@@ -2661,6 +2655,75 @@ class TokenPreservationTest(unittest.TestCase):
             with self.subTest(issue=bad), self.assertRaises(ValueError):
                 la.inbox_pointer(bad, 3)
 
+
+
+class AgentStatusTokenFTest(unittest.TestCase):
+    """Token f (Flex) in STATUS header + signal title (Issue #315,
+    event platform-token-f-agent-status-20261229-0712): f nonzero
+    while Flex is assigned, f=0 while idle, g/p/t/q/c/l unchanged."""
+
+    TOKENS = {"g": 27782, "p": 27783, "t": 27837, "q": 27827,
+              "c": 27764, "f": 27840, "l": 0}
+
+    def test_flex_assigned_f_nonzero_header_and_signal(self):
+        self.assertEqual(
+            la.format_agent_status_line(2357, self.TOKENS),
+            "agent-status: seq=2357 g=27782 p=27783 t=27837 "
+            "q=27827 c=27764 f=27840 l=0")
+        self.assertEqual(
+            la.format_signal_title(2357, self.TOKENS),
+            "agent-status s2357 g=27782 p=27783 t=27837 "
+            "q=27827 c=27764 f=27840 l=0")
+
+    def test_flex_idle_f_zero_other_tokens_unchanged(self):
+        idle = {**self.TOKENS, "f": 0}
+        line = la.format_agent_status_line(2357, idle)
+        self.assertIn(" f=0 l=0", line)
+        parsed = la.parse_status(line + "\nFlex: state:idle\n")
+        self.assertEqual(parsed["tokens"], idle)
+
+    def test_round_trip_parse_preserves_every_token(self):
+        body = (la.format_agent_status_line(2357, self.TOKENS)
+                + "\nFlex: state:assigned; assigned:#315\n")
+        parsed = la.parse_status(body)
+        self.assertEqual(parsed["seq"], 2357)
+        self.assertEqual(parsed["tokens"], self.TOKENS)
+
+    def test_rewrite_repairs_legacy_header_without_f(self):
+        legacy = ("updated: 2026-12-29T07:11:45+07:00\nmain: 5906b7c\n"
+                  "open_PRS: 4\nagent-status: seq=2356 g=27782 "
+                  "p=27783 t=27837 q=27827 c=27764 l=0\n\n"
+                  "Flex: state:idle; assigned:#315\n")
+        rewritten = la.rewrite_agent_status_line(legacy, 2357, self.TOKENS)
+        self.assertIn("f=27840", rewritten)
+        self.assertEqual(rewritten.count("agent-status:"), 1)
+        self.assertEqual(la.parse_status(rewritten)["tokens"], self.TOKENS)
+        # Idempotent: rewriting the repaired body keeps f.
+        again = la.rewrite_agent_status_line(rewritten, 2358, self.TOKENS)
+        self.assertIn("seq=2358", again)
+        self.assertIn("f=27840", again)
+
+    def test_legacy_token_map_without_f_formats_f_zero(self):
+        legacy = {k: v for k, v in self.TOKENS.items() if k != "f"}
+        self.assertIn(" f=0 l=0", la.format_agent_status_line(1, legacy))
+
+    def test_malformed_tokens_fail_closed(self):
+        for bad in ({**self.TOKENS, "f": -1}, {**self.TOKENS, "f": True},
+                    {**self.TOKENS, "t": "27837"},
+                    {k: v for k, v in self.TOKENS.items() if k != "t"},
+                    {**self.TOKENS, "x": 1}, None, []):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                la.format_agent_status_line(2357, bad)
+        for bad_seq in (-1, True, "2357", None):
+            with self.subTest(bad_seq=bad_seq), \
+                    self.assertRaises(ValueError):
+                la.format_signal_title(bad_seq, self.TOKENS)
+        with self.assertRaises(ValueError):
+            la.rewrite_agent_status_line("no header here", 1, self.TOKENS)
+
+    def test_role_key_map_includes_flex_f(self):
+        self.assertEqual(la.ROLE_KEY["flex"], "f")
+        self.assertEqual(la.TOKEN_KEYS, ("g", "p", "t", "q", "c", "f", "l"))
 
 
 if __name__ == "__main__":
