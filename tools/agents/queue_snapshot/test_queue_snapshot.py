@@ -367,11 +367,11 @@ class BuilderTest(unittest.TestCase):
         body = status_body().replace(b"mode: production", b"mode: prod\x07uction")
         self.assert_fail(self.build(status=body), "status_invalid_character")
 
-    def test_role_like_line_below_prose_is_history(self):
-        # Current STATUS appends a Flex role-like line after the
-        # prose/history sections; the canonical role block is the
-        # contiguous block under the header, so history is ignored
-        # (Flex schema/placement stays a Lead decision, see docs).
+    def test_flex_line_below_prose_is_counted(self):
+        # Current STATUS appends the Flex line after the
+        # prose/history sections; Flex is recognized at any valid
+        # position, so it is validated and counted (role_count 6),
+        # while other role-like history lines stay ignored.
         body = status_body(extra=(
             "Flex: state:assigned; assigned:#315; event_id:flex-1; "
             "main:0daa4160; checkpoint:2026-12-29T08:45:00+07:00; "
@@ -383,9 +383,18 @@ class BuilderTest(unittest.TestCase):
         flex = [l for l in lines if l.startswith("Flex:")][0]
         lines.remove(flex)
         lines.append(flex)
-        out = self.assert_ok(self.build(
-            status=("\n".join(lines) + "\n").encode()))
-        self.assertEqual(len(out["snapshot"]["roles"]), 5)
+        body2 = ("\n".join(lines) + "\n").encode()
+        out = self.assert_ok(self.build(status=body2))
+        self.assertEqual(len(out["snapshot"]["roles"]), 6)
+        states = {r["role"]: r["state"] for r in out["snapshot"]["roles"]}
+        self.assertEqual(states["Flex"], "assigned")
+        # Byte-stable on rerun; a second Flex line below the prose
+        # is a duplicate role, not history.
+        again = self.assert_ok(self.build(status=body2))
+        self.assertEqual(qs.render(out), qs.render(again))
+        dup = body2 + flex.encode() + b"\n"
+        self.assert_fail(self.build(status=dup),
+                         "status_duplicate_role:Flex")
 
     # -- QA FAIL 8172015544 regressions (Issue #315 ASSIGN 8172110206)
     def test_idle_done_historical_assigned_event_id(self):
@@ -466,7 +475,7 @@ class BuilderTest(unittest.TestCase):
         self.assertEqual(states, {
             "Dev-Gameplay": "idle", "Dev-Presentation": "idle",
             "Dev-Platform": "idle", "Character/Content": "idle",
-            "QA": "assigned",
+            "QA": "assigned", "Flex": "idle",
         })
 
     def test_flex_role_in_status_block_and_queue(self):
@@ -580,6 +589,24 @@ class BuilderTest(unittest.TestCase):
         self.assertIn("Flex", out["advisory"]["roles"])
         self.assertEqual(out["advisory"]["flags"],
                          ["idle_with_ready:Flex:flex:infra:x:v1"])
+
+    def test_advisory_flex_below_prose_counted_and_flagged(self):
+        # Real STATUS layout: Flex idle appended below the prose.
+        body = status_body()
+        body += b"Flex: state:idle; main:0daa416; next:cho-viec\n"
+        code, out = qs.build_advisory(
+            body, queue_bytes([item("flex:infra:x:v1", role="Flex")]),
+            queue_bytes([]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["advisory"]["role_count"], 6)
+        self.assertIn("Flex", out["advisory"]["roles"])
+        self.assertEqual(out["advisory"]["flags"],
+                         ["idle_with_ready:Flex:flex:infra:x:v1"])
+        # No Flex line at all: role_count stays 5 (compatible).
+        code, out = qs.build_advisory(
+            status_body(), queue_bytes([]), queue_bytes([]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["advisory"]["role_count"], 5)
 
     def test_advisory_malformed_fail_closed(self):
         code, out = qs.build_advisory(

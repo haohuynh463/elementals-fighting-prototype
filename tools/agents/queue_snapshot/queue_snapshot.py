@@ -69,10 +69,12 @@ SCHEMA_VERSION = 1
 # (Lead decision, Issue #315 ASSIGN 8172110206) that is valid in the
 # STATUS block and in queue items with the same lifecycle as the
 # core five, but its STATUS line is not required yet: the real
-# STATUS still appends the Flex line below the prose/history, where
-# it is ignored like any other history line, so requiring it would
-# fail closed on the real STATUS. When a Flex line is present in
-# the block it is validated and included in the snapshot.
+# STATUS still appends the Flex line below the prose/history, so
+# requiring it would fail closed on a STATUS without it. A Flex
+# (or Worker alias) line is recognized at any valid position in
+# the STATUS -- inside the role block or appended below the
+# prose -- validated, and included in the snapshot; other
+# role-like lines below the prose stay ignored history.
 WORKER_ROLES = (
     "Dev-Gameplay",
     "Dev-Presentation",
@@ -480,10 +482,14 @@ def parse_status(raw):
 
     for line in text.splitlines():
         stripped = line.strip()
-        if role_block_ended:
-            continue  # prose/history below the role block is ignored,
-            # including role-like lines quoted or appended there.
         role_match = ROLE_LIKE_RE.match(stripped)
+        if role_block_ended:
+            # Prose/history below the role block is ignored, except
+            # a Flex/Worker line: the real STATUS appends Flex
+            # below the prose, and it must still be counted.
+            if not role_match or ROLE_ALIASES.get(
+                    role_match.group(1), role_match.group(1)) not in OPTIONAL_ROLES:
+                continue
         if role_match:
             in_role_block = True
             role = ROLE_ALIASES.get(role_match.group(1), role_match.group(1))

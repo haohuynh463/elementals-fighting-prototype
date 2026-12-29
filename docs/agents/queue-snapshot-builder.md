@@ -34,9 +34,10 @@ Strict header, then one role line per worker role:
   integer counters; `f` is the Flex counter), optional `mode:` token. Missing, duplicated, or
   mistyped header fields fail closed; unknown header lines fail
   closed. The role block is the contiguous block under the header; the
-  first prose/heading line ends it and everything below (including
-  role-like lines quoted or appended in history, e.g. the current
-  appended `Flex:` line below the prose) is ignored.
+  first prose/heading line ends it and everything below is ignored
+  history, except a `Flex:`/`Worker:` line, which is recognized at
+  any valid position (the real STATUS appends Flex below the
+  prose) and counted.
 - Exactly the five canonical worker roles (`Dev-Gameplay`,
   `Dev-Presentation`, `Dev-Platform`, `Character/Content`, `QA`),
   each once. Missing, duplicated, unknown, or case-mismatched roles
@@ -44,9 +45,10 @@ Strict header, then one role line per worker role:
   Issue #315 ASSIGN 8172110206): valid in the STATUS block and in
   queue items, with the same lifecycle as the core five and the
   existing `Worker` alias normalized to `Flex`. Its STATUS line is
-  not required yet — the real STATUS still appends it below the
-  prose, where it is ignored — but a Flex line inside the block is
-  validated and included in the snapshot (`role_count` 6). A
+  not required (a STATUS without Flex keeps `role_count` 5), but a
+  Flex line inside the block or appended below the prose is
+  validated and included in the snapshot (`role_count` 6); a second
+  Flex line anywhere is a duplicate role. A
   `Lead: state:production; ...` line is optional, validated, and
   then ignored (not part of the snapshot).
 - Role line fields are `key:value` segments separated by `;`.
@@ -160,7 +162,7 @@ python3 tools/agents/queue_snapshot/queue_snapshot.py --advisory \
   `mode: advisory_read_only`,
   `enforcement: none_lead_cutover_pending`, `flags`, `idle_roles`,
   `idle_without_ready_roles`, `ready_count`, `role_count`, `roles`
-  (Flex counted when present in the STATUS block).
+  (Flex counted when present anywhere in the STATUS).
 - `flags` contains `idle_with_ready:<role>:<work_key>` for every
   explicitly `ready` item with empty `blocked_by` whose role is
   `idle`. An empty queue with idle roles produces no flag (no false
