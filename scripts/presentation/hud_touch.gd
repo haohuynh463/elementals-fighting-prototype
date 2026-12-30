@@ -104,7 +104,9 @@ static func passive_text(fighter: Dictionary) -> String:
 	var name := String(PASSIVE_NAMES.get(char_id, "Nội tại"))
 	match char_id:
 		"rion":
-			return "%s: %d%%" % [name, int(round(_num(fighter, "overload")))]
+			# Main HUD already shows the dedicated Overload bar + status
+			# label for Rion; avoid a duplicate passive readout.
+			return ""
 		"fire_knight":
 			if fighter.has("fire_marks") or fighter.has("burn_time_left"):
 				return "%s: %d dấu • %.1fs" % [name, int(fighter.get("fire_marks", 0)), _num(fighter, "burn_time_left")]
@@ -379,7 +381,7 @@ func self_test() -> bool:
 	var rion := {"id": "rion", "state": "idle", "energy": 0.0, "overload": 42.0, "skill3": false}
 	if String(button_state("special", rion).state) != "ready":
 		return false
-	if combo_max_for("rion") != 4 or not passive_text(rion).contains("Quá Tải: 42%"):
+	if combo_max_for("rion") != 4 or passive_text(rion) != "":
 		return false
 	var charging := {"id": "red_metal", "state": "idle", "energy": 0.0, "charging": true, "charging_action": "attack2", "charge_ratio": 0.5}
 	if String(button_state("attack2", charging).state) != "charging":

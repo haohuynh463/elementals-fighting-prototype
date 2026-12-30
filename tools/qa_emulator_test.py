@@ -350,11 +350,16 @@ def main() -> int:
         record("skill3_off_below_100", tap_until_state(
             dev, "special", r"side=player id=rion state=skill1_off", 25))
         time.sleep(1.0)
-        # Shield stack: cast, wait cooldown (6s game time), cast again.
-        tap_until_state(dev, "skill2",
-                        r"side=player id=rion state=skill2\b", 25)
-        survive_wait(dev, 9.0)
-        record("skill2_stack_recast", tap_until_state(
+        # Shield stack on a fresh match: the Skill3-off case can leave
+        # Rion near death and CPU hits drop every Skill2 tap (observed
+        # 30/12: death during stack taps). Cast, wait out the 6s
+        # cooldown while the 8s shield is still up, then cast again so
+        # giáp ảo really stacks and the duration refreshes.
+        restart_match(dev)
+        cast1 = tap_until_state(dev, "skill2",
+                                r"side=player id=rion state=skill2\b", 25)
+        survive_wait(dev, 6.5)
+        record("skill2_stack_recast", cast1 and tap_until_state(
             dev, "skill2", r"side=player id=rion state=skill2\b", 30))
         dev.shot("05-shield-stack")
         # Overload to 100 with Skill3 OFF (hover only) -> Overheat lockout.

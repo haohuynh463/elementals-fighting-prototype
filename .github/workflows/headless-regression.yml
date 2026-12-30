@@ -19,6 +19,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Unpack character assets
+        run: python3 tools/unpack_assets.py
+
       - name: Download Godot
         run: |
           mkdir -p "$RUNNER_TEMP/godot"
