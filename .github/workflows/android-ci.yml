@@ -299,7 +299,7 @@ jobs:
             build/ui-dump.xml
             build/window-focus.txt
             build/qa-results.txt
-            build/qa-gameplay.mp4
+            build/qa-gameplay*.mp4
             build/qa-shots/*.png
             build/gfxinfo.txt
           if-no-files-found: warn

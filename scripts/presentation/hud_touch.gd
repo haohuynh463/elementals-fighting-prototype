@@ -23,12 +23,14 @@ const COMBO_MAX := {
 	# combo 4 đòn, Skill 1 Repulsor Shot (nạp tia), Skill 2 Thruster
 	# Assault, nội tại Arc Charge + Nhiệt động cơ.
 	"red_metal": 4,
+	"rion": 4,
 }
 const PASSIVE_NAMES := {
 	"fire_knight": "Dấu lửa",
 	"wind_hashashin": "Nhịp gió",
 	"ground_monk": "Quán tính đá",
 	"red_metal": "Arc + Nhiệt",
+	"rion": "Quá Tải",
 }
 const ULTIMATE_COST := 50.0
 # Presentation-only window for the ĐÁNH chain indicator. It does not
@@ -82,6 +84,10 @@ static func button_state(action: String, fighter: Dictionary) -> Dictionary:
 			"ratio": clampf(cooldown_left / maxf(cooldown_total, 0.001), 0.0, 1.0),
 		}
 	if action == "special":
+		if String(fighter.get("id", "")) == "rion":
+			if bool(fighter.get("skill3", false)):
+				return {"state": "active", "detail": "CHIÊU 3", "ratio": 0.0}
+			return {"state": "ready", "detail": "PHÁ TRẦN", "ratio": 0.0}
 		var energy := _num(fighter, "energy")
 		if energy < ULTIMATE_COST:
 			return {
@@ -97,6 +103,8 @@ static func passive_text(fighter: Dictionary) -> String:
 	var char_id := String(fighter.get("id", ""))
 	var name := String(PASSIVE_NAMES.get(char_id, "Nội tại"))
 	match char_id:
+		"rion":
+			return "%s: %d%%" % [name, int(round(_num(fighter, "overload")))]
 		"fire_knight":
 			if fighter.has("fire_marks") or fighter.has("burn_time_left"):
 				return "%s: %d dấu • %.1fs" % [name, int(fighter.get("fire_marks", 0)), _num(fighter, "burn_time_left")]
@@ -367,6 +375,11 @@ func self_test() -> bool:
 	if combo_max_for("red_metal") != 4 or combo_max_for("wind_hashashin") != 4 or combo_max_for("fire_knight") != 3:
 		return false
 	if not passive_text(hot).contains("Arc [####] 4/4"):
+		return false
+	var rion := {"id": "rion", "state": "idle", "energy": 0.0, "overload": 42.0, "skill3": false}
+	if String(button_state("special", rion).state) != "ready":
+		return false
+	if combo_max_for("rion") != 4 or not passive_text(rion).contains("Quá Tải: 42%"):
 		return false
 	var charging := {"id": "red_metal", "state": "idle", "energy": 0.0, "charging": true, "charging_action": "attack2", "charge_ratio": 0.5}
 	if String(button_state("attack2", charging).state) != "charging":
