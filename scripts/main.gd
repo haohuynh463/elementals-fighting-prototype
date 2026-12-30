@@ -66,10 +66,11 @@ var characters := [
 	{
 		"name": "Rion", "id": "rion",
 		"desc": "Lõi Đỏ — giáp máy đen, combo 4 đòn,\nlơ lửng và quản lý Quá Tải.",
-		"accent": Color(1.0, 0.16, 0.12), "preview_offset": Vector2(-128, -240),
-		# Frame Rion 256x256, pivot (128,240): preview nhân 4.25 trong
+		"accent": Color(1.0, 0.16, 0.12), "preview_offset": Vector2(0, -112),
+		# Frame Rion 256x256, pivot (128,240) lệch tâm (0,112) nên offset
+		# (0,-112) đặt pivot đúng vị trí chân; preview nhân 4.25 trong
 		# _refresh_select nên preview_scale 0.2 cho tỉ lệ thật ~0.85.
-		"preview_scale": 0.2, "sprite_offset": Vector2(-128, -240), "sprite_scale": 0.85
+		"preview_scale": 0.2, "sprite_offset": Vector2(0, -112), "sprite_scale": 0.85
 	}
 ]
 
