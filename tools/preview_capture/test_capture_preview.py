@@ -110,11 +110,11 @@ class GodotCommandTest(unittest.TestCase):
 class RosterMatrixTest(unittest.TestCase):
     def test_full_matrix_defaults_missing(self):
         matrix = cp.build_roster_matrix([])
-        self.assertEqual(matrix["total"], 36)  # 4 characters x 9 actions
-        self.assertEqual(matrix["counts"], {"present": 0, "missing": 36, "blocked": 0})
+        self.assertEqual(matrix["total"], 50)  # 5 characters x 10 actions
+        self.assertEqual(matrix["counts"], {"present": 0, "missing": 50, "blocked": 0})
         names = {e["character_name"] for e in matrix["entries"]}
         self.assertEqual(names, {"Fire Knight", "Wind Hashashin",
-                                 "Ground Monk", "Red Metal"})
+                                 "Ground Monk", "Red Metal", "Rion"})
 
     def test_present_and_blocked_entries(self):
         matrix = cp.build_roster_matrix([
@@ -291,7 +291,7 @@ class FrameProcessingTest(unittest.TestCase):
             self.assertEqual(code, cp.EXIT_OK)
             manifest = json.loads((out / "manifest.json").read_text())
             self.assertEqual(manifest["matrix"]["counts"],
-                             {"present": 1, "missing": 34, "blocked": 1})
+                             {"present": 1, "missing": 48, "blocked": 1})
             entry_manifest = json.loads(
                 (out / "red_metal" / "skill1" / "manifest.json").read_text())
             self.assertEqual(entry_manifest["frame_count"], 3)
@@ -306,7 +306,7 @@ class ComboCountsTest(unittest.TestCase):
     def test_roster_totals(self):
         self.assertEqual(cp.COMBO_HIT_TOTALS, {
             "fire_knight": 3, "wind_hashashin": 4,
-            "ground_monk": 3, "red_metal": 3})
+            "ground_monk": 3, "red_metal": 3, "rion": 4})
 
     def test_complete_combo_present(self):
         matrix = cp.build_roster_matrix([self.combo_entry(
@@ -362,12 +362,12 @@ class ComboCountsTest(unittest.TestCase):
 class PassiveMatrixTest(unittest.TestCase):
     def test_full_matrix_defaults_missing(self):
         matrix = cp.build_passive_matrix([])
-        self.assertEqual(matrix["total"], 12)  # 4 characters x 3 phases
+        self.assertEqual(matrix["total"], 15)  # 5 characters x 3 phases
         self.assertEqual(matrix["counts"],
-                         {"present": 0, "missing": 12, "blocked": 0})
+                         {"present": 0, "missing": 15, "blocked": 0})
         names = {e["passive_name"] for e in matrix["entries"]}
         self.assertEqual(names, {"Dấu lửa", "Nhịp gió",
-                                 "Quán tính đá", "Nhiệt động cơ"})
+                                 "Quán tính đá", "Nhiệt động cơ", "Quá Tải"})
 
     def test_present_with_hud_state_all_phases(self):
         entries = [{"character": "red_metal", "passive_phase": phase,
@@ -378,7 +378,7 @@ class PassiveMatrixTest(unittest.TestCase):
                    for phase in cp.PASSIVE_PHASES]
         matrix = cp.build_passive_matrix(entries)
         self.assertEqual(matrix["counts"]["present"], 3)
-        self.assertEqual(matrix["counts"]["missing"], 9)
+        self.assertEqual(matrix["counts"]["missing"], 12)
 
     def test_present_without_hud_state_blocked(self):
         matrix = cp.build_passive_matrix([
@@ -446,7 +446,7 @@ class PassiveMatrixTest(unittest.TestCase):
             self.assertTrue(combo["combo_complete"])
             passives = manifest["character_passives"]
             self.assertEqual(passives["counts"],
-                             {"present": 1, "missing": 10, "blocked": 1})
+                             {"present": 1, "missing": 13, "blocked": 1})
             active = [e for e in passives["entries"]
                       if e["character"] == "fire_knight"
                       and e["passive_phase"] == "active"][0]

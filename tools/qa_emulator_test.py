@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""QA emulator gameplay test for Elementals/Rion (PR #340).
+
+Drives the real exported APK on the Android emulator with adb taps on the
+touch controls, and verifies behaviour from the game's own logcat markers
+([QA_EVENT]/[QA_HIT]/[QA_SFX]/[QA_SNAPSHOT] printed by scripts/main.gd).
+Records screen video + screenshots as evidence. Exits non-zero if any
+case FAILs; every case is reported PASS/FAIL in build/qa-results.txt.
+
+Design viewport is 1280x720 (stretch canvas_items/keep); taps are mapped
+from design coordinates to the actual device resolution.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PKG = "com.hao.elementalsfighting"
+BUILD = Path("build")
+SHOTS = BUILD / "qa-shots"
+RESULTS: list[tuple[str, bool, str]] = []
+
+# Touch-control centres in design coordinates (scripts/presentation/hud_touch.gd)
+BTN = {
+    "left": (72, 564), "right": (180, 564), "jump": (288, 564),
+    "defend": (72, 640), "roll": (180, 640), "select": (640, 640),
+    "restart": (900, 640), "special": (1148, 480),
+    "skill1": (900, 564), "skill2": (1016, 564), "attack": (1156, 564),
+}
+CARD_X = [199, 493, 787, 1081]  # fire, wind, monk, rion
+CARD_Y = 360
+
+
+def sh(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+
+
+def adb(*args: str, timeout: int = 60) -> str:
+    return sh("adb", *args, timeout=timeout).stdout
+
+
+def record(case: str, ok: bool, detail: str = "") -> bool:
+    RESULTS.append((case, ok, detail))
+    print(f"[QA_CASE] {'PASS' if ok else 'FAIL'} {case} {detail}", flush=True)
+    return ok
+
+
+class Device:
+    def __init__(self) -> None:
+        out = adb("shell", "wm", "size")
+        m = re.search(r"(\d+)x(\d+)", out)
+        self.w, self.h = (int(m.group(1)), int(m.group(2))) if m else (1280, 720)
+        if self.w < self.h:  # landscape game; wm size may report portrait
+            self.w, self.h = self.h, self.w
+        self.scale = min(self.w / 1280.0, self.h / 720.0)
+        self.ox = (self.w - 1280 * self.scale) / 2
+        self.oy = (self.h - 720 * self.scale) / 2
+        print(f"[QA] device {self.w}x{self.h} scale={self.scale:.3f} "
+              f"offset=({self.ox:.0f},{self.oy:.0f})", flush=True)
+
+    def xy(self, dx: float, dy: float) -> tuple[int, int]:
+        return int(self.ox + dx * self.scale), int(self.oy + dy * self.scale)
+
+    def tap(self, dx: float, dy: float) -> None:
+        x, y = self.xy(dx, dy)
+        adb("shell", "input", "tap", str(x), str(y))
+
+    def tap_btn(self, name: str) -> None:
+        self.tap(*BTN[name])
+
+    def hold_btn(self, name: str, ms: int) -> None:
+        x, y = self.xy(*BTN[name])
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), str(ms),
+            timeout=ms // 1000 + 30)
+
+    def shot(self, name: str) -> None:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        data = subprocess.run(["adb", "exec-out", "screencap", "-p"],
+                              capture_output=True, timeout=60).stdout
+        (SHOTS / f"{name}.png").write_bytes(data)
+        print(f"[QA] screenshot {name}.png {len(data)} bytes", flush=True)
+
+
+def logcat() -> str:
+    return adb("logcat", "-d", timeout=120)
+
+
+def count(pattern: str, text: str | None = None) -> int:
+    return len(re.findall(pattern, text if text is not None else logcat()))
+
+
+def wait_count(pattern: str, baseline: int, timeout: float = 15.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if count(pattern) > baseline:
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def player_states(text: str) -> list[str]:
+    return re.findall(r"\[QA_EVENT\] state side=player id=\w+ state=(\w+)", text)
+
+
+def has_subsequence(seq: list[str], wanted: list[str]) -> bool:
+    it = iter(seq)
+    return all(any(item == w for item in it) for w in wanted)
+
+
+def snapshot_overloads(text: str) -> list[int]:
+    return [int(v) for v in re.findall(
+        r"\[QA_SNAPSHOT\].*?player=rion/\w+ hp=\d+ overload=(\d+)", text)]
+
+
+def start_match(dev: Device, card: int, player_id: str) -> bool:
+    base = count(rf"match_start player={player_id} ")
+    dev.tap(CARD_X[card], CARD_Y)
+    return wait_count(rf"match_start player={player_id} ", base, 15)
+
+
+def back_to_select(dev: Device) -> bool:
+    base = count(r"select_screen")
+    dev.tap_btn("select")
+    ok = wait_count(r"select_screen", base, 10)
+    time.sleep(1.0)
+    return ok
+
+
+def combo_attempt(dev: Device) -> bool:
+    """Hold right to close distance, then tap attack x4 (buffered combo)."""
+    dev.hold_btn("right", 1100)
+    time.sleep(0.3)
+    before = len(player_states(logcat()))
+    for _ in range(4):
+        dev.tap_btn("attack")
+        time.sleep(0.55)
+    time.sleep(1.2)
+    seq = player_states(logcat())[before:]
+    print(f"[QA] combo states: {seq}", flush=True)
+    return has_subsequence(seq, ["attack1", "attack2", "attack3", "attack4"])
+
+
+def skill3_attempt(dev: Device) -> dict[str, bool]:
+    out = {"transform": False, "cross": False, "beam": False, "overheat": False}
+    base = count(r"side=player id=rion state=skill3_transform")
+    dev.tap_btn("special")
+    out["transform"] = wait_count(
+        r"side=player id=rion state=skill3_transform", base, 8)
+    if not out["transform"]:
+        return out
+    time.sleep(1.0)
+    before = len(player_states(logcat()))
+    dev.tap_btn("attack"); time.sleep(0.8)
+    dev.tap_btn("attack"); time.sleep(0.8)
+    seq = player_states(logcat())[before:]
+    out["cross"] = has_subsequence(seq, ["skill3_cross1", "skill3_cross2"])
+    dev.shot("06-skill3-cross")
+    # Wait for Overload > 100 (hover+skill3 gain), then re-activate = beam.
+    deadline = time.time() + 25
+    while time.time() < deadline:
+        vals = snapshot_overloads(logcat())
+        if vals and vals[-1] > 100:
+            break
+        time.sleep(0.8)
+    base = count(r"side=player id=rion state=skill3_beam")
+    dev.tap_btn("special")
+    time.sleep(0.35)
+    dev.shot("07-core-beam")
+    out["beam"] = wait_count(r"side=player id=rion state=skill3_beam", base, 6)
+    base = count(r"side=player id=rion state=overheat")
+    out["overheat"] = wait_count(r"side=player id=rion state=overheat", base, 10)
+    dev.shot("08-overheat")
+    return out
+
+
+def main() -> int:
+    dev = Device()
+    BUILD.mkdir(exist_ok=True)
+    record_proc = subprocess.Popen(
+        ["adb", "shell", "screenrecord", "--bit-rate", "8000000",
+         "--time-limit", "170", "/sdcard/qa-gameplay.mp4"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    try:
+        # --- Select Rion, enter fight -------------------------------------
+        ok = start_match(dev, 3, "rion")
+        record("select_rion_enter_fight", ok)
+        time.sleep(1.5)
+        dev.shot("01-fight-start")
+
+        # --- Movement + jump ----------------------------------------------
+        base = count(r"side=player id=rion state=run")
+        dev.hold_btn("right", 900)
+        record("move_right", wait_count(r"side=player id=rion state=run", base, 6))
+        base = count(r"side=player id=rion state=jump_up")
+        dev.tap_btn("jump")
+        record("jump", wait_count(r"side=player id=rion state=jump_up", base, 6))
+        time.sleep(1.2)
+
+        # --- Combo 4 in order (retry once via restart) ---------------------
+        ok = combo_attempt(dev)
+        dev.shot("02-combo")
+        if not ok:
+            base = count(r"match_start player=rion ")
+            dev.tap_btn("restart")
+            wait_count(r"match_start player=rion ", base, 10)
+            time.sleep(1.0)
+            ok = combo_attempt(dev)
+        record("combo4_order", ok)
+        hits = count(r"\[QA_HIT\] attacker=rion")
+        record("combo_hits_registered", hits > 0, f"rion_hits={hits}")
+
+        # --- Skill 1 hover on / move / off ---------------------------------
+        base = count(r"side=player id=rion state=skill1_on")
+        dev.tap_btn("skill1")
+        record("skill1_hover_on",
+               wait_count(r"side=player id=rion state=skill1_on", base, 8))
+        time.sleep(0.8)
+        base = count(r"side=player id=rion state=hover_move")
+        dev.hold_btn("right", 900)
+        record("skill1_hover_move",
+               wait_count(r"side=player id=rion state=hover_move", base, 6))
+        dev.shot("03-hover")
+        base = count(r"side=player id=rion state=skill1_off")
+        dev.tap_btn("skill1")
+        record("skill1_hover_off",
+               wait_count(r"side=player id=rion state=skill1_off", base, 8))
+        time.sleep(1.0)
+
+        # --- Overload rises in hover, decays after --------------------------
+        vals = snapshot_overloads(logcat())
+        record("overload_snapshot_seen", len(vals) > 0, f"values={vals[-6:]}")
+
+        # --- Skill 2 shield + disappear -------------------------------------
+        base = count(r"side=player id=rion state=skill2\b")
+        dev.tap_btn("skill2")
+        record("skill2_shield_cast",
+               wait_count(r"side=player id=rion state=skill2\b", base, 8))
+        time.sleep(0.4)
+        dev.shot("04-shield")
+        base = count(r"side=player id=rion state=skill2_disappear")
+        record("skill2_shield_disappear",
+               wait_count(r"side=player id=rion state=skill2_disappear", base, 30))
+
+        # --- Skill 3: hover on (faster gain) -> transform/cross/beam/overheat
+        dev.tap_btn("skill1")  # hover on again
+        time.sleep(1.0)
+        res = skill3_attempt(dev)
+        if not res["beam"]:
+            base = count(r"match_start player=rion ")
+            dev.tap_btn("restart")
+            wait_count(r"match_start player=rion ", base, 10)
+            time.sleep(1.0)
+            dev.tap_btn("skill1"); time.sleep(1.0)
+            res = skill3_attempt(dev)
+        record("skill3_transform", res["transform"])
+        record("skill3_cross_combo", res["cross"])
+        record("skill3_core_beam", res["beam"])
+        record("overheat_after_beam", res["overheat"])
+        # Overheat lockout ~5s then recovery to a free state.
+        time.sleep(6.0)
+        tail = player_states(logcat())[-6:]
+        record("overheat_recovery",
+               any(s in ("idle", "run", "hover_idle", "hover_move") for s in tail),
+               f"tail={tail}")
+        dev.shot("09-after-overheat")
+
+        # --- SFX markers ------------------------------------------------------
+        sfx = sorted(set(re.findall(r"\[QA_SFX\] (\w+)", logcat())))
+        record("sfx_played", len(sfx) >= 3, f"sfx={sfx}")
+
+        # --- Regression: 3 old characters + CPU Rion -------------------------
+        for card, pid, cpu_id in [(0, "fire_knight", "wind_hashashin"),
+                                  (1, "wind_hashashin", "ground_monk"),
+                                  (2, "ground_monk", "rion")]:
+            if not back_to_select(dev):
+                record(f"regression_{pid}", False, "back_to_select failed")
+                continue
+            ok = start_match(dev, card, pid)
+            time.sleep(1.2)
+            base = count(rf"side=player id={pid} state=attack1")
+            dev.hold_btn("right", 700)
+            dev.tap_btn("attack")
+            atk = wait_count(rf"side=player id={pid} state=attack1", base, 8)
+            record(f"regression_{pid}", ok and atk, f"cpu={cpu_id}")
+            dev.shot(f"10-{pid}")
+            if cpu_id == "rion":
+                cpu_states = re.findall(
+                    r"\[QA_EVENT\] state side=cpu id=rion state=(\w+)", logcat())
+                deadline = time.time() + 20
+                while time.time() < deadline and not any(
+                        s not in ("idle",) for s in cpu_states):
+                    time.sleep(1.0)
+                    cpu_states = re.findall(
+                        r"\[QA_EVENT\] state side=cpu id=rion state=(\w+)",
+                        logcat())
+                record("cpu_rion_active",
+                       any(s not in ("idle",) for s in cpu_states),
+                       f"cpu_states={sorted(set(cpu_states))}")
+                dev.shot("11-cpu-rion")
+    finally:
+        adb("shell", "pkill", "-INT", "screenrecord")
+        time.sleep(2.0)
+        sh("adb", "pull", "/sdcard/qa-gameplay.mp4",
+           str(BUILD / "qa-gameplay.mp4"), timeout=120)
+        try:
+            record_proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            record_proc.kill()
+
+    # --- Crash / ANR / perf evidence --------------------------------------
+    text = logcat()
+    (BUILD / "logcat.txt").write_text(text, errors="ignore")
+    crash = re.findall(
+        r"FATAL EXCEPTION|Application Not Responding|ANR in |"
+        r"Process com\.hao\.elementalsfighting.*has died", text)
+    record("no_crash_anr", not crash, f"matches={crash[:3]}")
+    pid = adb("shell", "pidof", PKG).strip()
+    record("process_alive", bool(pid), f"pid={pid}")
+    fps = [int(v) for v in re.findall(r"\[QA_SNAPSHOT\] fps=(\d+)", text)]
+    record("fps_snapshot", bool(fps),
+           f"fps_min={min(fps) if fps else '-'} fps_max={max(fps) if fps else '-'} "
+           f"samples={len(fps)}")
+    gfx = adb("shell", "dumpsys", "gfxinfo", PKG, timeout=120)
+    (BUILD / "gfxinfo.txt").write_text(gfx, errors="ignore")
+    video = BUILD / "qa-gameplay.mp4"
+    record("video_recorded", video.is_file() and video.stat().st_size > 100_000,
+           f"bytes={video.stat().st_size if video.is_file() else 0}")
+
+    lines = [f"{'PASS' if ok else 'FAIL'} {case} {detail}".rstrip()
+             for case, ok, detail in RESULTS]
+    (BUILD / "qa-results.txt").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+    failed = [c for c, ok, _ in RESULTS if not ok]
+    print(f"[QA] {len(RESULTS) - len(failed)}/{len(RESULTS)} PASS"
+          + (f" FAILED={failed}" if failed else ""), flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -104,3 +104,23 @@ Asset v2 `RION_RED_CORE_2D` đã thay vào scaffold qua
 không import. Tiếp theo: Godot headless/self-test, commit branch
 `lead/rion-integration-v2`, PR + CI android-ci/emulator, build APK arm64
 gửi Hào; không merge `main` khi chưa QA exact-head.
+
+## QA emulator gameplay (30/12/2026)
+
+- Android CI emulator không chỉ mở game/chụp màn chọn nhân vật:
+  `tools/qa_emulator_test.py` lái APK x86_64 bằng adb tap nút cảm ứng và
+  kiểm chứng từ marker logcat `[QA_EVENT]` (chuyển state thật),
+  `[QA_HIT]`, `[QA_SFX]`, `[QA_SNAPSHOT]` (FPS/Quá Tải mỗi 2 giây).
+- Case: chọn Rion/vào trận, di chuyển/nhảy, combo 4 đúng thứ tự, Chiêu 1
+  hover bật/di chuyển/tắt, Chiêu 2 khiên + `skill2_disappear`, Chiêu 3
+  transform/cross/beam, Quá Nhiệt + hồi phục, SFX, regression Fire
+  Knight/Wind Hashashin/Ground Monk, CPU Rion hoạt động, crash/ANR,
+  video + screenshot từng chiêu trong artifact CI.
+- Preview Capture: harness `tools/preview_capture/capture_preview.py` đã
+  thêm `rion` vào roster (combo 4, nội tại Quá Tải, VFX tags) và action
+  `fight`; game nhận `--demo-fight-rion` để vào trận Rion không tự thoát
+  như `--screenshot-fight-rion`. Trước đó run 52703354944/52704537930
+  fail vì argparse từ chối `--character rion`/`--action fight`.
+- Giới hạn: emulator đánh giá hình ảnh/timing/logic; không thay cảm giác
+  chạm thật, game feel hay balance trên máy Hào. Audio emulator CI tắt
+  (`-noaudio`) nên SFX chỉ kiểm chứng marker phát, chưa nghe thật.

@@ -36,6 +36,7 @@ var overload_bars := {}
 var overload_labels := {}
 var rion_audio_players: Array = []
 var rion_sfx_cache := {}
+var qa_snapshot_timer := 0.0
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
@@ -189,7 +190,7 @@ func _ready() -> void:
 		_start_match(1)
 	if "--screenshot-fight-monk" in args:
 		_start_match(2)
-	if "--screenshot-fight-rion" in args:
+	if "--screenshot-fight-rion" in args or "--demo-fight-rion" in args:
 		_start_match(3)
 	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args or "--screenshot-fight-rion" in args:
 		await get_tree().create_timer(1.2).timeout
@@ -341,6 +342,7 @@ func _free_fighters() -> void:
 
 func _show_select() -> void:
 	mode = "select"
+	print("[QA_EVENT] select_screen")
 	hit_feedback.reset()
 	hitstop.reset()
 	_set_world_frozen(false)
@@ -392,6 +394,7 @@ func _start_match(index: int) -> void:
 	prev_keys[KEY_F] = Input.is_key_pressed(KEY_F)
 	prev_keys[KEY_G] = Input.is_key_pressed(KEY_G)
 	_reset_match()
+	print("[QA_EVENT] match_start player=%s cpu=%s" % [p.id, c.id])
 
 # Trong bản export (Android/PCK), PNG gốc không nằm trong gói: thư mục chỉ
 # còn file remap "<tên>.png.import" trỏ tới .ctex đã import, nên lọc đúng
@@ -676,6 +679,13 @@ func _process(delta: float) -> void:
 	elif not frozen:
 		_update_animation_only(player, delta)
 		_update_animation_only(cpu, delta)
+	qa_snapshot_timer -= delta
+	if qa_snapshot_timer <= 0.0:
+		qa_snapshot_timer = 2.0
+		print("[QA_SNAPSHOT] fps=%d player=%s/%s hp=%d overload=%d hover=%s shield=%d skill3=%s cpu=%s/%s hp=%d overload=%d" % [
+			Engine.get_frames_per_second(), player.id, player.state, int(round(player.health)),
+			int(round(player.overload)), str(player.hover), int(round(player.shield_hp)), str(player.skill3),
+			cpu.id, cpu.state, int(round(cpu.health)), int(round(cpu.overload))])
 	world_layer.position = hit_feedback.update(delta)
 	timer_label.text = str(int(ceil(match_time)))
 	_update_hud()
@@ -962,6 +972,9 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	defender.energy = minf(100.0, defender.energy + damage * 0.7)
 	attacker.energy = minf(100.0, attacker.energy + float(spec.energy))
 	defender.flash = 0.16
+	print("[QA_HIT] attacker=%s defender=%s state=%s damage=%.1f defender_health=%d shield_broke=%s" % [
+		attacker.id, defender.id, attacker.state, damage,
+		int(round(defender.health)), str(shield_broke)])
 	if attacker.id == "rion":
 		if attacker.state == "attack4":
 			_spawn_rion_vfx("laser", attacker.pos + Vector2(float(attacker.facing) * 220.0, -115), attacker.facing)
@@ -1025,11 +1038,22 @@ func _finish(winner: Dictionary) -> void:
 	if game_over:
 		return
 	game_over = true
+	print("[QA_EVENT] match_finish winner=%s" % winner.id)
 	result_label.text = winner.name.to_upper() + " THẮNG!\nR: đấu lại • Esc/C: chọn nhân vật"
 	result_label.add_theme_font_size_override("font_size", 48)
 
+func _qa_log(f: Dictionary, event: String) -> void:
+	# QA emulator evidence: real state transitions in logcat, no gameplay effect.
+	print("[QA_EVENT] %s side=%s id=%s state=%s pos_x=%d pos_y=%d health=%d overload=%d hover=%s shield=%d skill3=%s" % [
+		event, "player" if f.is_player else "cpu", f.id, f.state,
+		int(round(f.pos.x)), int(round(f.pos.y)), int(round(f.health)),
+		int(round(f.overload)), str(f.hover), int(round(f.shield_hp)), str(f.skill3)])
+
 func _set_state(f: Dictionary, state: String, duration: float) -> void:
+	var changed: bool = f.state != state
 	f.state = state
+	if changed:
+		_qa_log(f, "state")
 	f.state_time = 0.0
 	f.state_duration = duration
 	_play(f, state)
@@ -1318,4 +1342,5 @@ func _play_rion_sfx(sfx_name: String) -> void:
 		if not player_node.playing:
 			player_node.stream = stream
 			player_node.play()
+			print("[QA_SFX] %s" % sfx_name)
 			return
