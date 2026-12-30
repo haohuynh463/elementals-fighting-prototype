@@ -484,7 +484,7 @@ func _build_hud() -> void:
 	timer_label = _make_label("99", 42, Vector2(590, 48), Vector2(100, 55), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label = _make_label("", 64, Vector2(140, 255), Vector2(1000, 90), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
-	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J ĐÁNH • K SKILL 1 • L SKILL 2 • U TUYỆT CHIÊU (50 nộ) • F rung • G hitstop • R đấu lại • Esc/C chọn NV", 18, Vector2(0, 684), Vector2(VIEW_W, 28), HORIZONTAL_ALIGNMENT_CENTER)
+	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J ĐÁNH • K SKILL 1 • L SKILL 2 • U TUYỆT CHIÊU / CHIÊU 3 RION • F rung • G hitstop • R đấu lại • Esc/C chọn NV", 18, Vector2(0, 684), Vector2(VIEW_W, 28), HORIZONTAL_ALIGNMENT_CENTER)
 	hud_touch.build_passive_readouts(self)
 	# Thanh Quá Tải riêng cho phía có Rion (ẩn khi không có Rion).
 	# max 160 để hiện phần phá trần của Chiêu 3, mốc 100 ở 62.5% thanh.
@@ -830,8 +830,8 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 		_set_state(f, "jump_down", 999.0)
 	f.pos.x = clampf(f.pos.x, 90.0, VIEW_W - 90.0)
 	# Keep fighters from occupying the same spot.
-	if absf(f.pos.x - foe.pos.x) < 78.0 and absf(f.pos.y - foe.pos.y) < 120.0:
-		f.pos.x = foe.pos.x + (78.0 if f.pos.x >= foe.pos.x else -78.0)
+	if absf(f.pos.x - foe.pos.x) < 96.0 and absf(f.pos.y - foe.pos.y) < 120.0:
+		f.pos.x = foe.pos.x + (96.0 if f.pos.x >= foe.pos.x else -96.0)
 	# Timed states return to idle.
 	if f.state_duration < 900.0 and f.state_time >= f.state_duration and not f.dead:
 		if f.id == "rion" and f.state == "skill3_beam":
@@ -1013,7 +1013,7 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 		_finish(attacker)
 	elif not blocked and defender.overheat_timer <= 0.0:
 		if defender.id == "rion" and shield_broke and damage <= 0.0:
-			# Khiên hấp thụ hết đòn rồi vỡ: chơi skill2_disappear v2.2.
+			# Khiên hấp thụ hết đòn rồi vỡ: chơi skill2_disappear v2.5.
 			_set_state(defender, "skill2_disappear", _anim_durations(defender.id).skill2_disappear)
 		elif defender.id == "rion" and knock >= 600.0:
 			_set_state(defender, "knockback", _anim_durations(defender.id).knockback)
@@ -1133,9 +1133,16 @@ func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> bool:
 			"rion_core_beam": vfx_scale = 0.9
 			"rion_laser_beam": vfx_scale = 1.3
 			"rion_shield_hex": vfx_scale = 0.95
-			"rion_transform_burst": vfx_scale = 1.0
+			"rion_transform_burst": vfx_scale = 0.72
+			"rion_overload_tier1", "rion_overload_tier2", "rion_overload_tier3", "rion_overload_tier4": vfx_scale = 0.55
+			"rion_overheat_smoke_sparks": vfx_scale = 0.65
 			"rion_thruster_flame": vfx_scale = 0.55
 	spr.scale = Vector2(vfx_scale, vfx_scale)
+	# Overload/transform là VFX quanh thân: hạ alpha để không che identity.
+	if effect.begins_with("rion_overload_tier"):
+		spr.modulate = Color(1, 1, 1, 0.55)
+	elif effect in ["rion_transform_burst", "rion_overheat_smoke_sparks"]:
+		spr.modulate = Color(1, 1, 1, 0.75)
 	spr.flip_h = facing < 0
 	spr.position = pos
 	spr.z_index = 20
@@ -1241,7 +1248,7 @@ func _rion_basic(f: Dictionary, foe: Dictionary) -> void:
 		var in_front: bool = signf(foe.pos.x - f.pos.x) == float(f.facing) or dist < 45.0
 		if in_front and (f.skill3 or (f.hover and dist > 110.0 and dist < 520.0)):
 			var reach := 110.0 + minf(f.overload, 120.0) * 2.2
-			f.lunge_speed = clampf((minf(dist, reach) - 85.0) / maxf(duration, 0.1), 0.0, 720.0)
+			f.lunge_speed = clampf((minf(dist, reach) - 98.0) / maxf(duration, 0.1), 0.0, 720.0)
 			if f.lunge_speed > 60.0:
 				_spawn_rion_vfx("thruster", f.pos + Vector2(-float(f.facing) * 40.0, -60), f.facing)
 	_set_state(f, anim, duration)
@@ -1303,7 +1310,7 @@ func _rion_tick(f: Dictionary, foe: Dictionary, delta: float) -> void:
 		var amount := minf(f.shield_hp, (2.0 + f.overload * 0.06) * delta)
 		f.shield_hp -= amount
 		if f.shield_hp <= 0.01:
-			# Giáp ảo chuyển hóa hết: khiên biến mất bằng anim v2.2 thật,
+			# Giáp ảo chuyển hóa hết: khiên biến mất bằng anim v2.5 thật,
 			# chỉ khi đang rảnh để không cắt đòn/chiêu đang chạy.
 			f.shield_hp = 0.0
 			if not f.skill3 and f.state in ["idle", "run", "walk", "hover_idle", "hover_move", "defend"]:

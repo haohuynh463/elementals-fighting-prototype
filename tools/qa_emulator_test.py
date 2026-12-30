@@ -223,8 +223,10 @@ def skill3_attempt(dev: Device) -> dict[str, bool]:
         time.sleep(0.6)
         dev.shot("07-core-beam")
     out["beam"] = count(r"side=player id=rion state=skill3_beam") > base
-    base = count(r"side=player id=rion state=overheat")
-    out["overheat"] = wait_count(r"side=player id=rion state=overheat", base, 10)
+    # Base phải lấy TRƯỚC khi bắn beam (overheat_base): beam chỉ 0.83s,
+    # lấy base sau beam dễ đếm hụt log overheat đã ghi.
+    out["overheat"] = wait_count(r"side=player id=rion state=overheat",
+                                 out["overheat_base"], 10)
     dev.shot("08-overheat")
     return out
 

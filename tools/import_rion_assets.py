@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Import Rion v2.2 assets (RION_RED_CORE_2D) into fixed game paths.
+"""Import Rion v2.5 assets (RION_RED_CORE_2D) into fixed game paths.
 
 Game code only reads fixed paths: assets/rion/<anim>/NN.png,
 assets/vfx/rion_<effect>/NN.png, assets/audio/rion/*.wav, assets/ui/rion/*.
 Source pack v2: 76 animations/532 frames, 45 VFX, 41 WAV+OGG, UI/HUD.
-Pack v2.2 QA độc lập 76 PASS/0 WARN/0 FAIL: skill2_disappear bản mới
-đủ thân, được import và dùng thật khi khiên hết; skill3 ultimate beam
-đủ thân 10/10 frame.
+Pack v2.5 identity A=18/B=46/C=12, pixel trắng biên 185,
+6/6 suite PASS_WITH_WARNINGS; skill2_disappear dùng thật khi khiên hết.
 Re-running replaces the Rion destinations wholesale so no v1 asset remains.
 """
 import shutil
@@ -148,4 +147,4 @@ for dst, src in umap.items():
     im.save(repo / "assets/ui/rion" / dst, optimize=True)
 print("ui", len(umap))
 print("sprite frames", total)
-print("skill2_disappear: imported from pack v2.2 (QA PASS)")
+print("skill2_disappear: imported from pack v2.5")
