@@ -517,7 +517,7 @@ func _build_hud() -> void:
 		bar.visible = false
 		add_child(bar)
 		overload_bars[side] = bar
-		var label := _make_label("", 17, Vector2(802, 182) if reverse else Vector2(58, 182), Vector2(420, 24), HORIZONTAL_ALIGNMENT_RIGHT if reverse else HORIZONTAL_ALIGNMENT_LEFT)
+		var label := _make_label("", 17, Vector2(802, 186) if reverse else Vector2(58, 186), Vector2(420, 24), HORIZONTAL_ALIGNMENT_RIGHT if reverse else HORIZONTAL_ALIGNMENT_LEFT)
 		label.visible = false
 		overload_labels[side] = label
 	hud_nodes = get_children().slice(hud_start)
@@ -1135,17 +1135,19 @@ func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> bool:
 		match effect:
 			"rion_core_beam": vfx_scale = 0.9
 			"rion_laser_beam": vfx_scale = 1.3
-			"rion_shield_hex": vfx_scale = 0.95
+			"rion_shield_hex": vfx_scale = 0.62
 			"rion_transform_burst": vfx_scale = 0.72
 			"rion_overload_tier1", "rion_overload_tier2", "rion_overload_tier3", "rion_overload_tier4": vfx_scale = 0.55
-			"rion_overheat_smoke_sparks": vfx_scale = 0.65
+			"rion_overheat_smoke_sparks": vfx_scale = 0.5
 			"rion_thruster_flame": vfx_scale = 0.55
 	spr.scale = Vector2(vfx_scale, vfx_scale)
 	# Overload/transform là VFX quanh thân: hạ alpha để không che identity.
 	if effect.begins_with("rion_overload_tier"):
 		spr.modulate = Color(1, 1, 1, 0.55)
-	elif effect in ["rion_transform_burst", "rion_overheat_smoke_sparks"]:
-		spr.modulate = Color(1, 1, 1, 0.75)
+	elif effect == "rion_overheat_smoke_sparks":
+		spr.modulate = Color(1, 1, 1, 0.6)
+	elif effect in ["rion_transform_burst", "rion_shield_hex"]:
+		spr.modulate = Color(1, 1, 1, 0.8)
 	spr.flip_h = facing < 0
 	spr.position = pos
 	spr.z_index = 20
