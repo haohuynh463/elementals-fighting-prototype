@@ -32,6 +32,11 @@ var world_layer: Node2D
 var hit_feedback := HitFeedback.new()
 var hitstop := Hitstop.new()
 var hud_touch := HudTouch.new()
+var overload_bars := {}
+var overload_labels := {}
+var rion_audio_players: Array = []
+var rion_sfx_cache := {}
+var qa_snapshot_timer := 0.0
 
 # Nhân vật người chơi chọn được; CPU điều khiển nhân vật kế tiếp trong danh sách.
 var characters := [
@@ -39,7 +44,7 @@ var characters := [
 		"name": "Fire Knight", "id": "fire_knight",
 		"desc": "Hiệp sĩ lửa — kiếm nặng,\nđòn chắc và bùng nổ.",
 		"accent": Color(1.0, 0.45, 0.2), "preview_offset": Vector2(14, -64),
-		"preview_scale": 1.0, "sprite_offset": Vector2(-10, -64)
+		"preview_scale": 1.0, "sprite_offset": Vector2(-10, -64), "sprite_scale": 4.0
 	},
 	{
 		"name": "Wind Hashashin", "id": "wind_hashashin",
@@ -48,7 +53,7 @@ var characters := [
 		# Thân idle của Wind cao ~37px so với ~44px của Fire trên cùng canvas
 		# 288x128, nên phóng preview theo tỉ lệ 44/37 ≈ 1.19 để cân nhau.
 		# Chân cả hai đều ở đáy canvas nên scale thêm vẫn giữ chân thẳng hàng.
-		"preview_scale": 1.19, "sprite_offset": Vector2(-10, -64)
+		"preview_scale": 1.19, "sprite_offset": Vector2(-10, -64), "sprite_scale": 4.0
 	},
 	{
 		"name": "Ground Monk", "id": "ground_monk",
@@ -57,7 +62,16 @@ var characters := [
 		# Thân idle của Ground Monk cao ~34,5px và chân ở y=120 trên canvas
 		# 288x128 (ROSTER.md), thấp hơn Fire/Wind (chân y=126): phóng preview
 		# theo tỉ lệ 44/34,5 ≈ 1.28 và nâng offset y thêm 6px để chân chạm đất.
-		"preview_scale": 1.28, "sprite_offset": Vector2(-10, -58)
+		"preview_scale": 1.28, "sprite_offset": Vector2(-10, -58), "sprite_scale": 4.0
+	},
+	{
+		"name": "Rion", "id": "rion",
+		"desc": "Lõi Đỏ — giáp máy đen, combo 4 đòn,\nlơ lửng và quản lý Quá Tải.",
+		"accent": Color(1.0, 0.16, 0.12), "preview_offset": Vector2(0, -112),
+		# Frame Rion 256x256, pivot (128,240) lệch tâm (0,112) nên offset
+		# (0,-112) đặt pivot đúng vị trí chân; preview nhân 4.25 trong
+		# _refresh_select nên preview_scale 0.2 cho tỉ lệ thật ~0.85.
+		"preview_scale": 0.2, "sprite_offset": Vector2(0, -112), "sprite_scale": 0.85
 	}
 ]
 
@@ -108,6 +122,35 @@ const CHARACTER_STATS := {
 			"air_attack": {"damage": 9.0, "range": 165.0, "energy": 12.0, "hit_at": 0.45},
 			"special": {"damage": 24.0, "range": 280.0, "energy": 0.0, "hit_at": 0.6}
 		}
+	},
+	# Rion "Lõi Đỏ": duration theo 12 FPS (số frame/12, jab rút ngắn nhẹ).
+	# attack1..4 = combo J; skill1_on/off = K hover; skill2 = L khiên;
+	# skill3_* = U phá trần/beam. special/air_attack chỉ là alias dự phòng
+	# cho đường generic (Rion không dùng), asset có thể không có thư mục này.
+	"rion": {
+		"anim_durations": {
+			"idle": 0.67, "run": 0.67, "jump_up": 0.33, "jump_down": 0.33,
+			"roll": 0.5, "defend": 0.33, "hurt": 0.42, "death": 1.0,
+			"attack1": 0.42, "attack2": 0.42, "attack3": 0.58, "attack4": 0.75,
+			"skill1_on": 0.5, "skill1_off": 0.5, "skill2": 0.5, "skill2_disappear": 0.5, "walk": 0.67,
+			"skill3_transform": 0.83, "skill3_cross1": 0.67, "skill3_cross2": 0.67,
+			"skill3_beam": 0.83, "overheat": 0.67, "hover_idle": 0.67,
+			"hover_move": 0.67, "intro": 0.83, "victory": 0.83,
+			"land": 0.42, "knockback": 0.58,
+			"special": 0.92, "air_attack": 0.58
+		},
+		"attacks": {
+			"attack1": {"damage": 5.0, "range": 155.0, "energy": 6.0, "hit_at": 0.45, "knock": 240.0},
+			"attack2": {"damage": 5.5, "range": 155.0, "energy": 6.0, "hit_at": 0.45, "knock": 260.0},
+			"attack3": {"damage": 8.0, "range": 165.0, "energy": 8.0, "hit_at": 0.5, "knock": 640.0},
+			"attack4": {"damage": 7.0, "range": 700.0, "energy": 8.0, "hit_at": 0.55, "knock": 200.0, "stun": 0.25, "pierce": true},
+			"skill2": {"damage": 6.0, "range": 190.0, "energy": 0.0, "hit_at": 0.35, "knock": 560.0},
+			"skill3_cross1": {"damage": 9.0, "range": 175.0, "energy": 6.0, "hit_at": 0.45, "knock": 520.0},
+			"skill3_cross2": {"damage": 9.5, "range": 175.0, "energy": 6.0, "hit_at": 0.45, "knock": 560.0},
+			"skill3_beam": {"damage": 26.0, "range": 1100.0, "energy": 0.0, "hit_at": 0.5, "knock": 720.0, "pierce": true},
+			"special": {"damage": 24.0, "range": 280.0, "energy": 0.0, "hit_at": 0.6},
+			"air_attack": {"damage": 8.0, "range": 165.0, "energy": 6.0, "hit_at": 0.45}
+		}
 	}
 }
 
@@ -134,6 +177,12 @@ func _ready() -> void:
 	print("[HITSTOP_SELFTEST] PASS" if hitstop.self_test() else "[HITSTOP_SELFTEST] FAIL")
 	print("[CAMERA_SHAKE_SELFTEST] PASS" if hit_feedback.self_test() else "[CAMERA_SHAKE_SELFTEST] FAIL")
 	print("[HUD_TOUCH_SELFTEST] PASS" if hud_touch.self_test() else "[HUD_TOUCH_SELFTEST] FAIL")
+	print("[RION_SELFTEST] PASS" if _rion_self_test() else "[RION_SELFTEST] FAIL")
+	# Pool AudioStreamPlayer cho SFX Rion (tạo runtime, thiếu file thì im lặng).
+	for i in range(6):
+		var player_node := AudioStreamPlayer.new()
+		add_child(player_node)
+		rion_audio_players.append(player_node)
 	var args := OS.get_cmdline_user_args()
 	# --screenshot: chụp màn hình chọn nhân vật.
 	# --screenshot-fight: tự chọn Wind Hashashin rồi chụp trận đấu (kiểm chứng đổi vai).
@@ -141,7 +190,9 @@ func _ready() -> void:
 		_start_match(1)
 	if "--screenshot-fight-monk" in args:
 		_start_match(2)
-	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args:
+	if "--screenshot-fight-rion" in args or "--demo-fight-rion" in args:
+		_start_match(3)
+	if "--screenshot" in args or "--screenshot-fight" in args or "--screenshot-fight-monk" in args or "--screenshot-fight-rion" in args:
 		await get_tree().create_timer(1.2).timeout
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(OS.get_user_data_dir() + "/screenshot.png")
@@ -223,13 +274,15 @@ func _build_select_screen() -> void:
 	var title := _make_label("CHỌN NHÂN VẬT", 54, Vector2(0, 42), Vector2(VIEW_W, 70), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.55))
 	_make_label("Người chơi chọn 1 nhân vật — CPU điều khiển nhân vật kế tiếp", 22, Vector2(0, 116), Vector2(VIEW_W, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+	var card_gap := 16.0
+	var card_w := (VIEW_W - 120.0 - card_gap * float(characters.size() - 1)) / float(characters.size())
 	for i in range(characters.size()):
 		var idx := i
 		var c: Dictionary = characters[i]
-		var card_x := 60.0 + float(i) * 400.0
+		var card_x := 60.0 + float(i) * (card_w + card_gap)
 		var card := Button.new()
 		card.position = Vector2(card_x, 160)
-		card.size = Vector2(360, 400)
+		card.size = Vector2(card_w, 400)
 		card.focus_mode = Control.FOCUS_NONE
 		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		# Chạm/click vào thẻ là chọn nhân vật đó và vào trận ngay.
@@ -243,20 +296,20 @@ func _build_select_screen() -> void:
 		)
 		select_layer.add_child(card)
 		select_cards.append(card)
-		var marker := _make_label("", 22, Vector2(card_x, 176), Vector2(360, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		var marker := _make_label("", 22, Vector2(card_x, 176), Vector2(card_w, 32), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 		select_markers.append(marker)
 		# Preview idle dùng chính asset/animation trong trận, không vẽ asset mới.
 		var preview := AnimatedSprite2D.new()
 		preview.sprite_frames = _load_frames(c.id)
 		preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		preview.offset = c.preview_offset
-		preview.position = Vector2(card_x + 180.0, 424)
+		preview.position = Vector2(card_x + card_w * 0.5, 424)
 		preview.flip_h = i == characters.size() - 1
 		select_layer.add_child(preview)
 		select_previews.append(preview)
-		var name_label := _make_label(String(c.name).to_upper(), 30, Vector2(card_x, 434), Vector2(360, 44), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		var name_label := _make_label(String(c.name).to_upper(), 28, Vector2(card_x, 434), Vector2(card_w, 44), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 		name_label.add_theme_color_override("font_color", c.accent)
-		_make_label(c.desc, 19, Vector2(card_x + 10.0, 482), Vector2(340, 60), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
+		_make_label(c.desc, 17, Vector2(card_x + 6.0, 482), Vector2(card_w - 12.0, 60), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	_make_label("A/D hoặc ←/→: chọn  •  Enter/J: vào trận  •  Chuột/cảm ứng: chạm vào nhân vật", 22, Vector2(0, 592), Vector2(VIEW_W, 34), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 	_make_label("Trong trận: R đấu lại (giữ lựa chọn)  •  Esc/C hoặc nút CHỌN NV: về màn hình chọn nhân vật", 19, Vector2(0, 632), Vector2(VIEW_W, 30), HORIZONTAL_ALIGNMENT_CENTER, select_layer)
 
@@ -289,6 +342,7 @@ func _free_fighters() -> void:
 
 func _show_select() -> void:
 	mode = "select"
+	print("[QA_EVENT] select_screen")
 	hit_feedback.reset()
 	hitstop.reset()
 	_set_world_frozen(false)
@@ -313,8 +367,8 @@ func _start_match(index: int) -> void:
 	var p: Dictionary = characters[selected_index]
 	var c: Dictionary = characters[_cpu_index(selected_index)]
 	_free_fighters()
-	player = _make_fighter(p.name, p.id, Vector2(360, GROUND_Y), 1, true, p.sprite_offset)
-	cpu = _make_fighter(c.name, c.id, Vector2(920, GROUND_Y), -1, false, c.sprite_offset)
+	player = _make_fighter(p.name, p.id, Vector2(360, GROUND_Y), 1, true, p.sprite_offset, float(p.sprite_scale))
+	cpu = _make_fighter(c.name, c.id, Vector2(920, GROUND_Y), -1, false, c.sprite_offset, float(c.sprite_scale))
 	player_name_label.text = String(p.name).to_upper()
 	cpu_name_label.text = String(c.name).to_upper()
 	# Màu thanh máu theo accent của nhân vật từng phía, không cố định theo
@@ -340,6 +394,7 @@ func _start_match(index: int) -> void:
 	prev_keys[KEY_F] = Input.is_key_pressed(KEY_F)
 	prev_keys[KEY_G] = Input.is_key_pressed(KEY_G)
 	_reset_match()
+	print("[QA_EVENT] match_start player=%s cpu=%s" % [p.id, c.id])
 
 # Trong bản export (Android/PCK), PNG gốc không nằm trong gói: thư mục chỉ
 # còn file remap "<tên>.png.import" trỏ tới .ctex đã import, nên lọc đúng
@@ -364,7 +419,7 @@ func _load_frames(char_id: String) -> SpriteFrames:
 	var durations := _anim_durations(char_id)
 	for anim in durations.keys():
 		frames.add_animation(anim)
-		frames.set_animation_loop(anim, anim in ["idle", "run", "defend"])
+		frames.set_animation_loop(anim, anim in ["idle", "run", "defend", "hover_idle", "hover_move", "overheat", "victory"])
 		# Không liệt kê thư mục bằng DirAccess: trong bản export (APK/PCK)
 		# file .png nguồn không còn tồn tại, chỉ còn .png.import trỏ tới
 		# .ctex đã import, nên lọc ".png" cho ra 0 frame và preview/sprite
@@ -384,7 +439,7 @@ func _load_frames(char_id: String) -> SpriteFrames:
 	print("[FRAMES_LOADED] %s idle=%d" % [char_id, frames.get_frame_count("idle")])
 	return frames
 
-func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool, sprite_offset: Vector2) -> Dictionary:
+func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: int, is_player: bool, sprite_offset: Vector2, sprite_scale := 4.0) -> Dictionary:
 	var root := Node2D.new()
 	root.position = pos
 	world_layer.add_child(root)
@@ -399,7 +454,7 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 	var sprite := AnimatedSprite2D.new()
 	sprite.sprite_frames = _load_frames(char_id)
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sprite.scale = Vector2(4, 4)
+	sprite.scale = Vector2(sprite_scale, sprite_scale)
 	sprite.offset = sprite_offset
 	sprite.flip_h = facing < 0
 	root.add_child(sprite)
@@ -408,7 +463,14 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 		"pos": pos, "vel": Vector2.ZERO, "facing": facing, "is_player": is_player,
 		"health": 100.0, "energy": 35.0, "state": "idle", "state_time": 0.0,
 		"state_duration": 0.0, "hit_done": false, "ai_timer": 0.6, "ai_move": 0,
-		"flash": 0.0, "dead": false
+		"flash": 0.0, "dead": false,
+		# Field Rion có mặt ở mọi nhân vật để code dùng chung không lỗi key;
+		# nhân vật cũ giữ giá trị mặc định và không bao giờ kích hoạt.
+		"overload": 0.0, "hover": false, "shield_hp": 0.0, "shield_cd": 0.0, "shield_timer": 0.0,
+		"shield_disappear_pending": false,
+		"skill3": false, "combo_step": 0, "combo_timer": 0.0, "combo_buffer": false,
+		"overheat_timer": 0.0, "stun_timer": 0.0, "attack_speed_bonus": 0.0,
+		"overload_decay_timer": 0.0, "overload_vfx_timer": 0.0, "lunge_speed": 0.0
 	}
 
 func _build_hud() -> void:
@@ -423,8 +485,41 @@ func _build_hud() -> void:
 	timer_label = _make_label("99", 42, Vector2(590, 48), Vector2(100, 55), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label = _make_label("", 64, Vector2(140, 255), Vector2(1000, 90), HORIZONTAL_ALIGNMENT_CENTER)
 	result_label.add_theme_color_override("font_color", Color(1,0.86,0.4))
-	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J ĐÁNH • K SKILL 1 • L SKILL 2 • U TUYỆT CHIÊU (50 nộ) • F rung • G hitstop • R đấu lại • Esc/C chọn NV", 18, Vector2(0, 684), Vector2(VIEW_W, 28), HORIZONTAL_ALIGNMENT_CENTER)
+	_make_label("A/D di chuyển • W nhảy • S đỡ • Shift lăn • J ĐÁNH • K SKILL 1 • L SKILL 2 • U TUYỆT CHIÊU / CHIÊU 3 RION • F rung • G hitstop • R đấu lại • Esc/C chọn NV", 18, Vector2(0, 684), Vector2(VIEW_W, 28), HORIZONTAL_ALIGNMENT_CENTER)
 	hud_touch.build_passive_readouts(self)
+	# Thanh Quá Tải riêng cho phía có Rion (ẩn khi không có Rion).
+	# max 160 để hiện phần phá trần của Chiêu 3, mốc 100 ở 62.5% thanh.
+	for side in ["player", "cpu"]:
+		var reverse: bool = side == "cpu"
+		var bar := ProgressBar.new()
+		bar.position = Vector2(745, 168) if reverse else Vector2(55, 168)
+		bar.size = Vector2(300, 12)
+		bar.min_value = 0
+		bar.max_value = 160
+		bar.value = 0
+		bar.show_percentage = false
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.fill_mode = ProgressBar.FILL_END_TO_BEGIN if reverse else ProgressBar.FILL_BEGIN_TO_END
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(1.0, 0.2, 0.12)
+		fill.corner_radius_top_left = 3
+		fill.corner_radius_top_right = 3
+		fill.corner_radius_bottom_left = 3
+		fill.corner_radius_bottom_right = 3
+		bar.add_theme_stylebox_override("fill", fill)
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(0.16, 0.16, 0.2, 0.9)
+		bg.corner_radius_top_left = 3
+		bg.corner_radius_top_right = 3
+		bg.corner_radius_bottom_left = 3
+		bg.corner_radius_bottom_right = 3
+		bar.add_theme_stylebox_override("background", bg)
+		bar.visible = false
+		add_child(bar)
+		overload_bars[side] = bar
+		var label := _make_label("", 17, Vector2(802, 186) if reverse else Vector2(58, 186), Vector2(420, 24), HORIZONTAL_ALIGNMENT_RIGHT if reverse else HORIZONTAL_ALIGNMENT_LEFT)
+		label.visible = false
+		overload_labels[side] = label
 	hud_nodes = get_children().slice(hud_start)
 
 func _set_bar_fill_colour(bar: ProgressBar, color: Color) -> void:
@@ -489,8 +584,26 @@ func _reset_match() -> void:
 		f.vel = Vector2.ZERO
 		f.state = "idle"
 		f.state_time = 0.0
+		f.state_duration = 999.0
+		f.hit_done = false
 		f.dead = false
 		f.flash = 0.0
+		f.overload = 0.0
+		f.hover = false
+		f.shield_hp = 0.0
+		f.shield_cd = 0.0
+		f.shield_timer = 0.0
+		f.shield_disappear_pending = false
+		f.skill3 = false
+		f.combo_step = 0
+		f.combo_timer = 0.0
+		f.combo_buffer = false
+		f.overheat_timer = 0.0
+		f.stun_timer = 0.0
+		f.attack_speed_bonus = 0.0
+		f.overload_decay_timer = 0.0
+		f.overload_vfx_timer = 0.0
+		f.lunge_speed = 0.0
 	player.pos = Vector2(360, GROUND_Y)
 	cpu.pos = Vector2(920, GROUND_Y)
 	_sync_fighter(player)
@@ -569,6 +682,13 @@ func _process(delta: float) -> void:
 	elif not frozen:
 		_update_animation_only(player, delta)
 		_update_animation_only(cpu, delta)
+	qa_snapshot_timer -= delta
+	if qa_snapshot_timer <= 0.0:
+		qa_snapshot_timer = 2.0
+		print("[QA_SNAPSHOT] fps=%d player=%s/%s hp=%d overload=%d hover=%s shield=%d skill3=%s cpu=%s/%s hp=%d overload=%d" % [
+			Engine.get_frames_per_second(), player.id, player.state, int(round(player.health)),
+			int(round(player.overload)), str(player.hover), int(round(player.shield_hp)), str(player.skill3),
+			cpu.id, cpu.state, int(round(cpu.health)), int(round(cpu.overload))])
 	world_layer.position = hit_feedback.update(delta)
 	timer_label.text = str(int(ceil(match_time)))
 	_update_hud()
@@ -607,12 +727,18 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 	f.state_time += delta
 	f.energy = minf(100.0, f.energy + delta * 2.2)
 	f.flash = maxf(0.0, f.flash - delta)
+	if f.id == "rion" and not f.dead:
+		_rion_tick(f, foe, delta)
+		# Buffer J trong lúc đang ra đòn để nối combo tuần tự.
+		if human and f.state in ["attack1", "attack2", "attack3", "attack4", "skill3_cross1", "skill3_cross2"] and _just_pressed("attack1"):
+			f.combo_buffer = true
 	# Face opponent when free to act.
-	if f.state in ["idle", "run"] and absf(foe.pos.x - f.pos.x) > 4.0:
+	if f.state in ["idle", "run", "hover_idle", "hover_move"] and absf(foe.pos.x - f.pos.x) > 4.0:
 		f.facing = 1 if foe.pos.x > f.pos.x else -1
-	var on_ground: bool = f.pos.y >= GROUND_Y - 0.5
-	var busy: bool = f.state not in ["idle", "run", "jump_up", "jump_down"]
-	if not busy and not f.dead:
+	var on_ground: bool = f.pos.y >= GROUND_Y - 0.5 or f.hover
+	var busy: bool = f.state not in ["idle", "run", "jump_up", "jump_down", "hover_idle", "hover_move"]
+	var incapacitated: bool = f.stun_timer > 0.0 or f.overheat_timer > 0.0
+	if not busy and not f.dead and not incapacitated:
 		var move := 0
 		var want_jump := false
 		var want_defend := false
@@ -634,7 +760,9 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 			want_defend = ai.defend
 			want_roll = ai.roll
 			want_attack = ai.attack
-		if want_attack != "":
+		if want_attack != "" and f.id == "rion":
+			_rion_action(f, foe, want_attack)
+		elif want_attack != "":
 			if want_attack == "special" and f.energy < 50.0:
 				if human:
 					# HUD-5: chưa đủ nộ thì không kích hoạt, không trừ
@@ -652,12 +780,18 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 			_set_state(f, "defend", 0.18)
 			f.vel.x = 0.0
 		elif want_jump and on_ground:
+			f.hover = false
 			f.vel.y = -880.0
 			_set_state(f, "jump_up", _anim_durations(f.id).jump_up)
 		else:
 			if on_ground:
-				f.vel.x = float(move) * 330.0
+				var speed := 330.0
+				if f.hover:
+					speed = minf(450.0, 360.0 + minf(f.overload, 100.0) * 0.9)
+				f.vel.x = float(move) * speed
 				var next_state := "run" if move != 0 else "idle"
+				if f.hover:
+					next_state = "hover_move" if move != 0 else "hover_idle"
 				if f.state != next_state:
 					_set_state(f, next_state, 999.0)
 			else:
@@ -668,34 +802,56 @@ func _update_fighter(f: Dictionary, foe: Dictionary, delta: float, human: bool) 
 		var spec: Dictionary = attacks[f.state]
 		if f.state == "special":
 			f.vel.x = float(f.facing) * 260.0
-		elif f.pos.y >= GROUND_Y - 0.5:
+		elif f.id == "rion" and f.lunge_speed > 0.0:
+			# Lướt áp sát khi hover / cross phản lực Chiêu 3.
+			f.vel.x = float(f.facing) * f.lunge_speed
+			f.lunge_speed = move_toward(f.lunge_speed, 0.0, 1400.0 * delta)
+		elif f.pos.y >= GROUND_Y - 0.5 or f.hover:
 			f.vel.x = move_toward(f.vel.x, float(f.facing) * 90.0, 700.0 * delta)
 		if not f.hit_done and f.state_time >= f.state_duration * float(spec.hit_at):
 			f.hit_done = true
 			_try_hit(f, foe, spec)
 	elif f.state == "roll":
 		pass
-	elif f.state in ["hurt", "defend", "death"]:
+	elif f.state in ["hurt", "knockback", "defend", "death", "overheat", "skill1_on", "skill1_off", "skill3_transform"]:
 		f.vel.x = move_toward(f.vel.x, 0.0, 1600.0 * delta)
-	# Physics.
-	f.vel.y += GRAVITY * delta
+	# Physics. Hover: giữ độ cao lơ lửng thay trọng lực (trừ khi chết).
+	if f.hover and not f.dead:
+		var hover_y := GROUND_Y - 46.0
+		f.vel.y = clampf((hover_y - f.pos.y) * 9.0, -420.0, 420.0)
+	else:
+		f.vel.y += GRAVITY * delta
 	f.pos += f.vel * delta
 	if f.pos.y >= GROUND_Y:
 		f.pos.y = GROUND_Y
 		f.vel.y = 0.0
 		if f.state in ["jump_up", "jump_down"]:
 			_set_state(f, "idle", 999.0)
-	elif f.state == "idle" or f.state == "run":
+	elif (f.state == "idle" or f.state == "run") and not f.hover:
 		_set_state(f, "jump_up" if f.vel.y < 0.0 else "jump_down", 999.0)
 	elif f.state == "jump_up" and f.vel.y > 0.0:
 		_set_state(f, "jump_down", 999.0)
 	f.pos.x = clampf(f.pos.x, 90.0, VIEW_W - 90.0)
 	# Keep fighters from occupying the same spot.
-	if absf(f.pos.x - foe.pos.x) < 78.0 and absf(f.pos.y - foe.pos.y) < 120.0:
-		f.pos.x = foe.pos.x + (78.0 if f.pos.x >= foe.pos.x else -78.0)
+	if absf(f.pos.x - foe.pos.x) < 96.0 and absf(f.pos.y - foe.pos.y) < 120.0:
+		f.pos.x = foe.pos.x + (96.0 if f.pos.x >= foe.pos.x else -96.0)
 	# Timed states return to idle.
 	if f.state_duration < 900.0 and f.state_time >= f.state_duration and not f.dead:
-		_set_state(f, "idle" if f.pos.y >= GROUND_Y - 0.5 else "jump_down", 999.0)
+		if f.id == "rion" and f.state == "skill3_beam":
+			# Bắn lõi xong: tắt Chiêu 3, Quá Tải >=100 thì Quá Nhiệt.
+			f.skill3 = false
+			f.combo_step = 0
+			if f.overload >= 100.0:
+				_rion_start_overheat(f)
+			else:
+				_set_state(f, _rion_free_state(f), 999.0)
+		elif f.id == "rion" and f.combo_buffer and f.combo_timer > 0.0 and f.overheat_timer <= 0.0 and f.stun_timer <= 0.0:
+			f.combo_buffer = false
+			_rion_basic(f, foe)
+		elif f.overheat_timer > 0.0:
+			_set_state(f, "overheat", maxf(0.1, f.overheat_timer))
+		else:
+			_set_state(f, _rion_free_state(f) if f.hover else ("idle" if f.pos.y >= GROUND_Y - 0.5 else "jump_down"), 999.0)
 	_sync_fighter(f)
 
 func _ai_decide(f: Dictionary, foe: Dictionary, delta: float) -> Dictionary:
@@ -706,6 +862,42 @@ func _ai_decide(f: Dictionary, foe: Dictionary, delta: float) -> Dictionary:
 	if f.ai_timer <= 0.0:
 		f.ai_timer = randf_range(0.35, 0.8)
 		var roll := randf()
+		if f.id == "rion":
+			# Map: attack1=J combo, attack2=K hover toggle, attack3=L khiên,
+			# special=U Chiêu 3/beam. Toggle chỉ khi trạng thái đích khác
+			# hiện tại + quyết định theo nhịp ai_timer nên không spam.
+			if f.skill3 and f.overload > 118.0:
+				out.attack = "special"
+			elif dist > 430.0:
+				f.ai_move = toward
+				if not f.hover and f.overload < 68.0 and roll < 0.4:
+					out.attack = "attack2"
+				elif f.combo_step == 3 and roll < 0.65:
+					out.attack = "attack1"
+				elif not f.skill3 and f.overload >= 58.0 and roll < 0.8:
+					out.attack = "special"
+			elif dist > 190.0:
+				f.ai_move = toward
+				if f.shield_cd <= 0.0 and f.shield_hp <= 0.5 and roll < 0.22:
+					out.attack = "attack3"
+				elif not f.hover and f.overload < 75.0 and roll < 0.45:
+					out.attack = "attack2"
+				elif f.hover and roll < 0.75:
+					out.attack = "attack1"
+			else:
+				f.ai_move = 0
+				if f.hover and f.overload > 86.0 and not f.skill3:
+					out.attack = "attack2"
+				elif f.shield_cd <= 0.0 and foe.state in _attacks(foe.id) and roll < 0.35:
+					out.attack = "attack3"
+				elif not f.skill3 and f.overload >= 62.0 and roll < 0.45:
+					out.attack = "special"
+				elif roll < 0.9:
+					out.attack = "attack1"
+				else:
+					f.ai_move = -toward
+			out.move = f.ai_move
+			return out
 		if dist > 430.0:
 			f.ai_move = toward
 			if roll < 0.18:
@@ -752,15 +944,56 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	if not in_front or absf(dx) > float(spec.range) or absf(defender.pos.y - attacker.pos.y) > 150.0:
 		return
 	var damage := float(spec.damage)
+	if attacker.id == "rion":
+		if attacker.state == "skill3_beam":
+			damage += maxf(0.0, attacker.overload - 100.0) * 0.35
+		damage *= 1.0 + 0.004 * attacker.overload
+	if defender.id == "rion":
+		damage *= 1.0 + 0.003 * defender.overload
 	var blocked: bool = defender.state == "defend"
+	var shield_broke := false
 	if blocked:
 		damage *= 0.18
+	elif defender.shield_hp > 0.0:
+		# Giáp ảo khiên Chiêu 2 hấp thụ trước HP.
+		var absorbed := minf(defender.shield_hp, damage)
+		defender.shield_hp -= absorbed
+		damage -= absorbed
+		shield_broke = defender.shield_hp <= 0.0
+		if shield_broke:
+			defender.shield_hp = 0.0
+			defender.shield_timer = 0.0
+			defender.attack_speed_bonus = 0.0
+			defender.shield_disappear_pending = true
+		if defender.id == "rion":
+			_spawn_rion_vfx("shield", defender.pos + Vector2(0, -105), defender.facing)
+			_play_rion_sfx("shield_hit")
+	if attacker.id == "rion":
+		# Đòn trúng giảm hồi chiêu khiên 0.25s.
+		attacker.shield_cd = maxf(0.0, attacker.shield_cd - 0.25)
+	var stun := float(spec.get("stun", 0.0))
+	if stun > 0.0 and not blocked:
+		defender.stun_timer = maxf(defender.stun_timer, stun)
 	defender.health = maxf(0.0, defender.health - damage)
 	defender.energy = minf(100.0, defender.energy + damage * 0.7)
 	attacker.energy = minf(100.0, attacker.energy + float(spec.energy))
 	defender.flash = 0.16
-	_spawn_vfx("block" if blocked else ("special" if attacker.state == "special" else ("fire_hit" if attacker.id == "fire_knight" else ("wind_hit" if attacker.id == "wind_hashashin" else "impact"))), defender.pos + Vector2(0, -105), attacker.facing)
-	_spawn_vfx("impact", defender.pos + Vector2(0, -105), attacker.facing)
+	print("[QA_HIT] attacker=%s defender=%s state=%s damage=%.1f defender_health=%d shield_broke=%s" % [
+		attacker.id, defender.id, attacker.state, damage,
+		int(round(defender.health)), str(shield_broke)])
+	if attacker.id == "rion":
+		if attacker.state == "attack4":
+			_spawn_rion_vfx("laser", attacker.pos + Vector2(float(attacker.facing) * 220.0, -115), attacker.facing)
+		elif attacker.state == "skill3_beam":
+			_spawn_rion_vfx("core_beam", attacker.pos + Vector2(float(attacker.facing) * 260.0, -115), attacker.facing)
+		else:
+			_spawn_rion_vfx("fist_trail", attacker.pos + Vector2(float(attacker.facing) * 80.0, -115), attacker.facing)
+		if not _spawn_rion_vfx("impact", defender.pos + Vector2(0, -105), attacker.facing):
+			_spawn_vfx("impact", defender.pos + Vector2(0, -105), attacker.facing)
+		_play_rion_sfx("laser" if attacker.state == "attack4" else ("core_beam" if attacker.state == "skill3_beam" else ("punch_heavy" if attacker.state in ["attack3", "skill3_cross1", "skill3_cross2"] else "punch_light")))
+	else:
+		_spawn_vfx("block" if blocked else ("special" if attacker.state == "special" else ("fire_hit" if attacker.id == "fire_knight" else ("wind_hit" if attacker.id == "wind_hashashin" else "impact"))), defender.pos + Vector2(0, -105), attacker.facing)
+		_spawn_vfx("impact", defender.pos + Vector2(0, -105), attacker.facing)
 	# Presentation only: a confirmed hit shakes the world layer.
 	# Misses return above and never reach this point; blocked hits
 	# stay very light. Combat values above are unchanged.
@@ -775,13 +1008,25 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	# Gameplay hitstop: only confirmed hits reach this point, so
 	# whiffs never freeze. Blocked hits use the shortest freeze.
 	hitstop.trigger_hit(attacker.state, blocked)
-	defender.vel.x = float(attacker.facing) * (180.0 if blocked else 330.0)
+	var knock := float(spec.get("knock", 330.0))
+	defender.vel.x = float(attacker.facing) * (180.0 if blocked else knock)
 	if defender.health <= 0.0:
 		defender.dead = true
+		defender.hover = false
 		_set_state(defender, "death", _anim_durations(defender.id).death)
+		if defender.id == "rion":
+			_play_rion_sfx("death")
 		_finish(attacker)
-	elif not blocked:
-		_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
+	elif not blocked and defender.overheat_timer <= 0.0:
+		if defender.id == "rion" and shield_broke and damage <= 0.0:
+			# Khiên hấp thụ hết đòn rồi vỡ: chơi skill2_disappear v2.5.
+			_set_state(defender, "skill2_disappear", _anim_durations(defender.id).skill2_disappear)
+		elif defender.id == "rion" and knock >= 600.0:
+			_set_state(defender, "knockback", _anim_durations(defender.id).knockback)
+		else:
+			_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
+		if defender.id == "rion":
+			_play_rion_sfx("hurt")
 
 # Freeze/unfreeze fighter and VFX sprite animation during hitstop.
 # HUD and touch controls live outside world_layer and stay responsive.
@@ -799,17 +1044,31 @@ func _finish(winner: Dictionary) -> void:
 	if game_over:
 		return
 	game_over = true
+	print("[QA_EVENT] match_finish winner=%s" % winner.id)
 	result_label.text = winner.name.to_upper() + " THẮNG!\nR: đấu lại • Esc/C: chọn nhân vật"
 	result_label.add_theme_font_size_override("font_size", 48)
 
+func _qa_log(f: Dictionary, event: String) -> void:
+	# QA emulator evidence: real state transitions in logcat, no gameplay effect.
+	print("[QA_EVENT] %s side=%s id=%s state=%s pos_x=%d pos_y=%d health=%d overload=%d hover=%s shield=%d skill3=%s" % [
+		event, "player" if f.is_player else "cpu", f.id, f.state,
+		int(round(f.pos.x)), int(round(f.pos.y)), int(round(f.health)),
+		int(round(f.overload)), str(f.hover), int(round(f.shield_hp)), str(f.skill3)])
+
 func _set_state(f: Dictionary, state: String, duration: float) -> void:
+	var changed: bool = f.state != state
 	f.state = state
+	if changed:
+		_qa_log(f, "state")
 	f.state_time = 0.0
 	f.state_duration = duration
 	_play(f, state)
 
 func _play(f: Dictionary, anim: String) -> void:
 	var sprite: AnimatedSprite2D = f.sprite
+	# Anim alias/thiếu asset (0 frame) thì rơi về idle thay vì lỗi/trống.
+	if sprite.sprite_frames == null or not sprite.sprite_frames.has_animation(anim) or sprite.sprite_frames.get_frame_count(anim) == 0:
+		anim = "idle"
 	if sprite.animation != anim or not sprite.is_playing():
 		sprite.play(anim)
 
@@ -831,9 +1090,32 @@ func _update_hud() -> void:
 	bars.cpu_health.value = cpu.health
 	bars.player_energy.value = player.energy
 	bars.cpu_energy.value = cpu.energy
+	for side in ["player", "cpu"]:
+		var f: Dictionary = player if side == "player" else cpu
+		var is_rion: bool = f.id == "rion"
+		var bar: ProgressBar = overload_bars[side]
+		var label: Label = overload_labels[side]
+		bar.visible = is_rion
+		label.visible = is_rion
+		if is_rion:
+			bar.value = f.overload
+			bar.modulate = Color(2.0, 0.7, 0.5) if f.overheat_timer > 0.0 else (Color(1.8, 1.1, 0.7) if f.skill3 else Color.WHITE)
+			var status := "QUÁ TẢI %d%%" % int(round(f.overload))
+			if f.overheat_timer > 0.0:
+				status += " • QUÁ NHIỆT %.1fs" % f.overheat_timer
+			elif f.skill3:
+				status += " • CHIÊU 3"
+			if f.hover:
+				status += " • LƠ LỬNG"
+			if f.shield_hp > 0.5:
+				status += " • KHIÊN %d" % int(round(f.shield_hp))
+			elif f.shield_cd > 0.0:
+				status += " • khiên %.1fs" % f.shield_cd
+			label.text = status
+			label.add_theme_color_override("font_color", Color(1, 0.45, 0.35))
 	hud_touch.refresh(player, cpu, bars)
 
-func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> void:
+func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> bool:
 	var frames := SpriteFrames.new()
 	frames.remove_animation("default")
 	frames.add_animation("play")
@@ -842,15 +1124,270 @@ func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> void:
 	for f in files:
 		frames.add_frame("play", load("res://assets/vfx/%s/%s" % [effect, f]))
 	if files.is_empty():
-		return
+		return false
 	frames.set_animation_speed("play", float(files.size()) / 0.45)
 	var spr := AnimatedSprite2D.new()
 	spr.sprite_frames = frames
 	spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	spr.scale = Vector2(2.6, 2.6)
+	# Old VFX frames are ~80px; Rion VFX frames are 256px (beam/laser
+	# 512x256), so the legacy 2.6 scale made Rion shield/beam cover the
+	# whole screen (QA emulator screenshot evidence 30/12/2026).
+	var vfx_scale := 2.6
+	if effect.begins_with("rion_"):
+		vfx_scale = 0.85
+		match effect:
+			"rion_core_beam": vfx_scale = 0.9
+			"rion_laser_beam": vfx_scale = 1.3
+			"rion_shield_hex": vfx_scale = 0.62
+			"rion_transform_burst": vfx_scale = 0.72
+			"rion_overload_tier1", "rion_overload_tier2", "rion_overload_tier3", "rion_overload_tier4": vfx_scale = 0.55
+			"rion_overheat_smoke_sparks": vfx_scale = 0.5
+			"rion_thruster_flame": vfx_scale = 0.55
+	spr.scale = Vector2(vfx_scale, vfx_scale)
+	# Overload/transform là VFX quanh thân: hạ alpha để không che identity.
+	if effect.begins_with("rion_overload_tier"):
+		spr.modulate = Color(1, 1, 1, 0.55)
+	elif effect == "rion_overheat_smoke_sparks":
+		spr.modulate = Color(1, 1, 1, 0.6)
+	elif effect in ["rion_transform_burst", "rion_shield_hex"]:
+		spr.modulate = Color(1, 1, 1, 0.8)
 	spr.flip_h = facing < 0
 	spr.position = pos
 	spr.z_index = 20
 	world_layer.add_child(spr)
 	spr.play("play")
 	spr.animation_finished.connect(spr.queue_free)
+	return true
+
+# ---------------------------------------------------------------------------
+# Rion "Lõi Đỏ": combo 4, hover, khiên giáp ảo, Chiêu 3 phá trần, Quá Nhiệt.
+# Mọi số là draft cân bằng vòng đầu, cơ chế theo rion-skills.md đã chốt.
+# ---------------------------------------------------------------------------
+
+func _rion_combo_anim(step: int, skill3: bool) -> String:
+	if skill3:
+		return "skill3_cross1" if step % 2 == 0 else "skill3_cross2"
+	return String(["attack1", "attack2", "attack3", "attack4"][clampi(step, 0, 3)])
+
+func _rion_overload_cap(skill3: bool) -> float:
+	return 160.0 if skill3 else 100.0
+
+const RION_SHIELD_DURATION := 8.0 # draft/tunable, Hào chốt khiên tự tan 15:44 30/12/2026
+
+func _rion_beam_ready(skill3: bool, overload: float) -> bool:
+	return skill3 and overload > 100.0
+
+func _rion_free_state(f: Dictionary) -> String:
+	return "hover_idle" if f.hover else "idle"
+
+func _rion_self_test() -> bool:
+	var seq: Array = []
+	for step in range(4):
+		seq.append(_rion_combo_anim(step, false))
+	if seq != ["attack1", "attack2", "attack3", "attack4"]:
+		return false
+	if _rion_combo_anim(0, true) != "skill3_cross1" or _rion_combo_anim(1, true) != "skill3_cross2" or _rion_combo_anim(2, true) != "skill3_cross1":
+		return false
+	if _rion_overload_cap(false) != 100.0 or _rion_overload_cap(true) <= 100.0:
+		return false
+	if _rion_beam_ready(false, 150.0) or _rion_beam_ready(true, 100.0) or not _rion_beam_ready(true, 100.1):
+		return false
+	if not _anim_durations("rion").has("skill2_disappear"):
+		return false
+	if RION_SHIELD_DURATION != 8.0:
+		return false
+	return true
+
+func _rion_action(f: Dictionary, foe: Dictionary, action: String) -> void:
+	match action:
+		"attack1":
+			_rion_basic(f, foe)
+		"attack2":
+			# K: bật/tắt hover (Chiêu 1).
+			f.hover = not f.hover
+			if f.hover:
+				f.vel.y = -280.0
+				_set_state(f, "skill1_on", _anim_durations(f.id).skill1_on)
+				_spawn_rion_vfx("thruster", f.pos + Vector2(0, -30), f.facing)
+				_play_rion_sfx("thruster_loop")
+			else:
+				_set_state(f, "skill1_off", _anim_durations(f.id).skill1_off)
+		"attack3":
+			# L: khiên giáp ảo + xung đẩy (Chiêu 2).
+			if f.shield_cd > 0.0:
+				if f.is_player:
+					hud_touch.note_unavailable("attack3")
+				return
+			f.shield_cd = 6.0
+			var gain: float = 18.0 * (1.0 + 0.005 * f.overload)
+			f.shield_hp = minf(45.0, f.shield_hp + gain)
+			# Cast lại cộng dồn giáp ảo và làm mới thời lượng cố định.
+			f.shield_timer = RION_SHIELD_DURATION
+			f.shield_disappear_pending = false
+			f.hit_done = false
+			_set_state(f, "skill2", _anim_durations(f.id).skill2)
+			_spawn_rion_vfx("shield", f.pos + Vector2(0, -105), f.facing)
+			_play_rion_sfx("shield_cast")
+		"special":
+			# U: Chiêu 3 phá trần / tái kích hoạt bắn lõi / tắt khi <=100.
+			if not f.skill3:
+				f.skill3 = true
+				f.combo_step = 0
+				f.combo_buffer = false
+				_set_state(f, "skill3_transform", _anim_durations(f.id).skill3_transform)
+				_spawn_rion_vfx("transform", f.pos + Vector2(0, -110), f.facing)
+				_play_rion_sfx("transform")
+			elif _rion_beam_ready(f.skill3, f.overload):
+				f.hit_done = false
+				f.combo_buffer = false
+				_set_state(f, "skill3_beam", _anim_durations(f.id).skill3_beam)
+				_spawn_rion_vfx("core_beam", f.pos + Vector2(float(f.facing) * 260.0, -115), f.facing)
+				_play_rion_sfx("core_beam")
+			else:
+				f.skill3 = false
+				f.combo_step = 0
+				_set_state(f, "skill1_off", _anim_durations(f.id).skill1_off)
+
+func _rion_basic(f: Dictionary, foe: Dictionary) -> void:
+	var anim := _rion_combo_anim(f.combo_step, f.skill3)
+	var cycle := 2 if f.skill3 else 4
+	f.combo_step = (f.combo_step + 1) % cycle
+	# Tốc độ đánh tăng khi còn khiên (attack_speed_bonus) rút ngắn duration.
+	var duration: float = float(_anim_durations(f.id)[anim]) / (1.0 + f.attack_speed_bonus)
+	f.combo_timer = duration + 0.9
+	f.hit_done = false
+	# Lướt áp sát: hover + đòn cận chiến, hoặc cross phản lực Chiêu 3.
+	f.lunge_speed = 0.0
+	if anim != "attack4":
+		var dist := absf(foe.pos.x - f.pos.x)
+		var in_front: bool = signf(foe.pos.x - f.pos.x) == float(f.facing) or dist < 45.0
+		if in_front and (f.skill3 or (f.hover and dist > 110.0 and dist < 520.0)):
+			var reach := 110.0 + minf(f.overload, 120.0) * 2.2
+			f.lunge_speed = clampf((minf(dist, reach) - 98.0) / maxf(duration, 0.1), 0.0, 720.0)
+			if f.lunge_speed > 60.0:
+				_spawn_rion_vfx("thruster", f.pos + Vector2(-float(f.facing) * 40.0, -60), f.facing)
+	_set_state(f, anim, duration)
+
+func _rion_start_overheat(f: Dictionary) -> void:
+	f.overheat_timer = 5.0
+	f.hover = false
+	f.skill3 = false
+	f.combo_step = 0
+	f.combo_buffer = false
+	_set_state(f, "overheat", 5.0)
+	_spawn_rion_vfx("overload", f.pos + Vector2(0, -110), f.facing)
+	_play_rion_sfx("overheat_alarm")
+
+func _rion_tick(f: Dictionary, foe: Dictionary, delta: float) -> void:
+	f.shield_cd = maxf(0.0, f.shield_cd - delta)
+	f.stun_timer = maxf(0.0, f.stun_timer - delta)
+	if f.combo_timer > 0.0:
+		f.combo_timer -= delta
+		if f.combo_timer <= 0.0 and f.state not in ["attack1", "attack2", "attack3", "attack4", "skill3_cross1", "skill3_cross2"]:
+			f.combo_step = 0
+			f.combo_buffer = false
+	# Quá Nhiệt đếm ngược, giữ anim overheat.
+	if f.overheat_timer > 0.0:
+		f.overheat_timer = maxf(0.0, f.overheat_timer - delta)
+		if f.overheat_timer > 0.0 and f.state in ["idle", "run", "hover_idle", "hover_move"]:
+			_set_state(f, "overheat", f.overheat_timer)
+	# Quá Tải tăng khi hover/Chiêu 3, giảm khi ngừng nhận thêm.
+	var gaining: bool = f.hover or f.skill3
+	if gaining:
+		f.overload_decay_timer = 0.0
+		var rate := (7.0 if f.hover else 0.0) + (9.0 if f.skill3 else 0.0)
+		f.overload = minf(_rion_overload_cap(f.skill3), f.overload + rate * delta)
+	elif f.overheat_timer > 0.0:
+		f.overload = maxf(0.0, f.overload - 20.0 * delta)
+	else:
+		f.overload_decay_timer += delta
+		if f.overload_decay_timer > 1.5:
+			f.overload = maxf(0.0, f.overload - 8.0 * delta)
+	# Thường đạt 100% -> Quá Nhiệt 5s không hành động.
+	if not f.skill3 and f.overload >= 100.0 and f.overheat_timer <= 0.0 and not f.dead:
+		_rion_start_overheat(f)
+		return
+	# Chiêu 3 từ 100%: rút HP xuyên giáp ảo, có thể tự chết.
+	if f.skill3 and f.overload >= 100.0 and not f.dead:
+		f.health -= (2.5 + (f.overload - 100.0) * 0.08) * delta
+		f.flash = maxf(f.flash, 0.05)
+		if f.health <= 0.0:
+			f.health = 0.0
+			f.dead = true
+			f.hover = false
+			_set_state(f, "death", _anim_durations(f.id).death)
+			_play_rion_sfx("death")
+			_finish(foe)
+			return
+	# Khiên tự tan sau thời lượng cố định kể cả HP đầy + Quá Tải 0%
+	# (Hào chốt 15:44 30/12/2026; 8s là draft/tunable).
+	if f.shield_hp > 0.0 and not f.dead:
+		f.shield_timer = maxf(0.0, f.shield_timer - delta)
+		if f.shield_timer <= 0.0:
+			f.shield_hp = 0.0
+			f.attack_speed_bonus = 0.0
+			f.shield_disappear_pending = true
+	if f.shield_disappear_pending and not f.dead and f.overheat_timer <= 0.0 and f.state in ["idle", "run", "walk", "hover_idle", "hover_move", "defend"]:
+		f.shield_disappear_pending = false
+		_set_state(f, "skill2_disappear", _anim_durations(f.id).skill2_disappear)
+	# Giáp ảo chuyển hóa thành hồi phục theo % Quá Tải; trong Chiêu 3
+	# phần hồi phục quay thành giáp ảo (HP không tăng).
+	if f.shield_hp > 0.0 and not f.dead:
+		var amount := minf(f.shield_hp, (2.0 + f.overload * 0.06) * delta)
+		f.shield_hp -= amount
+		if f.shield_hp <= 0.01:
+			# Giáp ảo chuyển hóa hết: khiên biến mất bằng anim v2.5 thật,
+			# chỉ khi đang rảnh để không cắt đòn/chiêu đang chạy.
+			f.shield_hp = 0.0
+			f.shield_timer = 0.0
+			f.attack_speed_bonus = 0.0
+			if not f.skill3:
+				f.shield_disappear_pending = true
+		var heal: float = amount * (0.4 + f.overload * 0.006)
+		if f.skill3:
+			f.shield_hp = minf(45.0, f.shield_hp + heal)
+		else:
+			f.health = minf(100.0, f.health + heal)
+	# Còn khiên thì tăng tốc đánh theo Quá Tải.
+	f.attack_speed_bonus = minf(0.6, f.overload * 0.004) if f.shield_hp > 0.5 else 0.0
+	# VFX mức Quá Tải quanh người (thưa, guard thiếu asset).
+	f.overload_vfx_timer -= delta
+	if f.overload >= 25.0 and f.overload_vfx_timer <= 0.0:
+		f.overload_vfx_timer = 0.55
+		var tier := 1
+		if f.overload >= 75.0:
+			tier = 4
+		elif f.overload >= 50.0:
+			tier = 3
+		elif f.overload >= 25.0:
+			tier = 2
+		if not _spawn_rion_vfx("overload_tier%d" % tier, f.pos + Vector2(0, -110), f.facing):
+			_spawn_rion_vfx("overload", f.pos + Vector2(0, -110), f.facing)
+
+func _spawn_rion_vfx(effect: String, pos: Vector2, facing: int) -> bool:
+	# Asset đặt tên rion_<tên pack> trong assets/vfx/; thiếu thì bỏ qua.
+	var aliases := {"laser": "laser_beam", "shield": "shield_hex",
+		"thruster": "thruster_flame", "transform": "transform_burst",
+		"overload": "overheat_smoke_sparks"}
+	var mapped := String(aliases.get(effect, effect))
+	if _spawn_vfx("rion_" + mapped, pos, facing):
+		return true
+	return mapped != effect and _spawn_vfx("rion_" + effect, pos, facing)
+
+func _play_rion_sfx(sfx_name: String) -> void:
+	var path := "res://assets/audio/rion/%s.wav" % sfx_name
+	if not rion_sfx_cache.has(sfx_name):
+		if not ResourceLoader.exists(path):
+			rion_sfx_cache[sfx_name] = null
+			return
+		rion_sfx_cache[sfx_name] = load(path)
+	var stream: AudioStream = rion_sfx_cache[sfx_name]
+	if stream == null:
+		return
+	for node in rion_audio_players:
+		var player_node: AudioStreamPlayer = node
+		if not player_node.playing:
+			player_node.stream = stream
+			player_node.play()
+			print("[QA_SFX] %s" % sfx_name)
+			return

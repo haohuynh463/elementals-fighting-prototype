@@ -1,6 +1,6 @@
 # Elementals Fighting Prototype
 
-Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin** hoặc **Ground Monk**, CPU điều khiển nhân vật kế tiếp trong danh sách, hướng tới điện thoại và PC.
+Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin**, **Ground Monk** hoặc **Rion "Lõi Đỏ"** (prototype v2, bản 0.2.0-rion; combo 4 đòn, Chiêu 1 lơ lửng, Chiêu 2 khiên tự sửa chữa, Chiêu 3 phá giới hạn Quá Tải — chi tiết `docs/game/Characters/Rion/`), CPU điều khiển nhân vật kế tiếp trong danh sách, hướng tới điện thoại và PC.
 
 ## Chạy source
 
@@ -16,7 +16,7 @@ Sau đó mở `project.godot` bằng Godot 4.3+ và chạy scene chính. Godot s
 
 Màn hình chọn nhân vật (hiển thị khi mở game):
 
-- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight, Wind Hashashin và Ground Monk
+- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight, Wind Hashashin, Ground Monk và Rion
 - Enter hoặc J: xác nhận và vào trận (CPU là nhân vật kế tiếp trong danh sách)
 - Chuột/cảm ứng: chạm/click vào thẻ nhân vật để chọn và vào trận ngay
 
@@ -36,7 +36,7 @@ Trong trận:
 
 ## Tính năng MVP
 
-Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, ĐÁNH/SKILL 1/SKILL 2 + air attack + TUYỆT CHIÊU, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 4 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, ĐÁNH/SKILL 1/SKILL 2 + air attack + TUYỆT CHIÊU, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
 
 ## Export
 
@@ -46,7 +46,7 @@ Preset Web, Windows, Linux và Android nằm trong `export_presets.cfg`. Build k
 
 Đã kiểm chứng export thành công ngày 2026-12-19 với Godot 4.3.stable, OpenJDK (Temurin) 17, Android SDK Platform-Tools 37.0.4, Build-Tools 34.0.0, Platform android-34 và CMake 3.10.2.4988404. APK debug thu được khoảng 24 MB, package `com.hao.elementalsfighting`, versionName `0.1.0`, minSdk 21, targetSdk 34.
 
-Trạng thái hiện tại ở mức tổng quan: repo có hai workflow CI — **Android CI** (`.github/workflows/android-ci.yml`, build/kiểm tra Android và upload artifact) và **Headless Regression** (`.github/workflows/headless-regression.yml`, chạy Godot headless và upload artifact log). Android CI emulator/GitHub Actions đã qua QA và merge qua PR #18; PR #20 sửa preview/VFX bản export/Android đã merge vào `main`. Chi tiết artifact/checksum/release readiness cập nhật theo cổng Dev-Platform trong `docs/ROADMAP.md`, không hardcode SHA/checksum nhanh cũ vào README. Hào vẫn không phải tester bắt buộc: cài/chơi thử trên thiết bị thật chỉ khi rảnh hoặc muốn, không phải yêu cầu bắt buộc.
+Trạng thái hiện tại ở mức tổng quan: repo có hai workflow CI — **Android CI** (`.github/workflows/android-ci.yml`, build/kiểm tra Android và upload artifact) và **Headless Regression** (`.github/workflows/headless-regression.yml`, chạy Godot headless và upload artifact log). Android CI emulator/GitHub Actions đã qua QA và merge qua PR #18; PR #20 sửa preview/VFX bản export/Android đã merge vào `main`. Chi tiết artifact/checksum/release readiness cập nhật theo cổng Dev-Platform trong `docs/ROADMAP.md`, không hardcode SHA/checksum nhanh cũ vào README. Hào vẫn không phải tester bắt buộc: cài/chơi thử trên thiết bị thật chỉ khi rảnh hoặc muốn, không phải yêu cầu bắt buộc. Android CI còn chạy QA gameplay trên emulator thật (`tools/qa_emulator_test.py`): adb chạm nút cảm ứng chọn Rion/vào trận, di chuyển/nhảy, combo 4, Chiêu 1 hover, Chiêu 2 khiên+tan, Chiêu 3+beam, Quá Nhiệt, regression 3 nhân vật cũ và CPU Rion; kết quả từng case đối chiếu marker `[QA_EVENT]`/`[QA_HIT]`/`[QA_SFX]`/`[QA_SNAPSHOT]` trong logcat, kèm video/screenshot/gfxinfo trong artifact. Emulator không thay cảm giác chạm/game feel/balance trên máy thật.
 
 Các bước lặp lại trên máy mới (Linux; Windows/macOS tương tự với đường dẫn tương ứng):
 

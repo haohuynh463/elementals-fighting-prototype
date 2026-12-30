@@ -86,6 +86,7 @@ ROSTER = [
     ("wind_hashashin", "Wind Hashashin"),
     ("ground_monk", "Ground Monk"),
     ("red_metal", "Red Metal"),
+    ("rion", "Rion"),
 ]
 ACTIONS = [
     "idle",
@@ -97,6 +98,7 @@ ACTIONS = [
     "skill2",
     "ultimate",
     "hit-or-ko",
+    "fight",
 ]
 EVIDENCE_STATUSES = ("present", "missing", "blocked")
 # Normal-combo hit totals per character (one normal button, repeated
@@ -106,6 +108,7 @@ COMBO_HIT_TOTALS = {
     "wind_hashashin": 4,
     "ground_monk": 3,
     "red_metal": 3,
+    "rion": 4,
 }
 # Character passives: id -> (passive_name, interaction note for QA labels).
 PASSIVES = {
@@ -121,6 +124,9 @@ PASSIVES = {
     "red_metal": ("Nhiệt động cơ",
                   "skills build heat; normal hits spend heat for close "
                   "pressure; overheat loses jet/beam and vents heat nearby"),
+    "rion": ("Quá Tải",
+             "hover/Skill 3 build Overload; shield converts to healing; "
+             "100% normal Overload triggers 5s Overheat lockout"),
 }
 PASSIVE_PHASES = ("accumulate", "active", "expire-or-reset")
 ANIMATION_PHASES = ("anticipation", "active", "recovery")
@@ -166,6 +172,9 @@ VFX_TAGS = {
                     "stone-dust", "stone-pillars"),
     "red_metal": ("red-metal-piston-sparks", "heat-vents-color", "smoke-vent",
                   "jetpack", "heat-shield", "charge-ring", "chest-core-open"),
+    "rion": ("red-electricity", "fist-trail", "impact", "laser-beam",
+             "shield-hex", "thruster-flame", "core-beam", "transform-burst",
+             "overheat-smoke-sparks"),
 }
 FORMATS = ("frames", "gif", "mp4", "contact-sheet")
 EXIT_OK = 0

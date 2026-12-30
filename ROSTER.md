@@ -4,8 +4,20 @@
 - Fire Knight (chierit) — chọn được
 - Wind Hashashin (chierit) — chọn được
 - Ground Monk (chierit) — chọn được
+- Rion "Lõi Đỏ" (asset AI-generated của dự án, prototype v2 30/12/2026) — chọn được trong bản 0.2.0-rion
 
-Người chơi chọn một trong ba nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
+Người chơi chọn một trong bốn nhân vật trên; CPU điều khiển nhân vật kế tiếp trong danh sách.
+
+## Rion — prototype v2 (30/12/2026)
+
+Rion là nhân vật gốc của dự án (không phải asset chierit): đấu sĩ giáp máy
+tầm gần, bộ kỹ năng Quá Tải đã chốt 26/12/2026, hướng hình tượng giáp đen/
+mắt đỏ/lõi ngực đỏ/điện đỏ duyệt 30/12/2026. Asset từ RION_RED_CORE_2D pack v2
+(AI-generated, chưa kiểm chứng thương mại/phát hành). Số cân bằng là draft.
+`skill2_disappear` QA visual FAIL nên không dùng trong game, chờ vẽ lại;
+`skill3_ultimate_beam` đủ thân 10/10 frame. Chi tiết canonical:
+`docs/game/Characters/Rion/` (identity/skills/animation/balance/
+assets-license/integration + checklist QA).
 
 ## Ground Monk — đã tích hợp (Issue #12, PR #17)
 

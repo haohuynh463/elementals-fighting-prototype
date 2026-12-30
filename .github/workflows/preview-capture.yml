@@ -156,7 +156,7 @@ jobs:
           if os.environ.get("SOURCE_IDENTITY_REF"):
               cmd += ["--source-identity-ref", os.environ["SOURCE_IDENTITY_REF"]]
           for arg in shlex.split(os.environ.get("DEMO_ARGS", "")):
-              cmd += ["--demo-arg", arg]
+              cmd += [f"--demo-arg={arg}"]
           print("[RUN]", " ".join(cmd), flush=True)
           sys.exit(subprocess.run(cmd).returncode)
           PY
