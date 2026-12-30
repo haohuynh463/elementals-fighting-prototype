@@ -89,6 +89,18 @@ jobs:
           "$GODOT" --headless --path . --import
           "$GODOT" --headless --path . --quit-after 10 | tee build/headless-run.log
           grep -q "\[SYSTEM_READY\]" build/headless-run.log
+          # Rion prototype v2: idle frames must load headless and the
+          # gameplay self-test must pass (markers printed by game code).
+          if ! grep -E "\[FRAMES_LOADED\] rion idle=[1-9][0-9]*" build/headless-run.log; then
+            echo "No Rion idle frames loaded in headless run"
+            grep "FRAMES_LOADED" build/headless-run.log || true
+            exit 1
+          fi
+          if ! grep -q "\[RION_SELFTEST\] PASS" build/headless-run.log; then
+            echo "RION_SELFTEST PASS marker not found in headless run"
+            grep "RION_SELFTEST" build/headless-run.log || true
+            exit 1
+          fi
           "$GODOT" --headless --path . --export-debug "Android" build/ElementalsFighting-arm64-v8a.apk
           "$GODOT" --headless --path . --export-debug "Android x86_64" build/ElementalsFighting-x86_64.apk
           ls -lh build/*.apk
@@ -101,6 +113,8 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/ElementalsFighting-x86_64.apk > build/badging-x86_64.txt
           grep -q "native-code: 'arm64-v8a'" build/badging-arm64.txt
           grep -q "native-code: 'x86_64'" build/badging-x86_64.txt
+          grep -q "versionCode='2' versionName='0.2.0-rion'" build/badging-arm64.txt
+          grep -q "versionCode='2' versionName='0.2.0-rion'" build/badging-x86_64.txt
 
       - name: Prepare emulator test script
         run: |
@@ -233,7 +247,7 @@ jobs:
           # Character previews must have loaded real idle frames in the
           # exported APK (DirAccess/.png enumeration returned 0 frames
           # in the PCK, leaving the select cards empty on Android).
-          for char_id in fire_knight wind_hashashin ground_monk; do
+          for char_id in fire_knight wind_hashashin ground_monk rion; do
             if ! grep -E "\[FRAMES_LOADED\] $char_id idle=[1-9][0-9]*" build/logcat.txt; then
               echo "No idle frames loaded for $char_id in exported APK"
               grep "FRAMES_LOADED" build/logcat.txt || true

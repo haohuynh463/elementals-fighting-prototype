@@ -13,6 +13,10 @@
   - Chỉ dùng bản FREE `Elementals_ground_monk_FREE_v1.3.1.zip`; bản FULL/Elemental Mode trả phí không được dùng và không được tải.
   - [Character/Content] kiểm tra trực tiếp trang nguồn và tải bản FREE ngày 2026-12-19.
 
+- **Rion "Lõi Đỏ"** — nhân vật gốc của dự án, prototype v2 (30/12/2026, bản 0.2.0-rion)
+  - Sprite/concept/UI: **AI-generated** từ ảnh hình tượng do Hào cung cấp/duyệt (giáp đen, lõi/điện đỏ); VFX/audio procedural tự tổng hợp, không sample bên thứ ba.
+  - **Chưa kiểm chứng cho thương mại/phát hành**: trước phát hành phải nguyên bản hóa rõ, kiểm tra điều khoản công cụ AI đã dùng và rà soát pháp lý. Chi tiết: `docs/game/Characters/Rion/assets-license.md`.
+
 ## Ứng viên nhân vật (chưa tích hợp, chưa tải asset vào repo)
 
 Mục này ghi credit/license dự kiến để Lead quyết định; các asset dưới đây chưa được dùng trong game. Chi tiết kiểm chứng và đề xuất ở `ROSTER.md` (kiểm tra trực tiếp trang nguồn ngày 2026-12-19).
