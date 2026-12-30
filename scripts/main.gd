@@ -962,6 +962,9 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 		shield_broke = defender.shield_hp <= 0.0
 		if shield_broke:
 			defender.shield_hp = 0.0
+			defender.shield_timer = 0.0
+			defender.attack_speed_bonus = 0.0
+			defender.shield_disappear_pending = true
 		if defender.id == "rion":
 			_spawn_rion_vfx("shield", defender.pos + Vector2(0, -105), defender.facing)
 			_play_rion_sfx("shield_hit")
@@ -1338,8 +1341,8 @@ func _rion_tick(f: Dictionary, foe: Dictionary, delta: float) -> void:
 			f.shield_hp = 0.0
 			f.shield_timer = 0.0
 			f.attack_speed_bonus = 0.0
-			if not f.skill3 and f.state in ["idle", "run", "walk", "hover_idle", "hover_move", "defend"]:
-				_set_state(f, "skill2_disappear", _anim_durations(f.id).skill2_disappear)
+			if not f.skill3:
+				f.shield_disappear_pending = true
 		var heal: float = amount * (0.4 + f.overload * 0.006)
 		if f.skill3:
 			f.shield_hp = minf(45.0, f.shield_hp + heal)
