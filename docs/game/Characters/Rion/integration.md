@@ -1,7 +1,7 @@
-# Rion — Tích hợp prototype v2 & checklist QA
+# Rion — Tích hợp pack v2.2 & checklist QA
 
 **Trạng thái:** Đang tích hợp trên branch `lead/rion-integration-v2`
-(30/12/2026) từ RION_RED_CORE_2D pack v2. Hào đã xác nhận chạy/build code repo
+(30/12/2026) từ RION_RED_CORE_2D pack v2.2 (QA độc lập 76 PASS/0 WARN/0 FAIL, 6/6 suite PASS). Hào đã xác nhận chạy/build code repo
 Elementals để tích hợp Rion và build APK. Chưa merge `main`, chưa QA
 exact-head, số cân bằng là draft ([balance.md](balance.md)), asset
 AI-generated chưa kiểm chứng thương mại
@@ -17,11 +17,11 @@ AI-generated chưa kiểm chứng thương mại
   liệt 0,25s), K Chiêu 1 hover bật/tắt, L Chiêu 2 khiên giáp ảo, U Chiêu 3
   phá trần Quá Tải / tái kích hoạt >100% bắn chùm lõi ngực; Quá Nhiệt
   tối thiểu 5s khi kết thúc ở ≥100% hoặc chạm 100% ở trạng thái thường.
-- Animation: [animation.md](animation.md) — đặc biệt **không dùng
-  `skill2_disappear`** (QA visual pack v2 FAIL, cần vẽ lại); khiên biến mất
-  dùng VFX shield_idle. `skill3_ultimate_beam` đủ thân 10/10 frame.
+- Animation: [animation.md](animation.md) — pack v2.2 dùng thật
+  `skill2_disappear` khi khiên hết (giáp ảo chuyển hóa hết hoặc vỡ khi hấp
+  thụ trọn đòn). `skill3_ultimate_beam` đủ thân 10/10 frame.
 - Version bản Rion: Android + Android x86_64 cùng
-  `version/code=2`, `version/name="0.2.0-rion"` trong `export_presets.cfg`
+  `version/code=3`, `version/name="0.2.2-rion"` trong `export_presets.cfg`
   (bản trước 0.1.0/code 1).
 
 ## Kiểm chứng CI (`.github/workflows/android-ci.yml`)
@@ -29,7 +29,7 @@ AI-generated chưa kiểm chứng thương mại
 - Headless: `[SYSTEM_READY]`, `[FRAMES_LOADED] rion idle>=1`,
   `[RION_SELFTEST] PASS` (marker do code gameplay in; thiếu là CI FAIL).
 - Export APK arm64-v8a + x86_64, apksigner verify, aapt badging kiểm
-  `native-code` từng ABI và `versionCode='2' versionName='0.2.0-rion'`.
+  `native-code` từng ABI và `versionCode='3' versionName='0.2.2-rion'`.
 - Emulator x86_64: cài/chạy 1 lần (không retry che crash), screenshot màn
   chọn nhân vật (4 card) giữ nguyên như bằng chứng, logcat kiểm
   `[SYSTEM_READY]` + vòng lặp `[FRAMES_LOADED] <char> idle>=1` cho
@@ -80,9 +80,9 @@ AI-generated chưa kiểm chứng thương mại
 - [ ] CI Android xanh trên exact head: headless marker Rion + selftest PASS,
       export 2 APK, apksigner/aapt đạt, emulator screenshot + logcat 4 nhân
       vật idle>=1, không crash/ANR.
-- [ ] APK arm64-v8a và x86_64 cùng versionCode 2 / versionName
-      `0.2.0-rion`, ghi SHA-256 + commit/branch khi gửi Hào.
-- [ ] Cài đè lên bản 0.1.0 (code 1) không lỗi hạ version (code 2 > 1).
+- [ ] APK arm64-v8a và x86_64 cùng versionCode 3 / versionName
+      `0.2.2-rion`, ghi SHA-256 + commit/branch khi gửi Hào.
+- [ ] Cài đè lên bản 0.1.0 (code 1) / 0.2.0-rion (code 2) không lỗi hạ version (code 3 lớn hơn).
 
 ## Rủi ro / việc còn mở
 
@@ -90,9 +90,8 @@ AI-generated chưa kiểm chứng thương mại
   run 10 frame (`--quit-after 10`): nếu selftest chạy muộn hơn cửa sổ này
   hoặc chỉ chạy khi vào trận, CI sẽ FAIL dù game đúng — cần gameplay xác
   nhận marker in ngay lúc khởi động.
-- `skill2_disappear` QA visual FAIL, không dùng trong game, chờ vẽ lại.
-- Một số pose 3/4 + cỡ thân lệch nhẹ giữa animation (QA pack v2
-  PASS_WITH_WARNINGS); chờ QA visual trong game + Hào duyệt preview.
+- Balance/hitbox vẫn là draft, chưa playtest tune; chờ Hào chơi thử và
+  duyệt visual trong game.
 - Số cân bằng/hitbox/frame data draft, chưa playtest; AI-generated chưa
   kiểm chứng thương mại (xem assets-license.md).
 

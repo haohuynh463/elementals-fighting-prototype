@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Import Rion v2 assets (RION_RED_CORE_2D) into fixed game paths.
+"""Import Rion v2.2 assets (RION_RED_CORE_2D) into fixed game paths.
 
 Game code only reads fixed paths: assets/rion/<anim>/NN.png,
 assets/vfx/rion_<effect>/NN.png, assets/audio/rion/*.wav, assets/ui/rion/*.
 Source pack v2: 76 animations/532 frames, 45 VFX, 41 WAV+OGG, UI/HUD.
-QA note: skill2_disappear is visual FAIL in pack v2 and is deliberately
-NOT imported/used; shield disappearance in game uses Shield/shield_idle
-VFX + skill2_activation sprite instead. skill3 ultimate beam has the
-character in all 10 frames.
+Pack v2.2 QA độc lập 76 PASS/0 WARN/0 FAIL: skill2_disappear bản mới
+đủ thân, được import và dùng thật khi khiên hết; skill3 ultimate beam
+đủ thân 10/10 frame.
 Re-running replaces the Rion destinations wholesale so no v1 asset remains.
 """
 import shutil
@@ -38,6 +37,7 @@ smap = {
     "skill1_on": "Skill_01/skill1_ground_to_hover",
     "skill1_off": "Skill_01/skill1_shutdown",
     "skill2": "Skill_02/skill2_activation",
+    "skill2_disappear": "Skill_02/skill2_disappear",
     "skill3_transform": "Skill_03/skill3_transform",
     "skill3_cross1": "Skill_03/skill3_cross_right",
     "skill3_cross2": "Skill_03/skill3_cross_left",
@@ -148,4 +148,4 @@ for dst, src in umap.items():
     im.save(repo / "assets/ui/rion" / dst, optimize=True)
 print("ui", len(umap))
 print("sprite frames", total)
-print("skill2_disappear: NOT imported (pack v2 visual FAIL)")
+print("skill2_disappear: imported from pack v2.2 (QA PASS)")

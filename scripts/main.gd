@@ -130,7 +130,7 @@ const CHARACTER_STATS := {
 			"idle": 0.67, "run": 0.67, "jump_up": 0.33, "jump_down": 0.33,
 			"roll": 0.5, "defend": 0.33, "hurt": 0.42, "death": 1.0,
 			"attack1": 0.42, "attack2": 0.42, "attack3": 0.58, "attack4": 0.75,
-			"skill1_on": 0.5, "skill1_off": 0.5, "skill2": 0.5,
+			"skill1_on": 0.5, "skill1_off": 0.5, "skill2": 0.5, "skill2_disappear": 0.5, "walk": 0.67,
 			"skill3_transform": 0.83, "skill3_cross1": 0.67, "skill3_cross2": 0.67,
 			"skill3_beam": 0.83, "overheat": 0.67, "hover_idle": 0.67,
 			"hover_move": 0.67, "intro": 0.83, "victory": 0.83,
@@ -937,6 +937,7 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 	if defender.id == "rion":
 		damage *= 1.0 + 0.003 * defender.overload
 	var blocked: bool = defender.state == "defend"
+	var shield_broke := false
 	if blocked:
 		damage *= 0.18
 	elif defender.shield_hp > 0.0:
@@ -944,6 +945,9 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 		var absorbed := minf(defender.shield_hp, damage)
 		defender.shield_hp -= absorbed
 		damage -= absorbed
+		shield_broke = defender.shield_hp <= 0.0
+		if shield_broke:
+			defender.shield_hp = 0.0
 		if defender.id == "rion":
 			_spawn_rion_vfx("shield", defender.pos + Vector2(0, -105), defender.facing)
 			_play_rion_sfx("shield_hit")
@@ -994,7 +998,10 @@ func _try_hit(attacker: Dictionary, defender: Dictionary, spec: Dictionary) -> v
 			_play_rion_sfx("death")
 		_finish(attacker)
 	elif not blocked and defender.overheat_timer <= 0.0:
-		if defender.id == "rion" and knock >= 600.0:
+		if defender.id == "rion" and shield_broke and damage <= 0.0:
+			# Khiên hấp thụ hết đòn rồi vỡ: chơi skill2_disappear v2.2.
+			_set_state(defender, "skill2_disappear", _anim_durations(defender.id).skill2_disappear)
+		elif defender.id == "rion" and knock >= 600.0:
 			_set_state(defender, "knockback", _anim_durations(defender.id).knockback)
 		else:
 			_set_state(defender, "hurt", _anim_durations(defender.id).hurt)
@@ -1131,6 +1138,8 @@ func _rion_self_test() -> bool:
 		return false
 	if _rion_beam_ready(false, 150.0) or _rion_beam_ready(true, 100.0) or not _rion_beam_ready(true, 100.1):
 		return false
+	if not _anim_durations("rion").has("skill2_disappear"):
+		return false
 	return true
 
 func _rion_action(f: Dictionary, foe: Dictionary, action: String) -> void:
@@ -1256,6 +1265,12 @@ func _rion_tick(f: Dictionary, foe: Dictionary, delta: float) -> void:
 	if f.shield_hp > 0.0 and not f.dead:
 		var amount := minf(f.shield_hp, (2.0 + f.overload * 0.06) * delta)
 		f.shield_hp -= amount
+		if f.shield_hp <= 0.01:
+			# Giáp ảo chuyển hóa hết: khiên biến mất bằng anim v2.2 thật,
+			# chỉ khi đang rảnh để không cắt đòn/chiêu đang chạy.
+			f.shield_hp = 0.0
+			if not f.skill3 and f.state in ["idle", "run", "walk", "hover_idle", "hover_move", "defend"]:
+				_set_state(f, "skill2_disappear", _anim_durations(f.id).skill2_disappear)
 		var heal: float = amount * (0.4 + f.overload * 0.006)
 		if f.skill3:
 			f.shield_hp = minf(45.0, f.shield_hp + heal)
