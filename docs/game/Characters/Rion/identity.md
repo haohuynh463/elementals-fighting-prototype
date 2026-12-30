@@ -6,6 +6,15 @@ chốt 26/12/2026 (xem [skills.md](skills.md)). Số cân bằng CHƯA CHỐT.
 Design sheet/splash art chính thức chưa được tuyên bố đạt chuẩn trong tài
 liệu này.
 
+**Prototype v2 (30/12/2026, branch `lead/rion-integration-v2`):** Rion được
+tích hợp vào prototype với hướng hình tượng mới Hào duyệt 30/12/2026 — giáp
+máy **đen toàn thân đồ sộ, mắt đỏ, lõi ngực đỏ, điện Quá Tải đỏ** quanh hai
+nắm đấm — thay tông đỏ/vàng + điện cyan của identity-lock cũ ở dưới cho bản
+chơi thử này; cơ chế kỹ năng không đổi. Đây là hướng prototype, chưa tuyên
+bố thay canonical chính thức trên `main` khi chưa QA exact-head + merge.
+Chi tiết: [animation.md](animation.md), [balance.md](balance.md),
+[assets-license.md](assets-license.md), [integration.md](integration.md).
+
 ## Vai trò
 
 Đấu sĩ giáp máy tầm gần, cơ động, sát thương chính từ đánh thường, phải áp

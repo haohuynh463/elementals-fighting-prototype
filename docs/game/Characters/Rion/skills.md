@@ -84,3 +84,24 @@ Laser aim kẻ địch ở phía trước, ưu tiên nhân vật có % máu th�
 ## Số cân bằng chưa chốt
 
 Tốc độ tăng/giảm Quá tải, hệ số tăng sát thương gây ra/nhận vào, hệ số tăng giáp ảo nhận được, tốc độ di chuyển, tầm áp sát, hồi chiêu, lượng giáp ảo, giới hạn giáp ảo từng trạng thái, tốc độ chuyển hóa giáp ảo thành HP, tốc độ đánh cộng hưởng, lượng rút HP cơ bản và sát thương chùm năng lượng.
+
+## Map điều khiển prototype v2 (30/12/2026)
+
+Bản tích hợp prototype v2 (branch `lead/rion-integration-v2`) map bộ kỹ năng
+đã chốt ở trên vào khung điều khiển hiện hành; mọi số dùng trong bản này là
+draft, xem [balance.md](balance.md):
+
+- **J (ĐÁNH):** combo 4 — Jab phải → Jab trái → Cross phải (đẩy lùi thoáng
+  chốc) → laser trái xuyên thấu, tê liệt 0,25s.
+- **K (SKILL 1):** bật/tắt Chiêu 1 lơ lửng (hover); đòn cận chiến lướt áp
+  sát, laser đòn 4 không áp sát.
+- **L (SKILL 2):** Chiêu 2 khiên giáp ảo + xung đẩy kẻ địch gần.
+- **U (TUYỆT CHIÊU):** bật/tắt Chiêu 3 phá trần Quá Tải (combo 2 Cross phản
+  lực); tái kích hoạt khi Quá Tải >100% bắn chùm lõi ngực rồi tắt; kết thúc
+  ở ≥100% vào Quá Nhiệt tối thiểu 5s.
+- **CPU Rion:** AI cơ bản tiến/đánh/hover/khiên/Chiêu 3 theo khoảng cách +
+  % Quá Tải (prototype, chưa cân bằng).
+- VFX Quá Tải prototype dùng hệ **điện đỏ** theo hướng hình tượng giáp đen
+  duyệt 30/12/2026 (thay điện cyan trong mô tả gốc ở trên); 4 khoảng
+  0–25/25–50/50–75/75–99%, tăng dần liên tục, 0% tắt hẳn, không vòng dưới
+  chân.
