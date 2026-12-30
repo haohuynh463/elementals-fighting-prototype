@@ -1123,7 +1123,19 @@ func _spawn_vfx(effect: String, pos: Vector2, facing: int) -> bool:
 	var spr := AnimatedSprite2D.new()
 	spr.sprite_frames = frames
 	spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	spr.scale = Vector2(2.6, 2.6)
+	# Old VFX frames are ~80px; Rion VFX frames are 256px (beam/laser
+	# 512x256), so the legacy 2.6 scale made Rion shield/beam cover the
+	# whole screen (QA emulator screenshot evidence 30/12/2026).
+	var vfx_scale := 2.6
+	if effect.begins_with("rion_"):
+		vfx_scale = 0.85
+		match effect:
+			"rion_core_beam": vfx_scale = 0.9
+			"rion_laser_beam": vfx_scale = 1.3
+			"rion_shield_hex": vfx_scale = 0.95
+			"rion_transform_burst": vfx_scale = 1.0
+			"rion_thruster_flame": vfx_scale = 0.55
+	spr.scale = Vector2(vfx_scale, vfx_scale)
 	spr.flip_h = facing < 0
 	spr.position = pos
 	spr.z_index = 20

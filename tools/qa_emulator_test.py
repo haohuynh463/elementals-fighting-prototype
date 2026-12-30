@@ -130,12 +130,23 @@ def back_to_select(dev: Device) -> bool:
     return ok
 
 
+def latest_player_hp() -> int:
+    vals = re.findall(r"\[QA_SNAPSHOT\] fps=\d+ player=rion/\w+ hp=(\d+)",
+                      logcat())
+    return int(vals[-1]) if vals else -1
+
+
 def restart_match(dev: Device) -> bool:
-    base = count(r"match_start player=rion ")
-    dev.tap_btn("restart")
-    ok = wait_count(r"match_start player=rion ", base, 12)
-    time.sleep(1.0)
-    return ok
+    # Logcat buffer rotates, so match_start counts can stall; verify the
+    # restart by Rion returning to full HP in QA_SNAPSHOT instead.
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        dev.tap_btn("restart")
+        time.sleep(2.5)
+        if latest_player_hp() >= 100:
+            time.sleep(0.8)
+            return True
+    return latest_player_hp() >= 100
 
 
 def tap_until_state(dev: Device, btn: str, pattern: str,
@@ -203,6 +214,7 @@ def skill3_attempt(dev: Device) -> dict[str, bool]:
         if vals and vals[-1] > 100:
             break
         dev.hold_btn("defend", 800)
+    out["overheat_base"] = count(r"side=player id=rion state=overheat")
     base = count(r"side=player id=rion state=skill3_beam")
     deadline = time.time() + 20
     while time.time() < deadline and count(
@@ -247,8 +259,13 @@ def main() -> int:
         record("roll_dash", tap_until_state(
             dev, "roll", r"side=player id=rion state=roll", 20))
         time.sleep(1.0)
-        record("block_defend", tap_until_state(
-            dev, "defend", r"side=player id=rion state=defend", 20))
+        base = count(r"side=player id=rion state=defend")
+        deadline = time.time() + 20
+        while time.time() < deadline and count(
+                r"side=player id=rion state=defend") <= base:
+            dev.hold_btn("defend", 1500)
+        record("block_defend",
+               count(r"side=player id=rion state=defend") > base)
 
         # --- Combo 4 in order (retry once via restart) ---------------------
         ok = combo_attempt(dev)
@@ -335,6 +352,8 @@ def main() -> int:
         dev.shot("05-shield-stack")
         # Overload to 100 with Skill3 OFF (hover only) -> Overheat lockout.
         restart_match(dev)
+        tap_until_state(dev, "skill2",
+                        r"side=player id=rion state=skill2\b", 25)
         tap_until_state(dev, "skill1",
                         r"side=player id=rion state=skill1_on", 25)
         base = count(r"side=player id=rion state=overheat")
@@ -371,10 +390,9 @@ def main() -> int:
                 continue
             ok = start_match(dev, card, pid)
             time.sleep(1.2)
-            base = count(rf"side=player id={pid} state=attack1")
             dev.hold_btn("right", 700)
-            dev.tap_btn("attack")
-            atk = wait_count(rf"side=player id={pid} state=attack1", base, 8)
+            atk = tap_until_state(
+                dev, "attack", rf"side=player id={pid} state=attack1", 25)
             record(f"regression_{pid}", ok and atk, f"cpu={cpu_id}")
             dev.shot(f"10-{pid}")
             if cpu_id == "rion":
