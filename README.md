@@ -1,6 +1,6 @@
 # Elementals Fighting Prototype
 
-Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin** hoặc **Ground Monk**, CPU điều khiển nhân vật kế tiếp trong danh sách, hướng tới điện thoại và PC.
+Bản chơi thử game đối kháng 2D bằng Godot 4.3: người chơi chọn **Fire Knight**, **Wind Hashashin**, **Ground Monk** hoặc **Rion "Lõi Đỏ"** (prototype v2, bản 0.2.0-rion; combo 4 đòn, Chiêu 1 lơ lửng, Chiêu 2 khiên tự sửa chữa, Chiêu 3 phá giới hạn Quá Tải — chi tiết `docs/game/Characters/Rion/`), CPU điều khiển nhân vật kế tiếp trong danh sách, hướng tới điện thoại và PC.
 
 ## Chạy source
 
@@ -16,7 +16,7 @@ Sau đó mở `project.godot` bằng Godot 4.3+ và chạy scene chính. Godot s
 
 Màn hình chọn nhân vật (hiển thị khi mở game):
 
-- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight, Wind Hashashin và Ground Monk
+- A/D hoặc ←/→: chuyển lựa chọn giữa Fire Knight, Wind Hashashin, Ground Monk và Rion
 - Enter hoặc J: xác nhận và vào trận (CPU là nhân vật kế tiếp trong danh sách)
 - Chuột/cảm ứng: chạm/click vào thẻ nhân vật để chọn và vào trận ngay
 
@@ -36,7 +36,7 @@ Trong trận:
 
 ## Tính năng MVP
 
-Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 3 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, ĐÁNH/SKILL 1/SKILL 2 + air attack + TUYỆT CHIÊU, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
+Màn hình chọn nhân vật (preview idle, tên/mô tả ngắn, CPU là nhân vật kế tiếp), sân rừng phẳng, 4 nhân vật chọn được (2 nhân vật mỗi trận), AI máy đơn giản, di chuyển/nhảy/đỡ/roll, ĐÁNH/SKILL 1/SKILL 2 + air attack + TUYỆT CHIÊU, thanh máu/nộ, đếm giờ 99, thắng/thua, đấu lại, hiệu ứng trúng đòn/đỡ/tuyệt chiêu và camera shake nhẹ và hitstop ngắn khi đòn trúng (đỡ đòn rung rất nhẹ và đóng băng ngắn nhất, đánh hụt không rung/không đóng băng; HUD, nút cảm ứng và đồng hồ trận không bị đóng băng theo, bấm F để tắt/bật rung, G để tắt/bật hitstop).
 
 ## Export
 
