@@ -1,5 +1,5 @@
 role=platform
-event=done
+event=claim
 issue=315
-event_id=platform-sentinel-death-gap3-20261230-0822
-at=2026-12-30T08:33:19+07:00
+event_id=platform-sentinel-death-gap4-20261230-1220
+at=2026-12-30T12:21:42+07:00
