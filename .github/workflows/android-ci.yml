@@ -113,8 +113,8 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/ElementalsFighting-x86_64.apk > build/badging-x86_64.txt
           grep -q "native-code: 'arm64-v8a'" build/badging-arm64.txt
           grep -q "native-code: 'x86_64'" build/badging-x86_64.txt
-          grep -q "versionCode='2' versionName='0.2.0-rion'" build/badging-arm64.txt
-          grep -q "versionCode='2' versionName='0.2.0-rion'" build/badging-x86_64.txt
+          grep -q "versionCode='3' versionName='0.2.2-rion'" build/badging-arm64.txt
+          grep -q "versionCode='3' versionName='0.2.2-rion'" build/badging-x86_64.txt
 
       - name: Prepare emulator test script
         run: |
