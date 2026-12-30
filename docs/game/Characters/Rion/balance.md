@@ -15,7 +15,7 @@ Chiêu 2 0,25s/đòn đánh thường trúng, ngưỡng Quá Tải 100%.
 | Quá Tải | hover +6%/s · Chiêu 3 +8%/s · giảm sau 2s ngừng nhận, −8%/s · Quá Nhiệt −20%/s |
 | Combo thường | scale ATK 0,85 / 0,90 / 1,25 / 1,10 (laser) · knockback 120/140/420/60 px/s |
 | Chiêu 1 (K) | tốc độ +0,5%/1% Quá Tải · tầm áp sát 140 + 1,2px/1% · lướt 0,12s, dừng cách mục tiêu 56px |
-| Chiêu 2 (L) | hồi chiêu 12s · burst 0,80 ATK, bán kính 110px, knockback 360 · giáp ảo 1,80 ATK · cap 3,00 ATK (thường) / 4,50 ATK (Chiêu 3) · tốc đánh +0,35%/1% khi khiên còn · chuyển hóa tối đa 6% giáp ảo/s ở 100% Quá Tải, tỉ lệ tuyến tính |
+| Chiêu 2 (L) | hồi chiêu 12s · burst 0,80 ATK, bán kính 110px, knockback 360 · giáp ảo 1,80 ATK · cap 3,00 ATK (thường) / 4,50 ATK (Chiêu 3) · tốc đánh +0,35%/1% khi khiên còn · thời lượng khiên cố định 8s draft/tunable (tự tan kể cả HP đầy/Quá Tải 0%, cast lại làm mới) · chuyển hóa tối đa 6% giáp ảo/s ở 100% Quá Tải, tỉ lệ tuyến tính |
 | Chiêu 3 (U) | Cross 1,15 ATK, knockback 200 + 2,0/1% Quá Tải · rút HP cơ bản 12 HP/s từ 100% · chùm lõi ngực ATK×(3,5 + 2,0×QuáTải/100) |
 | Frame data | startup/active/recovery/hitstop đều draft, chưa playtest chốt |
 

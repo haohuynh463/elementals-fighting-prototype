@@ -466,7 +466,8 @@ func _make_fighter(display_name: String, char_id: String, pos: Vector2, facing: 
 		"flash": 0.0, "dead": false,
 		# Field Rion có mặt ở mọi nhân vật để code dùng chung không lỗi key;
 		# nhân vật cũ giữ giá trị mặc định và không bao giờ kích hoạt.
-		"overload": 0.0, "hover": false, "shield_hp": 0.0, "shield_cd": 0.0,
+		"overload": 0.0, "hover": false, "shield_hp": 0.0, "shield_cd": 0.0, "shield_timer": 0.0,
+		"shield_disappear_pending": false,
 		"skill3": false, "combo_step": 0, "combo_timer": 0.0, "combo_buffer": false,
 		"overheat_timer": 0.0, "stun_timer": 0.0, "attack_speed_bonus": 0.0,
 		"overload_decay_timer": 0.0, "overload_vfx_timer": 0.0, "lunge_speed": 0.0
@@ -591,6 +592,8 @@ func _reset_match() -> void:
 		f.hover = false
 		f.shield_hp = 0.0
 		f.shield_cd = 0.0
+		f.shield_timer = 0.0
+		f.shield_disappear_pending = false
 		f.skill3 = false
 		f.combo_step = 0
 		f.combo_timer = 0.0
@@ -1164,6 +1167,8 @@ func _rion_combo_anim(step: int, skill3: bool) -> String:
 func _rion_overload_cap(skill3: bool) -> float:
 	return 160.0 if skill3 else 100.0
 
+const RION_SHIELD_DURATION := 8.0 # draft/tunable, Hào chốt khiên tự tan 15:44 30/12/2026
+
 func _rion_beam_ready(skill3: bool, overload: float) -> bool:
 	return skill3 and overload > 100.0
 
@@ -1183,6 +1188,8 @@ func _rion_self_test() -> bool:
 	if _rion_beam_ready(false, 150.0) or _rion_beam_ready(true, 100.0) or not _rion_beam_ready(true, 100.1):
 		return false
 	if not _anim_durations("rion").has("skill2_disappear"):
+		return false
+	if RION_SHIELD_DURATION != 8.0:
 		return false
 	return true
 
@@ -1209,6 +1216,9 @@ func _rion_action(f: Dictionary, foe: Dictionary, action: String) -> void:
 			f.shield_cd = 6.0
 			var gain: float = 18.0 * (1.0 + 0.005 * f.overload)
 			f.shield_hp = minf(45.0, f.shield_hp + gain)
+			# Cast lại cộng dồn giáp ảo và làm mới thời lượng cố định.
+			f.shield_timer = RION_SHIELD_DURATION
+			f.shield_disappear_pending = false
 			f.hit_done = false
 			_set_state(f, "skill2", _anim_durations(f.id).skill2)
 			_spawn_rion_vfx("shield", f.pos + Vector2(0, -105), f.facing)
@@ -1304,6 +1314,17 @@ func _rion_tick(f: Dictionary, foe: Dictionary, delta: float) -> void:
 			_play_rion_sfx("death")
 			_finish(foe)
 			return
+	# Khiên tự tan sau thời lượng cố định kể cả HP đầy + Quá Tải 0%
+	# (Hào chốt 15:44 30/12/2026; 8s là draft/tunable).
+	if f.shield_hp > 0.0 and not f.dead:
+		f.shield_timer = maxf(0.0, f.shield_timer - delta)
+		if f.shield_timer <= 0.0:
+			f.shield_hp = 0.0
+			f.attack_speed_bonus = 0.0
+			f.shield_disappear_pending = true
+	if f.shield_disappear_pending and not f.dead and f.overheat_timer <= 0.0 and f.state in ["idle", "run", "walk", "hover_idle", "hover_move", "defend"]:
+		f.shield_disappear_pending = false
+		_set_state(f, "skill2_disappear", _anim_durations(f.id).skill2_disappear)
 	# Giáp ảo chuyển hóa thành hồi phục theo % Quá Tải; trong Chiêu 3
 	# phần hồi phục quay thành giáp ảo (HP không tăng).
 	if f.shield_hp > 0.0 and not f.dead:
@@ -1313,6 +1334,8 @@ func _rion_tick(f: Dictionary, foe: Dictionary, delta: float) -> void:
 			# Giáp ảo chuyển hóa hết: khiên biến mất bằng anim v2.5 thật,
 			# chỉ khi đang rảnh để không cắt đòn/chiêu đang chạy.
 			f.shield_hp = 0.0
+			f.shield_timer = 0.0
+			f.attack_speed_bonus = 0.0
 			if not f.skill3 and f.state in ["idle", "run", "walk", "hover_idle", "hover_move", "defend"]:
 				_set_state(f, "skill2_disappear", _anim_durations(f.id).skill2_disappear)
 		var heal: float = amount * (0.4 + f.overload * 0.006)

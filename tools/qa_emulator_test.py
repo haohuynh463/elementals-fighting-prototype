@@ -299,19 +299,24 @@ def main() -> int:
         vals = snapshot_overloads(logcat())
         record("overload_snapshot_seen", len(vals) > 0, f"values={vals[-6:]}")
 
-        # --- Skill 2 shield + disappear (fresh HP) ---------------------------
+        # --- Skill 2 shield + disappear (HP đầy, Quá Tải 0%: khiên tự tan
+        # sau 8s draft kể cả không chuyển hóa; cast lại ở case stack) ---------------------------
         restart_match(dev)
         record("skill2_shield_cast", tap_until_state(
             dev, "skill2", r"side=player id=rion state=skill2\b", 25))
         time.sleep(0.4)
         dev.shot("04-shield")
         base = count(r"side=player id=rion state=skill2_disappear")
-        deadline = time.time() + 40
+        cast_at = time.time()
+        deadline = cast_at + 16
         while time.time() < deadline and count(
                 r"side=player id=rion state=skill2_disappear") <= base:
-            survive_wait(dev, 3.0)
+            survive_wait(dev, 2.0)
+        elapsed = time.time() - cast_at
         record("skill2_shield_disappear",
-               count(r"side=player id=rion state=skill2_disappear") > base)
+               count(r"side=player id=rion state=skill2_disappear") > base
+               and elapsed <= 16.0,
+               f"elapsed={elapsed:.1f}s duration_draft=8s")
 
         # --- Skill 3: fresh HP, hover on -> transform/cross/beam/overheat ----
         restart_match(dev)

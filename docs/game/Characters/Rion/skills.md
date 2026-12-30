@@ -50,7 +50,7 @@ Laser aim kẻ địch ở phía trước, ưu tiên nhân vật có % máu th�
 - Hồi chiêu bắt đầu tính ngay sau khi kích hoạt.
 - Có thể thi triển tiếp khi khiên cũ còn tồn tại để cộng dồn giáp ảo; giới hạn giáp ảo tối đa ở trạng thái bình thường và Chiêu 3 khác nhau.
 - Mỗi đòn đánh thường trúng kẻ địch giảm 0,25 giây hồi Chiêu 2 ở cả hai trạng thái, tính theo từng đòn, không nhân theo số kẻ địch trúng.
-- Khiên biến mất khi giáp ảo bị tiêu hao hết.
+- Khiên biến mất khi giáp ảo bị tiêu hao hết, hoặc tự tan sau thời lượng cố định **8 giây (draft/tunable, Hào chốt 15:44 30/12/2026)** kể cả HP đầy + Quá Tải 0%; hết giờ xóa giáp ảo còn lại + tăng tốc đánh và chạy `skill2_disappear`. Cast lại cộng dồn giáp ảo và làm mới thời lượng.
 
 ## Chiêu 3 — Phá Giới Hạn Lõi
 

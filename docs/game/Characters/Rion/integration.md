@@ -18,8 +18,9 @@ AI-generated chưa kiểm chứng thương mại
   phá trần Quá Tải / tái kích hoạt >100% bắn chùm lõi ngực; Quá Nhiệt
   tối thiểu 5s khi kết thúc ở ≥100% hoặc chạm 100% ở trạng thái thường.
 - Animation: [animation.md](animation.md) — pack v2.5 dùng thật
-  `skill2_disappear` khi khiên hết (giáp ảo chuyển hóa hết hoặc vỡ khi hấp
-  thụ trọn đòn). `skill3_ultimate_beam` đủ thân 10/10 frame.
+  `skill2_disappear` khi khiên hết (tự tan sau 8s draft kể cả HP đầy/
+  Quá Tải 0%, giáp ảo chuyển hóa hết, hoặc vỡ khi hấp thụ trọn đòn); cast
+  lại cộng dồn giáp ảo + làm mới thời lượng. `skill3_ultimate_beam` đủ thân 10/10 frame.
 - Version bản Rion: Android + Android x86_64 cùng
   `version/code=4`, `version/name="0.2.5-rion"` trong `export_presets.cfg`
   (bản trước 0.1.0/code 1).
@@ -55,7 +56,8 @@ AI-generated chưa kiểm chứng thương mại
       trạng thái thường → Quá Nhiệt 5s không hành động.
 - [ ] L khiên: xung đẩy kẻ địch gần, giáp ảo hiện/tiêu hao đúng, tốc đánh
       tăng khi khiên còn, hồi chiêu giảm 0,25s/đòn trúng, cast lại cộng dồn
-      không vượt cap draft.
+      không vượt cap draft + làm mới thời lượng; HP đầy/Quá Tải 0% khiên
+      vẫn tự tan sau 8s draft, xóa giáp ảo/tăng tốc đánh.
 - [ ] U Chiêu 3: phá trần >100%, combo đổi 2 Cross phản lực, rút HP từ
       100% (có thể tự chết khi đang bật), tắt ở ≤100% không bắn beam.
 - [ ] U tái kích hoạt khi >100%: bắn chùm lõi ngực xuyên địch, kết thúc
